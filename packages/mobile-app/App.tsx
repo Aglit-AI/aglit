@@ -30,7 +30,9 @@ import { WebView } from 'react-native-webview';
 import {
   BUILDER_SHORTCUT_COPY,
   DEFAULT_BUILD_SHORTCUT_ORDER,
+  buildRootAgentSession,
   type BuilderShortcutKey,
+  type RootAgentContextId,
 } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -137,15 +139,31 @@ type ToolBuilderOption = {
   backgroundColor: string;
   borderColor: string;
   tags: string[];
-  agentId: string;
   chatTitle: string;
+  contextId: RootAgentContextId;
 };
 
 type ActiveChatTarget = {
   agentId: string;
   title: string;
   sessionId?: string;
+  context?: string | null;
+  examplePhraseFilter?: string | string[] | null;
 };
+
+const ROOT_AGENT_CONTEXT_IDS = {
+  agentBuilder: 'agent_builder' as RootAgentContextId,
+  taskBuilder: 'task_builder' as RootAgentContextId,
+  toolBuilderShell: 'tool_builder_shell' as RootAgentContextId,
+  toolBuilderBrowser: 'tool_builder_browser' as RootAgentContextId,
+  toolBuilderApp: 'tool_builder_app' as RootAgentContextId,
+  toolBuilderMcp: 'tool_builder_mcp' as RootAgentContextId,
+  browserProfile: 'browser_profile_builder' as RootAgentContextId,
+  containerProfile: 'container_profile_builder' as RootAgentContextId,
+  chatBuilder: 'chat_builder' as RootAgentContextId,
+  agentEvaluator: 'agent_evaluator' as RootAgentContextId,
+  mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,
+} as const;
 
 type FetchRetryOptions = {
   attempts?: number;
@@ -276,25 +294,65 @@ const formatRelativeTime = (isoString: string) => {
   }`;
 };
 
-const buildRemoteChatPath = (agentId: string, sessionId?: string) => {
-  const params: string[] = [`agentId=${encodeURIComponent(agentId)}`];
-  if (sessionId && sessionId.trim().length > 0) {
-    params.push(`sessionId=${encodeURIComponent(sessionId.trim())}`);
+type ChatPathOptions = {
+  sessionId?: string | null;
+  context?: string | null;
+  examplePhraseFilter?: string | string[] | null;
+};
+
+const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
+  if (!sessionIdOrOptions) {
+    return {};
   }
-  params.push('client=mobile');
-  return `/remote-access/user?${params.join('&')}`;
+  if (typeof sessionIdOrOptions === 'string') {
+    return { sessionId: sessionIdOrOptions };
+  }
+  return sessionIdOrOptions;
 };
 
-const buildChatUrl = (agentId: string, sessionId?: string) => {
-  return `${CHAT_HOST_URL}${buildRemoteChatPath(agentId, sessionId)}`;
+const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) => {
+  const { context, examplePhraseFilter } = options;
+  if (typeof context === 'string' && context.trim().length > 0) {
+    params.set('context', context.trim());
+  }
+  if (!examplePhraseFilter) {
+    return;
+  }
+  const filters = Array.isArray(examplePhraseFilter)
+    ? examplePhraseFilter
+    : [examplePhraseFilter];
+  filters
+    .map(filter => (typeof filter === 'string' ? filter.trim() : ''))
+    .filter(Boolean)
+    .forEach(filter => params.append('examplePhraseFilter', filter));
 };
 
-const sanitizeRemoteChatHtml = (rawHtml: string, agentId: string, sessionId?: string) => {
+const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | ChatPathOptions) => {
+  const params = new URLSearchParams();
+  params.set('agentId', agentId);
+  const options = normalizeChatOptions(sessionIdOrOptions);
+  if (options.sessionId && options.sessionId.trim().length > 0) {
+    params.set('sessionId', options.sessionId.trim());
+  }
+  appendContextParams(params, options);
+  params.set('client', 'mobile');
+  return `/remote-access/user?${params.toString()}`;
+};
+
+const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
+  return `${CHAT_HOST_URL}${buildRemoteChatPath(agentId, options)}`;
+};
+
+const sanitizeRemoteChatHtml = (
+  rawHtml: string,
+  agentId: string,
+  options?: string | ChatPathOptions
+) => {
   const cspMetaPattern =
     /<meta\b[^>]*http-equiv\s*=\s*['"]?\s*content-security-policy\s*['"]?[^>]*>/gi;
   const stripped = rawHtml.replace(cspMetaPattern, '');
 
-  const targetPath = buildRemoteChatPath(agentId, sessionId);
+  const targetPath = buildRemoteChatPath(agentId, options);
   const targetUrl = `${CHAT_HOST_URL.replace(/\/$/, '')}${targetPath}`;
   const bootstrapScript = `\n<script>(function(){\n  try {\n    history.replaceState(null,'','${targetUrl.replace(/'/g, "\\u0027")}');\n    window.__AGLIT_EMBEDDED_REMOTE_CHAT__ = true;\n    var blockedPrefixes = ['devtools://', 'chrome://', 'intent://'];\n    var originalOpen = window.open;\n    window.open = function(url){\n      if (url && typeof url === 'string') {\n        for (var i = 0; i < blockedPrefixes.length; i += 1) {\n          if (url.startsWith(blockedPrefixes[i])) {\n            console.log('[mobile-remote-chat] blocked window.open for', url);\n            return null;\n          }\n        }\n      }\n      return originalOpen ? originalOpen.apply(this, arguments) : null;\n    };\n    if (typeof window.__AGLIT_OPEN_DEVTOOLS__ === 'function') {\n      window.__AGLIT_OPEN_DEVTOOLS__ = function(){\n        console.log('[mobile-remote-chat] suppressed devtools opener');\n      };\n    }\n  } catch (error) {\n    console.warn('remote chat bootstrap failed', error);\n  }\n})();</script>\n`;
 
@@ -633,7 +691,11 @@ export default function App(): JSX.Element {
     const fetchChatHtml = async () => {
       setChatHtmlLoading(true);
       try {
-        const chatUrl = buildChatUrl(activeChat.agentId, activeChat.sessionId);
+        const chatUrl = buildChatUrl(activeChat.agentId, {
+          sessionId: activeChat.sessionId,
+          context: activeChat.context,
+          examplePhraseFilter: activeChat.examplePhraseFilter,
+        });
 
         console.log('[chatHtml] Fetching HTML from:', chatUrl);
 
@@ -665,7 +727,12 @@ export default function App(): JSX.Element {
 
         const html = await response.text();
         console.log('[chatHtml] Fetched HTML, length:', html.length);
-        setChatHtmlContent(html);
+        const sanitized = sanitizeRemoteChatHtml(html, activeChat.agentId, {
+          sessionId: activeChat.sessionId,
+          context: activeChat.context,
+          examplePhraseFilter: activeChat.examplePhraseFilter,
+        });
+        setChatHtmlContent(sanitized);
       } catch (error) {
         console.error('[chatHtml] Failed to fetch HTML:', error);
         // Fallback to URL-based loading if fetch fails
@@ -695,7 +762,11 @@ export default function App(): JSX.Element {
 
     // Fallback to URL-based loading if HTML not fetched yet or failed
     const headers = buildAuthHeaders();
-    const uri = buildChatUrl(activeChat.agentId, activeChat.sessionId);
+    const uri = buildChatUrl(activeChat.agentId, {
+      sessionId: activeChat.sessionId,
+      context: activeChat.context,
+      examplePhraseFilter: activeChat.examplePhraseFilter,
+    });
     const source = headers.Authorization ? { uri, headers } : { uri };
     console.log('[chatSource] Fallback to URL loading:', source.uri);
     return source;
@@ -888,13 +959,9 @@ true;
     }
   }, []);
 
-  const openBuilderChat = useCallback((agentId: string, title: string, sessionId?: string) => {
-    console.log('[chat] opening', { agentId, sessionId, title });
-    setActiveChat({
-      agentId,
-      title,
-      sessionId,
-    });
+  const openBuilderChat = useCallback((target: ActiveChatTarget) => {
+    console.log('[chat] opening', target);
+    setActiveChat(target);
   }, []);
 
   const flushPendingChatTarget = useCallback(() => {
@@ -903,7 +970,7 @@ true;
       return;
     }
     pendingChatTargetRef.current = null;
-    openBuilderChat(target.agentId, target.title, target.sessionId);
+    openBuilderChat(target);
   }, [openBuilderChat]);
 
   const scheduleChatActivation = useCallback(
@@ -949,6 +1016,25 @@ true;
     setShowToolBuilderModal(false);
   }, []);
 
+  const createRootAgentChatTarget = useCallback(
+    (
+      contextId: RootAgentContextId,
+      title: string,
+      options?: { extraContext?: string | null; sessionId?: string | null }
+    ): ActiveChatTarget => {
+      const extraSegments = options?.extraContext ? [options.extraContext] : [];
+      const session = buildRootAgentSession(contextId, extraSegments);
+      return {
+        agentId: ROOT_AGENT_ID,
+        title,
+        sessionId: options?.sessionId ?? undefined,
+        context: session.sessionContext ?? null,
+        examplePhraseFilter: session.examplePhraseTagFilter ?? null,
+      };
+    },
+    []
+  );
+
   const queueActiveChat = useCallback(
     (target: ActiveChatTarget) => {
       const hadOverlay = showNavDrawer || showToolBuilderModal || showAccountDrawer;
@@ -966,7 +1052,7 @@ true;
       if (!hadOverlay) {
         cancelPendingChatSchedule();
         pendingChatTargetRef.current = null;
-        openBuilderChat(target.agentId, target.title, target.sessionId);
+        openBuilderChat(target);
         return;
       }
 
@@ -1000,12 +1086,10 @@ true;
 
   const handleToolBuilderSelect = useCallback(
     (option: ToolBuilderOption) => {
-      queueActiveChat({
-        agentId: option.agentId,
-        title: option.chatTitle,
-      });
+      const target = createRootAgentChatTarget(option.contextId, option.chatTitle);
+      queueActiveChat(target);
     },
-    [queueActiveChat]
+    [createRootAgentChatTarget, queueActiveChat]
   );
 
   const clearRefreshTimer = useCallback(() => {
@@ -1688,8 +1772,8 @@ true;
         backgroundColor: 'rgba(56, 189, 248, 0.12)',
         borderColor: 'rgba(56, 189, 248, 0.35)',
         tags: ['Web', 'Recordings'],
-        agentId: BROWSER_TOOL_BUILDER_ID,
         chatTitle: 'Browser Tool Builder',
+        contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
       },
       {
         id: 'shell',
@@ -1700,8 +1784,8 @@ true;
         backgroundColor: 'rgba(52, 211, 153, 0.12)',
         borderColor: 'rgba(52, 211, 153, 0.35)',
         tags: ['CLI', 'APIs'],
-        agentId: SHELL_SCRIPT_TOOL_BUILDER_ID,
         chatTitle: 'Shell Script Tool Builder',
+        contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
       },
       {
         id: 'app',
@@ -1712,8 +1796,8 @@ true;
         backgroundColor: 'rgba(192, 132, 252, 0.12)',
         borderColor: 'rgba(192, 132, 252, 0.35)',
         tags: ['Desktop', 'Native'],
-        agentId: APP_TOOL_BUILDER_ID,
         chatTitle: 'App Tool Builder',
+        contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
       },
       {
         id: 'mcp',
@@ -1724,8 +1808,8 @@ true;
         backgroundColor: 'rgba(249, 115, 22, 0.12)',
         borderColor: 'rgba(249, 115, 22, 0.35)',
         tags: ['Integrations', 'APIs'],
-        agentId: MCP_TOOL_BUILDER_ID,
         chatTitle: 'MCP Tool Builder',
+        contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
       },
     ],
     []
@@ -1739,10 +1823,9 @@ true;
         description: BUILDER_SHORTCUT_COPY['build-agents'].description,
         icon: Bot,
         onPress: () =>
-          queueActiveChat({
-            agentId: AGENT_BUILDER_ID,
-            title: 'Agent Builder',
-          }),
+          queueActiveChat(
+            createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.agentBuilder, 'Agent Builder')
+          ),
       },
       // Temporarily hidden
       // {
@@ -1765,10 +1848,12 @@ true;
         description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
         icon: Globe,
         onPress: () =>
-          queueActiveChat({
-            agentId: BROWSER_TOOL_BUILDER_ID,
-            title: 'Browser Tool Builder',
-          }),
+          queueActiveChat(
+            createRootAgentChatTarget(
+              ROOT_AGENT_CONTEXT_IDS.browserProfile,
+              'Browser Profile Builder'
+            )
+          ),
       },
       {
         key: 'build-containers',
@@ -1776,13 +1861,15 @@ true;
         description: BUILDER_SHORTCUT_COPY['build-containers'].description,
         icon: Container,
         onPress: () =>
-          queueActiveChat({
-            agentId: CONTAINER_BUILDER_ID,
-            title: 'Container Builder',
-          }),
+          queueActiveChat(
+            createRootAgentChatTarget(
+              ROOT_AGENT_CONTEXT_IDS.containerProfile,
+              'Container Profile Builder'
+            )
+          ),
       },
     ],
-    [openToolBuilderSelector, queueActiveChat]
+    [createRootAgentChatTarget, openToolBuilderSelector, queueActiveChat]
   );
 
   const homeBuildShortcuts = useMemo(() => {

@@ -76,7 +76,9 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamEntry['streamType']>([
   'app',
   'desktop',
   'terminal',
-  'asset',
+  'file',
+  'image',
+  'video',
   'annotation',
 ]);
 
@@ -86,12 +88,68 @@ const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
   desktop: 'Desktop',
   terminal: 'Terminal',
   annotation: 'Annotation',
-  asset: 'Asset',
+  file: 'File',
+  image: 'Image',
+  video: 'Video',
   tool: 'Tool',
   delegate: 'Delegate',
   agent: 'Agent',
   system: 'System',
   other: 'Other',
+};
+
+const FILE_TITLE_MAX_SEGMENTS = 1;
+
+const formatStreamTitle = (
+  title: string,
+  streamType: LiveStreamEntry['streamType'],
+  metadata: Record<string, unknown> | null
+): string => {
+  if (streamType !== 'file') {
+    return title;
+  }
+  const filePath = extractFilePathFromMetadata(metadata) ?? title;
+  return shortenFileDisplayPath(filePath);
+};
+
+const extractFilePathFromMetadata = (
+  metadata: Record<string, unknown> | null
+): string | null => {
+  if (!metadata) {
+    return null;
+  }
+  const rawFilePath = metadata['filePath'];
+  if (typeof rawFilePath === 'string' && rawFilePath.trim().length > 0) {
+    return rawFilePath;
+  }
+  const recordingPath = metadata['recordingPath'];
+  if (typeof recordingPath === 'string' && recordingPath.trim().length > 0) {
+    return recordingPath;
+  }
+  return null;
+};
+
+const shortenFileDisplayPath = (value: string): string => {
+  if (!value) {
+    return 'File';
+  }
+  const normalized = value.replace(/\\/g, '/');
+  let segments = normalized.split('/').filter(Boolean);
+  if (segments.length === 0) {
+    return normalized;
+  }
+
+  const sessionsIndex = segments.findIndex(segment => segment.toLowerCase() === 'sessions');
+  if (sessionsIndex !== -1 && sessionsIndex + 2 < segments.length) {
+    segments = segments.slice(sessionsIndex + 2);
+  }
+
+  if (segments.length === 0) {
+    return '…';
+  }
+
+  const tail = segments.slice(-FILE_TITLE_MAX_SEGMENTS);
+  return tail.length === 1 ? `…/${tail[0]}` : `…/${tail.join('/')}`;
 };
 
 export const mapLiveStreamEntryToScreenCard = (
@@ -159,16 +217,18 @@ export const mapLiveStreamEntryToScreenCard = (
     entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
       ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
       : null;
+  const mediaMetadataRecord =
+    mediaMetadata && typeof mediaMetadata === 'object'
+      ? (mediaMetadata as Record<string, unknown>)
+      : null;
   const createdAt =
     typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
       ? entry.createdAt
       : entry.updatedAt ?? Date.now();
   const timestamp = new Date(createdAt);
   const statusMessage =
-    mediaMetadata && typeof mediaMetadata === 'object' && mediaMetadata !== null
-      ? typeof (mediaMetadata as Record<string, unknown>).statusMessage === 'string'
-        ? ((mediaMetadata as Record<string, unknown>).statusMessage as string)
-        : null
+    mediaMetadataRecord && typeof mediaMetadataRecord.statusMessage === 'string'
+      ? (mediaMetadataRecord.statusMessage as string)
       : null;
 
   const fallbackThumbnailFromMedia =
@@ -190,12 +250,13 @@ export const mapLiveStreamEntryToScreenCard = (
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
   const looksLikeInternalToolName = rawTitle.length > 0 && /^1p_[a-z0-9_-]+$/i.test(rawTitle);
   const effectiveTitle = looksLikeInternalToolName ? baseTitle : rawTitle || baseTitle;
+  const formattedTitle = formatStreamTitle(effectiveTitle, entry.streamType, mediaMetadataRecord);
 
   return {
     id: entry.streamId,
     streamId: entry.streamId,
     sessionId: entry.sessionId,
-    title: effectiveTitle,
+    title: formattedTitle,
     kind:
       entry.streamType === 'browser'
         ? 'browser'
@@ -207,12 +268,18 @@ export const mapLiveStreamEntryToScreenCard = (
               ? 'app'
               : entry.streamType === 'annotation'
                 ? 'annotation'
-                : entry.streamType === 'asset'
-                  ? 'asset'
-                  : 'other',
+                : entry.streamType === 'file'
+                  ? 'file'
+                  : entry.streamType === 'image'
+                    ? 'image'
+                    : entry.streamType === 'video'
+                      ? 'video'
+                      : 'other',
     status: statusToScreenStatus(entry.status),
     timestamp,
-    ...(statusMessage && entry.status !== 'running' ? { description: statusMessage } : {}),
+    ...(statusMessage && (entry.streamType === 'file' || entry.status !== 'running')
+      ? { description: statusMessage }
+      : {}),
     media,
     isLive: entry.status === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,

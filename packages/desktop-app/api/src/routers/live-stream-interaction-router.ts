@@ -87,7 +87,12 @@ interface BrowserCaptureSettingsRequest {
   maxHeight?: number;
 }
 
-interface DesktopClickRequest {
+interface DesktopInteractionContext {
+  sessionId: string;
+  agentId: string;
+}
+
+interface DesktopClickRequest extends DesktopInteractionContext {
   bundleId: string;
   x: number;
   y: number;
@@ -95,14 +100,14 @@ interface DesktopClickRequest {
   streamId?: string | null;
 }
 
-interface DesktopTypeRequest {
+interface DesktopTypeRequest extends DesktopInteractionContext {
   bundleId: string;
   text: string;
   delay?: number;
   streamId?: string | null;
 }
 
-interface DesktopScrollRequest {
+interface DesktopScrollRequest extends DesktopInteractionContext {
   bundleId: string;
   streamId?: string | null;
   direction: 'up' | 'down' | 'left' | 'right';
@@ -515,7 +520,14 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/click',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { bundleId, x, y, clickType = 'left' } = req.body as DesktopClickRequest;
+        const {
+          bundleId,
+          x,
+          y,
+          clickType = 'left',
+          sessionId,
+          agentId,
+        } = req.body as DesktopClickRequest;
 
         if (!bundleId || typeof bundleId !== 'string') {
           return res.status(400).json({
@@ -531,6 +543,18 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
+        const normalizedSessionId =
+          typeof sessionId === 'string' ? sessionId.trim() : '';
+        const normalizedAgentId =
+          typeof agentId === 'string' ? agentId.trim() : '';
+
+        if (!normalizedSessionId || !normalizedAgentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and agentId are required',
+          });
+        }
+
         try {
           const result = await desktopClickTool.execute({
             bundleId,
@@ -538,6 +562,9 @@ export function createLiveStreamInteractionRouter(
             y,
             clickType,
             initiatedBy: 'user',
+          }, {
+            agentId: normalizedAgentId,
+            sessionId: normalizedSessionId,
           });
           if (result.isError) {
             return res.status(400).json({
@@ -567,7 +594,7 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/type',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { bundleId, text, delay } = req.body as DesktopTypeRequest;
+        const { bundleId, text, delay, sessionId, agentId } = req.body as DesktopTypeRequest;
 
         if (!bundleId || typeof bundleId !== 'string') {
           return res.status(400).json({
@@ -583,12 +610,27 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
+        const normalizedSessionId =
+          typeof sessionId === 'string' ? sessionId.trim() : '';
+        const normalizedAgentId =
+          typeof agentId === 'string' ? agentId.trim() : '';
+
+        if (!normalizedSessionId || !normalizedAgentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and agentId are required',
+          });
+        }
+
         try {
           const result = await desktopTypeTool.execute({
             bundleId,
             text,
             delay,
             initiatedBy: 'user',
+          }, {
+            agentId: normalizedAgentId,
+            sessionId: normalizedSessionId,
           });
           if (result.isError) {
             return res.status(400).json({
@@ -618,7 +660,8 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/scroll',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { bundleId, direction, amount, x, y } = req.body as DesktopScrollRequest;
+        const { bundleId, direction, amount, x, y, sessionId, agentId } =
+          req.body as DesktopScrollRequest;
 
         if (!bundleId || typeof bundleId !== 'string') {
           return res.status(400).json({
@@ -631,6 +674,18 @@ export function createLiveStreamInteractionRouter(
           return res.status(400).json({
             success: false,
             error: 'direction must be one of up, down, left, right',
+          });
+        }
+
+        const normalizedSessionId =
+          typeof sessionId === 'string' ? sessionId.trim() : '';
+        const normalizedAgentId =
+          typeof agentId === 'string' ? agentId.trim() : '';
+
+        if (!normalizedSessionId || !normalizedAgentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and agentId are required',
           });
         }
 
@@ -653,6 +708,9 @@ export function createLiveStreamInteractionRouter(
             x,
             y,
             initiatedBy: 'user',
+          }, {
+            agentId: normalizedAgentId,
+            sessionId: normalizedSessionId,
           });
 
           if (result.isError) {

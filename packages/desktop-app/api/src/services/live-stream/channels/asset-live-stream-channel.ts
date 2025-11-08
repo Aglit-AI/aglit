@@ -5,7 +5,7 @@ import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live
 import { sanitizeStreamId } from '../../../utils/stream-snapshot-utils';
 import type { LiveStreamChannel, LiveStreamChannelContext } from './live-stream-channel';
 
-type AssetAction = 'screenshot' | 'start-recording' | 'stop-recording';
+type AssetAction = 'screenshot' | 'start-recording' | 'stop-recording' | 'text' | 'diff';
 
 interface AssetEvent {
   callId?: string;
@@ -19,10 +19,27 @@ interface SessionAssetState {
   nextIndex: number;
   streamIndices: Map<string, number>;
   callIdToStream: Map<string, string>;
+  fingerprintToStream: Map<string, string>;
 }
 
 const TOOL_COMPLETE_EVENT = 'tool_complete';
-const ASSET_EVENT_TYPE = 'asset_stream_update';
+const FILE_STREAM_EVENT_TYPE = 'file_stream_update';
+const IMAGE_STREAM_EVENT_TYPE = 'image_stream_update';
+const VIDEO_STREAM_EVENT_TYPE = 'video_stream_update';
+
+type AssetStreamCategory = 'file' | 'image' | 'video';
+
+const STREAM_EVENT_BY_CATEGORY: Record<AssetStreamCategory, string> = {
+  file: FILE_STREAM_EVENT_TYPE,
+  image: IMAGE_STREAM_EVENT_TYPE,
+  video: VIDEO_STREAM_EVENT_TYPE,
+};
+
+const DEFAULT_TITLE_BY_CATEGORY: Record<AssetStreamCategory, string> = {
+  file: 'File Update',
+  image: 'Screenshot',
+  video: 'Recording',
+};
 
 @injectable()
 export class AssetLiveStreamChannel implements LiveStreamChannel {
@@ -46,29 +63,40 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
       return null;
     }
 
+    const streamCategory = deriveStreamCategory(asset.media);
     const state = this.getSessionState(context.sessionId);
     let streamId: string;
     let streamIndex: number;
 
+    const fingerprint = deriveAssetFingerprint(asset);
+
     if (asset.callId && state.callIdToStream.has(asset.callId)) {
       streamId = state.callIdToStream.get(asset.callId)!;
+      streamIndex = state.streamIndices.get(streamId)!;
+    } else if (fingerprint && state.fingerprintToStream.has(fingerprint)) {
+      streamId = state.fingerprintToStream.get(fingerprint)!;
       streamIndex = state.streamIndices.get(streamId)!;
     } else {
       streamIndex = state.nextIndex + 1;
       state.nextIndex = streamIndex;
-      const suffix = sanitizeStreamId(`asset_${streamIndex}`);
+      const suffix = sanitizeStreamId(`${streamCategory}_${streamIndex}`);
       streamId = `${context.sessionId}:${suffix}`;
       state.streamIndices.set(streamId, streamIndex);
       if (asset.callId) {
         state.callIdToStream.set(asset.callId, streamId);
       }
+      if (fingerprint) {
+        state.fingerprintToStream.set(fingerprint, streamId);
+      }
     }
 
     const streamName =
-      asset.title?.trim().length ? asset.title.trim() : `Asset Stream #${streamIndex}`;
+      asset.title?.trim().length && asset.title.trim().length > 0
+        ? asset.title.trim()
+        : `${DEFAULT_TITLE_BY_CATEGORY[streamCategory]} #${streamIndex}`;
 
     return {
-      type: ASSET_EVENT_TYPE,
+      type: STREAM_EVENT_BY_CATEGORY[streamCategory],
       streamId,
       streamName,
       frame: asset.message,
@@ -85,6 +113,7 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
         nextIndex: 0,
         streamIndices: new Map(),
         callIdToStream: new Map(),
+        fingerprintToStream: new Map(),
       };
       this.sessionState.set(sessionId, state);
     }
@@ -114,6 +143,17 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
       stringFrom(metadata, 'label') ||
       stringFrom(resultRecord, 'label') ||
       stringFrom(payload, 'toolName');
+
+    const explicitAssetEvent = findExplicitAssetEvent(records);
+    if (explicitAssetEvent) {
+      return {
+        callId,
+        title: explicitAssetEvent.title ?? streamLabel ?? 'Asset Stream',
+        status: explicitAssetEvent.status,
+        message: explicitAssetEvent.message,
+        media: explicitAssetEvent.media,
+      };
+    }
 
     const isRecordingFlag = booleanFrom(records, 'isRecording');
     const recordingPath = pickString(records, [
@@ -261,6 +301,86 @@ const stringFrom = (record: Record<string, unknown> | null | undefined, key: str
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 };
 
+const findExplicitAssetEvent = (records: Record<string, unknown>[]): AssetEvent | null => {
+  for (const record of records) {
+    if (!record || typeof record !== 'object') {
+      continue;
+    }
+    const explicit = asAssetEvent((record as Record<string, unknown>).assetEvent);
+    if (explicit) {
+      return explicit;
+    }
+  }
+  return null;
+};
+
+const asAssetEvent = (value: unknown): AssetEvent | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const media = asLiveStreamMedia(record.media);
+  if (!media) {
+    return null;
+  }
+  const title = stringFrom(record, 'title');
+  const message = stringFrom(record, 'message');
+  const status = normalizeStatus(record.status);
+  return {
+    title,
+    message,
+    status,
+    media,
+  };
+};
+
+const asLiveStreamMedia = (value: unknown): LiveStreamMedia | null => {
+  const record = asRecord(value);
+  if (!record || typeof record.kind !== 'string') {
+    return null;
+  }
+
+  if (record.kind === 'text') {
+    return {
+      kind: 'text',
+      text:
+        typeof record.text === 'string'
+          ? record.text
+          : record.text == null
+            ? ''
+            : String(record.text),
+      label: stringFrom(record, 'label') ?? null,
+      format: stringFrom(record, 'format'),
+      metadata: asRecord(record.metadata),
+    };
+  }
+
+  if (record.kind === 'image' || record.kind === 'video') {
+    return {
+      kind: record.kind,
+      path: stringFrom(record, 'path') ?? null,
+      mimeType: stringFrom(record, 'mimeType') ?? null,
+      label: stringFrom(record, 'label') ?? null,
+      metadata: asRecord(record.metadata),
+    };
+  }
+
+  return null;
+};
+
+const normalizeStatus = (value: unknown): 'running' | 'ended' | 'error' => {
+  if (value === 'running' || value === 'ended' || value === 'error') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const lowered = value.toLowerCase();
+    if (lowered === 'running' || lowered === 'ended' || lowered === 'error') {
+      return lowered as 'running' | 'ended' | 'error';
+    }
+  }
+  return 'ended';
+};
+
 const booleanFrom = (records: Record<string, unknown>[], key: string): boolean | undefined => {
   for (const record of records) {
     const value = record[key];
@@ -344,4 +464,32 @@ const inferMimeType = (src: string | null, hint?: unknown): string | null => {
     return 'image/webp';
   }
   return null;
+};
+
+const deriveAssetFingerprint = (asset: AssetEvent): string | null => {
+  if (asset.media.kind === 'text') {
+    const metadata = asset.media.metadata;
+    if (metadata && typeof metadata === 'object') {
+      const filePath =
+        typeof (metadata as Record<string, unknown>).filePath === 'string'
+          ? ((metadata as Record<string, unknown>).filePath as string)
+          : null;
+      if (filePath && filePath.trim().length > 0) {
+        return `text:${filePath.trim().toLowerCase()}`;
+      }
+    }
+  } else if (asset.media.path) {
+    return `${asset.media.kind}:${asset.media.path.trim().toLowerCase()}`;
+  }
+  return null;
+};
+
+const deriveStreamCategory = (media: LiveStreamMedia): AssetStreamCategory => {
+  if (media.kind === 'text') {
+    return 'file';
+  }
+  if (media.kind === 'image') {
+    return 'image';
+  }
+  return 'video';
 };

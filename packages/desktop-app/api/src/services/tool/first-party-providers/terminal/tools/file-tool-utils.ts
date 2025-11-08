@@ -1,0 +1,231 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
+
+import { PathManager } from '../../../../../utils/path-manager';
+import { TerminalSecurityOptions, TerminalService } from '../../../../core/terminal-service';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { resolveTerminalIdSelection } from '../terminal-history-utils';
+
+export interface TerminalResolutionResult {
+  sessionId: string;
+  terminalId: string;
+  conversationSessionId?: string;
+}
+
+export async function ensureTerminalSessionForFileOps(
+  terminalService: TerminalService,
+  context?: ToolExecutionContext,
+  requestedTerminalId?: string
+): Promise<TerminalResolutionResult> {
+  const conversationSessionId = context?.sessionId?.trim();
+  let sessionId: string | undefined = conversationSessionId;
+  let contextTerminalId: string | undefined;
+  let resolvedTerminalId: string | undefined;
+
+  if (typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0) {
+    contextTerminalId = context.terminalId.trim();
+  }
+
+  let trimmedRequest: string | undefined;
+  if (typeof requestedTerminalId === 'string' && requestedTerminalId.trim().length > 0) {
+    trimmedRequest = requestedTerminalId.trim();
+  }
+
+  resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
+    requestedId: trimmedRequest,
+    contextTerminalId,
+    conversationSessionId,
+  });
+
+  if (!resolvedTerminalId) {
+    const autoTerminalId = terminalService.generateTerminalId();
+    const autoSessionId = sessionId ?? conversationSessionId ?? autoTerminalId;
+    const securityOptions: TerminalSecurityOptions = {
+      headless: true,
+      terminalId: autoTerminalId,
+      sessionId: autoSessionId,
+    };
+
+    await terminalService.getOrCreateSession(autoSessionId, securityOptions, context?.agentId);
+    resolvedTerminalId = autoTerminalId;
+  }
+
+  const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
+  sessionId = resolvedSessionId;
+
+  if (!terminalService.getSession(resolvedTerminalId)) {
+    const securityOptions: TerminalSecurityOptions = {
+      headless: true,
+      terminalId: resolvedTerminalId,
+      sessionId: resolvedSessionId,
+    };
+    await terminalService.getOrCreateSession(
+      resolvedSessionId,
+      securityOptions,
+      context?.agentId || 'default'
+    );
+  }
+
+  return {
+    sessionId: resolvedSessionId,
+    terminalId: resolvedTerminalId,
+    conversationSessionId,
+  };
+}
+
+export function normalizeInputPath(filePath: string): string {
+  if (typeof filePath !== 'string') {
+    return String(filePath ?? '');
+  }
+
+  let candidate = filePath.trim();
+  if (!candidate) {
+    return candidate;
+  }
+
+  if (candidate.startsWith('aglit-session://')) {
+    return resolveSessionUri(candidate);
+  }
+
+  if (candidate.startsWith('file://')) {
+    try {
+      return fileURLToPath(candidate);
+    } catch {
+      return candidate.replace(/^file:\/\//, '');
+    }
+  }
+
+  if (candidate.startsWith('~/')) {
+    return path.join(os.homedir(), candidate.slice(2));
+  }
+
+  return candidate;
+}
+
+function resolveSessionUri(uri: string): string {
+  const uriWithoutScheme = uri.replace('aglit-session://', '');
+  const segments = uriWithoutScheme
+    .split('/')
+    .filter(Boolean)
+    .map(segment => decodeURIComponent(segment));
+
+  if (segments.length < 4) {
+    throw new Error(`Invalid aglit-session URI: ${uri}`);
+  }
+
+  const basePath = PathManager.getUserDataPath();
+  return path.join(basePath, ...segments);
+}
+
+export function resolveAbsoluteFilePath(
+  normalizedPath: string,
+  terminalService: TerminalService,
+  terminalId?: string
+): string {
+  if (!normalizedPath) {
+    return normalizedPath;
+  }
+
+  if (path.isAbsolute(normalizedPath)) {
+    return normalizedPath;
+  }
+
+  if (terminalId) {
+    const session = terminalService.getSession(terminalId);
+    if (session?.workingDirectory) {
+      return path.resolve(session.workingDirectory, normalizedPath);
+    }
+  }
+
+  return path.resolve(process.cwd(), normalizedPath);
+}
+
+export function ensureParentDirectoryExists(targetPath: string): void {
+  const parentDir = path.dirname(targetPath);
+  fs.mkdirSync(parentDir, { recursive: true });
+}
+
+export function inferTextFormatFromPath(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.ts':
+    case '.cts':
+      return 'typescript';
+    case '.tsx':
+      return 'tsx';
+    case '.js':
+    case '.cjs':
+    case '.mjs':
+      return 'javascript';
+    case '.jsx':
+      return 'jsx';
+    case '.json':
+      return 'json';
+    case '.md':
+    case '.mdx':
+      return 'markdown';
+    case '.yml':
+    case '.yaml':
+      return 'yaml';
+    case '.sh':
+    case '.bash':
+      return 'shell';
+    case '.py':
+      return 'python';
+    case '.rb':
+      return 'ruby';
+    case '.go':
+      return 'go';
+    case '.rs':
+      return 'rust';
+    case '.java':
+      return 'java';
+    case '.swift':
+      return 'swift';
+    case '.cs':
+      return 'csharp';
+    case '.txt':
+      return 'plain';
+    case '.html':
+    case '.htm':
+      return 'html';
+    case '.css':
+      return 'css';
+    case '.scss':
+    case '.sass':
+      return 'scss';
+    case '.sql':
+      return 'sql';
+    default:
+      return 'plain';
+  }
+}
+
+export function createTextAssetEventMetadata(params: {
+  filePath: string;
+  message: string;
+  content: string;
+  format?: string | null;
+  metadata?: Record<string, unknown>;
+  title?: string;
+  status?: 'running' | 'ended' | 'error';
+}) {
+  const { filePath, message, content, metadata, title, status, format } = params;
+  return {
+    title: title ?? filePath,
+    status: status ?? 'ended',
+    message,
+    media: {
+      kind: 'text' as const,
+      text: content,
+      format: format ?? 'plain',
+      metadata: {
+        filePath,
+        statusMessage: message,
+        ...(metadata || {}),
+      },
+    },
+  };
+}

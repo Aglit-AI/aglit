@@ -25,10 +25,13 @@ import {
   getOAuthRedirectUri,
   useAuth,
 } from '../hooks/useAuth';
+import type { RootAgentContextId } from '@aglit-ai/types';
 import { AppPortalHomePage } from './AppPortalHomePage';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
+const ROOT_AGENT_ID = 'root-agent';
 
 function MarketingHomePage() {
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
@@ -42,20 +45,22 @@ function MarketingHomePage() {
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
   const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
 
-  const AGENT_BUILDER_ID = 'agent-builder';
-  const TASK_BUILDER_ID = 'task-builder';
-  const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
-  const SHELL_TOOL_BUILDER_ID = 'shell-script-tool-builder';
-  const APP_TOOL_BUILDER_ID = 'app-tool-builder';
-  const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
-  const CONTAINER_BUILDER_ID = 'container-builder';
-
-  const toolTypeAgentMap = useMemo<Record<ToolBuilderType, string>>(
+  const builderContextIds = useMemo(
     () => ({
-      browser: BROWSER_TOOL_BUILDER_ID,
-      shell: SHELL_TOOL_BUILDER_ID,
-      app: APP_TOOL_BUILDER_ID,
-      mcp: MCP_TOOL_BUILDER_ID,
+      agents: ROOT_AGENT_CONTEXT_IDS.agentBuilder,
+      tasks: ROOT_AGENT_CONTEXT_IDS.taskBuilder,
+      browsers: ROOT_AGENT_CONTEXT_IDS.browserProfile,
+      containers: ROOT_AGENT_CONTEXT_IDS.containerProfile,
+    }),
+    []
+  );
+
+  const toolTypeContextMap = useMemo<Record<ToolBuilderType, RootAgentContextId>>(
+    () => ({
+      browser: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
+      shell: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
+      app: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
+      mcp: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
     }),
     []
   );
@@ -240,13 +245,18 @@ function MarketingHomePage() {
   }, [setShowCompactMenu, signIn]);
 
   const openBuilderChat = useCallback(
-    (agentId: string) => {
+    (contextId: RootAgentContextId) => {
       if (typeof window === 'undefined') {
         return;
       }
 
       setShowCompactMenu(false);
-      const url = new URL(buildUserChatPath(agentId), window.location.origin);
+      const contextPayload = resolveRootAgentContext(contextId);
+      const path = buildUserChatPath(ROOT_AGENT_ID, {
+        context: contextPayload.sessionContext,
+        examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+      });
+      const url = new URL(path, window.location.origin);
       window.open(url.toString(), '_blank', 'noopener,noreferrer');
     },
     [setShowCompactMenu]
@@ -259,11 +269,15 @@ function MarketingHomePage() {
 
   const handleSelectToolBuilder = useCallback(
     (type: ToolBuilderType) => {
-      const agentId = toolTypeAgentMap[type];
+      const contextId = toolTypeContextMap[type];
       setShowToolBuilderModal(false);
-      openBuilderChat(agentId);
+      if (!contextId) {
+        console.warn('[HomePage] Missing tool builder context for type', type);
+        return;
+      }
+      openBuilderChat(contextId);
     },
-    [openBuilderChat, toolTypeAgentMap, setShowToolBuilderModal]
+    [openBuilderChat, toolTypeContextMap, setShowToolBuilderModal]
   );
 
   const handleDownload = useCallback(async () => {
@@ -474,7 +488,7 @@ function MarketingHomePage() {
                       <div className="space-y-2">
                         <button
                           type="button"
-                          onClick={() => openBuilderChat(AGENT_BUILDER_ID)}
+                          onClick={() => openBuilderChat(builderContextIds.agents)}
                           className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
                         >
                           <span className="flex items-center gap-3">
@@ -485,7 +499,7 @@ function MarketingHomePage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => openBuilderChat(TASK_BUILDER_ID)}
+                          onClick={() => openBuilderChat(builderContextIds.tasks)}
                           className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
                         >
                           <span className="flex items-center gap-3">
@@ -507,7 +521,7 @@ function MarketingHomePage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => openBuilderChat(BROWSER_TOOL_BUILDER_ID)}
+                          onClick={() => openBuilderChat(builderContextIds.browsers)}
                           className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
                         >
                           <span className="flex items-center gap-3">
@@ -518,7 +532,7 @@ function MarketingHomePage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => openBuilderChat(CONTAINER_BUILDER_ID)}
+                          onClick={() => openBuilderChat(builderContextIds.containers)}
                           className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
                         >
                           <span className="flex items-center gap-3">

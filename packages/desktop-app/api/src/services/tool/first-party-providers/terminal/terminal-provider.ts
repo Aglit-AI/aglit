@@ -22,7 +22,8 @@ import { TerminalProfileService } from '../../../profile/terminal-profile-servic
 import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { DesktopService } from '../desktop/desktop-service';
 import { CloseTerminalTool } from './tools/close-terminal';
-import { ExecuteCommandTool } from './tools/execute-command-tool';
+import { FileUpdateTool } from './tools/file-update-tool';
+import { FileWriteTool } from './tools/file-write-tool';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { ReadTool } from './tools/read-tool';
 import { TerminalSnapshotTool } from './tools/snapshot';
@@ -57,8 +58,9 @@ export class TerminalProvider {
     this.registerTools([
       OpenTerminalTool,
       TypeTool,
-      ExecuteCommandTool,
       ReadTool,
+      FileWriteTool,
+      FileUpdateTool,
       CloseTerminalTool,
       { class: ViewTerminalTool, params: [desktopService] },
       // Snapshot tool for session state recreation

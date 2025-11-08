@@ -255,8 +255,9 @@ ${requestedHeadless === false ? '⚠️ Requested a visible terminal, but only t
 **Execution Mode:** ${session.executionMode}
 
 Use this terminal ID with other terminal tools:
-- \`terminal_execute_command\` - Run full commands in this terminal ({"terminal_id": "${session.terminalId}", "command": "ls -al"})
 - \`terminal_type\` - Send interactive keystrokes (arrow keys, tab, Ctrl+C, etc.)
+- \`terminal_file_write\` - Overwrite an entire file with new content
+- \`terminal_file_update\` - Replace specific lines inside an existing file
 - \`view_terminal\` - View terminal history
 - \`close_terminal\` - Close this terminal session
 

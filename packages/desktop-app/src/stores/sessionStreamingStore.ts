@@ -180,6 +180,8 @@ interface SessionStreamingState {
   // UI-only state for visualizing live streams (no session data cached)
   // All session data (conversations, messages, streams) fetched from backend
   liveStreams: Record<string, SessionLiveStreamMap>;
+  endedSessions: Record<string, boolean>;
+  assetStreamAliases: Record<string, Record<string, string>>;
 
   // Deprecated mutation methods (no-ops for backward compatibility)
   markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
@@ -191,6 +193,7 @@ interface SessionStreamingState {
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
   clearLiveStream: (sessionId: string, streamId?: string, options?: { broadcast?: boolean }) => void;
   ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => void;
+  markSessionEnded: (sessionId: string) => void;
 
   // Utility methods
   clearAll: () => void;
@@ -229,8 +232,12 @@ const defaultTitleForType = (type: SessionStreamType): string => {
       return 'App';
     case 'terminal':
       return 'Terminal';
-    case 'asset':
-      return 'Asset';
+    case 'file':
+      return 'File';
+    case 'image':
+      return 'Image';
+    case 'video':
+      return 'Video';
     case 'annotation':
       return 'Annotation';
     default:
@@ -261,7 +268,9 @@ const defaultInteractionForType = (
         target: 'terminal',
         requiresFocus: true,
       };
-    case 'asset':
+    case 'file':
+    case 'image':
+    case 'video':
       return null;
     default:
       return null;
@@ -287,8 +296,14 @@ const deriveStreamType = (
   if (eventType.startsWith('annotation_stream')) {
     return 'annotation';
   }
-  if (eventType.startsWith('asset_stream')) {
-    return 'asset';
+  if (eventType.startsWith('file_stream')) {
+    return 'file';
+  }
+  if (eventType.startsWith('image_stream')) {
+    return 'image';
+  }
+  if (eventType.startsWith('video_stream')) {
+    return 'video';
   }
   return fallback ?? 'other';
 };
@@ -702,13 +717,16 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
  * Zustand store that proxies to SSESubscriptionManager.
  * This is a compatibility layer - new code should use hooks directly.
  */
-export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => ({
+export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => {
+  return {
   // Active sessions - updated by SSE subscription
   activeSessions: {},
 
   // Live streams are UI-only state for visualization
   // No session data cached - all data fetched from backend
   liveStreams: {},
+  endedSessions: {},
+  assetStreamAliases: {},
 
   // DEPRECATED: markActive is now a no-op
   // Backend manages session state via SSE
@@ -842,7 +860,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       return;
     }
 
-    const rawStreamId = event.streamId.trim();
+    const endedSessions = get().endedSessions;
+    if (endedSessions[sessionId]) {
+      return;
+    }
+
+    let rawStreamId = event.streamId.trim();
     let streamType = deriveStreamType(event.type);
     if (streamType === 'desktop') {
       const eventExtras = event as unknown as {
@@ -863,14 +886,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       if (normalizedMode === 'app' || normalizedKind === 'app') {
         streamType = 'app';
       }
-    }
-    if (streamType === 'asset') {
-      console.log('[SessionStreamingStore] Ignoring asset stream event', {
-        sessionId,
-        streamId: rawStreamId,
-        eventType: event.type,
-      });
-      return;
     }
     const streamId =
       streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
@@ -1036,9 +1051,20 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     set({ liveStreams: nextStreams });
   },
 
+  markSessionEnded: (sessionId: string) => {
+    if (!sessionId) {
+      return;
+    }
+    const current = get().endedSessions;
+    if (current[sessionId]) {
+      return;
+    }
+    set({ endedSessions: { ...current, [sessionId]: true } });
+  },
+
   clearAll: () => {
     // Clear local state only (backend state managed via SSE)
-    set({ liveStreams: {} });
+    set({ liveStreams: {}, endedSessions: {} });
   },
 
   cleanupOldSessions: (_maxAgeMs?: number) => {
@@ -1051,8 +1077,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     // No-op: The SSE manager handles updates automatically
     // This method is deprecated but kept for compatibility
   },
-
-}));
+  };
+});
 
 // Debounce Zustand updates to reduce re-renders
 let debounceTimer: number | null = null;
@@ -1068,8 +1094,24 @@ const performStateUpdate = () => {
     activeSessions[sessionId] = toActiveSessionEntry(session);
   }
 
-  // Update Zustand state with new sessions data
-  useSessionStreamingStore.setState({ activeSessions });
+  // Update Zustand state with new sessions data and track ended sessions
+  useSessionStreamingStore.setState(currentState => {
+    const nextEnded = { ...currentState.endedSessions };
+    for (const [sessionId, entry] of Object.entries(activeSessions)) {
+      if (entry.status === 'stopped' || entry.status === 'ended') {
+        nextEnded[sessionId] = true;
+      } else if (entry.status === 'active' || entry.status === 'running') {
+        if (nextEnded[sessionId]) {
+          delete nextEnded[sessionId];
+        }
+      }
+    }
+    return {
+      ...currentState,
+      activeSessions,
+      endedSessions: nextEnded,
+    };
+  });
 };
 
 // Subscribe to SSE manager and update Zustand state when backend state changes

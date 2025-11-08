@@ -88,7 +88,8 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     const expectedTools = [
       '1p_terminal_open_terminal',
       '1p_terminal_terminal_type',
-      '1p_terminal_execute_command',
+      '1p_terminal_file_write',
+      '1p_terminal_file_update',
       '1p_terminal_view_terminal',
       '1p_browser_open_browser',
       '1p_browser_navigate',
@@ -120,7 +121,8 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       '1p_app_view',
       '1p_terminal_open_terminal',
       '1p_terminal_terminal_type',
-      '1p_terminal_execute_command',
+      '1p_terminal_file_write',
+      '1p_terminal_file_update',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -146,7 +148,8 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       '1p_app_open',
       '1p_terminal_open_terminal',
       '1p_terminal_terminal_type',
-      '1p_terminal_execute_command',
+      '1p_terminal_file_write',
+      '1p_terminal_file_update',
       '1p_terminal_view_terminal',
     ];
 

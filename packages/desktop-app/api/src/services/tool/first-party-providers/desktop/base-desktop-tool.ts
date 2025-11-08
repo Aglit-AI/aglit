@@ -222,6 +222,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       format?: 'png' | 'jpg';
       recordLatest?: boolean;
       sessionDirs?: SessionDirectoryInfo | null;
+      dimensions?: { width?: number; height?: number };
+      quality?: number;
     }
   ): Promise<{
     outputPath: string;
@@ -269,6 +271,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     await this.desktopService.desktopCapturerService.captureWindowScreenshot(
       {
         id: `window:${window.id}:0`,
+        numericId: window.numericId ?? window.id,
         title: window.title,
         appName: window.ownerName,
         bundleId: window.bundleId,
@@ -276,7 +279,12 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       outputPath,
       {
         format: format === 'jpg' ? 'jpeg' : format,
-        quality: format === 'jpg' ? 85 : undefined,
+        quality:
+          format === 'jpg'
+            ? options?.quality ?? 80
+            : options?.quality,
+        width: options?.dimensions?.width,
+        height: options?.dimensions?.height,
       }
     );
 

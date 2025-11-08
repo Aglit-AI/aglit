@@ -133,6 +133,7 @@ export interface ScreenshotRegion {
  */
 export interface DesktopWindow {
   id: number;
+  numericId?: number;
   title: string;
   bundleId: string;
   ownerName: string;

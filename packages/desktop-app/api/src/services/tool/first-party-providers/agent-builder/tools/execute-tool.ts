@@ -110,7 +110,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
           {
             ...context,
             sessionId: context?.sessionId || 'test-execution',
-            agentId: 'agent-builder',
+            agentId: 'root-agent',
           }
         );
         success = !executionResult?.isError;

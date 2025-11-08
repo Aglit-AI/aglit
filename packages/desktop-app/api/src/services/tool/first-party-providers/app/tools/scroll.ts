@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DesktopService } from '../../desktop/desktop-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 
 /**
  * Scroll tool - performs scroll operations in the active window or at specific coordinates
@@ -99,7 +100,7 @@ export class AppScrollTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Check platform compatibility
       this.desktopService.checkPlatformSupported();

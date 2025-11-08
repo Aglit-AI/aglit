@@ -373,6 +373,11 @@ class SSESubscriptionManager {
         // IMMEDIATE notification for end events - no debouncing
         this.notifyListeners(true);
       }
+    } else if (lastEvent.type === 'tool_complete' || lastEvent.type === 'tool_error') {
+      if (session.messageStreamActive) {
+        session.messageStreamActive = false;
+        this.notifyListeners();
+      }
     }
   }
 

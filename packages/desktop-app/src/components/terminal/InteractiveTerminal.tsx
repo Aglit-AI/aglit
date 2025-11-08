@@ -168,6 +168,7 @@ export function InteractiveTerminal({
         <div className={terminalCardClasses} style={terminalViewStyle}>
           <TerminalStreamView
             content={terminalState.content}
+            chunk={terminalState.lastChunk}
             className={inline ? 'h-full' : undefined}
             interactive={!disableInput}
             showHeader

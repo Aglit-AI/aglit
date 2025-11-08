@@ -511,10 +511,17 @@ export function createProviderInvocationRouter(
             sessionId,
           });
 
-          // Keep session in registry for replay - don't call removePersistedInvocationsForSession
-          console.log(
-            `✅ [ProviderInvocationRouter] Session ${sessionId} stopped but kept in registry for replay`
-          );
+          try {
+            removePersistedInvocationsForSession(sessionId);
+            console.log(
+              `✅ [ProviderInvocationRouter] Session ${sessionId} stopped and finalized for replay`
+            );
+          } catch (cleanupError) {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Failed to remove invocation state for ${sessionId}:`,
+              cleanupError
+            );
+          }
         });
       },
     },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { SessionConversation } from '@aglit-ai/types';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
+import type { SessionConversation } from '@aglit-ai/types';
 import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   CartesianGrid,
@@ -136,6 +137,15 @@ export function AgentEvaluation({
     provider: 'claude' | 'codex';
     promptSetId?: string | null;
   } | null>(null);
+  const evaluationSession = useMemo(() => {
+    let serialized: string | null = null;
+    try {
+      serialized = `Agent under test:\n${JSON.stringify(agent, null, 2)}`;
+    } catch (error) {
+      console.warn('[AgentEvaluation] Failed to serialize agent context:', error);
+    }
+    return resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentEvaluator, serialized);
+  }, [agent]);
   const [promptSets, setPromptSets] = useState<PromptSet[]>([]);
   const [promptSetsLoading, setPromptSetsLoading] = useState(false);
   const [promptSetDialogOpen, setPromptSetDialogOpen] = useState(false);
@@ -1355,10 +1365,12 @@ export function AgentEvaluation({
           key="run-evaluations-dialog"
           isOpen={runEvaluationsDialog.isOpen}
           onClose={() => setRunEvaluationsDialog(null)}
-          agentId="agent-evaluator"
+          agentId={ROOT_AGENT_ID}
           provider={runEvaluationsDialog.provider}
           initialMessage={runEvaluationsDialog.prompt}
           autoLaunch
+          sessionContext={evaluationSession.sessionContext}
+          examplePhraseTagFilter={evaluationSession.examplePhraseTagFilter || undefined}
           messagePlaceholder="Running automated evaluations for this agent."
         />
       ) : null}
@@ -1779,3 +1791,4 @@ export function AgentEvaluation({
     </>
   );
 }
+const ROOT_AGENT_ID = 'root-agent';

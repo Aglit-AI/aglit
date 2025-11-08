@@ -541,7 +541,7 @@ describe('Access Control Whitelist Integration', () => {
 
       // Test different URL patterns that should extract the agent ID
       const testCases = [
-        { path: '/agents/agent-builder/tools', expectedAgentId: 'agent-builder' },
+        { path: '/agents/root-agent/tools', expectedAgentId: 'root-agent' },
         { path: '/agents/source-verifier-agent/execute', expectedAgentId: 'source-verifier-agent' },
         { path: '/external/my-agent/mcp/tools', expectedAgentId: 'my-agent' },
         { path: '/agents', expectedAgentId: null }, // List all agents
@@ -571,9 +571,9 @@ describe('Access Control Whitelist Integration', () => {
       };
 
       // Test agent-specific endpoints
-      expect(mockAccessControlCheck('agent-builder', 'allen@aglit.ai', testConfig)).toBe(true);
-      expect(mockAccessControlCheck('agent-builder', 'allen@aglit.ai', testConfig)).toBe(false);
-      expect(mockAccessControlCheck('agent-builder', 'allen@aglit.ai', testConfig)).toBe(true);
+      expect(mockAccessControlCheck('root-agent', 'allen@aglit.ai', testConfig)).toBe(true);
+      expect(mockAccessControlCheck('root-agent', 'allen@aglit.ai', testConfig)).toBe(false);
+      expect(mockAccessControlCheck('root-agent', 'allen@aglit.ai', testConfig)).toBe(true);
 
       // Test general endpoints (no agent ID)
       expect(mockAccessControlCheck('', 'allen@aglit.ai', testConfig)).toBe(true);
