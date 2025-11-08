@@ -20,12 +20,6 @@ class MockToolRegistry extends ToolRegistry {
         isError: false
       })
     });
-    this.mockTools.set('terminal_execute_command', {
-      execute: jest.fn().mockResolvedValue({
-        content: [{ type: 'text', text: 'Mock command execution' }],
-        isError: false
-      })
-    });
   }
 
   async executeTool(toolName: string, args: any): Promise<any> {

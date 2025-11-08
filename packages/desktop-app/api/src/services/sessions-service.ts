@@ -40,6 +40,18 @@ interface ConversationCacheEntry {
   lastModified: number;
 }
 
+interface FileStreamHistoryEntry {
+  id: string;
+  summary: string;
+  operation?: string | null;
+  updatedAt: number;
+  snapshotText: string;
+  snapshotFormat?: string | null;
+  diffText?: string | null;
+  diffFormat?: string | null;
+  metadata?: Record<string, unknown> | null;
+}
+
 /**
  * Service for scanning filesystem session directories and reconstructing
  * conversation history from tool execution logs and conversation.jsonl files.
@@ -730,6 +742,11 @@ ${toolsList}
           }
         }
 
+        const historyEntries = normalizeSnapshotFileHistory(entry.fileHistory);
+        if (historyEntries.length > 0) {
+          normalized.fileHistory = historyEntries;
+        }
+
         result[streamId] = normalized;
       }
 
@@ -1238,3 +1255,58 @@ ${toolsList}
     );
   }
 }
+
+const normalizeSnapshotFileHistory = (value: unknown): FileStreamHistoryEntry[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const entries: FileStreamHistoryEntry[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const id =
+      typeof record.id === 'string' && record.id.trim().length > 0
+        ? record.id.trim()
+        : null;
+    const summary =
+      typeof record.summary === 'string' && record.summary.trim().length > 0
+        ? record.summary.trim()
+        : null;
+    const snapshotText =
+      typeof record.snapshotText === 'string' ? record.snapshotText : null;
+    if (!id || !summary || snapshotText === null) {
+      continue;
+    }
+    entries.push({
+      id,
+      summary,
+      operation:
+        typeof record.operation === 'string' && record.operation.trim().length > 0
+          ? record.operation.trim()
+          : null,
+      updatedAt:
+        typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
+          ? (record.updatedAt as number)
+          : Date.now(),
+      snapshotText,
+      snapshotFormat:
+        typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
+      diffText:
+        typeof record.diffText === 'string' ? (record.diffText as string) : null,
+      diffFormat:
+        typeof record.diffFormat === 'string'
+          ? (record.diffFormat as string)
+          : null,
+      metadata:
+        record.metadata && typeof record.metadata === 'object'
+          ? (record.metadata as Record<string, unknown>)
+          : null,
+    });
+    if (entries.length >= 50) {
+      break;
+    }
+  }
+  return entries;
+};

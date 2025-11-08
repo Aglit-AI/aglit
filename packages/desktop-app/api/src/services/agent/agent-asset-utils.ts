@@ -98,8 +98,9 @@ export function buildSystemPromptWithAssets(
   const hasFollowUpEnabled = agent.toolIds?.includes(FOLLOW_UP_TOOL_ID) ?? false;
 
   const mcpOnlyInstruction =
-    'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE.';
+    'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER\'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.';
   const communicationGuidance = [
+    'You are running from the Aglit AI Desktop App.',
     'Communication and Formatting:',
     '- The chat interface supports rich GitHub Flavored Markdown with the following capabilities:',
     '',

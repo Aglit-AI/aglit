@@ -11,6 +11,7 @@ type TerminalStreamVariant = 'full' | 'compact';
 
 interface TerminalStreamViewProps {
   content: string;
+  chunk?: string | null;
   className?: string;
   autoScroll?: boolean;
   variant?: TerminalStreamVariant;
@@ -57,6 +58,7 @@ const CHUNK_SIZE = 4000;
 
 export const TerminalStreamView = memo(function TerminalStreamView({
   content,
+  chunk = null,
   className,
   autoScroll = true,
   variant = 'full',
@@ -309,6 +311,16 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   useEffect(() => {
     const terminal = terminalRef.current;
     if (!terminal) {
+      return;
+    }
+    if (chunk && chunk.length > 0) {
+      console.log('[TerminalStreamView] Writing raw chunk to terminal:', {
+        streamId: resolvedStreamId,
+        chunkLength: chunk.length,
+        chunkPreview: chunk.slice(0, 200),
+      });
+      enqueueWrite(chunk);
+      previousContentRef.current = memoizedContent;
       return;
     }
 

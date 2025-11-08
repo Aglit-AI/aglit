@@ -223,6 +223,7 @@ test.describe('Shell script tool builder memory', () => {
 
       let terminalUnavailable = false;
       let terminalSessionId: string | null = null;
+      let terminalId: string | null = null;
 
       try {
         const openTerminalResult = await callTool({
@@ -237,6 +238,7 @@ test.describe('Shell script tool builder memory', () => {
           (openTerminalResult?.result?._meta?.sessionId ??
             openTerminalResult?.result?._meta?.session_id) as string | null;
         expect(typeof terminalSessionId).toBe('string');
+        terminalId = openTerminalResult?.result?._meta?.terminalId as string | null;
       } catch (error) {
         terminalUnavailable = true;
         console.warn(
@@ -246,19 +248,28 @@ test.describe('Shell script tool builder memory', () => {
       }
 
       if (!terminalUnavailable && terminalSessionId) {
-        const listSessionsResult = await callTool({
+        await callTool({
           baseUrl,
           agentId: BUILDER_AGENT_ID,
           sessionId: secondSessionId,
-          toolName: '1p_terminal_execute_command',
-          args: { command: 'ls ~/.aglit-ai/sessions' },
+          toolName: '1p_terminal_terminal_type',
+          args: {
+            terminal_id: terminalId ?? undefined,
+            text_to_be_typed: 'ls ~/.aglit-ai/sessions\n',
+          },
           context: { sessionId: terminalSessionId },
         });
 
-        const sessionListing =
-          (listSessionsResult?.result?._meta as any)?.terminal?.stdout ??
-          (listSessionsResult?.result?._meta as any)?.terminal?.output ??
-          '';
+        const viewResult = await callTool({
+          baseUrl,
+          agentId: BUILDER_AGENT_ID,
+          sessionId: secondSessionId,
+          toolName: '1p_terminal_view_terminal',
+          args: { terminal_id: terminalId ?? undefined },
+          context: { sessionId: terminalSessionId },
+        });
+
+        const sessionListing = viewResult?.result?.content?.[0]?.text ?? '';
         expect(typeof sessionListing).toBe('string');
         expect(sessionListing).toContain(firstSessionId);
       }

@@ -85,6 +85,7 @@ export * from './html-templates';
 // Shared defaults
 export * from './defaults/profile-ids';
 export * from './defaults/builder-copy';
+export * from './root-agent-contexts';
 
 // Worker-safe exports (no Node.js dependencies)
 export {

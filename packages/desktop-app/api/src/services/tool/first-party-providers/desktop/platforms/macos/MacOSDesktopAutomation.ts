@@ -158,8 +158,13 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       }
     }
 
-    return enumerated.filter(matchesTargetWindow).map((window, index) => ({
-      id: parseWindowIdentifier(window.id),
+    return enumerated.filter(matchesTargetWindow).map((window, index) => {
+      const numericId = typeof window.windowNumber === 'number'
+        ? window.windowNumber
+        : parseWindowIdentifier(window.id);
+      return {
+        id: numericId,
+        numericId,
       title: window.title,
       appName: window.appName,
       ownerName: window.ownerName,
@@ -174,8 +179,9 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       },
       isFrontmost: window.isFrontmost ?? index === 0,
       memoryUsage: undefined,
-      platform: 'macos',
-    }));
+        platform: 'macos',
+      };
+    });
   }
 
   async focusWindow(windowId: number, bundleId: string, processName?: string): Promise<boolean> {

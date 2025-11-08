@@ -2549,8 +2549,10 @@ export function useSessionDialogController({
   const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
+  const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
   const markActive = useSessionStreamingStore(state => state.markActive);
   const markComplete = useSessionStreamingStore(state => state.markComplete);
+  const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   const liveStreamMap = useSessionLiveStreams(sessionId);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
 
@@ -2594,6 +2596,8 @@ export function useSessionDialogController({
   const initialSessionId = initialSession?.id ?? null;
   const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
   const storeActiveSession = storeSessionKey ? activeSessionsMap[storeSessionKey] : undefined;
+  const storeSessionEnded = storeSessionKey ? Boolean(endedSessionsMap[storeSessionKey]) : false;
+  const isStoppedSession = storeSessionEnded;
 
   const updateStreamingOutput = useCallback((updater: (prev: string) => string) => {
     setStreamingOutput(prev => updater(prev));
@@ -2607,33 +2611,37 @@ export function useSessionDialogController({
   }, [liveStreamMap]);
 
   const isStoreStreaming = useMemo(() => {
+    if (isStoppedSession) {
+      return false;
+    }
     if (!storeActiveSession) {
       return liveStreamsRunning;
     }
-    if (storeActiveSession.status === 'ended') {
+
+    const status = storeActiveSession.status;
+    if (status === 'stopped' || status === 'ended') {
       return liveStreamsRunning;
     }
+
     if (storeActiveSession.hasPendingApproval) {
       return false;
     }
+
     if (storeActiveSession.isStreaming) {
       return true;
     }
-    if (storeActiveSession.streamId) {
-      return true;
-    }
-    if (
+
+    const hasStreamingOutput =
       typeof storeActiveSession.streamingOutput === 'string' &&
-      storeActiveSession.streamingOutput.length > 0
-    ) {
-      return true;
-    }
-    return liveStreamsRunning;
+      storeActiveSession.streamingOutput.length > 0;
+
+    return hasStreamingOutput || liveStreamsRunning;
   }, [
+    isStoppedSession,
+    storeSessionEnded,
     storeActiveSession?.status,
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.isStreaming,
-    storeActiveSession?.streamId,
     storeActiveSession?.streamingOutput,
     liveStreamsRunning,
   ]);
@@ -3142,9 +3150,22 @@ export function useSessionDialogController({
           );
         }
 
-        const snapshotEntries = snapshotValues
+        const storeState = useSessionStreamingStore.getState();
+
+        let snapshotEntries = snapshotValues
           .map(snapshotToLiveStreamEntry)
           .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+
+        if (snapshotEntries.length === 0) {
+          const storeEntries = storeState.liveStreams[targetSessionId];
+          if (storeEntries) {
+            snapshotEntries = Object.values(storeEntries).map(entry => ({
+              ...entry,
+              status: entry.status === 'error' ? 'error' : 'ended',
+              updatedAt: Date.now(),
+            }));
+          }
+        }
 
         if (ENABLE_SESSION_DEBUG_LOGS) {
           console.log(
@@ -3158,21 +3179,12 @@ export function useSessionDialogController({
           }
         }
 
-        const storeState = useSessionStreamingStore.getState();
-
-        if (forceRefresh && events.length === 0 && snapshotEntries.length === 0) {
-          // Force refresh requested but no new data yet; keep existing streams
-        } else if (snapshotEntries.length > 0) {
-          // Snapshots represent the canonical state for completed streams,
-          // so clear before rehydrating from snapshot payloads.
-          storeState.clearLiveStream(targetSessionId, undefined, { broadcast: false });
-        }
-
         let appliedSnapshotState = false;
 
         if (snapshotEntries.length > 0) {
           snapshotEntries.forEach(entry => {
             storeState.updateLiveStream(targetSessionId, entry);
+            markSessionEnded(targetSessionId);
           });
           appliedSnapshotState = true;
         }
@@ -3817,6 +3829,7 @@ export function useSessionDialogController({
           sessionDebugLog('🛑 [SessionDialogController] Session stopped');
         }
         setLoading(false);
+        markSessionEnded(trackedSessionId);
 
         const streamingStore = useSessionStreamingStore.getState();
         const existingStreams = streamingStore.liveStreams[trackedSessionId];
@@ -3853,15 +3866,7 @@ export function useSessionDialogController({
           void hydrateSessionLiveStreams(streamsAgentId, trackedSessionId, { force: true });
         }
 
-        setCurrentSession(prev =>
-          prev
-            ? {
-                ...prev,
-                status: 'stopped',
-                lastActivity: new Date(),
-              }
-            : prev
-        );
+        setCurrentSession(prev => (prev ? { ...prev, lastActivity: new Date() } : prev));
 
         void hydrateSession(trackedSessionId, { force: true });
         // Backend manages completion status via SSE
@@ -4067,6 +4072,8 @@ export function useSessionDialogController({
                 : baseRecord.approvalStatus,
           };
         });
+
+        setLoading(false);
         return;
       }
 
@@ -4301,6 +4308,7 @@ export function useSessionDialogController({
       updateToolExecutionRecord,
       hydrateSession,
       resolvedAgent?.id,
+      markSessionEnded,
     ]
   );
 
@@ -4831,6 +4839,43 @@ export function useSessionDialogController({
     [agentId, handleStream, resolvedAgent?.name]
   );
 
+  const markSessionStoppedLocally = useCallback(
+    (targetSessionId: string | null) => {
+      if (!targetSessionId) {
+        return;
+      }
+
+      const streamingStore = useSessionStreamingStore.getState();
+      const existingStreams = streamingStore.liveStreams[targetSessionId];
+      if (existingStreams) {
+        Object.values(existingStreams).forEach(entry => {
+          if (!entry) {
+            return;
+          }
+          const nextStatus = entry.status === 'error' ? 'error' : 'ended';
+          if (entry.status !== nextStatus) {
+            streamingStore.updateLiveStream(targetSessionId, {
+              ...entry,
+              status: nextStatus,
+              updatedAt: Date.now(),
+            });
+          }
+        });
+      }
+      markSessionEnded(targetSessionId);
+
+      setCurrentSession(prevState =>
+        prevState && prevState.id === targetSessionId
+          ? {
+              ...prevState,
+              lastActivity: new Date(),
+            }
+          : prevState
+      );
+    },
+    [markSessionEnded, setCurrentSession]
+  );
+
   const abortStreaming = useCallback(async () => {
     const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
     if (!targetSessionId) {
@@ -4862,11 +4907,20 @@ export function useSessionDialogController({
       shouldPollForReplay = false;
     }
 
+    markSessionStoppedLocally(targetSessionId);
+
     // Reset local UI state only
     setLoading(false);
     setStreamingOutput('');
     setRecordingPollActive(shouldPollForReplay);
-  }, [api, resolveCancelSessionPath, resolvedAgent?.id, agentId, storeSessionKey]);
+  }, [
+    api,
+    resolveCancelSessionPath,
+    resolvedAgent?.id,
+    agentId,
+    storeSessionKey,
+    markSessionStoppedLocally,
+  ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !effectiveLoading;

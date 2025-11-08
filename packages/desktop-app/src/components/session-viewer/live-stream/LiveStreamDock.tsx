@@ -44,8 +44,8 @@ export const LiveStreamDock = memo(function LiveStreamDock({
       return;
     }
 
-    // Scroll to rightmost position when new streams are added
-    container.scrollLeft = container.scrollWidth - container.clientWidth;
+    // Auto-align to the left so newly-added streams are immediately visible
+    container.scrollLeft = 0;
   }, [streams.length, placement]);
 
   if (streams.length === 0) {

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
-import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
+import type {
+  AgentExamplePhrase,
+  RootAgentContextId,
+  SessionConversation,
+} from '@aglit-ai/types';
 import {
   TerminalSecuritySettings as ContainerSecuritySettings,
 } from '@aglit-ai/types';
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
 import {
   Container as ContainerIcon,
   Copy,
@@ -35,6 +40,10 @@ import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
+import {
+  ROOT_AGENT_CONTEXT_IDS,
+  resolveRootAgentContext,
+} from '../../utils/rootAgentContext';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
@@ -75,8 +84,6 @@ interface ContainerCreationDraft {
 }
 
 type SessionProvider = 'claude' | 'codex';
-
-const CONTAINER_PROFILE_BUILDER_AGENT_ID = 'container-profile-builder';
 
 interface ContainerProfileInfoTabProps {
   item: ContainerProfile;
@@ -316,6 +323,10 @@ export function ContainersPage() {
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const preferredModelRef = useRef<string | null>(null);
+  const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
+  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
+    null
+  );
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
@@ -1369,6 +1380,16 @@ export function ContainersPage() {
     handleCreationNext();
   }, [closeCreationFlow, createProfileFromDraft, creationSaving, handleCreationNext, isOnFinalCreationStep, toast]);
 
+  const applyContainerContext = useCallback(() => {
+    const contextPayload = resolveRootAgentContext(
+      ROOT_AGENT_CONTEXT_IDS.containerProfile,
+      containerSessionContext
+    );
+    setEnhanceSessionContext(contextPayload.sessionContext);
+    setEnhanceExampleTagFilter(contextPayload.examplePhraseTagFilter ?? null);
+    return contextPayload.defaultInitialMessage ?? '';
+  }, [containerSessionContext]);
+
   const handleEnhanceProfile = useCallback(
     async (examplePhrase?: AgentExamplePhrase | string) => {
       if (!selectedProfile) {
@@ -1399,12 +1420,14 @@ export function ContainersPage() {
         toast.error('Unable to resolve preferred provider. Using fallback settings.');
       }
 
+      const defaultMessage = applyContainerContext();
       setEnhanceSessionInitialSession(null);
-      setEnhanceSessionInitialMessage(starterMessage);
+      setEnhanceSessionInitialMessage(starterMessage || defaultMessage);
       setEnhanceSessionAutoLaunch(autoLaunch);
       setShowEnhanceSessionDialog(true);
     },
     [
+      applyContainerContext,
       fetchPreferredProvider,
       preferredModelRef,
       preferredProviderRef,
@@ -1418,6 +1441,8 @@ export function ContainersPage() {
     setEnhanceSessionInitialMessage('');
     setEnhanceSessionAutoLaunch(false);
     setEnhanceSessionInitialSession(null);
+    setEnhanceSessionContext(null);
+    setEnhanceExampleTagFilter(null);
   }, []);
 
   const handleEnhanceAutoLaunchComplete = useCallback(() => {
@@ -1575,6 +1600,7 @@ export function ContainersPage() {
           onClick: () => handleLaunchProfile(selectedProfile.id),
         },
         createBuildAction({
+          label: 'Container Profile Builder',
           disabled: isSelectedProfileManaged,
           onClick: () => {
             void handleEnhanceProfile();
@@ -1801,20 +1827,22 @@ export function ContainersPage() {
         </TwoPaneLayout>
 
         {showEnhanceSessionDialog && selectedProfile && (
-          <SessionDialog
-            isOpen={showEnhanceSessionDialog}
-            onClose={handleEnhanceSessionClose}
-            agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
-            provider={enhanceSessionProvider}
-            defaultModel={enhanceSessionModel}
-            initialMessage={enhanceSessionInitialMessage}
-            initialSession={enhanceSessionInitialSession}
-            autoLaunch={enhanceSessionAutoLaunch}
-            onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
-            sessionContext={containerSessionContext}
-            examplePhraseTagFilter="update"
-          />
-        )}
+        <SessionDialog
+          isOpen={showEnhanceSessionDialog}
+          onClose={handleEnhanceSessionClose}
+          agentId={ROOT_AGENT_ID}
+          provider={enhanceSessionProvider}
+          defaultModel={enhanceSessionModel}
+          initialMessage={enhanceSessionInitialMessage}
+          initialSession={enhanceSessionInitialSession}
+          autoLaunch={enhanceSessionAutoLaunch}
+          onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
+          sessionContext={enhanceSessionContext ?? containerSessionContext}
+          examplePhraseTagFilter={
+            enhanceExampleTagFilter || ROOT_AGENT_CONTEXT_IDS.containerProfile
+          }
+        />
+      )}
 
         <Dialog
           isOpen={isCreationFlowOpen}

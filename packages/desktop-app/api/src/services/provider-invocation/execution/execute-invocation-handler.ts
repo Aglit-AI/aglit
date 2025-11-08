@@ -22,6 +22,7 @@ import { ChatContextBuilder } from '../../session/chat-context-builder';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { FrameThrottleState } from './utils/stream-throttle';
 import {
+  isAppToolEvent,
   isBrowserToolEvent,
   isDesktopToolEvent,
   resolveToolIdentifier,
@@ -1482,8 +1483,19 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                       ? eventPayload.data.toolName
                       : 'unknown_desktop_tool';
                   console.warn(
-                    `⚠️  [Stream] Received tool_error for ${toolNameForLog}; preserving desktop/app stream to allow recovery.`
+                    `⚠️  [Stream] Received tool_error for ${toolNameForLog}; marking desktop/app stream as error.`
                   );
+                  if (isAppToolEvent(eventPayload?.data)) {
+                    try {
+                      const targetStreamKey = resolveAppStreamKey(eventPayload.data);
+                      void stopAppStream('error', targetStreamKey);
+                    } catch (stopError) {
+                      console.warn(
+                        `⚠️ [Stream] Failed to flag app stream error for ${toolNameForLog}:`,
+                        stopError
+                      );
+                    }
+                  }
                 } else if (normalizedEventType === 'error') {
                   void Promise.all([stopDesktopStream('error'), stopAppStream('error')]).then(
                     () => {
@@ -2209,7 +2221,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               'Direct shell access is disabled in this Aglit session.',
               'Use the MCP terminal tools to run commands instead:',
               '1. Open a terminal with `1p_terminal_open_terminal`.',
-              '2. Send commands via `1p_terminal_execute_command` (full commands) or `1p_terminal_terminal_type` (interactive; include \\n for Enter).',
+              '2. Send commands via `1p_terminal_terminal_type` (include \\n for Enter).',
+              '   Use `1p_terminal_file_write` or `1p_terminal_file_update` to edit files directly.',
               '3. Read output with `1p_terminal_view_terminal`.',
               '4. Close terminals with `1p_terminal_close_terminal` when finished.',
             ];

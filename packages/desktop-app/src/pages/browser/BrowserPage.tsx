@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
 import { Copy, Earth as Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
@@ -22,6 +23,10 @@ import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
+import {
+  ROOT_AGENT_CONTEXT_IDS,
+  resolveRootAgentContext,
+} from '../../utils/rootAgentContext';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -72,8 +77,6 @@ interface BrowserCreationDraft {
 const isDefaultProfile = (profile: BrowserProfile) => profile.isDefault === true;
 
 type SessionProvider = 'claude' | 'codex';
-
-const BROWSER_PROFILE_BUILDER_AGENT_ID = 'browser-profile-builder';
 
 const deriveCategories = (profile: BrowserProfile): string[] => {
   const explicitCategories = Array.isArray(profile.categories)
@@ -276,6 +279,10 @@ export function BrowserPage() {
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
+  const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
+  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
+    null
+  );
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const preferredModelRef = useRef<string | null>(null);
   const { runInVm, activeVm } = useVmExecutionTarget();
@@ -1134,6 +1141,16 @@ export function BrowserPage() {
     handleCreationNext();
   }, [closeCreationFlow, createProfileFromDraft, creationSaving, handleCreationNext, isOnFinalCreationStep, toast]);
 
+  const applyBrowserContext = useCallback(() => {
+    const contextPayload = resolveRootAgentContext(
+      ROOT_AGENT_CONTEXT_IDS.browserProfile,
+      browserSessionContext
+    );
+    setEnhanceSessionContext(contextPayload.sessionContext);
+    setEnhanceExampleTagFilter(contextPayload.examplePhraseTagFilter ?? null);
+    return contextPayload.defaultInitialMessage ?? '';
+  }, [browserSessionContext]);
+
   const handleEnhanceProfile = useCallback(
     async (examplePhrase?: AgentExamplePhrase | string) => {
       if (!selectedProfile) {
@@ -1164,12 +1181,14 @@ export function BrowserPage() {
         toast.error('Unable to resolve preferred provider. Using fallback settings.');
       }
 
+      const defaultMessage = applyBrowserContext();
       setEnhanceSessionInitialSession(null);
-      setEnhanceSessionInitialMessage(starterMessage);
+      setEnhanceSessionInitialMessage(starterMessage || defaultMessage);
       setEnhanceSessionAutoLaunch(autoLaunch);
       setShowEnhanceSessionDialog(true);
     },
     [
+      applyBrowserContext,
       fetchPreferredProvider,
       preferredModelRef,
       preferredProviderRef,
@@ -1183,6 +1202,8 @@ export function BrowserPage() {
     setEnhanceSessionInitialMessage('');
     setEnhanceSessionAutoLaunch(false);
     setEnhanceSessionInitialSession(null);
+    setEnhanceSessionContext(null);
+    setEnhanceExampleTagFilter(null);
   }, []);
 
   const handleEnhanceAutoLaunchComplete = useCallback(() => {
@@ -1443,15 +1464,15 @@ export function BrowserPage() {
         <SessionDialog
           isOpen={showEnhanceSessionDialog}
           onClose={handleEnhanceSessionClose}
-          agentId={BROWSER_PROFILE_BUILDER_AGENT_ID}
+          agentId={ROOT_AGENT_ID}
           provider={enhanceSessionProvider}
           defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
           initialSession={enhanceSessionInitialSession}
           autoLaunch={enhanceSessionAutoLaunch}
           onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
-          sessionContext={browserSessionContext}
-          examplePhraseTagFilter="update"
+          sessionContext={enhanceSessionContext ?? browserSessionContext}
+          examplePhraseTagFilter={enhanceExampleTagFilter || 'browser_profile_builder'}
         />
       )}
 

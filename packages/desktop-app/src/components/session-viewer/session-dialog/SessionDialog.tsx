@@ -25,8 +25,8 @@ import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { SessionViewerLiveStreamWindow } from '../live-stream/SessionViewerLiveStreamWindow';
 import { SessionDialogHeader } from './SessionDialogHeader';
 import type { SessionDialogProps } from './types';
-import { useSessionDialogController } from './useSessionDialogController';
 import type { AttachmentPayload } from './useSessionDialogController';
+import { useSessionDialogController } from './useSessionDialogController';
 
 type PendingAttachmentState = {
   file: File;
@@ -1347,11 +1347,9 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const dockStreamsAvailable = readyStreamCards.length > 0;
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
-  const hasActiveStreams = useMemo(
-    () => liveStreams.some(entry => entry.status === 'running' || entry.status === undefined),
-    [liveStreams]
-  );
-  const stopAvailable = loading || hasActiveStreams || hasStreamingOutput;
+  // Stop button availability should not depend on live stream state because
+  // backend sessions may already be torn down while streams linger in-memory.
+  const stopAvailable = loading || hasStreamingOutput;
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -1486,7 +1484,16 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       // Keep the activeStreamCard even if mapping fails
       return;
     }
-    if (activeStreamCard.lastUpdatedAt !== updatedCard.lastUpdatedAt) {
+
+    const recordingPending = Boolean(activeStreamCard.recording?.pending);
+    const nextRecordingPending = Boolean(updatedCard.recording?.pending);
+    const shouldUpdate =
+      activeStreamCard.lastUpdatedAt !== updatedCard.lastUpdatedAt ||
+      activeStreamCard.status !== updatedCard.status ||
+      activeStreamCard.isLive !== updatedCard.isLive ||
+      recordingPending !== nextRecordingPending;
+
+    if (shouldUpdate) {
       setActiveStreamCard(updatedCard);
     }
   }, [activeStreamCard, liveStreams]);

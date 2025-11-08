@@ -2,6 +2,7 @@ import { injectable } from 'tsyringe';
 import { exec } from 'child_process';
 import type { NativeImage } from 'electron';
 import { promisify } from 'util';
+import { promises as fs } from 'fs';
 
 import { enumerateWindows } from './window-enumerator';
 
@@ -13,9 +14,13 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 const execAsync = promisify(exec);
 const EMPTY_FRAME_WARNING_THRESHOLD = 5;
 const EMPTY_FRAME_ABORT_THRESHOLD = 15;
+const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024; // 5 MB per MCP limits
+const DEFAULT_JPEG_QUALITY = 60; // keep screenshots lean without complex scaling
 
 export interface WindowInfo {
   id: string;
+  numericId?: number;
+  title?: string;
   name: string;
   appName: string;
   bundleId: string;
@@ -28,6 +33,15 @@ export interface WindowInfo {
     height: number;
   };
 }
+
+type WindowCaptureRequest = {
+  id?: string;
+  numericId?: number;
+  title?: string;
+  name?: string;
+  appName?: string;
+  bundleId?: string;
+};
 
 export interface CaptureOptions {
   format?: 'jpeg' | 'png';
@@ -54,7 +68,7 @@ interface CaptureSession {
   sessionKey: string;
   targetType: 'window' | 'display';
   windowId?: string;
-  windowNumericId?: string;
+  windowNumericId?: number | string;
   displayId?: number | string;
   displaySourceId?: string;
   appName: string;
@@ -305,9 +319,12 @@ export class DesktopCapturerService {
         const windowTitle = appNameMatch
           ? sourceName.substring(0, sourceName.lastIndexOf(' - '))
           : sourceName;
+        const numericId = parseWindowIdentifier(source.id);
 
         return {
           id: source.id,
+          numericId: numericId ?? undefined,
+          title: metadata?.title || windowTitle || appName,
           name: windowTitle || appName,
           appName: appName,
           bundleId: metadata?.bundleId || '',
@@ -377,7 +394,8 @@ export class DesktopCapturerService {
         }
 
         const numericMatch = windowId.match(/window:(\d+):/);
-        const macWindowNumber = numericMatch ? numericMatch[1] : undefined;
+        const parsedNumericId = numericMatch ? Number.parseInt(numericMatch[1], 10) : undefined;
+        const macWindowNumber = Number.isFinite(parsedNumericId) ? parsedNumericId : undefined;
 
         session = {
           sessionKey,
@@ -775,6 +793,7 @@ export class DesktopCapturerService {
     verboseLog(`▶️  [DesktopCapturerService] Started capture loop for ${captureLabel} (~1fps)`);
   }
 
+
   /**
    * Stop capturing a window
    */
@@ -999,12 +1018,7 @@ export class DesktopCapturerService {
    * between AppleScript and Electron's desktopCapturer
    */
   async captureWindowScreenshot(
-    windowInfo: {
-      id?: string;
-      title?: string;
-      appName?: string;
-      bundleId?: string;
-    },
+    windowInfo: WindowCaptureRequest,
     outputPath: string,
     options?: {
       format?: 'jpeg' | 'png';
@@ -1119,7 +1133,7 @@ export class DesktopCapturerService {
           continue;
         }
 
-        buffer = format === 'jpeg' ? thumbnail.toJPEG(quality) : thumbnail.toPNG();
+        buffer = this.encodeScreenshotWithSizeLimit(thumbnail, format, quality);
         if (!buffer || buffer.length === 0) {
           lastError = new Error(`Failed to encode screenshot for window "${matchedSource.name}"`);
           await new Promise(resolve => setTimeout(resolve, 200));
@@ -1137,7 +1151,6 @@ export class DesktopCapturerService {
         throw new Error(`Failed to capture window screenshot for ${JSON.stringify(windowInfo)}`);
       }
 
-      const fs = await import('fs/promises');
       await fs.writeFile(outputPath, buffer);
 
       verboseLog(
@@ -1211,15 +1224,14 @@ export class DesktopCapturerService {
         throw this.createEmptyThumbnailError(`display ${logDisplayLabel}`);
       }
 
-      // Convert to buffer
-      const buffer = format === 'jpeg' ? thumbnail.toJPEG(quality) : thumbnail.toPNG();
+      // Convert to buffer (with size guard)
+      const buffer = this.encodeScreenshotWithSizeLimit(thumbnail, format, quality);
 
       if (!buffer || buffer.length === 0) {
         throw new Error(`Failed to encode screenshot for display ${logDisplayLabel}`);
       }
 
       // Write to file
-      const fs = await import('fs/promises');
       await fs.writeFile(outputPath, buffer);
 
       verboseLog(
@@ -1229,6 +1241,77 @@ export class DesktopCapturerService {
       console.error(`❌ [DesktopCapturerService] Screenshot capture failed:`, error);
       throw error;
     }
+  }
+
+  private encodeScreenshotWithSizeLimit(
+    thumbnail: NativeImage,
+    format: 'jpeg' | 'png',
+    requestedQuality: number
+  ): Buffer {
+    if (format === 'jpeg') {
+      return this.encodeJpegWithFixedCompression(thumbnail, requestedQuality);
+    }
+
+    return this.encodePngWithFallback(thumbnail);
+  }
+
+  private encodeJpegWithFixedCompression(thumbnail: NativeImage, requestedQuality: number): Buffer {
+    const preferredQuality = Math.min(requestedQuality ?? DEFAULT_JPEG_QUALITY, DEFAULT_JPEG_QUALITY);
+    const initial = thumbnail.toJPEG(preferredQuality);
+    if (initial.length <= MAX_SCREENSHOT_BYTES) {
+      return initial;
+    }
+
+    const fallbackQuality = Math.max(30, DEFAULT_JPEG_QUALITY - 10);
+    const fallback = thumbnail.toJPEG(fallbackQuality);
+    if (fallback.length <= MAX_SCREENSHOT_BYTES) {
+      verboseLog(
+        `ℹ️  [DesktopCapturerService] JPEG screenshot exceeded ${MAX_SCREENSHOT_BYTES} bytes. Re-encoded at quality ${fallbackQuality} (${fallback.length} bytes).`
+      );
+      return fallback;
+    }
+
+    const scaled = this.resizeNativeImage(thumbnail, 0.75).toJPEG(fallbackQuality);
+    if (scaled.length < fallback.length) {
+      verboseLog(
+        `ℹ️  [DesktopCapturerService] JPEG screenshot still oversized after recompression. Scaled to 75% (${scaled.length} bytes).`
+      );
+      return scaled;
+    }
+
+    return fallback;
+  }
+
+  private encodePngWithFallback(thumbnail: NativeImage): Buffer {
+    const pngBuffer = thumbnail.toPNG();
+    if (pngBuffer.length <= MAX_SCREENSHOT_BYTES) {
+      return pngBuffer;
+    }
+
+    const jpegBuffer = thumbnail.toJPEG(DEFAULT_JPEG_QUALITY);
+    if (jpegBuffer.length <= MAX_SCREENSHOT_BYTES) {
+      verboseLog(
+        `ℹ️  [DesktopCapturerService] PNG screenshot exceeded ${MAX_SCREENSHOT_BYTES} bytes. Falling back to JPEG@${DEFAULT_JPEG_QUALITY} (${jpegBuffer.length} bytes).`
+      );
+      return jpegBuffer;
+    }
+
+    const scaled = this.resizeNativeImage(thumbnail, 0.75).toJPEG(DEFAULT_JPEG_QUALITY);
+    if (scaled.length < jpegBuffer.length) {
+      verboseLog(
+        `ℹ️  [DesktopCapturerService] PNG/JPEG screenshot still oversized. Scaled to 75% (${scaled.length} bytes).`
+      );
+      return scaled;
+    }
+
+    return jpegBuffer;
+  }
+
+  private resizeNativeImage(image: NativeImage, scale: number): NativeImage {
+    const size = image.getSize();
+    const width = Math.max(1, Math.round(size.width * scale));
+    const height = Math.max(1, Math.round(size.height * scale));
+    return image.resize({ width, height });
   }
 
   /**
@@ -1255,6 +1338,7 @@ export class DesktopCapturerService {
     }
   }
 
+
   /**
    * Build a descriptive error for empty thumbnails and hint at permission issues when detected
    */
@@ -1280,4 +1364,19 @@ export class DesktopCapturerService {
 
     return new Error(`Failed to capture ${targetDescription} - thumbnail is empty`);
   }
+}
+
+function parseWindowIdentifier(identifier?: string): number | null {
+  if (!identifier) {
+    return null;
+  }
+
+  const match = identifier.match(/window:(\d+):0/);
+  if (match && match[1]) {
+    const parsed = Number.parseInt(match[1], 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  const direct = Number.parseInt(identifier, 10);
+  return Number.isFinite(direct) ? direct : null;
 }

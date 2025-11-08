@@ -5,7 +5,9 @@ export type SessionStreamType =
   | 'desktop'
   | 'app'
   | 'terminal'
-  | 'asset'
+  | 'file'
+  | 'image'
+  | 'video'
   | 'annotation'
   | 'tool'
   | 'delegate'
@@ -56,4 +58,16 @@ export interface PersistedStreamSnapshotPayload {
   sessionId?: string | null;
   metadata?: Record<string, any> | null;
   interaction?: StreamInteractionDefinition | null;
+}
+
+export interface FileStreamHistoryEntry {
+  id: string;
+  summary: string;
+  operation?: string | null;
+  updatedAt: number;
+  snapshotText: string;
+  snapshotFormat?: string | null;
+  diffText?: string | null;
+  diffFormat?: string | null;
+  metadata?: Record<string, unknown> | null;
 }

@@ -230,7 +230,7 @@ No terminal sessions are currently running.
 
 **To create a session:**
 1. Use \`open_terminal\` to start a headless terminal stream
-2. Use \`terminal_execute_command\` for full commands or \`terminal_type\` for interactive keystrokes
+2. Use \`terminal_type\` to send commands (include \\n for Enter). For file edits, call \`terminal_file_write\` or \`terminal_file_update\`.
 3. Check back here to view terminal output`,
           },
         ],
@@ -383,7 +383,7 @@ The headless stream remains the source of truth. Please recreate the session wit
 
 Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\` is active but no commands have been executed yet.
 
-Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run \`view_terminal\`.`,
+Use \`terminal_type\` to send input (include \\n for Enter), or call \`terminal_file_write\`/\`terminal_file_update\` for file edits. Then re-run \`view_terminal\`.`,
           },
         ],
         isError: false,

@@ -1,6 +1,8 @@
 import { memo, useCallback, useMemo } from 'react';
 
-import { AgentConfig, ConversationSummary } from '@aglit-ai/types';
+import type { AgentConfig, ConversationSummary, RootAgentContextId } from '@aglit-ai/types';
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import { RefreshCcw, Sparkles, X } from 'lucide-react';
 
 import { DelegationRecord } from '../stores/delegationStore';
@@ -204,8 +206,8 @@ export const LiveTestPanel = memo(function LiveTestPanel({
 
     entries.push({
       summary: toConversationSummary(`${baseId}:overview`, {
-        agentId: 'agent-builder',
-        agentName: 'Agent Builder',
+        agentId: ROOT_AGENT_ID,
+        agentName: 'Aglit Assistant',
         title: `Quick test: ${agentName}`,
         lastActivity: updatedAt,
         preview: basePreview,
@@ -224,8 +226,8 @@ export const LiveTestPanel = memo(function LiveTestPanel({
     agentExamplePhrases.forEach((phrase, index) => {
       entries.push({
         summary: toConversationSummary(`${baseId}:phrase:${index}`, {
-          agentId: 'agent-builder',
-          agentName: 'Agent Builder',
+          agentId: ROOT_AGENT_ID,
+          agentName: 'Aglit Assistant',
           title: phrase,
           lastActivity: updatedAt,
           preview: `Launch a quick test using this prompt with ${agentName}.`,
@@ -262,8 +264,8 @@ export const LiveTestPanel = memo(function LiveTestPanel({
 
     entries.push({
       summary: toConversationSummary(`${baseId}:overview`, {
-        agentId: 'app-tool-builder',
-        agentName: 'App Tool Builder',
+        agentId: ROOT_AGENT_ID,
+        agentName: 'Aglit Assistant',
         title: `Evaluate: ${toolName}`,
         lastActivity: updatedAt,
         preview: basePreview,
@@ -281,8 +283,8 @@ export const LiveTestPanel = memo(function LiveTestPanel({
     toolExamplePhrases.forEach((phrase, index) => {
       entries.push({
         summary: toConversationSummary(`${baseId}:phrase:${index}`, {
-          agentId: 'app-tool-builder',
-          agentName: 'App Tool Builder',
+          agentId: ROOT_AGENT_ID,
+          agentName: 'Aglit Assistant',
           title: phrase,
           lastActivity: updatedAt,
           preview: `Use the proposed configuration to handle: ${phrase}`,

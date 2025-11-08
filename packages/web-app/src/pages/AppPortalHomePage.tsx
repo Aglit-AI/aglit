@@ -6,6 +6,7 @@ import {
   BUILDER_SHORTCUT_COPY,
   DEFAULT_BUILD_SHORTCUT_ORDER,
   type BuilderShortcutKey,
+  type RootAgentContextId,
 } from '@aglit-ai/types';
 import { LogoBadge } from '../components/LogoBadge';
 import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilderModal';
@@ -24,6 +25,7 @@ import {
 } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
 import {
   consumeOAuthState,
   ensureHostSessionCookies,
@@ -34,14 +36,7 @@ import {
 
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Aglit Assistant';
-const AGENT_BUILDER_ID = 'agent-builder';
-const TASK_BUILDER_ID = 'task-builder';
 const TOOL_BUILDER_ID = 'tool-builder';
-const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
-const SHELL_TOOL_BUILDER_ID = 'shell-script-tool-builder';
-const APP_TOOL_BUILDER_ID = 'app-tool-builder';
-const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
-const CONTAINER_BUILDER_ID = 'container-builder';
 
 const AGENTS_PER_PAGE = 4;
 const AGENTS_PER_ROW = 2;
@@ -63,14 +58,14 @@ type ConversationSummary = {
 };
 
 const builderAgentIds = new Set([
-  AGENT_BUILDER_ID,
-  TASK_BUILDER_ID,
+  'agent-builder',
+  'task-builder',
   TOOL_BUILDER_ID,
-  BROWSER_TOOL_BUILDER_ID,
-  SHELL_TOOL_BUILDER_ID,
-  APP_TOOL_BUILDER_ID,
-  MCP_TOOL_BUILDER_ID,
-  CONTAINER_BUILDER_ID,
+  'browser-tool-builder',
+  'shell-script-tool-builder',
+  'app-tool-builder',
+  'mcp-tool-builder',
+  'container-builder',
 ]);
 
 const CHAT_FETCH_LIMIT = 20;
@@ -123,15 +118,26 @@ export function AppPortalHomePage() {
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
   const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
 
-  const toolTypeAgentMap = useMemo<Record<ToolBuilderType, string>>(
+  const builderContextIds = useMemo(
     () => ({
-      browser: BROWSER_TOOL_BUILDER_ID,
-      shell: SHELL_TOOL_BUILDER_ID,
-      app: APP_TOOL_BUILDER_ID,
-      mcp: MCP_TOOL_BUILDER_ID,
+      agents: ROOT_AGENT_CONTEXT_IDS.agentBuilder,
+      tasks: ROOT_AGENT_CONTEXT_IDS.taskBuilder,
+      browsers: ROOT_AGENT_CONTEXT_IDS.browserProfile,
+      containers: ROOT_AGENT_CONTEXT_IDS.containerProfile,
     }),
     []
   );
+
+  const toolTypeContextMap = useMemo<Record<ToolBuilderType, RootAgentContextId>>(
+    () => ({
+      browser: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
+      shell: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
+      app: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
+      mcp: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
+    }),
+    []
+  );
+
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
@@ -154,12 +160,17 @@ export function AppPortalHomePage() {
       ? user.email.split('@')[0].slice(0, 2).toUpperCase()
       : 'AA';
 
-  const openBuilderChat = useCallback((agentId: string) => {
+  const openBuilderChat = useCallback((contextId: RootAgentContextId) => {
     if (typeof window === 'undefined') {
       return;
     }
 
-    const url = new URL(buildUserChatPath(agentId), window.location.origin);
+    const contextPayload = resolveRootAgentContext(contextId);
+    const path = buildUserChatPath(ROOT_AGENT_ID, {
+      context: contextPayload.sessionContext,
+      examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+    });
+    const url = new URL(path, window.location.origin);
     window.open(url.toString(), '_blank', 'noopener,noreferrer');
   }, []);
 
@@ -174,11 +185,15 @@ export function AppPortalHomePage() {
 
   const handleSelectToolBuilder = useCallback(
     (type: ToolBuilderType) => {
-      const agentId = toolTypeAgentMap[type];
+      const contextId = toolTypeContextMap[type];
       setShowToolBuilderModal(false);
-      openBuilderChat(agentId);
+      if (!contextId) {
+        console.warn('[AppPortal] Missing tool builder context for', type);
+        return;
+      }
+      openBuilderChat(contextId);
     },
-    [openBuilderChat, toolTypeAgentMap, setShowToolBuilderModal]
+    [openBuilderChat, toolTypeContextMap, setShowToolBuilderModal]
   );
 
   const buildShortcuts: BuildShortcut[] = useMemo(
@@ -188,7 +203,7 @@ export function AppPortalHomePage() {
         title: BUILDER_SHORTCUT_COPY['build-agents'].title,
         description: BUILDER_SHORTCUT_COPY['build-agents'].description,
         icon: Bot,
-        onPress: () => openBuilderChat(AGENT_BUILDER_ID),
+        onPress: () => openBuilderChat(builderContextIds.agents),
       },
       // Temporarily hidden
       // {
@@ -210,17 +225,17 @@ export function AppPortalHomePage() {
         title: BUILDER_SHORTCUT_COPY['build-browsers'].title,
         description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
         icon: Globe,
-        onPress: () => openBuilderChat(BROWSER_TOOL_BUILDER_ID),
+        onPress: () => openBuilderChat(builderContextIds.browsers),
       },
       {
         key: 'build-containers',
         title: BUILDER_SHORTCUT_COPY['build-containers'].title,
         description: BUILDER_SHORTCUT_COPY['build-containers'].description,
         icon: Container,
-        onPress: () => openBuilderChat(CONTAINER_BUILDER_ID),
+        onPress: () => openBuilderChat(builderContextIds.containers),
       },
     ],
-    [handleOpenToolBuilder, openBuilderChat]
+    [builderContextIds, handleOpenToolBuilder, openBuilderChat]
   );
 
   const homeBuildShortcuts = useMemo(() => {

@@ -259,7 +259,7 @@ class UnifiedAPIService {
       '/terminals',
       '/mcp/experimental',
       '/system/read-tool-file',
-      '/agents/agent-builder/tools/execute',
+      '/agents/root-agent/tools/execute',
     ];
     return optionalFeaturePaths.some(optionalPath => path.includes(optionalPath));
   }

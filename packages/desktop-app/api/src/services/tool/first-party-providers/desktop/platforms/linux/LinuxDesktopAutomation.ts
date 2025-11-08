@@ -142,8 +142,10 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       return enumerated.map((window, index) => {
         const numericIdMatch = window.id.match(/window:(\d+):/);
         const numericId = numericIdMatch ? Number(numericIdMatch[1]) : Number(window.id);
+        const resolvedId = Number.isNaN(numericId) ? index : numericId;
         return {
-          id: Number.isNaN(numericId) ? index : numericId,
+          id: resolvedId,
+          numericId: Number.isNaN(numericId) ? undefined : numericId,
           title: window.title || window.appName || window.ownerName || window.bundleId,
           bundleId: window.bundleId,
           ownerName: window.ownerName || window.appName,

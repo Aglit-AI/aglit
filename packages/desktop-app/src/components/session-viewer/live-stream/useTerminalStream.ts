@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import api from '../../../hooks/api';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { normalizeTerminalStreamId, useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 
 type TerminalStreamStatus = 'running' | 'ended' | 'error';
 
@@ -20,6 +20,7 @@ interface UseTerminalStreamParams {
 interface UseTerminalStreamResult {
   content: string;
   status: TerminalStreamStatus;
+  lastChunk: string | null;
   sendInput: (data: string) => void;
   resize: (dimensions: { cols: number; rows: number }) => void;
 }
@@ -40,7 +41,9 @@ interface RegistryEntry {
   abortController: AbortController | null;
   reader: ReadableStreamDefaultReader<Uint8Array> | null;
   reconnectTimer: number | null;
-  subscribers: Set<(state: { content: string; status: TerminalStreamStatus }) => void>;
+  subscribers: Set<
+    (state: { content: string; status: TerminalStreamStatus; chunk?: string | null }) => void
+  >;
   pendingUserInput: {
     buffer: string;
     timerId: number | null;
@@ -49,6 +52,7 @@ interface RegistryEntry {
   lastBroadcastTime: number;
   pendingBroadcast: number | null;
   privacyMode: 'standard' | 'private';
+  pendingChunks: string[];
 }
 
 const registry = new Map<string, RegistryEntry>();
@@ -198,9 +202,13 @@ const extractAgentId = (metadata: Record<string, unknown> | null | undefined): s
 };
 
 const broadcastImmediate = (entry: RegistryEntry) => {
+  const pendingChunk =
+    entry.pendingChunks.length > 0 ? entry.pendingChunks.join('') : null;
+  entry.pendingChunks = [];
   const snapshot = {
     content: entry.content,
     status: entry.status,
+    chunk: pendingChunk,
   };
   entry.subscribers.forEach(subscriber => {
     try {
@@ -288,7 +296,11 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
   });
 
   if (payload.type === 'init') {
-    const nextChunk = normalizeStreamChunk(payload.chunk ?? '');
+    const rawInitChunk = payload.chunk ?? '';
+    if (rawInitChunk) {
+      entry.pendingChunks.push(rawInitChunk);
+    }
+    const nextChunk = normalizeStreamChunk(rawInitChunk);
     const next = appendTerminalText('', nextChunk).slice(-MAX_TERMINAL_BUFFER);
     console.log('[useTerminalStream] Init payload processed:', {
       streamId: entry.streamId,
@@ -309,6 +321,7 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
     if (rawChunk.length === 0) {
       return;
     }
+    entry.pendingChunks.push(rawChunk);
     const chunk = normalizeStreamChunk(rawChunk);
     const previousLength = entry.content.length;
     entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
@@ -328,6 +341,9 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
 
   if (payload.type === 'exit') {
     const rawChunk = payload.chunk ?? '';
+    if (rawChunk) {
+      entry.pendingChunks.push(rawChunk);
+    }
     const chunk = normalizeStreamChunk(rawChunk);
     const previousLength = entry.content.length;
     entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
@@ -586,7 +602,8 @@ const ensureEntry = ({
   skipStoreUpdate = false,
   agentId,
 }: UseTerminalStreamParams): RegistryEntry => {
-  const key = `${sessionId}:${streamId}`;
+  const normalizedStreamId = normalizeTerminalStreamId(streamId);
+  const key = `${sessionId}:${normalizedStreamId}`;
   const existing = registry.get(key);
   const explicitTerminalId =
     typeof terminalSessionId === 'string' && terminalSessionId.trim().length > 0
@@ -619,6 +636,9 @@ const ensureEntry = ({
     extractAgentId(metadataRecord) ?? explicitAgentIdParam ?? globalAgentId ?? null;
 
   if (existing) {
+    if (!Array.isArray(existing.pendingChunks)) {
+      existing.pendingChunks = [];
+    }
     existing.skipStoreUpdate = skipStoreUpdate;
     if (!existing.pendingUserInput) {
       existing.pendingUserInput = { buffer: '', timerId: null };
@@ -630,6 +650,7 @@ const ensureEntry = ({
       existing.pendingBroadcast = null;
     }
     existing.sessionId = sessionId;
+    existing.streamId = normalizedStreamId;
     existing.title = title ?? existing.title;
     existing.resolvedTerminalSessionId = derivedTerminalSessionId;
     if (metadataRecord) {
@@ -684,7 +705,7 @@ const ensureEntry = ({
   const entry: RegistryEntry = {
     key,
     sessionId,
-    streamId,
+    streamId: normalizedStreamId,
     title: title ?? 'Terminal',
     resolvedTerminalSessionId: derivedTerminalSessionId,
     agentId: resolvedAgentId,
@@ -706,6 +727,7 @@ const ensureEntry = ({
     lastBroadcastTime: 0,
     pendingBroadcast: null,
     privacyMode: explicitPrivacy,
+    pendingChunks: [],
   };
 
   registry.set(key, entry);
@@ -740,9 +762,10 @@ export function useTerminalStream({
     metadataRef.current = metadata;
   }, [metadata]);
 
-  const stateRef = useRef<{ content: string; status: TerminalStreamStatus }>({
+  const stateRef = useRef<{ content: string; status: TerminalStreamStatus; chunk: string | null }>({
     content: initialContent ?? '',
     status: 'running',
+    chunk: null,
   });
   const [, forceRender] = useState(0);
 
@@ -842,6 +865,7 @@ export function useTerminalStream({
       stateRef.current = {
         content: initialContent ?? '',
         status: 'running',
+        chunk: null,
       };
       return;
     }
@@ -858,8 +882,12 @@ export function useTerminalStream({
     });
     entryRef.current = entry;
 
-    const subscriber = (next: { content: string; status: TerminalStreamStatus }) => {
-      stateRef.current = next;
+    const subscriber = (next: { content: string; status: TerminalStreamStatus; chunk?: string | null }) => {
+      stateRef.current = {
+        content: next.content,
+        status: next.status,
+        chunk: next.chunk ?? null,
+      };
       forceRender(value => value + 1);
     };
 
@@ -868,7 +896,7 @@ export function useTerminalStream({
       streamId: entry.streamId,
       totalSubscribers: entry.subscribers.size,
     });
-    subscriber({ content: entry.content, status: entry.status });
+    subscriber({ content: entry.content, status: entry.status, chunk: null });
 
     return () => {
       entry.subscribers.delete(subscriber);
@@ -974,6 +1002,7 @@ export function useTerminalStream({
   return {
     content: stateRef.current.content,
     status: stateRef.current.status,
+    lastChunk: stateRef.current.chunk ?? null,
     sendInput,
     resize,
   };

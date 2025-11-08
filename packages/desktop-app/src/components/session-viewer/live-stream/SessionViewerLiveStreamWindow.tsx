@@ -20,6 +20,7 @@ import { useSessionStreamingStore, type LiveStreamEntry } from '../../../stores/
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { CodePreview } from './CodePreview';
 import {
   buildRecordingMetadata,
   formatRecordingLabels,
@@ -31,6 +32,64 @@ import {
 } from './recordingMetadataUtils';
 import { TerminalStreamView } from './TerminalStreamView';
 import { resolveTerminalSessionIdentifier, useTerminalStream } from './useTerminalStream';
+
+const TRUNCATION_MARKER = '... [Output truncated';
+const FILE_PATH_MAX_SEGMENTS = 4;
+
+const shortenFileDisplayPath = (value?: string | null): string => {
+  if (!value) {
+    return 'File';
+  }
+  const normalized = value.replace(/\\/g, '/');
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.length === 0) {
+    return normalized;
+  }
+  if (segments.length <= FILE_PATH_MAX_SEGMENTS) {
+    return segments.join('/');
+  }
+  return `…/${segments.slice(-FILE_PATH_MAX_SEGMENTS).join('/')}`;
+};
+
+const inferFormatFromPath = (filePath?: string | null): string | null => {
+  if (!filePath) {
+    return null;
+  }
+  const lower = filePath.toLowerCase();
+  const endsWith = (suffix: string) => lower.endsWith(suffix);
+  if (endsWith('.ts') || endsWith('.tsx')) return 'typescript';
+  if (endsWith('.js') || endsWith('.jsx')) return 'javascript';
+  if (endsWith('.json')) return 'json';
+  if (endsWith('.md') || endsWith('.mdx')) return 'markdown';
+  if (endsWith('.yml') || endsWith('.yaml')) return 'yaml';
+  if (endsWith('.py')) return 'python';
+  if (endsWith('.rb')) return 'ruby';
+  if (endsWith('.go')) return 'go';
+  if (endsWith('.rs')) return 'rust';
+  if (endsWith('.java')) return 'java';
+  if (endsWith('.swift')) return 'swift';
+  if (endsWith('.cs')) return 'csharp';
+  if (endsWith('.sh') || endsWith('.bash')) return 'shell';
+  if (endsWith('.css')) return 'css';
+  if (endsWith('.scss') || endsWith('.sass')) return 'scss';
+  if (endsWith('.html') || endsWith('.htm')) return 'html';
+  if (endsWith('.sql')) return 'sql';
+  if (endsWith('.diff') || endsWith('.patch')) return 'diff';
+  return null;
+};
+
+const formatLanguageLabel = (format?: string | null): string => {
+  if (!format || format === 'plain') {
+    return 'Plain Text';
+  }
+  if (format === 'ansi') {
+    return 'Terminal';
+  }
+  return format
+    .split(/[_-]/g)
+    .map(part => (part ? part[0].toUpperCase() + part.slice(1) : part))
+    .join(' ');
+};
 
 type RecordingCandidate = RecordingCandidateBase;
 
@@ -75,7 +134,7 @@ const stripTruncationNotice = (value: string | null | undefined): string => {
   if (!value) {
     return '';
   }
-  const markerIndex = value.indexOf('... [Output truncated');
+  const markerIndex = value.indexOf(TRUNCATION_MARKER);
   if (markerIndex === -1) {
     return value;
   }
@@ -233,7 +292,30 @@ function SessionViewerLiveStreamWindowComponent({
   }, [liveEntry]);
 
   const streamMedia = stream.media ?? fallbackMedia ?? null;
+  const streamMediaFormat = streamMedia && streamMedia.kind === 'text' ? streamMedia.format : null;
   const mediaMetadata = streamMedia?.metadata ?? null;
+  const assetMetadata =
+    stream.kind === 'file' && mediaMetadata && typeof mediaMetadata === 'object'
+      ? (mediaMetadata as Record<string, unknown>)
+      : null;
+  const assetFilePath =
+    assetMetadata && typeof assetMetadata['filePath'] === 'string'
+      ? (assetMetadata['filePath'] as string)
+      : undefined;
+  const metadataStatusMessage =
+    assetMetadata && typeof assetMetadata['statusMessage'] === 'string'
+      ? (assetMetadata['statusMessage'] as string)
+      : null;
+  const assetStatusMessage =
+    typeof stream.description === 'string' && stream.description.trim().length > 0
+      ? stream.description
+      : metadataStatusMessage;
+  const assetFormat =
+    streamMediaFormat && streamMediaFormat !== 'plain'
+      ? streamMediaFormat
+      : assetMetadata && typeof assetMetadata['format'] === 'string'
+        ? (assetMetadata['format'] as string)
+        : inferFormatFromPath(assetFilePath);
   const interaction = stream.interaction ?? null;
   const liveStreamType: LiveStreamEntry['streamType'] =
     liveEntry?.streamType ??
@@ -243,7 +325,13 @@ function SessionViewerLiveStreamWindowComponent({
         ? 'desktop'
         : stream.kind === 'terminal'
           ? 'terminal'
-          : 'other');
+          : stream.kind === 'file'
+            ? 'file'
+            : stream.kind === 'image'
+              ? 'image'
+              : stream.kind === 'video'
+                ? 'video'
+                : 'other');
   const isConsoleStream =
     (stream.streamId ?? '').includes(':browser_console') ||
     (typeof mediaMetadata === 'object' &&
@@ -939,6 +1027,30 @@ function SessionViewerLiveStreamWindowComponent({
       );
     }
 
+    const metadataScreenshotCandidate =
+      typeof mergedMetadataRecord?.latestScreenshot === 'string'
+        ? (mergedMetadataRecord.latestScreenshot as string)
+        : typeof baseMetadataRecord?.latestScreenshot === 'string'
+          ? (baseMetadataRecord.latestScreenshot as string)
+          : undefined;
+    if (metadataScreenshotCandidate) {
+      pushCandidate(
+        metadataScreenshotCandidate,
+        typeof mergedMetadataRecord?.latestScreenshotThumbnail === 'string'
+          ? (mergedMetadataRecord.latestScreenshotThumbnail as string)
+          : typeof baseMetadataRecord?.latestScreenshotThumbnail === 'string'
+            ? (baseMetadataRecord.latestScreenshotThumbnail as string)
+            : undefined,
+        typeof mergedMetadataRecord?.latestScreenshotUpdatedAt === 'number'
+          ? (mergedMetadataRecord.latestScreenshotUpdatedAt as number)
+          : typeof baseMetadataRecord?.latestScreenshotUpdatedAt === 'number'
+            ? (baseMetadataRecord.latestScreenshotUpdatedAt as number)
+            : undefined,
+        undefined,
+        mergedMetadataRecord ?? baseMetadataRecord ?? null
+      );
+    }
+
     if (baseMetadataRecord && Array.isArray(baseMetadataRecord.recordingHistory)) {
       for (const item of baseMetadataRecord.recordingHistory as Array<Record<string, unknown>>) {
         pushCandidate(
@@ -1072,7 +1184,11 @@ function SessionViewerLiveStreamWindowComponent({
 
   const recordingAvailable = recordingOptions.length > 0;
   const streamFinished =
-    stream.status === 'done' || stream.status === 'error' || stream.isLive === false;
+    stream.status === 'done' ||
+    stream.status === 'error' ||
+    stream.status === 'ended' ||
+    stream.status === 'stopped' ||
+    stream.isLive === false;
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
   const userRecordingSelectionRef = useRef(false);
   const [recordingCacheBust, setRecordingCacheBust] = useState<number | null>(null);
@@ -1145,13 +1261,25 @@ function SessionViewerLiveStreamWindowComponent({
       return;
     }
 
-    const shouldAutoSelect =
+    const shouldAutoSelectRecording =
       (!liveModeAvailable || streamFinished || isSessionPaused) &&
       !userRecordingSelectionRef.current;
 
-    if (shouldAutoSelect && defaultRecordingId && selectedRecordingId !== defaultRecordingId) {
+    if (
+      shouldAutoSelectRecording &&
+      defaultRecordingId &&
+      selectedRecordingId !== defaultRecordingId
+    ) {
       userRecordingSelectionRef.current = false;
       setSelectedRecordingId(defaultRecordingId);
+      return;
+    }
+
+    const shouldFallbackToLive =
+      liveModeAvailable && !streamFinished && !isSessionPaused && !userRecordingSelectionRef.current;
+
+    if (shouldFallbackToLive && selectedRecordingId !== null) {
+      setSelectedRecordingId(null);
     }
   }, [
     isSessionPaused,
@@ -1699,6 +1827,13 @@ function SessionViewerLiveStreamWindowComponent({
           return;
         }
 
+        if (!owningSessionId || !streamAgentId) {
+          console.warn(
+            '[SessionViewerLiveStreamWindow] Missing sessionId or agentId for desktop scroll interaction'
+          );
+          return;
+        }
+
         const targetInfo = pointerInfo ?? lastPointerInfoRef.current;
         const targetX =
           targetInfo?.globalX !== undefined ? Math.round(targetInfo.globalX) : undefined;
@@ -1727,6 +1862,8 @@ function SessionViewerLiveStreamWindowComponent({
               method: 'POST',
               path: '/live-stream-interactions/desktop/scroll',
               body: {
+                sessionId: owningSessionId,
+                agentId: streamAgentId,
                 bundleId: desktopBundleId,
                 streamId: streamKey,
                 direction: command.direction,
@@ -1755,6 +1892,7 @@ function SessionViewerLiveStreamWindowComponent({
       owningSessionId,
       pointerInteractionsActive,
       streamKey,
+      streamAgentId,
       supportsScroll,
     ]
   );
@@ -2117,6 +2255,11 @@ function SessionViewerLiveStreamWindowComponent({
           return;
         }
 
+        if (!owningSessionId || !streamAgentId) {
+          showError('Desktop session metadata missing—refresh the session and try again.');
+          return;
+        }
+
         const targetX = pointerInfo?.globalX ?? coordinates.streamX;
         const targetY = pointerInfo?.globalY ?? coordinates.streamY;
 
@@ -2129,6 +2272,8 @@ function SessionViewerLiveStreamWindowComponent({
             method: 'POST',
             path: '/live-stream-interactions/desktop/click',
             body: {
+              sessionId: owningSessionId,
+              agentId: streamAgentId,
               bundleId: desktopBundleId,
               streamId: streamKey,
               x: clickX,
@@ -2179,6 +2324,7 @@ function SessionViewerLiveStreamWindowComponent({
       showError,
       showSuccess,
       streamKey,
+      streamAgentId,
       supportsClick,
     ]
   );
@@ -2262,12 +2408,18 @@ function SessionViewerLiveStreamWindowComponent({
         showError('Enter text to send to the application.');
         return;
       }
+      if (!owningSessionId || !streamAgentId) {
+        showError('Desktop session metadata missing—refresh the session and try again.');
+        return;
+      }
       try {
         setIsSendingText(true);
         await api.call({
           method: 'POST',
           path: '/live-stream-interactions/desktop/type',
           body: {
+            sessionId: owningSessionId,
+            agentId: streamAgentId,
             bundleId: desktopBundleId,
             streamId: streamKey,
             text: textInputValue,
@@ -2317,6 +2469,7 @@ function SessionViewerLiveStreamWindowComponent({
     showError,
     showSuccess,
     streamKey,
+    streamAgentId,
     supportsTyping,
     textInputValue,
   ]);
@@ -2558,7 +2711,14 @@ function SessionViewerLiveStreamWindowComponent({
   }
 
   const lastUpdatedKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
-  const streamLabel = stream.title ? `${stream.title} Stream` : 'Live Stream';
+  const streamLabel =
+    stream.title && stream.title.trim().length > 0 ? stream.title : 'Live Stream';
+  const headerDisplayTitle =
+    stream.kind === 'file'
+      ? shortenFileDisplayPath(assetFilePath ?? streamLabel)
+      : streamLabel;
+  const headerTitleTooltip =
+    stream.kind === 'file' ? assetFilePath ?? streamLabel : streamLabel;
 
   const baseHeaderClasses =
     'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
@@ -2600,9 +2760,12 @@ function SessionViewerLiveStreamWindowComponent({
               title={isExpanded ? 'Exit full screen' : 'Expand stream'}
             />
           </div>
-          <div className="ml-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
-              {streamLabel}
+          <div className="ml-3 min-w-0">
+            <p
+              className="truncate text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
+              title={headerTitleTooltip ?? undefined}
+            >
+              {headerDisplayTitle}
             </p>
             <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
               {isRecordingViewActive ? 'Replay Mode' : 'Live preview'}
@@ -2669,7 +2832,7 @@ function SessionViewerLiveStreamWindowComponent({
           role={
             pointerInteractionsActive || (supportsTyping && canInteract) ? 'application' : undefined
           }
-          aria-label={streamLabel}
+          aria-label={headerTitleTooltip ?? streamLabel}
           tabIndex={pointerInteractionsActive || (supportsTyping && canInteract) ? 0 : -1}
         >
           {recordingToggleAvailable && isRecordingViewActive ? (
@@ -2786,14 +2949,34 @@ function SessionViewerLiveStreamWindowComponent({
               </div>
             )
           ) : streamMedia?.kind === 'text' ? (
-            <div className="h-full overflow-auto p-4">
-              <pre className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
-                <code>{stripTruncationNotice(streamMedia.text ?? '')}</code>
-              </pre>
-            </div>
+            stream.kind === 'file' ? (
+              <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                <FileTextPreview
+                  text={streamMedia.text ?? ''}
+                  format={assetFormat}
+                  filePath={assetFilePath}
+                  statusMessage={assetStatusMessage}
+                  fallbackLabel={headerDisplayTitle}
+                />
+              </div>
+            ) : (
+              <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                <TerminalStreamView
+                  content={stripTruncationNotice(streamMedia.text ?? '')}
+                  className="h-full"
+                  variant="full"
+                  title={stream.title ?? 'Terminal'}
+                  showHeader={false}
+                  streamId={streamId}
+                  interactive={false}
+                />
+              </div>
+            )
           ) : (
-            <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm text-slate-400">
-              Stream preview is not available.
+            <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm font-semibold text-slate-200">
+              {liveModeAvailable
+                ? 'Stream preview is not available.'
+                : liveModeDisabledReason ?? 'Live stream is unavailable.'}
             </div>
           )}
 
@@ -3049,6 +3232,55 @@ export const SessionViewerLiveStreamWindow = memo(
 );
 SessionViewerLiveStreamWindow.displayName = 'SessionViewerLiveStreamWindow';
 
+interface FileTextPreviewProps {
+  text: string;
+  format?: string | null;
+  filePath?: string;
+  statusMessage?: string | null;
+  fallbackLabel?: string;
+}
+
+const FileTextPreview = ({
+  text,
+  format,
+  filePath,
+  statusMessage,
+  fallbackLabel,
+}: FileTextPreviewProps) => {
+  const sanitizedText = stripTruncationNotice(text);
+  const resolvedFormat =
+    format && format !== 'plain' ? format : inferFormatFromPath(filePath);
+  const languageLabel = formatLanguageLabel(resolvedFormat);
+  const displayLabel = shortenFileDisplayPath(filePath ?? fallbackLabel ?? 'File');
+
+  return (
+    <CodePreview
+      value={sanitizedText}
+      language={resolvedFormat ?? undefined}
+      className="flex-1 min-h-0"
+      scrollable
+      header={
+        <div className="flex items-center justify-between gap-3 bg-slate-950/40 px-4 py-2">
+          <div className="min-w-0 flex-1">
+            <p
+              className="truncate font-mono text-xs text-slate-200"
+              title={filePath ?? fallbackLabel ?? undefined}
+            >
+              {displayLabel}
+            </p>
+            {statusMessage ? (
+              <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{statusMessage}</p>
+            ) : null}
+          </div>
+          <span className="rounded-full border border-slate-700/70 bg-slate-900/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">
+            {languageLabel}
+          </span>
+        </div>
+      }
+    />
+  );
+};
+
 interface InteractiveTerminalStreamProps {
   sessionId: string;
   streamId: string;
@@ -3066,7 +3298,7 @@ function InteractiveTerminalStream({
   metadata,
   agentId,
 }: InteractiveTerminalStreamProps) {
-  const { content, sendInput, resize } = useTerminalStream({
+  const { content, lastChunk, sendInput, resize } = useTerminalStream({
     sessionId,
     streamId,
     title,
@@ -3078,6 +3310,7 @@ function InteractiveTerminalStream({
   return (
     <TerminalStreamView
       content={content}
+      chunk={lastChunk}
       className="h-full w-full"
       interactive
       onInput={sendInput}
