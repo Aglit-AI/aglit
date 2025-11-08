@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { DesktopService } from '../../desktop/desktop-service';
+import { DesktopService } from '../../../../core/desktop-service';
 
 /**
  * SetWindowBoundsTool - moves and/or resizes a window

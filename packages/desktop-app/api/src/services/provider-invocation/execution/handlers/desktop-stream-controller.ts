@@ -4,7 +4,7 @@ import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
 import { SessionReplayService } from '../../../live-stream/session-replay-service';
-import { DesktopService } from '../../../tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../../../core/desktop-service';
 import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
 import { resolveDesktopMediaLocalPath } from './stream-controller-utils';

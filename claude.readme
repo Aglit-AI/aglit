@@ -22,6 +22,19 @@ This file is the quick-reference guide I keep up-to-date for local testing and v
 - Need broader architectural context or service-specific notes? Open `CLAUDE.md`.
 - Want to dig into how the IPC harness works? See `tests/ipc/test-harness.ts` and the summary in `tests/ipc/SOFTWARE_ENGINEER_TEST_SUMMARY.md`.
 
+## Screenshot Capture Rules
+
+- **Never resize screenshots.** Coordinates in downstream tools assume pixel-perfect parity with the original capture. If an image exceeds the 5 MB upload limit, adjust encoding/compression only—do not scale width/height under any circumstance.
+
+## Live Stream Architecture Primer
+
+- **Capture path:** tool providers emit `LiveStreamEvent`s (browser/desktop/service-specific) which flow into `LiveStreamStateService`. Frames are persisted under `~/.aglit-ai/agents/<agent>/sessions/<session>/live-streams/<stream>/frames`.
+- **State + snapshots:** `LiveStreamStateService` mirrors every stream snapshot to `session-live-streams` API (desktop + remote server). Each snapshot includes `media`, `status`, `recording` metadata, and layout hints.
+- **Renderer stores:** `useSessionStreamingStore` hydrates from `/session-live-streams/:agent/:session` and keeps `liveStreams[sessionId][streamId]` plus active-session metadata. `SessionDialog` consumes this store to render docks, timelines, and the fullscreen `SessionViewerLiveStreamWindow`.
+- **Layout persistence:** order/minimized state is saved via `/session-layouts/:agent/:session`, powered by `LiveStreamStateService.persistStreamLayout`, so changes survive reloads/devices.
+- **Asset events:** file screenshots/recordings are routed through `AssetLiveStreamChannel`, producing `file/image/video` streams when tools set `_meta.assetEvent` or when screenshots are detected. Text-only reads should set `_meta.disableAssetSnapshot` so we don’t spam streams.
+- **Remote access:** the same APIs (`session-live-streams`, `session-layouts`, `session-assets`) are proxied through `remote-access-server.ts`, keeping the remote chat UI in sync with desktop behavior.
+
 ## Tool Timeout Guardrails
 
 - The API-level tool runner hard-caps executions at 10 s; browser and terminal helpers **must** return before that window closes.

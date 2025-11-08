@@ -5,11 +5,11 @@ import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { sanitizeStreamId } from '../../../utils/stream-snapshot-utils';
 import type { LiveStreamChannel, LiveStreamChannelContext } from './live-stream-channel';
 
-const EVENT_TYPES = new Set<string>(['annotation_stream']);
+const EVENT_TYPES = new Set<string>(['annotation_stream', 'image_annotation_stream']);
 
 @injectable()
 export class AnnotationLiveStreamChannel implements LiveStreamChannel {
-  readonly name = 'annotation';
+  readonly name = 'image_annotation';
   readonly eventTypes = EVENT_TYPES;
 
   async handle(
@@ -18,7 +18,7 @@ export class AnnotationLiveStreamChannel implements LiveStreamChannel {
     _raw: Record<string, unknown> | null | undefined,
     context: LiveStreamChannelContext
   ): Promise<LiveStreamEvent | LiveStreamEvent[] | null> {
-    if (eventType !== 'annotation_stream') {
+    if (eventType !== 'annotation_stream' && eventType !== 'image_annotation_stream') {
       return null;
     }
 

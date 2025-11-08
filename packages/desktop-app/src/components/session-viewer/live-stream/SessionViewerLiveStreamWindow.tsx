@@ -358,7 +358,7 @@ function SessionViewerLiveStreamWindowComponent({
   const isBrowserStream = liveStreamType === 'browser';
   const isBrowserVideoStream = isBrowserStream && !isConsoleStream;
   const isDesktopStream = liveStreamType === 'app' || liveStreamType === 'desktop';
-  const isAnnotationStream = stream.kind === 'annotation';
+  const isAnnotationStream = stream.kind === 'image_annotation';
   const isInteractiveStream = interactionActions.length > 0;
   const isStreamActive = stream.status === 'running' && stream.isLive !== false;
   const streamFinished =
@@ -813,125 +813,33 @@ function SessionViewerLiveStreamWindowComponent({
     return hasEntries ? merged : null;
   }, [liveMediaMetadata, mediaMetadata]);
 
-  const browserIdentifiersPresent = useMemo(() => {
-    if (!combinedMetadata) {
-      return false;
-    }
-    const keys = [
-      'browserWindowId',
-      'browserId',
-      'tabId',
-      'pageId',
-      'targetId',
-      'sessionId',
-      'webviewInstanceId',
-      'contextId',
-    ];
-    return keys.some(key => {
-      const value = combinedMetadata[key];
-      return typeof value === 'string' && value.trim().length > 0;
-    });
-  }, [combinedMetadata]);
-
-  const desktopIdentifiersPresent = useMemo(() => {
-    if (
-      typeof desktopWindowId === 'string' && desktopWindowId.trim().length > 0 ||
-      typeof desktopBundleId === 'string' && desktopBundleId.trim().length > 0
-    ) {
-      return true;
-    }
-    if (!combinedMetadata) {
-      return false;
-    }
-    const stringKeys = [
-      'windowId',
-      'windowIdentifier',
-      'desktopWindowId',
-      'appBundleId',
-      'bundleId',
-      'application',
-    ];
-    if (
-      stringKeys.some(key => {
-        const value = combinedMetadata[key];
-        return typeof value === 'string' && value.trim().length > 0;
-      })
-    ) {
-      return true;
-    }
-    const numericKeys = ['windowNumber', 'windowIndex', 'displayId'];
-    return numericKeys.some(key => {
-      const value = combinedMetadata[key];
-      return typeof value === 'number' && Number.isFinite(value);
-    });
-  }, [combinedMetadata, desktopBundleId, desktopWindowId]);
-
-  const terminalIdentifiersPresent = useMemo(() => {
-    if (typeof terminalSessionId === 'string' && terminalSessionId.trim().length > 0) {
-      return true;
-    }
-    if (!combinedMetadata) {
-      return false;
-    }
-    return (
-      typeof combinedMetadata.terminalSessionId === 'string' &&
-      combinedMetadata.terminalSessionId.trim().length > 0
-    );
-  }, [combinedMetadata, terminalSessionId]);
+  const baseLiveAvailability = useMemo(
+    () => isStreamActive && !streamFinished,
+    [isStreamActive, streamFinished]
+  );
 
   const liveModeAvailable = useMemo(() => {
-    if (isAppStream) {
-      return !streamFinished;
-    }
-    if (!isStreamActive) {
+    if (!baseLiveAvailability || isSessionPaused) {
       return false;
     }
-    switch (stream.kind) {
-      case 'browser':
-        return browserIdentifiersPresent;
-      case 'terminal':
-        return terminalIdentifiersPresent;
-      case 'desktop':
-        return desktopIdentifiersPresent;
-      default:
-        return true;
+    if (isAppStream) {
+      return true;
     }
-  }, [
-    isAppStream,
-    browserIdentifiersPresent,
-    desktopIdentifiersPresent,
-    isStreamActive,
-    streamFinished,
-    stream.kind,
-    terminalIdentifiersPresent,
-  ]);
+    return true;
+  }, [baseLiveAvailability, isAppStream, isSessionPaused]);
 
   const liveModeDisabledReason = useMemo(() => {
-    if (isAppStream) {
-      return streamFinished ? 'Application window is no longer available.' : null;
-    }
     if (!isStreamActive) {
       return 'Session no longer streaming.';
     }
-    if (stream.kind === 'browser' && !browserIdentifiersPresent) {
-      return 'Browser window is no longer available.';
+    if (streamFinished) {
+      return 'Stream has completed.';
     }
-    if (stream.kind === 'desktop' && !desktopIdentifiersPresent) {
-      return 'Application window is no longer available.';
-    }
-    if (stream.kind === 'terminal' && !terminalIdentifiersPresent) {
-      return 'Terminal session has closed.';
+    if (isSessionPaused) {
+      return 'Session is paused.';
     }
     return null;
-  }, [
-    isAppStream,
-    browserIdentifiersPresent,
-    desktopIdentifiersPresent,
-    isStreamActive,
-    streamFinished,
-    stream.kind,
-    terminalIdentifiersPresent,
-  ]);
+  }, [isSessionPaused, isStreamActive, streamFinished]);
 
   const streamRecording = stream.recording ?? null;
   const combinedMetadataRecord =
@@ -1315,6 +1223,12 @@ function SessionViewerLiveStreamWindowComponent({
     selectedRecordingId,
     streamFinished,
   ]);
+
+  useEffect(() => {
+    userRecordingSelectionRef.current = false;
+    setSelectedRecordingId(null);
+    setRecordingCacheBust(null);
+  }, [stream.streamId]);
 
   useEffect(() => {
     const recordingViewActive = Boolean(recordingAvailable && selectedRecordingId);

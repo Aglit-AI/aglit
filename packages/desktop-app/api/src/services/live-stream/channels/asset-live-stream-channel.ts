@@ -131,9 +131,15 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
     const resultRecord = asRecord(payload.result);
     const resultMeta = asRecord(resultRecord?._meta);
     const payloadMeta = asRecord((payload as Record<string, unknown>)._meta);
+    const rootAssetEvent = asAssetEvent((payload as Record<string, unknown>).assetEvent);
     const records = collectMetadataRecords(metadata, payloadMeta, resultRecord, resultMeta);
 
-    if (records.length === 0) {
+    if (records.length === 0 && !rootAssetEvent) {
+      return null;
+    }
+
+    const disableSnapshot = records.length > 0 ? booleanFrom(records, 'disableAssetSnapshot') : undefined;
+    if (disableSnapshot === true) {
       return null;
     }
 
@@ -144,7 +150,7 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
       stringFrom(resultRecord, 'label') ||
       stringFrom(payload, 'toolName');
 
-    const explicitAssetEvent = findExplicitAssetEvent(records);
+    const explicitAssetEvent = rootAssetEvent ?? findExplicitAssetEvent(records);
     if (explicitAssetEvent) {
       return {
         callId,
@@ -421,6 +427,7 @@ const pickPreferredAssetUri = (candidates: Array<string | undefined>): string | 
   );
   return preferred ?? flattened[0];
 };
+
 
 const mergeMetadata = (records: Record<string, unknown>[]): Record<string, unknown> | null => {
   if (records.length === 0) {

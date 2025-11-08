@@ -1072,7 +1072,7 @@ const snapshotToLiveStreamEntry = (
     rawStreamType === 'file' ||
     rawStreamType === 'image' ||
     rawStreamType === 'video' ||
-    rawStreamType === 'annotation'
+    rawStreamType === 'image_annotation'
       ? rawStreamType
       : 'other';
 

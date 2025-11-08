@@ -21,7 +21,7 @@ import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { SessionReplayService } from '../live-stream/session-replay-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
-import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from './desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 

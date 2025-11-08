@@ -27,6 +27,13 @@ interface SnapshotRecordingInfo {
   pending?: boolean;
 }
 
+export interface StreamLayoutState {
+  order?: string[];
+  minimized?: string[];
+  expanded?: string | null;
+  updatedAt?: number;
+}
+
 interface FileStreamHistoryEntry {
   id: string;
   summary: string;
@@ -122,6 +129,47 @@ const convertMetadataHistory = (value: unknown): SnapshotRecordingAsset[] => {
   );
 };
 
+const sanitizeLayoutIdList = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const results: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    results.push(trimmed);
+  }
+  return results;
+};
+
+const sanitizeLayoutStateRecord = (value: unknown): StreamLayoutState | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const order = sanitizeLayoutIdList(record.order);
+  const minimized = sanitizeLayoutIdList(record.minimized);
+  const expandedRaw = typeof record.expanded === 'string' ? record.expanded.trim() : '';
+  const expanded = expandedRaw.length > 0 ? expandedRaw : null;
+  const updatedAt =
+    typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
+      ? record.updatedAt
+      : Date.now();
+  return {
+    order: order.length > 0 ? order : undefined,
+    minimized: minimized.length > 0 ? minimized : undefined,
+    expanded,
+    updatedAt,
+  };
+};
+
 const normalizeSnapshotRecordingInfo = (
   info: SnapshotRecordingInfo | null | undefined
 ): SnapshotRecordingInfo | null => {
@@ -154,7 +202,7 @@ const ALLOWED_STREAM_TYPES = new Set([
   'app',
   'desktop',
   'terminal',
-  'annotation',
+  'image_annotation',
   'file',
   'image',
   'video',
@@ -209,7 +257,7 @@ export class LiveStreamStateService {
     session: string,
     streamId: string,
     update: {
-      streamType?: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'file' | 'image' | 'video' | 'other';
+      streamType?: 'browser' | 'app' | 'desktop' | 'terminal' | 'image_annotation' | 'file' | 'image' | 'video' | 'other';
       title?: string;
       status?: 'running' | 'ended' | 'error';
       updatedAt?: number;
@@ -818,6 +866,54 @@ export class LiveStreamStateService {
     return;
   }
 
+  loadStreamLayout(agent: string, session: string): StreamLayoutState | null {
+    const { layoutPath } = this.getStatePaths(agent, session);
+    if (!layoutPath || !fs.existsSync(layoutPath)) {
+      return null;
+    }
+    try {
+      const raw = fs.readFileSync(layoutPath, 'utf-8');
+      if (!raw.trim()) {
+        return null;
+      }
+      return sanitizeLayoutStateRecord(JSON.parse(raw));
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamStateService] Failed to load stream layout for ${agent}/${session}:`,
+        error
+      );
+      return null;
+    }
+  }
+
+  persistStreamLayout(agent: string, session: string, layout: StreamLayoutState): void {
+    try {
+      const normalized = sanitizeLayoutStateRecord({
+        order: layout.order,
+        minimized: layout.minimized,
+        expanded: layout.expanded ?? null,
+        updatedAt: Date.now(),
+      });
+      const payload: StreamLayoutState = normalized ?? {
+        order: undefined,
+        minimized: undefined,
+        expanded: null,
+        updatedAt: Date.now(),
+      };
+      const { layoutPath, baseDir } = this.getStatePaths(agent, session);
+      if (!layoutPath) {
+        return;
+      }
+      fs.mkdirSync(baseDir, { recursive: true });
+      fs.writeFileSync(layoutPath, JSON.stringify(payload, null, 2), 'utf-8');
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamStateService] Failed to persist stream layout for ${agent}/${session}:`,
+        error
+      );
+    }
+  }
+
   promoteRecordingAsset(
     agent: string,
     session: string,
@@ -945,7 +1041,8 @@ export class LiveStreamStateService {
       }
     );
     const statePath = path.join(baseDir, 'state.json');
-    return { baseDir, statePath };
+    const layoutPath = path.join(baseDir, 'layout.json');
+    return { baseDir, statePath, layoutPath };
   }
 
   private tryResolveRemoteAccessService(): RemoteAccessService | null {
@@ -1012,7 +1109,7 @@ export class LiveStreamStateService {
       ) {
         updates.browserSnapshots = { [streamId]: persisted };
       } else if (
-        streamType === 'annotation' &&
+        streamType === 'image_annotation' &&
         (persisted.kind === 'image' || persisted.kind === 'video')
       ) {
         updates.browserSnapshots = { [streamId]: persisted };

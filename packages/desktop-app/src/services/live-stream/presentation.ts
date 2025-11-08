@@ -79,7 +79,7 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamEntry['streamType']>([
   'file',
   'image',
   'video',
-  'annotation',
+  'image_annotation',
 ]);
 
 const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
@@ -87,7 +87,7 @@ const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
   app: 'App',
   desktop: 'Desktop',
   terminal: 'Terminal',
-  annotation: 'Annotation',
+  image_annotation: 'Annotation',
   file: 'File',
   image: 'Image',
   video: 'Video',
@@ -166,7 +166,7 @@ export const mapLiveStreamEntryToScreenCard = (
   if (
     entry.streamId.includes(':tool:') &&
     entry.streamType !== 'terminal' &&
-    entry.streamType !== 'annotation'
+    entry.streamType !== 'image_annotation'
   ) {
     console.log('[LiveStreamPresentation] Skipping tool stream', {
       streamId: entry.streamId,
@@ -275,8 +275,8 @@ export const mapLiveStreamEntryToScreenCard = (
             ? 'desktop'
             : entry.streamType === 'app'
               ? 'app'
-              : entry.streamType === 'annotation'
-                ? 'annotation'
+              : entry.streamType === 'image_annotation'
+                ? 'image_annotation'
                 : entry.streamType === 'file'
                   ? 'file'
                   : entry.streamType === 'image'

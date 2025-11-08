@@ -20,12 +20,13 @@ import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
-import { DesktopService } from '../desktop/desktop-service';
+import { DesktopService } from '../../../core/desktop-service';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { FileUpdateTool } from './tools/file-update-tool';
 import { FileWriteTool } from './tools/file-write-tool';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { ReadTool } from './tools/read-tool';
+import { ShowFileTool } from './tools/show-file-tool';
 import { TerminalSnapshotTool } from './tools/snapshot';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
@@ -61,6 +62,7 @@ export class TerminalProvider {
       ReadTool,
       FileWriteTool,
       FileUpdateTool,
+      ShowFileTool,
       CloseTerminalTool,
       { class: ViewTerminalTool, params: [desktopService] },
       // Snapshot tool for session state recreation

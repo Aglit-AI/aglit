@@ -2,7 +2,7 @@ type NormalizedStreamKind =
   | 'browser'
   | 'desktop'
   | 'terminal'
-  | 'annotation'
+  | 'image_annotation'
   | 'file'
   | 'image'
   | 'video'
@@ -143,8 +143,8 @@ const normalizeStreamKind = (value?: string | null): NormalizedStreamKind | null
       return 'desktop';
     case 'terminal':
       return 'terminal';
-    case 'annotation':
-      return 'annotation';
+    case 'image_annotation':
+      return 'image_annotation';
     case 'file':
       return 'file';
     case 'image':

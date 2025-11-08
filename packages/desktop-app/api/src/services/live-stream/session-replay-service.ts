@@ -11,7 +11,7 @@ import { BrowserService } from '../core/browser-service';
 import { DesktopCapturerService } from '../core/desktop-capturer-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal-service';
-import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../core/desktop-service';
 import { LiveStreamStateService } from './live-stream-state-service';
 import { LiveStreamBroadcaster } from './live-stream-broadcaster';
 import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
@@ -20,7 +20,7 @@ import type { RemoteAccessService } from '../remote/remote-access-service';
 import { notifyActiveSessionsChanged } from '../session/session-orchestrator-service';
 
 type StreamStatus = 'running' | 'ended' | 'error';
-type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
+type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'image_annotation' | 'other';
 
 type RecordingAssetInfo = {
   recordingPath?: string;
@@ -772,6 +772,7 @@ export class SessionReplayService {
                   maxWidth: entryStreamType === 'app' ? 2048 : 1920,
                   fps: entryStreamType === 'app' ? 10 : 6,
                   preset: entryStreamType === 'app' ? 'faster' : 'veryfast',
+                  targetCategory: entryStreamType === 'app' ? 'app' : 'desktop',
                 }
               );
               if (recordingInfo?.recordingPath) {
@@ -911,7 +912,7 @@ export class SessionReplayService {
         entry.streamType === 'app' ||
         entry.streamType === 'desktop' ||
         entry.streamType === 'terminal' ||
-        entry.streamType === 'annotation'
+        entry.streamType === 'image_annotation'
           ? (entry.streamType as ReplayStreamType)
           : 'other';
 
@@ -1368,7 +1369,7 @@ export class SessionReplayService {
       case 'app':
       case 'desktop':
       case 'terminal':
-      case 'annotation':
+      case 'image_annotation':
       case 'other':
         return streamType;
       default:

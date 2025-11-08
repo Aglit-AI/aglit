@@ -16,15 +16,15 @@ import {
   RunningApplicationInfo,
   AccessibilityTreeRequest,
   AccessibilityTreeResponse,
-} from './types';
-import { FileStorageManager } from '../../../core/file-storage-manager';
-import { ERROR_MESSAGES } from './constants';
-import { IDesktopAutomation } from './platforms/IDesktopAutomation';
-import { MacOSDesktopAutomation } from './platforms/macos/MacOSDesktopAutomation';
-import { WindowsDesktopAutomation } from './platforms/windows/WindowsDesktopAutomation';
-import { LinuxDesktopAutomation } from './platforms/linux/LinuxDesktopAutomation';
-import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
-import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
+} from '../tool/first-party-providers/desktop/types';
+import { FileStorageManager } from './file-storage-manager';
+import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants';
+import { IDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/IDesktopAutomation';
+import { MacOSDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation';
+import { WindowsDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/windows/WindowsDesktopAutomation';
+import { LinuxDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation';
+import { DesktopCapturerService } from './desktop-capturer-service';
+import { LiveStreamStateService } from '../live-stream/live-stream-state-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -578,12 +578,17 @@ export class DesktopService {
   /**
    * Get session folder path for desktop recordings
    */
-  getSessionFolderPath(sessionId: string, agentId: string): string {
+  getSessionFolderPath(
+    sessionId: string,
+    agentId: string,
+    category: 'desktop' | 'app' = 'desktop'
+  ): string {
     if (!agentId) {
       throw new Error('Agent ID is required for desktop session management');
     }
+    const categoryDir = category === 'app' ? 'apps' : 'desktop';
     return this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'desktop'],
+      ['agents', agentId, 'sessions', sessionId, categoryDir],
       { ensureDirectory: true }
     );
   }
@@ -591,11 +596,17 @@ export class DesktopService {
   /**
    * Generate session asset URI for a file
    */
-  generateSessionAssetUri(sessionId: string, agentId: string, filename: string): string {
+  generateSessionAssetUri(
+    sessionId: string,
+    agentId: string,
+    filename: string,
+    category: 'desktop' | 'app' = 'desktop'
+  ): string {
     const encodedAgent = encodeURIComponent(agentId);
     const encodedSession = encodeURIComponent(sessionId);
     const encodedFilename = encodeURIComponent(filename);
-    return `/session-assets/${encodedAgent}/${encodedSession}/desktop/${encodedFilename}`;
+    const categorySegment = category === 'app' ? 'apps' : 'desktop';
+    return `/session-assets/${encodedAgent}/${encodedSession}/${categorySegment}/${encodedFilename}`;
   }
 
   /**
@@ -700,10 +711,11 @@ export class DesktopService {
 
   private async locateDesktopRecordingAssets(
     sessionId: string,
-    agentId: string
+    agentId: string,
+    category: 'desktop' | 'app' = 'desktop'
   ): Promise<{ recordingHostPath?: string; thumbnailHostPath?: string }> {
     try {
-      const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+      const sessionPath = this.getSessionFolderPath(sessionId, agentId, category);
       const entries = await fs.promises.readdir(sessionPath);
 
       let latestVideo: { path: string; mtime: number } | null = null;
@@ -759,26 +771,30 @@ export class DesktopService {
       durationSeconds?: number;
       fps?: number;
       preset?: string;
+      targetCategory?: 'desktop' | 'app';
     }
   ): Promise<{ recordingPath?: string; thumbnailPath?: string; durationMs?: number } | null> {
-    const existing = await this.locateDesktopRecordingAssets(sessionId, agentId);
+    const targetCategory = options?.targetCategory ?? 'desktop';
+    const existing = await this.locateDesktopRecordingAssets(sessionId, agentId, targetCategory);
     let recordingPath: string | undefined;
     let thumbnailPath: string | undefined;
     let recordingDurationMs: number | undefined;
-    const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId, targetCategory);
 
     if (existing.recordingHostPath && fs.existsSync(existing.recordingHostPath)) {
       recordingPath = this.generateSessionAssetUri(
         sessionId,
         agentId,
-        path.basename(existing.recordingHostPath)
+        path.basename(existing.recordingHostPath),
+        targetCategory
       );
     }
     if (existing.thumbnailHostPath && fs.existsSync(existing.thumbnailHostPath)) {
       thumbnailPath = this.generateSessionAssetUri(
         sessionId,
         agentId,
-        path.basename(existing.thumbnailHostPath)
+        path.basename(existing.thumbnailHostPath),
+        targetCategory
       );
     }
 
@@ -821,12 +837,17 @@ export class DesktopService {
       );
 
       if (synthesizedVideo) {
-        recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename);
+        recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename, targetCategory);
         recordingDurationMs = Math.round((frameFiles.length / Math.max(fps, 1)) * 1000);
         const firstFramePath = path.join(frameAssetsDir, frameFiles[0]);
         const synthesizedThumbnail = await this.copyThumbnailFromImage(firstFramePath, thumbnailHostPath);
         if (synthesizedThumbnail) {
-          thumbnailPath = this.generateSessionAssetUri(sessionId, agentId, thumbnailFilename);
+          thumbnailPath = this.generateSessionAssetUri(
+            sessionId,
+            agentId,
+            thumbnailFilename,
+            targetCategory
+          );
         }
         await this.cleanupFrameDirectory(frameAssetsDir, frameFiles);
         if (recordingPath) {
@@ -877,12 +898,13 @@ export class DesktopService {
       await fs.promises.mkdir(path.dirname(hostVideoPath), { recursive: true });
       await fs.promises.copyFile(imagePath!, hostVideoPath);
 
-      recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename);
+      recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename, targetCategory);
       if (!thumbnailPath && existing.thumbnailHostPath && fs.existsSync(existing.thumbnailHostPath)) {
         thumbnailPath = this.generateSessionAssetUri(
           sessionId,
           agentId,
-          path.basename(existing.thumbnailHostPath)
+          path.basename(existing.thumbnailHostPath),
+          targetCategory
         );
       }
 
@@ -933,10 +955,10 @@ export class DesktopService {
     }
 
     if (synthesizedVideo) {
-      recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename);
+      recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename, targetCategory);
     }
     if (synthesizedThumbnail) {
-      thumbnailPath = this.generateSessionAssetUri(sessionId, agentId, thumbnailFilename);
+      thumbnailPath = this.generateSessionAssetUri(sessionId, agentId, thumbnailFilename, targetCategory);
     }
 
     if (!recordingPath && thumbnailPath) {

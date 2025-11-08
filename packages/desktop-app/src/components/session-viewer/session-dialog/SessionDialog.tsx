@@ -122,6 +122,90 @@ const normalizeToolIdentifier = (value: unknown): string => {
 
 const TRUNCATION_MARKER = '... [Output truncated';
 
+type StoredStreamLayoutState = {
+  order?: string[];
+  minimized?: string[];
+  expanded?: string | null;
+};
+
+const normalizeIdList = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const normalized = value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map(item => item.trim());
+  return Array.from(new Set(normalized));
+};
+
+const sanitizeStoredLayoutState = (
+  raw: StoredStreamLayoutState | null | undefined
+): StoredStreamLayoutState | null => {
+  if (!raw) {
+    return null;
+  }
+  const order = normalizeIdList(raw.order);
+  const minimized = normalizeIdList(raw.minimized);
+  const expandedValue =
+    typeof raw.expanded === 'string' && raw.expanded.trim().length > 0
+      ? raw.expanded.trim()
+      : null;
+  return {
+    order: order.length > 0 ? order : undefined,
+    minimized: minimized.length > 0 ? minimized : undefined,
+    expanded: expandedValue,
+  };
+};
+
+const fetchStreamLayoutState = async (
+  agentId: string,
+  sessionId: string
+): Promise<StoredStreamLayoutState | null> => {
+  if (!agentId || !sessionId) {
+    return null;
+  }
+  try {
+    const encodedAgent = encodeURIComponent(agentId);
+    const encodedSession = encodeURIComponent(sessionId);
+    const response = await api.call<{
+      success: boolean;
+      layout?: StoredStreamLayoutState | null;
+    }>({
+      method: 'GET',
+      path: `/session-layouts/${encodedAgent}/${encodedSession}`,
+    });
+    if (!response?.success) {
+      return null;
+    }
+    return sanitizeStoredLayoutState(response.layout);
+  } catch (error) {
+    console.warn('[SessionDialog] Failed to load stream layout state:', error);
+    return null;
+  }
+};
+
+const persistStreamLayoutState = async (
+  agentId: string,
+  sessionId: string,
+  state: StoredStreamLayoutState
+): Promise<void> => {
+  if (!agentId || !sessionId) {
+    return;
+  }
+  const normalized = sanitizeStoredLayoutState(state) ?? { expanded: null };
+  try {
+    const encodedAgent = encodeURIComponent(agentId);
+    const encodedSession = encodeURIComponent(sessionId);
+    await api.call({
+      method: 'PUT',
+      path: `/session-layouts/${encodedAgent}/${encodedSession}`,
+      body: normalized,
+    });
+  } catch (error) {
+    console.warn('[SessionDialog] Failed to persist stream layout state:', error);
+  }
+};
+
 const stripTruncationNotice = (value: string | null | undefined): string => {
   if (!value) {
     return '';
@@ -693,6 +777,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
   const isPublicLayout = layout === 'public';
   const activeSessionId = currentSession?.id ?? agentId;
+  const sessionId = currentSession?.id ?? null;
+  const layoutAgentId = currentSession?.agentId ?? agentId;
 
   // Performance monitoring
   usePerformanceMonitor('SessionDialog');
@@ -727,7 +813,45 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
-  const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(new Set());
+  const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
+  const [streamOrder, setStreamOrder] = useState<string[]>([]);
+  const [layoutHydrated, setLayoutHydrated] = useState(false);
+  const pendingExpandedStreamRef = useRef<string | null>(null);
+  const lastPersistedLayoutRef = useRef<string>('');
+
+  useEffect(() => {
+    let disposed = false;
+    setLayoutHydrated(false);
+    lastPersistedLayoutRef.current = '';
+    if (!sessionId || !layoutAgentId) {
+      setStreamOrder([]);
+      setMinimizedStreamIds(new Set());
+      pendingExpandedStreamRef.current = null;
+      return;
+    }
+
+    const hydrate = async () => {
+      const stored = await fetchStreamLayoutState(layoutAgentId, sessionId);
+      if (disposed) {
+        return;
+      }
+      setStreamOrder(stored?.order ? [...stored.order] : []);
+      setMinimizedStreamIds(new Set(stored?.minimized ?? []));
+      pendingExpandedStreamRef.current = stored?.expanded ?? null;
+      setLayoutHydrated(true);
+    };
+
+    hydrate().catch(error => {
+      console.warn('[SessionDialog] Failed to hydrate stream layout state:', error);
+      if (!disposed) {
+        setLayoutHydrated(true);
+      }
+    });
+
+    return () => {
+      disposed = true;
+    };
+  }, [sessionId, layoutAgentId]);
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const clearPendingAttachment = useCallback(() => {
@@ -1330,10 +1454,65 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     return cards;
   }, [liveStreams]);
 
+  const orderedStreamCards = useMemo(() => {
+    if (streamOrder.length === 0) {
+      return streamCards;
+    }
+    const orderMap = new Map(streamOrder.map((id, index) => [id, index]));
+    return [...streamCards].sort((a, b) => {
+      const aId = a.streamId ?? '';
+      const bId = b.streamId ?? '';
+      const aIndex = orderMap.get(aId);
+      const bIndex = orderMap.get(bId);
+      if (typeof aIndex === 'number' && typeof bIndex === 'number') {
+        return aIndex - bIndex;
+      }
+      if (typeof aIndex === 'number') {
+        return -1;
+      }
+      if (typeof bIndex === 'number') {
+        return 1;
+      }
+      return 0;
+    });
+  }, [streamCards, streamOrder]);
+
+  useEffect(() => {
+    if (!layoutHydrated) {
+      return;
+    }
+    setStreamOrder(prev => {
+      const streamIds = streamCards
+        .map(card => card.streamId)
+        .filter((id): id is string => Boolean(id));
+      if (streamIds.length === 0) {
+        return prev;
+      }
+      const retained = prev.filter(id => streamIds.includes(id));
+      const missing = streamIds.filter(id => !retained.includes(id));
+      if (missing.length === 0 && retained.length === prev.length) {
+        return prev;
+      }
+      return [...retained, ...missing];
+    });
+  }, [layoutHydrated, streamCards]);
+
+  useEffect(() => {
+    const pendingStreamId = pendingExpandedStreamRef.current;
+    if (!pendingStreamId) {
+      return;
+    }
+    const match = orderedStreamCards.find(card => card.streamId === pendingStreamId);
+    if (match) {
+      setActiveStreamCard(match);
+      pendingExpandedStreamRef.current = null;
+    }
+  }, [orderedStreamCards, setActiveStreamCard]);
+
   const expandedStreamId = useMemo(() => activeStreamCard?.streamId ?? null, [activeStreamCard]);
 
   const visibleStreamCards = useMemo(() => {
-    const cards = streamCards.filter(card => {
+    const cards = orderedStreamCards.filter(card => {
         const streamId = card.streamId;
         if (!streamId) {
           return false;
@@ -1344,21 +1523,21 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         return !minimizedStreamIds.has(streamId);
       });
     console.log('[SessionDialog] visibleStreamCards', {
-      total: streamCards.length,
+      total: orderedStreamCards.length,
       visible: cards.length,
       minimizedIds: Array.from(minimizedStreamIds.values()),
       expandedStreamId,
     });
     return cards;
-  }, [streamCards, minimizedStreamIds, expandedStreamId]);
+  }, [orderedStreamCards, minimizedStreamIds, expandedStreamId]);
 
   const minimizedStreamCards = useMemo(
     () =>
-      streamCards.filter(card => {
+      orderedStreamCards.filter(card => {
         const streamId = card.streamId;
         return streamId ? minimizedStreamIds.has(streamId) : false;
       }),
-    [streamCards, minimizedStreamIds]
+    [orderedStreamCards, minimizedStreamIds]
   );
 
   const readyStreamCards = useMemo(() => {
@@ -1369,6 +1548,35 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     });
     return cards;
   }, [visibleStreamCards]);
+
+  useEffect(() => {
+    if (!layoutHydrated || !sessionId || !layoutAgentId) {
+      return;
+    }
+    const minimizedIds = Array.from(minimizedStreamIds.values());
+    const payload: StoredStreamLayoutState = {
+      order: streamOrder.length > 0 ? streamOrder : undefined,
+      minimized: minimizedIds.length > 0 ? minimizedIds : undefined,
+      expanded: activeStreamCard?.streamId ?? null,
+    };
+    const serialized = JSON.stringify({
+      order: payload.order ?? [],
+      minimized: payload.minimized ?? [],
+      expanded: payload.expanded ?? null,
+    });
+    if (lastPersistedLayoutRef.current === serialized) {
+      return;
+    }
+    lastPersistedLayoutRef.current = serialized;
+    void persistStreamLayoutState(layoutAgentId, sessionId, payload);
+  }, [
+    layoutHydrated,
+    sessionId,
+    layoutAgentId,
+    streamOrder,
+    minimizedStreamIds,
+    activeStreamCard?.streamId,
+  ]);
 
   const pendingStreamCards = useMemo(
     () => visibleStreamCards.filter(card => !isStreamCardReady(card)),
@@ -1501,6 +1709,42 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     });
   }, []);
 
+  const handleReorderStream = useCallback(
+    (streamId: string, direction: 'forward' | 'backward') => {
+      if (!layoutHydrated) {
+        return;
+      }
+      setStreamOrder(prev => {
+        const sourceOrder =
+          prev.length > 0
+            ? [...prev]
+            : streamCards
+                .map(card => card.streamId)
+                .filter((id): id is string => Boolean(id));
+        if (sourceOrder.length === 0) {
+          return prev;
+        }
+        const currentIndex = sourceOrder.indexOf(streamId);
+        if (currentIndex === -1) {
+          return prev.length === 0 ? sourceOrder : prev;
+        }
+        const delta = direction === 'forward' ? -1 : 1;
+        const targetIndex = currentIndex + delta;
+        if (targetIndex < 0 || targetIndex >= sourceOrder.length) {
+          return prev;
+        }
+        const next = [...sourceOrder];
+        const [moved] = next.splice(currentIndex, 1);
+        next.splice(targetIndex, 0, moved);
+        if (prev.length === next.length && prev.every((value, idx) => value === next[idx])) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    [layoutHydrated, streamCards]
+  );
+
   const handleRestoreStream = useCallback((streamId: string) => {
     setMinimizedStreamIds(prev => {
       const next = new Set(prev);
@@ -1591,6 +1835,9 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           onCloseStream={handleCloseStream}
           className="w-full"
           forceVisible
+          reorderable={readyStreamCards.length > 1}
+          onReorderStream={handleReorderStream}
+          streamOrder={streamOrder}
         />
       </div>
     ) : null;
@@ -1847,6 +2094,9 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                     onCloseStream={handleCloseStream}
                     className="w-full"
                     forceVisible
+                    reorderable={readyStreamCards.length > 1}
+                    onReorderStream={handleReorderStream}
+                    streamOrder={streamOrder}
                   />
                 </div>
               </div>
@@ -1862,6 +2112,9 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                     className="flex w-[384px]"
                     stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                     forceVisible
+                    reorderable={readyStreamCards.length > 1}
+                    onReorderStream={handleReorderStream}
+                    streamOrder={streamOrder}
                   />
                 </div>
               </div>

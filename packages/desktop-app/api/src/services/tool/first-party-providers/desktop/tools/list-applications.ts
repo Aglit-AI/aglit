@@ -7,7 +7,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../desktop-service';
+import { DesktopService } from '../../../../core/desktop-service';
 import { DESKTOP_CATEGORIES } from '../constants';
 
 const execFileAsync = promisify(execFile);

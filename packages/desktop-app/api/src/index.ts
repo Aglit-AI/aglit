@@ -25,6 +25,7 @@ export { createRemoteAccessManagementRouter } from './routers/remote-access-mana
 export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
 export { createSessionAssetsRouter } from './routers/session-assets-router';
 export { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
+export { createSessionLayoutRouter } from './routers/session-layout-router';
 export { createLiveStreamInteractionRouter } from './routers/live-stream-interaction-router';
 export { createSessionHistoryRouter } from './routers/sessions-router';
 export { createSetupRouter } from './routers/setup-router';
@@ -58,7 +59,7 @@ export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
 export { DesktopCapturerService } from './services/core/desktop-capturer-service';
-export { DesktopService } from './services/tool/first-party-providers/desktop/desktop-service';
+export { DesktopService } from './services/core/desktop-service';
 export { ContainerBackendManager } from './services/core/container-service';
 export { PdfConversionService } from './services/asset/pdf-conversion-service';
 export { SessionManager } from './services/core/session-manager';

@@ -8,7 +8,7 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { BaseDesktopTool } from './base-desktop-tool';
-import { DesktopService } from './desktop-service';
+import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from './types';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 

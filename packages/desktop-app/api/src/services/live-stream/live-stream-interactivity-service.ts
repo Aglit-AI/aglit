@@ -3,7 +3,7 @@ import { inject, injectable } from 'tsyringe';
 import { BrowserService } from '../core/browser-service';
 import { DesktopCapturerService } from '../core/desktop-capturer-service';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../core/desktop-service';
 import { LiveStreamStateService } from './live-stream-state-service';
 import { SessionReplayService } from './session-replay-service';
 import { FrameThrottleState } from '../provider-invocation/execution/utils/stream-throttle';
