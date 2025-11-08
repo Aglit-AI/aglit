@@ -49,7 +49,7 @@ import {
   SessionOrchestratorService,
   unregisterProviderInvocation,
 } from '../../session/session-orchestrator-service';
-import { DesktopService } from '../../tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../../core/desktop-service';
 import { emitEventToSession } from '../../provider/provider-invocation-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';

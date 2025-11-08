@@ -176,6 +176,7 @@ import {
   createRemoteUserAccessRouter,
   createSessionAssetsRouter,
   createSessionHistoryRouter,
+  createSessionLayoutRouter,
   createSessionLiveStreamRouter,
   createSetupRouter,
   createSubscriptionRouter,
@@ -1917,6 +1918,17 @@ async function initializeServices() {
       );
       console.log('✅ Session live stream router created');
 
+      console.log('🔧 Creating session layout router...');
+      const sessionLayoutRouter = createSessionLayoutRouter(
+        {
+          liveStreamStateService,
+        },
+        {
+          prefix: 'session-layouts',
+        }
+      );
+      console.log('✅ Session layout router created');
+
       // Create and mount the tasks router
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
@@ -2279,6 +2291,7 @@ async function initializeServices() {
         sessionLiveStreamRouter,
         'Session Live Streams'
       );
+      validateAndMountRouter('/session-layouts', sessionLayoutRouter, 'Session Layouts');
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       validateAndMountRouter('/vms', vmRouter, 'VM');
       validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');

@@ -616,7 +616,11 @@ ${toolsList}
             entry.streamType === 'browser' ||
             entry.streamType === 'app' ||
             entry.streamType === 'desktop' ||
-            entry.streamType === 'terminal'
+            entry.streamType === 'terminal' ||
+            entry.streamType === 'file' ||
+            entry.streamType === 'image' ||
+            entry.streamType === 'video' ||
+            entry.streamType === 'image_annotation'
               ? entry.streamType
               : 'other',
           title:

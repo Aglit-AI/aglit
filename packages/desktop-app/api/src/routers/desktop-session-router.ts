@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../services/core/desktop-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface DesktopSessionRouterDependencies {

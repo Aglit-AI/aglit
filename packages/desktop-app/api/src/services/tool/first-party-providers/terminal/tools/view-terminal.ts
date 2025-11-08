@@ -5,7 +5,7 @@ import type { CommandHistoryEntry, TerminalSession } from '../../../../core/term
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
-import { DesktopService } from '../../desktop/desktop-service';
+import { DesktopService } from '../../../../core/desktop-service';
 import { pathToFileURL } from 'url';
 import * as path from 'path';
 import * as fs from 'fs';

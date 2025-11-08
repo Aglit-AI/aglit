@@ -11,6 +11,7 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-utils';
+import { inferMimeTypeFromPath, isBinaryFilePath } from './file-tool-utils';
 
 interface ReadArgs {
   file_path: string;
@@ -238,7 +239,7 @@ Usage:
       }
 
       // Detect if file is binary
-      const isBinary = this.isBinaryFile(filePath);
+      const isBinary = isBinaryFilePath(filePath);
 
       const summaryContent = {
         type: 'text' as const,
@@ -270,6 +271,7 @@ Usage:
           hostFilePath: filePath,
           command: catCommand,
           isBinary,
+          disableAssetSnapshot: true,
         },
       };
 
@@ -392,47 +394,8 @@ Usage:
     return arg;
   }
 
-  private formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
-  }
-
-  private isBinaryFile(filePath: string): boolean {
-    const ext = path.extname(filePath).toLowerCase();
-    const binaryExtensions = [
-      '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.ico', '.svg', '.webp',
-      '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
-      '.zip', '.tar', '.gz', '.rar', '.7z',
-      '.mp3', '.mp4', '.avi', '.mov', '.wav',
-      '.exe', '.dll', '.so', '.dylib',
-      '.bin', '.dat', '.db', '.sqlite',
-    ];
-    return binaryExtensions.includes(ext);
-  }
-
-  private getMimeType(ext: string): string {
-    const mimeTypes: Record<string, string> = {
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.png': 'image/png',
-      '.gif': 'image/gif',
-      '.bmp': 'image/bmp',
-      '.webp': 'image/webp',
-      '.svg': 'image/svg+xml',
-      '.pdf': 'application/pdf',
-      '.zip': 'application/zip',
-      '.tar': 'application/x-tar',
-      '.gz': 'application/gzip',
-    };
-    return mimeTypes[ext] || 'application/octet-stream';
-  }
-
   private buildBinaryContent(buffer: Buffer, filePath: string): CallToolResult['content'][number] {
-    const ext = path.extname(filePath).toLowerCase();
-    const mimeType = this.getMimeType(ext);
+    const mimeType = inferMimeTypeFromPath(filePath);
     return {
       type: 'image',
       data: buffer.toString('base64'),

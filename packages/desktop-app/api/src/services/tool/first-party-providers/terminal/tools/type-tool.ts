@@ -10,7 +10,7 @@ import {
   PTYTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
 } from '../../../shared/text-input-processor';
-import { DesktopService } from '../../desktop/desktop-service';
+import { DesktopService } from '../../../../core/desktop-service';
 
 const textProcessor = new PTYTextProcessor();
 

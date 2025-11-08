@@ -8,6 +8,8 @@ import {
   useState,
 } from 'react';
 
+import { ArrowDown, ArrowUp } from 'lucide-react';
+
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
@@ -107,6 +109,10 @@ interface LiveStreamPreviewProps {
   appearance?: 'default' | 'compact';
   showInteractButton?: boolean;
   skipStoreUpdate?: boolean;
+  onMoveForward?: (streamId?: string) => void;
+  onMoveBackward?: (streamId?: string) => void;
+  canMoveForward?: boolean;
+  canMoveBackward?: boolean;
 }
 
 const streamStatusToCardStatus = (
@@ -135,8 +141,8 @@ const streamTypeToKind = (
       return 'app';
     case 'terminal':
       return 'terminal';
-    case 'annotation':
-      return 'annotation';
+    case 'image_annotation':
+      return 'image_annotation';
     case 'file':
       return 'file';
     case 'image':
@@ -213,6 +219,10 @@ export function SessionLiveStreamPreview({
   appearance = 'default',
   showInteractButton = false,
   skipStoreUpdate = false,
+  onMoveForward,
+  onMoveBackward,
+  canMoveForward = false,
+  canMoveBackward = false,
 }: LiveStreamPreviewProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const liveEntry = useMemo(() => liveStreams[sessionId]?.[streamId] ?? null, [liveStreams, sessionId, streamId]);
@@ -251,7 +261,7 @@ export function SessionLiveStreamPreview({
   const imageMedia = effectiveMedia && effectiveMedia.kind === 'image' ? effectiveMedia : null;
   const isVideo = Boolean(videoMedia);
   const isText = Boolean(textMedia);
-  const isAnnotation = displayCard.kind === 'annotation' && Boolean(imageMedia);
+  const isAnnotation = displayCard.kind === 'image_annotation' && Boolean(imageMedia);
   const mediaMetadata = (effectiveMedia && 'metadata' in effectiveMedia
     ? (effectiveMedia.metadata as Record<string, unknown> | null)
     : null) ?? null;
@@ -320,7 +330,7 @@ export function SessionLiveStreamPreview({
     terminalPreviewContent || persistedTerminalContent
   );
   const textPreview = textMedia
-    ? stripTruncationNotice(textMedia.text ?? '').split('\n').slice(-8).join('\n')
+    ? stripTruncationNotice(textMedia.text ?? '')
     : null;
   const streamKey = streamId;
   const mediaKey = liveEntry?.updatedAt ?? displayCard.lastUpdatedAt ?? displayCard.timestamp.getTime();
@@ -783,8 +793,8 @@ export function SessionLiveStreamPreview({
         <div
           className={
             options?.scrollable
-              ? 'h-full w-full overflow-auto rounded-xl bg-slate-900/80'
-              : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-slate-900/80'
+              ? 'h-full w-full overflow-auto rounded-xl bg-blue-950'
+              : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-blue-950'
           }
         >
           <div
@@ -909,6 +919,22 @@ export function SessionLiveStreamPreview({
     onMinimize?.(streamKey);
   };
 
+  const handleMoveForward = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!canMoveForward) {
+      return;
+    }
+    onMoveForward?.(streamKey);
+  };
+
+  const handleMoveBackward = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!canMoveBackward) {
+      return;
+    }
+    onMoveBackward?.(streamKey);
+  };
+
   const [isEntering, setIsEntering] = useState(false);
   const [shouldFlash, setShouldFlash] = useState(false);
 
@@ -934,6 +960,60 @@ export function SessionLiveStreamPreview({
     appearance === 'compact'
         ? 'h-[180px] min-h-[180px]' : 'h-[260px] min-h-[260px]';
 
+  const renderWindowControlButtons = () => (
+    <>
+      <button
+        type="button"
+        aria-label="Close stream"
+        onClick={handleClose}
+        className="h-2.5 w-2.5 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
+        title="Close"
+      />
+      <button
+        type="button"
+        aria-label="Minimize stream"
+        onClick={handleMinimize}
+        className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
+        title="Minimize"
+      />
+      <button
+        type="button"
+        aria-label="Expand stream"
+        onClick={handleOpen}
+        className="h-2.5 w-2.5 rounded-full bg-[#27c93f] transition-transform hover:scale-110 active:scale-95"
+        title="Expand"
+      />
+      {(onMoveForward || onMoveBackward) ? (
+        <span className="ml-2 flex items-center gap-1.5">
+          {onMoveForward ? (
+            <button
+              type="button"
+              aria-label="Move stream earlier"
+              onClick={handleMoveForward}
+              disabled={!canMoveForward}
+              className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-slate-700/70 bg-slate-900/70 text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+              title="Move earlier"
+            >
+              <ArrowUp className="h-3 w-3" />
+            </button>
+          ) : null}
+          {onMoveBackward ? (
+            <button
+              type="button"
+              aria-label="Move stream later"
+              onClick={handleMoveBackward}
+              disabled={!canMoveBackward}
+              className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-slate-700/70 bg-slate-900/70 text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+              title="Move later"
+            >
+              <ArrowDown className="h-3 w-3" />
+            </button>
+          ) : null}
+        </span>
+      ) : null}
+    </>
+  );
+
   return (
     <div
       className={`${rootClasses} min-h-0 shrink-0 transition-all duration-300 ease-out transform ${
@@ -947,27 +1027,7 @@ export function SessionLiveStreamPreview({
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="Close stream"
-                  onClick={handleClose}
-                  className="h-2.5 w-2.5 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
-                  title="Close"
-                />
-                <button
-                  type="button"
-                  aria-label="Minimize stream"
-                  onClick={handleMinimize}
-                  className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
-                  title="Minimize"
-                />
-                <button
-                  type="button"
-                  aria-label="Expand stream"
-                  onClick={handleOpen}
-                  className="h-2.5 w-2.5 rounded-full bg-[#27c93f] transition-transform hover:scale-110 active:scale-95"
-                  title="Expand"
-                />
+                {renderWindowControlButtons()}
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
                   {displayCard.title}
                 </span>
@@ -1015,27 +1075,7 @@ export function SessionLiveStreamPreview({
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="Close stream"
-                  onClick={handleClose}
-                  className="h-2.5 w-2.5 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
-                  title="Close"
-                />
-                <button
-                  type="button"
-                  aria-label="Minimize stream"
-                  onClick={handleMinimize}
-                  className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
-                  title="Minimize"
-                />
-                <button
-                  type="button"
-                  aria-label="Expand stream"
-                  onClick={handleOpen}
-                  className="h-2.5 w-2.5 rounded-full bg-[#27c93f] transition-transform hover:scale-110 active:scale-95"
-                  title="Expand"
-                />
+                {renderWindowControlButtons()}
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
                   {displayCard.title} Stream
                 </span>
@@ -1072,31 +1112,11 @@ export function SessionLiveStreamPreview({
           </div>
         ) : (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col min-h-0 overflow-hidden`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col min-h-0 ${displayCard.kind === 'file' ? '' : 'overflow-hidden'}`}
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="Close stream"
-                  onClick={handleClose}
-                  className="h-2.5 w-2.5 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
-                  title="Close"
-                />
-                <button
-                  type="button"
-                  aria-label="Minimize stream"
-                  onClick={handleMinimize}
-                  className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
-                  title="Minimize"
-                />
-                <button
-                  type="button"
-                  aria-label="Expand stream"
-                  onClick={handleOpen}
-                  className="h-2.5 w-2.5 rounded-full bg-[#27c93f] transition-transform hover:scale-110 active:scale-95"
-                  title="Expand"
-                />
+                {renderWindowControlButtons()}
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
                   {displayCard.title} Stream
                 </span>
@@ -1202,19 +1222,26 @@ export function SessionLiveStreamPreview({
               if (isText && textPreview) {
                 if (displayCard.kind === 'file') {
                   return (
-                    <div className="relative flex-1 min-h-0 w-full p-1">
-                      <div className="h-full w-full rounded-xl bg-slate-900/80 overflow-hidden flex flex-col">
-                        <CodePreview
-                          value={textPreview}
-                          language={textMedia?.format ?? undefined}
-                          className="h-full w-full min-h-0"
-                          scrollable
-                          textSize="xxs"
-                        />
-                      </div>
+                    <div className="relative flex-1 min-h-0 w-full p-1 flex flex-col">
+                      <CodePreview
+                        value={textPreview}
+                        language={textMedia?.format ?? undefined}
+                        className="flex-1 min-h-0 rounded-xl"
+                        scrollable
+                        textSize="xxs"
+                      />
                     </div>
                   );
                 }
+                // Render plain text status messages as centered text
+                if (textMedia?.format === 'plain') {
+                  return renderMediaShell(
+                    <div className="flex h-full w-full items-center justify-center p-4 text-center">
+                      <span className="text-sm font-medium text-slate-200">{textPreview}</span>
+                    </div>
+                  );
+                }
+                // Render ANSI terminal output via TerminalStreamView
                 return renderMediaShell(
                   <TerminalStreamView
                     content={textPreview}

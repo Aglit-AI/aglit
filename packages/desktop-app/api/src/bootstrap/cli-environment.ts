@@ -26,7 +26,7 @@ import { ProviderInvocationService } from '../services/provider/provider-invocat
 import { SessionsService } from '../services/sessions-service';
 import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
-import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../services/core/desktop-service';
 import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { UserInformationService } from '../services/user/user-information-service';
