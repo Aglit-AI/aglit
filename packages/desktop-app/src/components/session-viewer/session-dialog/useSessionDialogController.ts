@@ -973,7 +973,11 @@ const snapshotRecordingToLiveRecording = (
   };
 };
 
-const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStreamEntry | null => {
+const snapshotToLiveStreamEntry = (
+  snapshot: SessionLiveStreamSnapshot,
+  sessionId?: string | null,
+  options?: { assumeFinalized?: boolean }
+): LiveStreamEntry | null => {
   const media = snapshotMediaToLiveStreamMedia(snapshot.media);
   if (!media) {
     return null;
@@ -1078,7 +1082,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     looksTerminal || streamType === 'terminal' ? terminalTitle : snapshot.title || 'Live Stream';
 
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
-  const normalizedStatus: LiveStreamEntry['status'] =
+  let normalizedStatus: LiveStreamEntry['status'] =
     rawStatus === 'running'
       ? 'running'
       : rawStatus === 'error'
@@ -1086,6 +1090,9 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
         : rawStatus === 'ended'
           ? 'ended'
           : 'ended';
+  if (options?.assumeFinalized && normalizedStatus === 'running') {
+    normalizedStatus = 'ended';
+  }
 
   const hideTerminalText = hasInteractiveTerminal && normalizedStatus === 'running';
 
@@ -1278,6 +1285,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
 
   return {
     streamId: resolvedStreamId,
+    sessionId: sessionId ?? undefined,
     title,
     media: replayMissing ? errorMedia : finalMedia,
     streamType,
@@ -2553,7 +2561,8 @@ export function useSessionDialogController({
   const markActive = useSessionStreamingStore(state => state.markActive);
   const markComplete = useSessionStreamingStore(state => state.markComplete);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
-  const liveStreamMap = useSessionLiveStreams(sessionId);
+  const effectiveSessionId = sessionId ?? currentSession?.id ?? null;
+  const liveStreamMap = useSessionLiveStreams(effectiveSessionId);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
 
   const refreshQueuedMessages = useCallback(
@@ -2689,14 +2698,18 @@ export function useSessionDialogController({
     (
       targetSessionId: string | null | undefined,
       snapshots?: Record<string, SessionLiveStreamSnapshot> | null,
-      options: { force?: boolean } = {}
+      options: { force?: boolean; assumeFinalized?: boolean } = {}
     ) => {
       if (!targetSessionId || !snapshots || Object.keys(snapshots).length === 0) {
         return;
       }
 
       const snapshotEntries = Object.values(snapshots)
-        .map(snapshotToLiveStreamEntry)
+        .map(snapshot =>
+          snapshotToLiveStreamEntry(snapshot, targetSessionId, {
+            assumeFinalized: options.assumeFinalized,
+          })
+        )
         .filter((entry): entry is LiveStreamEntry => Boolean(entry));
 
       if (snapshotEntries.length === 0) {
@@ -2986,10 +2999,9 @@ export function useSessionDialogController({
       const existingEvents = sessionEventsManager.getSessionEvents(normalized.id);
       processedEventCountsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
-      applySnapshotsToLiveStreamStore(
-        normalized.id,
-        normalized.liveStreamSnapshots ?? undefined
-      );
+      applySnapshotsToLiveStreamStore(normalized.id, normalized.liveStreamSnapshots ?? undefined, {
+        assumeFinalized: true,
+      });
     },
     [appendPendingMessages, rebuildConversationFromEvents, applySnapshotsToLiveStreamStore]
     // markActive is a Zustand store method and is stable, no need to include in deps
@@ -3153,7 +3165,7 @@ export function useSessionDialogController({
         const storeState = useSessionStreamingStore.getState();
 
         let snapshotEntries = snapshotValues
-          .map(snapshotToLiveStreamEntry)
+          .map(snapshot => snapshotToLiveStreamEntry(snapshot, targetSessionId))
           .filter((entry): entry is LiveStreamEntry => Boolean(entry));
 
         if (snapshotEntries.length === 0) {
@@ -4655,31 +4667,76 @@ export function useSessionDialogController({
   }, [autoLaunch, handleStream, isOpen]);
 
   const liveStreams = useMemo(() => {
-    if (!liveStreamMap) {
-      return [];
-    }
-    return Object.values(liveStreamMap).sort((a, b) => {
-      const aCreated =
-        typeof a.createdAt === 'number' && Number.isFinite(a.createdAt)
-          ? a.createdAt
-          : a.updatedAt;
-      const bCreated =
-        typeof b.createdAt === 'number' && Number.isFinite(b.createdAt)
-          ? b.createdAt
-          : b.updatedAt;
-      if (aCreated !== bCreated) {
-        return bCreated - aCreated;
-      }
-      return b.updatedAt - a.updatedAt;
+    const normalizeAndSort = (entries: LiveStreamEntry[]): LiveStreamEntry[] =>
+      entries.sort((a, b) => {
+        const aCreated =
+          typeof a.createdAt === 'number' && Number.isFinite(a.createdAt)
+            ? a.createdAt
+            : a.updatedAt;
+        const bCreated =
+          typeof b.createdAt === 'number' && Number.isFinite(b.createdAt)
+            ? b.createdAt
+            : b.updatedAt;
+        if (aCreated !== bCreated) {
+          return bCreated - aCreated;
+        }
+        return b.updatedAt - a.updatedAt;
+      });
+
+    const storeEntries = liveStreamMap ? Object.values(liveStreamMap) : [];
+    const snapshotEntries =
+      currentSession?.liveStreamSnapshots && currentSession?.id
+        ? Object.values(currentSession.liveStreamSnapshots)
+            .map(snapshot => snapshotToLiveStreamEntry(snapshot, currentSession.id))
+            .filter((entry): entry is LiveStreamEntry => Boolean(entry))
+        : [];
+
+    const merged = new Map<string, LiveStreamEntry>();
+    storeEntries.forEach(entry => {
+      merged.set(entry.streamId, entry);
     });
-  }, [liveStreamMap]);
+
+    snapshotEntries.forEach(entry => {
+      if (!merged.has(entry.streamId)) {
+        merged.set(entry.streamId, entry);
+      }
+    });
+
+    if (merged.size > 0) {
+      console.log('[SessionDialog] Aggregated live stream entries', {
+        sessionId: sessionId ?? currentSession?.id ?? null,
+        storeCount: storeEntries.length,
+        snapshotCount: snapshotEntries.length,
+        mergedCount: merged.size,
+      });
+      return normalizeAndSort(Array.from(merged.values()));
+    }
+
+    console.log('[SessionDialog] No live streams available for session', {
+      sessionId: sessionId ?? currentSession?.id ?? null,
+      storeKeys: liveStreamMap ? Object.keys(liveStreamMap) : [],
+      snapshotCount: currentSession?.liveStreamSnapshots
+        ? Object.keys(currentSession.liveStreamSnapshots).length
+        : 0,
+    });
+
+    return [];
+  }, [liveStreamMap, currentSession?.liveStreamSnapshots, sessionId, currentSession?.id]);
 
   useEffect(() => {
-    if (!sessionId || !currentSession?.liveStreamSnapshots) {
+    const targetSessionId = sessionId ?? currentSession?.id ?? null;
+    if (!targetSessionId || !currentSession?.liveStreamSnapshots) {
       return;
     }
-    applySnapshotsToLiveStreamStore(sessionId, currentSession.liveStreamSnapshots);
-  }, [applySnapshotsToLiveStreamStore, sessionId, currentSession?.liveStreamSnapshots]);
+    applySnapshotsToLiveStreamStore(targetSessionId, currentSession.liveStreamSnapshots, {
+      assumeFinalized: true,
+    });
+  }, [
+    applySnapshotsToLiveStreamStore,
+    sessionId,
+    currentSession?.id,
+    currentSession?.liveStreamSnapshots,
+  ]);
 
   useEffect(() => {
     if (!recordingPollActive) {
@@ -4692,7 +4749,9 @@ export function useSessionDialogController({
     }
 
     const entries = Object.values(snapshots)
-      .map(snapshotToLiveStreamEntry)
+      .map(snapshot =>
+        snapshotToLiveStreamEntry(snapshot, currentSession?.id, { assumeFinalized: true })
+      )
       .filter((entry): entry is LiveStreamEntry => Boolean(entry));
 
     if (entries.length === 0) {

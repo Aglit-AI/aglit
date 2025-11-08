@@ -35,11 +35,6 @@ type ExtractedLLMInfo = {
   };
 };
 
-interface ConversationCacheEntry {
-  conversation: SessionConversation;
-  lastModified: number;
-}
-
 interface FileStreamHistoryEntry {
   id: string;
   summary: string;
@@ -59,7 +54,6 @@ interface FileStreamHistoryEntry {
 @injectable()
 export class SessionsService {
   private lastScanTime: Date | null = null;
-  private conversationCache: Map<string, ConversationCacheEntry> = new Map();
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
 
@@ -146,7 +140,6 @@ export class SessionsService {
     sessionId: string,
     agentId: string
   ): Promise<SessionConversation | null> {
-    const cacheKey = `${agentId}:${sessionId}`;
     const sessionPath = this.storageManager.getFullFilePath([
       'agents',
       agentId,
@@ -156,15 +149,7 @@ export class SessionsService {
 
     if (!fs.existsSync(sessionPath)) {
       console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
-      this.conversationCache.delete(cacheKey);
       return null;
-    }
-
-    const lastModified = this.getSessionLastModified(sessionPath);
-    const cachedEntry = this.conversationCache.get(cacheKey);
-
-    if (cachedEntry && cachedEntry.lastModified >= lastModified) {
-      return cachedEntry.conversation;
     }
 
     const metadata = await this.parseSessionMetadata(sessionPath, agentId, sessionId);
@@ -172,12 +157,6 @@ export class SessionsService {
       includeMessages: true,
       includeToolExecutions: true,
     });
-
-    if (conversation) {
-      this.conversationCache.set(cacheKey, { conversation, lastModified });
-    } else {
-      this.conversationCache.delete(cacheKey);
-    }
 
     return conversation;
   }
@@ -191,13 +170,6 @@ export class SessionsService {
 
     if (!fs.existsSync(agentsPath)) {
       console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
-      // Clear cache if agents directory doesn't exist
-      if (this.conversationCache.size > 0) {
-        verboseLog(
-          '🧹 [SessionHistoryService] Clearing cache because agents directory is missing'
-        );
-        this.clearCache();
-      }
       return sessions;
     }
 
@@ -232,25 +204,6 @@ export class SessionsService {
         } catch (error) {
           console.warn(`⚠️  [SessionHistoryService] Failed to parse session ${sessionDir}:`, error);
         }
-      }
-    }
-
-    // Clean up cache entries for sessions that no longer exist
-    const scannedSessionKeys = new Set(sessions.map(s => `${s.agentId}:${s.sessionId}`));
-    const cacheKeysToDelete: string[] = [];
-
-    for (const cacheKey of this.conversationCache.keys()) {
-      if (!scannedSessionKeys.has(cacheKey)) {
-        cacheKeysToDelete.push(cacheKey);
-      }
-    }
-
-    if (cacheKeysToDelete.length > 0) {
-      verboseLog(
-        `🧹 [SessionHistoryService] Removing ${cacheKeysToDelete.length} stale cache entries`
-      );
-      for (const key of cacheKeysToDelete) {
-        this.conversationCache.delete(key);
       }
     }
 
@@ -324,6 +277,16 @@ export class SessionsService {
       } catch (_) {
         // Ignore directory read errors
       }
+    }
+
+    const liveStreamStatePath = path.join(sessionPath, 'live-streams', 'state.json');
+    try {
+      if (fs.existsSync(liveStreamStatePath)) {
+        const liveStreamStat = fs.statSync(liveStreamStatePath);
+        lastModified = Math.max(lastModified, liveStreamStat.mtimeMs);
+      }
+    } catch (_) {
+      // Ignore live stream state errors
     }
 
     return lastModified;
@@ -1038,7 +1001,6 @@ ${toolsList}
    * Clear conversation cache
    */
   clearCache(): void {
-    this.conversationCache.clear();
     this.agentNameCache.clear();
     this.userAgentCacheLoaded = false;
     verboseLog('🧹 [SessionHistoryService] Cache cleared');
@@ -1048,8 +1010,11 @@ ${toolsList}
    * Refresh a specific session conversation
    */
   async refreshSession(agentId: string, sessionId: string): Promise<void> {
-    const cacheKey = `${agentId}:${sessionId}`;
-    this.conversationCache.delete(cacheKey);
+    // No-op now that sessions are read directly from disk
+    verboseLog('ℹ️ [SessionHistoryService] refreshSession no longer caches results', {
+      agentId,
+      sessionId,
+    });
   }
 
   /**
@@ -1199,10 +1164,6 @@ ${toolsList}
 
     await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
 
-    // Clear cache to force reload on next read
-    const cacheKey = `${agentId}:${sessionId}`;
-    this.conversationCache.delete(cacheKey);
-
     verboseLog(
       `✅ [SessionsService] Logged user action: ${action.action} for session ${sessionId}`
     );
@@ -1245,10 +1206,6 @@ ${toolsList}
     const logLine = JSON.stringify(userMessage) + '\n';
 
     await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
-
-    // Clear cache to force reload on next read
-    const cacheKey = `${agentId}:${sessionId}`;
-    this.conversationCache.delete(cacheKey);
 
     verboseLog(
       `✅ [SessionsService] Logged user message for session ${sessionId}: ${message.content.substring(0, 50)}...`

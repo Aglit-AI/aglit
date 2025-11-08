@@ -169,6 +169,7 @@ export function InteractiveTerminal({
           <TerminalStreamView
             content={terminalState.content}
             chunk={terminalState.lastChunk}
+            chunkRevision={terminalState.lastChunkRevision}
             className={inline ? 'h-full' : undefined}
             interactive={!disableInput}
             showHeader

@@ -787,6 +787,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
           : Date.now();
       const normalizedEntry: LiveStreamEntry = {
         ...entry,
+        sessionId,
         streamId: normalizedStreamId,
         createdAt: normalizedCreatedAt,
         updatedAt: normalizedUpdatedAt,

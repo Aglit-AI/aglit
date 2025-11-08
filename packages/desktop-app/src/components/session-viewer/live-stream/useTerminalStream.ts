@@ -21,6 +21,7 @@ interface UseTerminalStreamResult {
   content: string;
   status: TerminalStreamStatus;
   lastChunk: string | null;
+  lastChunkRevision: number;
   sendInput: (data: string) => void;
   resize: (dimensions: { cols: number; rows: number }) => void;
 }
@@ -53,6 +54,7 @@ interface RegistryEntry {
   pendingBroadcast: number | null;
   privacyMode: 'standard' | 'private';
   pendingChunks: string[];
+  chunkRevision: number;
 }
 
 const registry = new Map<string, RegistryEntry>();
@@ -202,13 +204,17 @@ const extractAgentId = (metadata: Record<string, unknown> | null | undefined): s
 };
 
 const broadcastImmediate = (entry: RegistryEntry) => {
-  const pendingChunk =
-    entry.pendingChunks.length > 0 ? entry.pendingChunks.join('') : null;
-  entry.pendingChunks = [];
+  let chunkPayload: string | null = null;
+  if (entry.pendingChunks.length > 0) {
+    chunkPayload = entry.pendingChunks.join('');
+    entry.pendingChunks = [];
+    entry.chunkRevision += 1;
+  }
   const snapshot = {
     content: entry.content,
     status: entry.status,
-    chunk: pendingChunk,
+    chunk: chunkPayload,
+    chunkRevision: entry.chunkRevision,
   };
   entry.subscribers.forEach(subscriber => {
     try {
@@ -297,9 +303,6 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
 
   if (payload.type === 'init') {
     const rawInitChunk = payload.chunk ?? '';
-    if (rawInitChunk) {
-      entry.pendingChunks.push(rawInitChunk);
-    }
     const nextChunk = normalizeStreamChunk(rawInitChunk);
     const next = appendTerminalText('', nextChunk).slice(-MAX_TERMINAL_BUFFER);
     console.log('[useTerminalStream] Init payload processed:', {
@@ -728,6 +731,7 @@ const ensureEntry = ({
     pendingBroadcast: null,
     privacyMode: explicitPrivacy,
     pendingChunks: [],
+    chunkRevision: 0,
   };
 
   registry.set(key, entry);
@@ -762,11 +766,17 @@ export function useTerminalStream({
     metadataRef.current = metadata;
   }, [metadata]);
 
-  const stateRef = useRef<{ content: string; status: TerminalStreamStatus; chunk: string | null }>({
-    content: initialContent ?? '',
-    status: 'running',
-    chunk: null,
-  });
+const stateRef = useRef<{
+  content: string;
+  status: TerminalStreamStatus;
+  chunk: string | null;
+  chunkRevision: number;
+}>({
+  content: initialContent ?? '',
+  status: 'running',
+  chunk: null,
+  chunkRevision: 0,
+});
   const [, forceRender] = useState(0);
 
   const entryRef = useRef<RegistryEntry | null>(null);
@@ -866,6 +876,7 @@ export function useTerminalStream({
         content: initialContent ?? '',
         status: 'running',
         chunk: null,
+        chunkRevision: 0,
       };
       return;
     }
@@ -882,11 +893,18 @@ export function useTerminalStream({
     });
     entryRef.current = entry;
 
-    const subscriber = (next: { content: string; status: TerminalStreamStatus; chunk?: string | null }) => {
+    const subscriber = (next: {
+      content: string;
+      status: TerminalStreamStatus;
+      chunk?: string | null;
+      chunkRevision?: number;
+    }) => {
       stateRef.current = {
         content: next.content,
         status: next.status,
         chunk: next.chunk ?? null,
+        chunkRevision:
+          typeof next.chunkRevision === 'number' ? next.chunkRevision : stateRef.current.chunkRevision,
       };
       forceRender(value => value + 1);
     };
@@ -896,7 +914,12 @@ export function useTerminalStream({
       streamId: entry.streamId,
       totalSubscribers: entry.subscribers.size,
     });
-    subscriber({ content: entry.content, status: entry.status, chunk: null });
+    subscriber({
+      content: entry.content,
+      status: entry.status,
+      chunk: null,
+      chunkRevision: entry.chunkRevision,
+    });
 
     return () => {
       entry.subscribers.delete(subscriber);
@@ -1003,6 +1026,7 @@ export function useTerminalStream({
     content: stateRef.current.content,
     status: stateRef.current.status,
     lastChunk: stateRef.current.chunk ?? null,
+    lastChunkRevision: stateRef.current.chunkRevision,
     sendInput,
     resize,
   };
