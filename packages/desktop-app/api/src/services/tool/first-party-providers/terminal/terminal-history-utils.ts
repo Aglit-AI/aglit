@@ -14,6 +14,25 @@ export interface TerminalHistoryPaths {
   terminalBufferDir: string;
 }
 
+const SHARED_ROOT_PREFIX = '~/.aglit-ai';
+
+const toSharedPath = (value?: string): string | undefined => {
+  if (!value) {
+    return undefined;
+  }
+
+  if (value.startsWith(`${SHARED_ROOT_PREFIX}/`) || value === SHARED_ROOT_PREFIX) {
+    return value;
+  }
+
+  const trimmed = value.replace(/^\/+/, '');
+  if (!trimmed) {
+    return SHARED_ROOT_PREFIX;
+  }
+
+  return `${SHARED_ROOT_PREFIX}/${trimmed}`;
+};
+
 export function buildTerminalHistoryPaths(
   sessionId: string,
   terminalId: string,
@@ -61,27 +80,35 @@ export function augmentResultWithTerminalHistory(
 
   const content = Array.isArray(result.content) ? [...result.content] : [];
 
+  const sharedStorageNamespace = toSharedPath(paths.storageNamespace);
+  const sharedTerminalJsonPath = toSharedPath(paths.terminalJsonPath);
+  const sharedMetadataPath = toSharedPath(paths.metadataPath);
+  const sharedCommandsDir = toSharedPath(paths.commandsDir);
+  const sharedLogsDir = toSharedPath(paths.logsDir);
+  const sharedSnapshotsDir = toSharedPath(paths.snapshotsDir);
+  const sharedTerminalBufferDir = toSharedPath(paths.terminalBufferDir);
+
   const terminalMetadata =
     metadataMode === 'minimal'
       ? ({
           terminalId: paths.terminalId,
-          terminalJsonPath: paths.terminalJsonPath,
+          terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
         } as const)
       : ({
           sessionId: paths.sessionId,
           terminalId: paths.terminalId,
           agentId: paths.agentId,
-          storageNamespace: paths.storageNamespace,
-          terminalJsonPath: paths.terminalJsonPath,
-          metadataPath: paths.metadataPath,
-          commandsDir: paths.commandsDir,
-          logsDir: paths.logsDir,
-          snapshotsDir: paths.snapshotsDir,
-          terminalBufferDir: paths.terminalBufferDir,
+          storageNamespace: sharedStorageNamespace ?? paths.storageNamespace,
+          terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
+          metadataPath: sharedMetadataPath ?? paths.metadataPath,
+          commandsDir: sharedCommandsDir ?? paths.commandsDir,
+          logsDir: sharedLogsDir ?? paths.logsDir,
+          snapshotsDir: sharedSnapshotsDir ?? paths.snapshotsDir,
+          terminalBufferDir: sharedTerminalBufferDir ?? paths.terminalBufferDir,
         } as const);
 
   if (includeInstructions) {
-    const tipText = `\n\n**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Terminal data file: \`${paths.terminalJsonPath}\` (contains command-history, metadata, and terminalBacklog)\n- View full terminal output: \`jq '.terminalBacklog.content' ${paths.terminalJsonPath}\`\n- View command history: \`jq '."command-history"' ${paths.terminalJsonPath}\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs & buffers: \`${paths.logsDir}\`, \`${paths.terminalBufferDir}\`\n- Snapshots: \`${paths.snapshotsDir}\`\nTry: \`jq '."command-history"[] | select(.exitCode != 0)' ${paths.terminalJsonPath}\` to surface failed commands.`;
+    const tipText = `\n\n**Explore Terminal History**\n- Storage namespace: \`${sharedStorageNamespace ?? paths.storageNamespace}\`\n- Terminal data file: \`${sharedTerminalJsonPath ?? paths.terminalJsonPath}\` (contains command-history, metadata, and terminalBacklog)\n- View full terminal output: \`jq '.terminalBacklog.content' ${sharedTerminalJsonPath ?? paths.terminalJsonPath}\`\n- View command history: \`jq '."command-history"' ${sharedTerminalJsonPath ?? paths.terminalJsonPath}\`\n- Individual command artifacts: \`${sharedCommandsDir ?? paths.commandsDir}\`\n- Logs & buffers: \`${sharedLogsDir ?? paths.logsDir}\`, \`${sharedTerminalBufferDir ?? paths.terminalBufferDir}\`\n- Snapshots: \`${sharedSnapshotsDir ?? paths.snapshotsDir}\`\nTry: \`jq '."command-history"[] | select(.exitCode != 0)' ${sharedTerminalJsonPath ?? paths.terminalJsonPath}\` to surface failed commands.`;
 
     const firstTextEntryIndex = content.findIndex(entry => entry?.type === 'text' && typeof entry.text === 'string');
     if (firstTextEntryIndex >= 0) {
@@ -93,7 +120,7 @@ export function augmentResultWithTerminalHistory(
     } else {
       content.push({
         type: 'text',
-        text: `**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Terminal data file: \`${paths.terminalJsonPath}\` (contains command-history, metadata, and terminalBacklog)\n- View full output: \`jq '.terminalBacklog.content' ${paths.terminalJsonPath}\`\n- View command history: \`jq '."command-history"' ${paths.terminalJsonPath}\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs: \`${paths.logsDir}\`\n- Snapshots: \`${paths.snapshotsDir}\``
+        text: `**Explore Terminal History**\n- Storage namespace: \`${sharedStorageNamespace ?? paths.storageNamespace}\`\n- Terminal data file: \`${sharedTerminalJsonPath ?? paths.terminalJsonPath}\` (contains command-history, metadata, and terminalBacklog)\n- View full output: \`jq '.terminalBacklog.content' ${sharedTerminalJsonPath ?? paths.terminalJsonPath}\`\n- View command history: \`jq '."command-history"' ${sharedTerminalJsonPath ?? paths.terminalJsonPath}\`\n- Individual command artifacts: \`${sharedCommandsDir ?? paths.commandsDir}\`\n- Logs: \`${sharedLogsDir ?? paths.logsDir}\`\n- Snapshots: \`${sharedSnapshotsDir ?? paths.snapshotsDir}\``
       });
     }
   }
@@ -121,7 +148,7 @@ export function augmentResultWithTerminalHistory(
   if (metadataMode === 'minimal') {
     Object.assign(targetMetadata, {
       terminalId: paths.terminalId,
-      terminalJsonPath: paths.terminalJsonPath,
+      terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
     });
   } else {
     Object.assign(targetMetadata, {
@@ -129,7 +156,7 @@ export function augmentResultWithTerminalHistory(
       sessionId: paths.sessionId,
       terminalId: paths.terminalId,
       agentId: paths.agentId,
-      terminalJsonPath: paths.terminalJsonPath,
+      terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
     });
   }
 

@@ -93,7 +93,7 @@ export const CodePreview = ({
   const textSizeClass = (() => {
     switch (textSize) {
       case 'xxs':
-        return 'text-[11px]';
+        return 'text-[10px]';
       case 'xs':
         return 'text-xs';
       case 'base':
@@ -115,7 +115,7 @@ export const CodePreview = ({
         ) : null}
         <div className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}>
           <pre
-            className={`hljs m-0 whitespace-pre leading-relaxed font-mono text-slate-100 ${textSizeClass}`}
+            className={`hljs m-0 p-3 whitespace-pre leading-relaxed font-mono text-slate-100 ${textSizeClass}`}
           >
             <code
               className={resolvedLanguage ? `language-${resolvedLanguage}` : undefined}

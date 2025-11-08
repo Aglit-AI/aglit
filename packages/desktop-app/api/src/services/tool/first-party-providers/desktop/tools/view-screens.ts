@@ -70,8 +70,8 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             `- Bounds: x:${frame.bounds.x}, y:${frame.bounds.y}, width:${frame.bounds.width}, height:${frame.bounds.height}`
           );
         }
-        if (frame.sessionAssetUri) {
-          lines.push(`- Session asset: \`${frame.sessionAssetUri}\``);
+        if (typeof frame.screenshotPath === 'string') {
+          lines.push(`- Screenshot: \`${frame.screenshotPath}\``);
         }
         lines.push('');
       });
@@ -82,7 +82,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           streamId: frame.streamId,
           bounds: frame.bounds,
           reusedFromLiveStream: true,
-          sessionAssetUri: frame.sessionAssetUri ?? null,
+          screenshotPath: frame.screenshotPath ?? null,
         })),
         reusedFromLiveStream: true,
         timestamp: new Date().toISOString(),
@@ -113,8 +113,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             source: 'desktop_stream',
             streamId: frame.streamId,
             displayId: frame.displayId,
-            sessionAssetUri: frame.sessionAssetUri,
-            sharedPath: frame.sharedPath,
+            screenshotPath: frame.screenshotPath,
             metadata: frame.metadata ?? null,
           },
         } as any);
@@ -135,12 +134,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       primary: boolean;
       bounds: { x: number; y: number; width: number; height: number };
       screenshot: {
-        fileUri: string;
-        sessionAssetUri?: string;
-        sharedPath?: string;
-        assetPath?: string;
         filename: string;
         format: 'png' | 'jpg';
+        screenshotPath: string;
       };
     }>;
 
@@ -156,12 +152,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           primary: Boolean(display.primary),
           bounds: { ...display.bounds },
           screenshot: {
-            fileUri: capture.fileUri,
-            sessionAssetUri: capture.sessionAssetUri,
-            sharedPath: capture.sharedPath,
-            assetPath: capture.assetPath,
             filename: capture.filename,
             format: capture.format,
+            screenshotPath: capture.screenshotPath,
           },
         });
       } catch (error: any) {
@@ -181,8 +174,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
 
     for (const capture of captures) {
       const bounds = capture.bounds;
-      const screenshotRef =
-        capture.screenshot.sessionAssetUri ?? capture.screenshot.sharedPath ?? capture.screenshot.fileUri;
+      const screenshotRef = capture.screenshot.screenshotPath ?? 'Unavailable';
       const label = capture.primary ? ' (Primary)' : '';
       lines.push(`**Display ${capture.displayId}${label}**`);
       lines.push(
@@ -225,8 +217,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       label: string | null;
       base64: string;
       mimeType: string;
-      sessionAssetUri?: string;
-      sharedPath?: string;
+      screenshotPath?: string;
       bounds?: { x: number; y: number; width: number; height: number } | null;
       metadata?: Record<string, unknown> | null;
     }>
@@ -247,8 +238,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         label: string | null;
         base64: string;
         mimeType: string;
-        sessionAssetUri?: string;
-        sharedPath?: string;
+        screenshotPath?: string;
         bounds?: { x: number; y: number; width: number; height: number } | null;
         metadata?: Record<string, unknown> | null;
       }> = [];
@@ -303,6 +293,10 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             ? (metadata.bounds as { x: number; y: number; width: number; height: number })
             : null;
 
+        const screenshotPath =
+          (metadata?.previewFrameSharedPath as string | undefined) ??
+          (metadata?.sharedPath as string | undefined);
+
         frames.push({
           streamId,
           displayId,
@@ -315,12 +309,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             typeof media.mimeType === 'string' && media.mimeType.trim().length > 0
               ? media.mimeType
               : 'image/png',
-          sessionAssetUri:
-            (metadata?.previewFramePath as string | undefined) ??
-            (typeof media.path === 'string' ? media.path : undefined),
-          sharedPath:
-            (metadata?.previewFrameSharedPath as string | undefined) ??
-            (metadata?.sharedPath as string | undefined),
+          screenshotPath,
           bounds,
           metadata,
         });

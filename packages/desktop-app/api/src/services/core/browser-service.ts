@@ -1,13 +1,12 @@
-import { randomUUID } from 'crypto';
-import { PathManager } from '../../utils/path-manager';
 import { exec, execFile } from 'child_process';
+import { randomUUID } from 'crypto';
 import { screen } from 'electron';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
 import * as net from 'net';
-import * as path from 'path';
 import * as os from 'os';
+import * as path from 'path';
 import type {
   Browser,
   BrowserContext,
@@ -18,12 +17,13 @@ import type {
 } from 'playwright';
 import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
+import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
+import { SessionReplayService } from '../live-stream/session-replay-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
+import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
-import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
-import { SessionReplayService } from '../live-stream/session-replay-service';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -6881,28 +6881,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const hostActionsPath = path.join(sessionPath, 'user-actions.json');
 
     return {
-      sessionPath:
-        this.toSessionAssetUri(sessionPath) ?? this.toSharedPath(sessionPath) ?? sessionPath,
-      screenshotPath:
-        this.toSessionAssetUri(hostScreenshotPath) ??
-        this.toSharedPath(hostScreenshotPath) ??
-        hostScreenshotPath,
-      networkRequestsPath:
-        this.toSessionAssetUri(hostNetworkPath) ??
-        this.toSharedPath(hostNetworkPath) ??
-        hostNetworkPath,
-      consoleLogsPath:
-        this.toSessionAssetUri(hostConsolePath) ??
-        this.toSharedPath(hostConsolePath) ??
-        hostConsolePath,
-      pageMetadataPath:
-        this.toSessionAssetUri(hostMetadataPath) ??
-        this.toSharedPath(hostMetadataPath) ??
-        hostMetadataPath,
-      userActionsPath:
-        this.toSessionAssetUri(hostActionsPath) ??
-        this.toSharedPath(hostActionsPath) ??
-        hostActionsPath,
+      sessionPath: this.toPreferredSharedPath(sessionPath),
+      screenshotPath: this.toPreferredSharedPath(hostScreenshotPath),
+      networkRequestsPath: this.toPreferredSharedPath(hostNetworkPath),
+      consoleLogsPath: this.toPreferredSharedPath(hostConsolePath),
+      pageMetadataPath: this.toPreferredSharedPath(hostMetadataPath),
+      userActionsPath: this.toPreferredSharedPath(hostActionsPath),
       hostPaths: {
         sessionPath,
         screenshotPath: hostScreenshotPath,
@@ -6929,26 +6913,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const metadataHost = path.join(hostCapturePath, 'page-metadata.json');
 
     return {
-      capturePath:
-        this.toSessionAssetUri(hostCapturePath) ??
-        this.toSharedPath(hostCapturePath) ??
-        hostCapturePath,
-      screenshotPath:
-        this.toSessionAssetUri(screenshotHost) ??
-        this.toSharedPath(screenshotHost) ??
-        screenshotHost,
-      indexHtmlPath: this.toSessionAssetUri(indexHost) ?? this.toSharedPath(indexHost) ?? indexHost,
-      networkRequestsPath:
-        this.toSessionAssetUri(networkHost) ?? this.toSharedPath(networkHost) ?? networkHost,
-      consoleLogsPath:
-        this.toSessionAssetUri(consoleHost) ?? this.toSharedPath(consoleHost) ?? consoleHost,
-      pageMetadataPath:
-        this.toSessionAssetUri(metadataHost) ?? this.toSharedPath(metadataHost) ?? metadataHost,
-      traceZipPath: hostTraceZipPath
-        ? (this.toSessionAssetUri(hostTraceZipPath) ??
-          this.toSharedPath(hostTraceZipPath) ??
-          hostTraceZipPath)
-        : undefined,
+      capturePath: this.toPreferredSharedPath(hostCapturePath),
+      screenshotPath: this.toPreferredSharedPath(screenshotHost),
+      indexHtmlPath: this.toPreferredSharedPath(indexHost),
+      networkRequestsPath: this.toPreferredSharedPath(networkHost),
+      consoleLogsPath: this.toPreferredSharedPath(consoleHost),
+      pageMetadataPath: this.toPreferredSharedPath(metadataHost),
+      traceZipPath: hostTraceZipPath ? this.toPreferredSharedPath(hostTraceZipPath) : undefined,
       hostPaths: {
         capturePath: hostCapturePath,
         screenshotPath: screenshotHost,
@@ -7004,8 +6975,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
     const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
+    const sanitizedSessionPaths = this.sanitizePathDetails(sessionPaths)!;
 
     const capturePaths = this.buildCapturePathDetails(capturePath);
+    const sanitizedCapturePaths = this.sanitizePathDetails(capturePaths);
     if (capturePaths) {
       await this.ensureCaptureArtifacts(session, capturePaths, {
         title,
@@ -7037,14 +7010,16 @@ Remember: This data persists until the browser session is closed. Use it to unde
       sessionStats,
       pageMetadata,
       paths: {
-        session: sessionPaths,
-        capture: capturePaths,
+        session: sanitizedSessionPaths,
+        capture: sanitizedCapturePaths,
       },
-      capturePath: capturePaths?.capturePath,
-      screenshotPath: capturePaths?.screenshotPath ?? sessionPaths.screenshotPath,
-      indexHtmlPath: capturePaths?.indexHtmlPath,
-      networkRequestsPath: capturePaths?.networkRequestsPath ?? sessionPaths.networkRequestsPath,
-      consoleLogsPath: capturePaths?.consoleLogsPath ?? sessionPaths.consoleLogsPath,
+      capturePath: sanitizedCapturePaths?.capturePath,
+      screenshotPath: sanitizedCapturePaths?.screenshotPath ?? sanitizedSessionPaths.screenshotPath,
+      indexHtmlPath: sanitizedCapturePaths?.indexHtmlPath,
+      networkRequestsPath:
+        sanitizedCapturePaths?.networkRequestsPath ?? sanitizedSessionPaths.networkRequestsPath,
+      consoleLogsPath:
+        sanitizedCapturePaths?.consoleLogsPath ?? sanitizedSessionPaths.consoleLogsPath,
     };
 
     return metadata;
@@ -7078,8 +7053,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
     const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
+    const sanitizedSessionPaths = this.sanitizePathDetails(sessionPaths)!;
 
     const capturePaths = this.buildCapturePathDetails(options?.capturePath, options?.traceZipPath);
+    const sanitizedCapturePaths = this.sanitizePathDetails(capturePaths);
 
     const metadata: BrowserToolMetadata = {
       sessionId,
@@ -7105,15 +7082,17 @@ Remember: This data persists until the browser session is closed. Use it to unde
         agentId: session.agentId,
       },
       paths: {
-        session: sessionPaths,
-        capture: capturePaths,
+        session: sanitizedSessionPaths,
+        capture: sanitizedCapturePaths,
       },
-      capturePath: capturePaths?.capturePath,
-      screenshotPath: sessionPaths.screenshotPath,
-      indexHtmlPath: capturePaths?.indexHtmlPath,
-      networkRequestsPath: capturePaths?.networkRequestsPath ?? sessionPaths.networkRequestsPath,
-      consoleLogsPath: capturePaths?.consoleLogsPath ?? sessionPaths.consoleLogsPath,
-      traceZipPath: capturePaths?.traceZipPath,
+      capturePath: sanitizedCapturePaths?.capturePath,
+      screenshotPath: sanitizedSessionPaths.screenshotPath,
+      indexHtmlPath: sanitizedCapturePaths?.indexHtmlPath,
+      networkRequestsPath:
+        sanitizedCapturePaths?.networkRequestsPath ?? sanitizedSessionPaths.networkRequestsPath,
+      consoleLogsPath:
+        sanitizedCapturePaths?.consoleLogsPath ?? sanitizedSessionPaths.consoleLogsPath,
+      traceZipPath: sanitizedCapturePaths?.traceZipPath,
     };
 
     return metadata;
@@ -7142,6 +7121,33 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const relative = path.relative(userDataRoot, normalizedHost).split(path.sep).join('/');
     return relative ? `~/.aglit-ai/${relative}` : '~/.aglit-ai';
+  }
+
+  private toPreferredSharedPath(hostPath: string | null | undefined): string {
+    if (!hostPath) {
+      return 'Unavailable';
+    }
+
+    const shared = this.toSharedPath(hostPath);
+    if (shared) {
+      return shared;
+    }
+
+    console.warn(
+      `⚠️ [BrowserService] Unable to map path to ~/.aglit-ai shared location: ${hostPath}`
+    );
+    return hostPath;
+  }
+
+  private sanitizePathDetails<T extends { hostPaths?: Record<string, any> }>(
+    details?: T | null
+  ): Omit<T, 'hostPaths'> | undefined {
+    if (!details) {
+      return undefined;
+    }
+
+    const { hostPaths: _hostPaths, ...rest } = details;
+    return rest as Omit<T, 'hostPaths'>;
   }
 
   toSessionAssetUri(hostPath: string | null | undefined): string | undefined {
@@ -7361,6 +7367,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       session.browserId
     );
     const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
+    const sanitizedSessionPaths = this.sanitizePathDetails(sessionPaths)!;
 
     return {
       sessionId: session.sessionId,
@@ -7380,14 +7387,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
         agentId: session.agentId,
       },
       paths: {
-        session: sessionPaths,
+        session: sanitizedSessionPaths,
         capture: undefined,
       },
       capturePath: undefined,
-      screenshotPath: sessionPaths.screenshotPath,
+      screenshotPath: sanitizedSessionPaths.screenshotPath,
       indexHtmlPath: undefined,
-      networkRequestsPath: sessionPaths.networkRequestsPath,
-      consoleLogsPath: sessionPaths.consoleLogsPath,
+      networkRequestsPath: sanitizedSessionPaths.networkRequestsPath,
+      consoleLogsPath: sanitizedSessionPaths.consoleLogsPath,
     };
   }
 

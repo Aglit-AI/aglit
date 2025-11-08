@@ -198,6 +198,8 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
       if (args.width !== undefined) changedProps.push(`width: ${newBounds.width}`);
       if (args.height !== undefined) changedProps.push(`height: ${newBounds.height}`);
 
+      const screenshotPath = screenshot?.screenshotPath;
+
       const successSummary =
         `Window bounds updated for ${appName}` +
         `\n\n**Window ID:** ${windowId}` +
@@ -205,9 +207,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         `\n**Changes:** ${changedProps.join(', ')}` +
         `\n**New Bounds:** x:${newBounds.x}, y:${newBounds.y}, ${newBounds.width}×${newBounds.height}` +
         (ensureVisible ? '\n**Ensure Visible:** true' : '') +
-        (screenshot?.sessionAssetUri
-          ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``
-          : '');
+        (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : '');
 
       return this.formatSuccessResult(
         successSummary,
@@ -219,7 +219,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
           newBounds,
           ensureVisible,
           desktopAppleBundleId: bundleId,
-          latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
+          screenshotPath,
         },
         {
           bundleId,

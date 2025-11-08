@@ -249,6 +249,9 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         console.warn('⚠️ [AppMenuSelect] Failed to capture menu bar after selection:', error);
       }
 
+      const screenshotPath = screenshot?.screenshotPath;
+      const menuBarPath = menuBarCapture?.screenshotPath;
+
       const successSummary =
         `Menu item selected in ${appName}` +
         `\n\n**Menu Path:** ${formattedPath}` +
@@ -258,12 +261,8 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         (windowId !== undefined ? `\n**Window ID:** ${windowId}` : '') +
         (includeHidden ? '\n**Include Hidden:** true' : '') +
         (!exactMatch ? '\n**Exact Match:** false' : '') +
-        (screenshot?.sessionAssetUri
-          ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``
-          : '') +
-        (menuBarCapture?.sessionAssetUri
-          ? `\n\n📍 Menu bar snapshot at \`${menuBarCapture.sessionAssetUri}\``
-          : '');
+        (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : '') +
+        (menuBarPath ? `\n\n📍 Menu bar snapshot at \`${menuBarPath}\`` : '');
 
       return this.formatSuccessResult(
         successSummary,
@@ -277,15 +276,15 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
           includeHidden,
           exactMatch,
           desktopAppleBundleId: bundleId,
-          latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
-          menuBarCapture: menuBarCapture?.sessionAssetUri ?? menuBarCapture?.fileUri,
+          screenshotPath,
+          menuBarScreenshotPath: menuBarPath,
         },
         {
           bundleId,
           appName,
           menuBar,
           menuPath,
-          menuBarCapture: menuBarCapture?.sessionAssetUri ?? menuBarCapture?.fileUri,
+          menuBarCapturePath: menuBarPath,
           action: 'menu-select',
         }
       );

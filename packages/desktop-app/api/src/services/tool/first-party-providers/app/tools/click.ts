@@ -367,6 +367,7 @@ export class AppClickTool extends BaseDesktopTool {
       }
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
+      const screenshotPath = screenshot?.screenshotPath;
       if (windowBounds && coordinateSystem === 'screen' && !windowCoordinates) {
         const relativeX = screenX - windowBounds.x;
         const relativeY = screenY - windowBounds.y;
@@ -404,9 +405,7 @@ export class AppClickTool extends BaseDesktopTool {
             : '') +
           `\n\n✨ **Focus preserved** - User's current window restored after click` +
           (windowFocused ? `\n🔍 Target window was brought to front before clicking` : '') +
-          (screenshot?.sessionAssetUri
-            ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``
-            : ''),
+          (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : ''),
         {
           bundleId,
           appBundleId: bundleId,
@@ -424,7 +423,7 @@ export class AppClickTool extends BaseDesktopTool {
           windowBounds,
           timestamp: new Date().toISOString(),
           desktopAppleBundleId: bundleId,
-          latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
+          screenshotPath,
           coordinateReinterpreted,
         },
         {

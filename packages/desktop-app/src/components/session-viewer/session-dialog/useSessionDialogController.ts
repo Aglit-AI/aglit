@@ -776,7 +776,6 @@ const resolveImageMediaFromMetadata = (
   const candidateKeys = [
     'sessionAssetUri',
     'fileUri',
-    'sharedPath',
     'outputPath',
     'hostScreenshotPath',
     'screenshotPath',
@@ -826,7 +825,7 @@ const resolveImageMediaFromMetadata = (
     records.find(
       record =>
         typeof record.sessionAssetUri === 'string' ||
-        typeof record.sharedPath === 'string' ||
+        typeof record.screenshotPath === 'string' ||
         typeof record.outputPath === 'string'
     ) ?? records[0];
 
@@ -1069,7 +1068,11 @@ const snapshotToLiveStreamEntry = (
     rawStreamType === 'browser' ||
     rawStreamType === 'app' ||
     rawStreamType === 'desktop' ||
-    rawStreamType === 'terminal'
+    rawStreamType === 'terminal' ||
+    rawStreamType === 'file' ||
+    rawStreamType === 'image' ||
+    rawStreamType === 'video' ||
+    rawStreamType === 'annotation'
       ? rawStreamType
       : 'other';
 
@@ -1779,11 +1782,11 @@ const appendToolStreamUpdate = ({
       ? (resolvedImageMedia.media.metadata as Record<string, unknown> | undefined)
       : undefined;
   const derivedScreenshotPath =
+    (screenshotMetadataRecord && typeof screenshotMetadataRecord.screenshotPath === 'string'
+      ? (screenshotMetadataRecord.screenshotPath as string)
+      : undefined) ??
     (screenshotMetadataRecord && typeof screenshotMetadataRecord.sessionAssetUri === 'string'
       ? (screenshotMetadataRecord.sessionAssetUri as string)
-      : undefined) ??
-    (screenshotMetadataRecord && typeof screenshotMetadataRecord.sharedPath === 'string'
-      ? (screenshotMetadataRecord.sharedPath as string)
       : undefined) ??
     (screenshotMetadataRecord && typeof screenshotMetadataRecord.fileUri === 'string'
       ? (screenshotMetadataRecord.fileUri as string)
@@ -2221,7 +2224,7 @@ const appendToolStreamUpdate = ({
       'desktopAppleBundleId',
       'latestScreenshot',
       'sessionAssetUri',
-      'sharedPath',
+      'screenshotPath',
       'outputPath',
     ];
     metadataKeys.forEach(key => {

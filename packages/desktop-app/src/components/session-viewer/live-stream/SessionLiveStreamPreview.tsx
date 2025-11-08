@@ -1201,15 +1201,18 @@ export function SessionLiveStreamPreview({
 
               if (isText && textPreview) {
                 if (displayCard.kind === 'file') {
-                  return renderMediaShell(
-                    <CodePreview
-                      value={textPreview}
-                      language={textMedia?.format ?? undefined}
-                      className="h-full w-full min-h-0"
-                      scrollable
-                      textSize="xxs"
-                    />,
-                    { scrollable: true, className: 'max-h-[260px]' }
+                  return (
+                    <div className="relative flex-1 min-h-0 w-full p-1">
+                      <div className="h-full w-full rounded-xl bg-slate-900/80 overflow-hidden flex flex-col">
+                        <CodePreview
+                          value={textPreview}
+                          language={textMedia?.format ?? undefined}
+                          className="h-full w-full min-h-0"
+                          scrollable
+                          textSize="xxs"
+                        />
+                      </div>
+                    </div>
                   );
                 }
                 return renderMediaShell(

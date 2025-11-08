@@ -14,10 +14,7 @@ export interface SessionDirectoryInfo {
 }
 
 export interface LatestScreenshotMetadata {
-  fileUri?: string;
-  sessionAssetUri?: string;
-  sharedPath?: string;
-  assetPath?: string;
+  screenshotPath?: string;
   timestamp?: string;
   appName?: string;
   bundleId?: string;

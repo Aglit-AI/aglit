@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -750,32 +751,44 @@ export class SessionReplayService {
             storageManager,
             agentId,
             sessionId,
-            existingMedia
+            existingMedia,
+            streamId
           );
-          try {
-            console.log(
-              `🎥 [SessionReplayService] Generating video recording for ${streamId} from frame: ${lastFramePath}`
+          if (!lastFramePath || !fs.existsSync(lastFramePath)) {
+            console.warn(
+              `⚠️ [SessionReplayService] No local frame available for ${streamId}; skipping replay synthesis`
             );
-            recordingInfo = await desktopService.ensureDesktopRecordingAssetsFromImage(
-              sessionId,
-              agentId,
-              streamId,
-              lastFramePath
-            );
-            if (recordingInfo?.recordingPath) {
+          } else {
+            try {
               console.log(
-                `✅ [SessionReplayService] Video generated successfully for ${streamId}: ${recordingInfo.recordingPath} (${recordingInfo.durationMs}ms)`
+                `🎥 [SessionReplayService] Generating video recording for ${streamId} from frame: ${lastFramePath}`
               );
-            } else {
+              recordingInfo = await desktopService.ensureDesktopRecordingAssetsFromImage(
+                sessionId,
+                agentId,
+                streamId,
+                lastFramePath,
+                {
+                  maxWidth: entryStreamType === 'app' ? 2048 : 1920,
+                  fps: entryStreamType === 'app' ? 10 : 6,
+                  preset: entryStreamType === 'app' ? 'faster' : 'veryfast',
+                }
+              );
+              if (recordingInfo?.recordingPath) {
+                console.log(
+                  `✅ [SessionReplayService] Video generated successfully for ${streamId}: ${recordingInfo.recordingPath} (${recordingInfo.durationMs}ms)`
+                );
+              } else {
+                console.warn(
+                  `⚠️ [SessionReplayService] Video generation returned no recording path for ${streamId}`
+                );
+              }
+            } catch (error) {
               console.warn(
-                `⚠️ [SessionReplayService] Video generation returned no recording path for ${streamId}`
+                `⚠️ [SessionReplayService] Failed to finalize desktop recording for ${streamId}:`,
+                error
               );
             }
-          } catch (error) {
-            console.warn(
-              `⚠️ [SessionReplayService] Failed to finalize desktop recording for ${streamId}:`,
-              error
-            );
           }
         }
       }
@@ -863,24 +876,18 @@ export class SessionReplayService {
       return false;
     }
 
-    const normalized = value.trim().toLowerCase();
+    const normalized = value.trim();
     if (!normalized) {
       return false;
     }
 
+    const lower = normalized.toLowerCase();
+    const valueWithoutParams = lower.split(/[?#]/)[0];
+    const extension = path.extname(valueWithoutParams);
     const videoExtensions = ['.mp4', '.mov', '.webm', '.m4v', '.mpg', '.mpeg', '.avi', '.mkv'];
-    if (videoExtensions.some(ext => normalized.endsWith(ext))) {
-      return true;
-    }
 
-    if (normalized.includes('/desktop/')) {
+    if (extension && videoExtensions.includes(extension)) {
       return true;
-    }
-
-    if (normalized.includes('session-assets://') || normalized.includes('aglit-session://')) {
-      if (videoExtensions.some(ext => normalized.includes(ext))) {
-        return true;
-      }
     }
 
     return false;
@@ -1202,7 +1209,8 @@ export class SessionReplayService {
     storageManager: FileStorageManager,
     agentId: string,
     sessionId: string,
-    media: Record<string, unknown> | null | undefined
+    media: Record<string, unknown> | null | undefined,
+    streamId?: string
   ): string | null {
     if (!media || typeof media !== 'object') {
       return null;
@@ -1213,59 +1221,141 @@ export class SessionReplayService {
         ? (media.metadata as Record<string, unknown>)
         : null;
 
-    const localPath = metadata && typeof metadata.localPath === 'string' ? metadata.localPath : null;
-    if (localPath && fs.existsSync(localPath)) {
-      return localPath;
-    }
-
-    const candidatePaths: (string | undefined)[] = [];
-
-    if (typeof media.path === 'string') {
-      candidatePaths.push(media.path);
-    }
-    if (metadata && typeof metadata.sessionAssetUri === 'string') {
-      candidatePaths.push(metadata.sessionAssetUri as string);
-    }
-
-    for (const candidate of candidatePaths) {
-      if (!candidate) {
-        continue;
+    const resolveCandidatePath = (input?: unknown): string | null => {
+      if (typeof input !== 'string') {
+        return null;
       }
-      if (candidate.startsWith('file://')) {
+      const raw = input.trim();
+      if (!raw) {
+        return null;
+      }
+
+      const normalizeSessionAsset = (agentSegment: string, sessionSegment: string, rest: string[]): string => {
+        const decodedAgent = decodeURIComponent(agentSegment);
+        const decodedSession = decodeURIComponent(sessionSegment);
+        const decodedRest = rest.map(segment => decodeURIComponent(segment));
+        return storageManager.getFullFilePath(
+          ['agents', decodedAgent, 'sessions', decodedSession, ...decodedRest],
+          { ensureParent: false }
+        );
+      };
+
+      if (raw.startsWith('file://')) {
         try {
-          const hostPath = fileURLToPath(candidate);
-          if (fs.existsSync(hostPath)) {
-            return hostPath;
-          }
+          const hostPath = fileURLToPath(raw);
+          return hostPath;
         } catch {
-          // ignore conversion errors
+          return null;
         }
-        continue;
       }
 
-      if (candidate.startsWith('aglit-session://')) {
-        const relative = candidate.replace('aglit-session://', '');
-        const segments = relative.split('/').filter(Boolean);
-        const fullPath = storageManager.getFullFilePath(segments, { ensureParent: false });
-        if (fs.existsSync(fullPath)) {
-          return fullPath;
-        }
-        continue;
+      if (raw.startsWith('aglit-session://')) {
+        const relative = raw.replace('aglit-session://', '');
+        const segments = relative.split('/').filter(Boolean).map(segment => decodeURIComponent(segment));
+        return storageManager.getFullFilePath(segments, { ensureParent: false });
       }
 
-      if (candidate.startsWith('/session-assets/')) {
-        const [, , encodedAgent, encodedSession, ...rest] = candidate.split('/');
-        if (encodedAgent && encodedSession && rest.length > 0) {
-          const decodedAgent = decodeURIComponent(encodedAgent);
-          const decodedSession = decodeURIComponent(encodedSession);
-          const fullPath = storageManager.getFullFilePath(
-            ['agents', decodedAgent, 'sessions', decodedSession, ...rest],
-            { ensureParent: false }
-          );
+      if (raw.startsWith('/session-assets/')) {
+        const parts = raw.split('/').filter(Boolean);
+        if (parts.length >= 3) {
+          const [, agentSegment, sessionSegment, ...rest] = parts;
+          if (agentSegment && sessionSegment && rest.length > 0) {
+            return normalizeSessionAsset(agentSegment, sessionSegment, rest);
+          }
+        }
+        return null;
+      }
+
+      if (raw === '~') {
+        return os.homedir();
+      }
+      if (raw.startsWith('~/')) {
+        return path.join(os.homedir(), raw.slice(2));
+      }
+
+      if (path.isAbsolute(raw)) {
+        return raw;
+      }
+
+      return null;
+    };
+
+    const preferHostPaths: Array<string | undefined> = [
+      typeof metadata?.localPath === 'string' ? (metadata.localPath as string) : undefined,
+      typeof metadata?.previewFrameLocalPath === 'string'
+        ? (metadata.previewFrameLocalPath as string)
+        : undefined,
+      typeof metadata?.hostPath === 'string' ? (metadata.hostPath as string) : undefined,
+      typeof metadata?.assetPath === 'string' ? (metadata.assetPath as string) : undefined,
+      typeof metadata?.sharedPath === 'string' ? (metadata.sharedPath as string) : undefined,
+      typeof metadata?.frameLocalPath === 'string' ? (metadata.frameLocalPath as string) : undefined,
+      typeof metadata?.recordingLocalPath === 'string'
+        ? (metadata.recordingLocalPath as string)
+        : undefined,
+    ];
+
+    for (const candidate of preferHostPaths) {
+      const resolved = resolveCandidatePath(candidate);
+      if (resolved && fs.existsSync(resolved)) {
+        return resolved;
+      }
+    }
+
+    const assetCandidates: Array<string | undefined> = [
+      typeof media.path === 'string' ? (media.path as string) : undefined,
+      typeof metadata?.sessionAssetUri === 'string' ? (metadata.sessionAssetUri as string) : undefined,
+      typeof metadata?.previewFramePath === 'string' ? (metadata.previewFramePath as string) : undefined,
+      typeof metadata?.recordingPath === 'string' ? (metadata.recordingPath as string) : undefined,
+      typeof metadata?.previewFrameSharedPath === 'string'
+        ? (metadata.previewFrameSharedPath as string)
+        : undefined,
+      typeof metadata?.recordingAssetUri === 'string'
+        ? (metadata.recordingAssetUri as string)
+        : undefined,
+      typeof metadata?.previewFrameAssetUri === 'string'
+        ? (metadata.previewFrameAssetUri as string)
+        : undefined,
+    ];
+
+    for (const candidate of assetCandidates) {
+      const resolved = resolveCandidatePath(candidate);
+      if (resolved && fs.existsSync(resolved)) {
+        return resolved;
+      }
+    }
+
+    const metadataStreamId =
+      typeof metadata?.streamId === 'string' && metadata.streamId.trim().length > 0
+        ? metadata.streamId.trim()
+        : null;
+    const sanitizedStreamId =
+      (typeof metadata?.streamSanitizedId === 'string' && metadata.streamSanitizedId.trim().length > 0
+        ? metadata.streamSanitizedId.trim()
+        : null) ||
+      (metadataStreamId ? sanitizeStreamId(metadataStreamId) : null) ||
+      (streamId ? sanitizeStreamId(streamId) : null);
+
+    if (sanitizedStreamId) {
+      const framesDir = storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
+        { ensureParent: false }
+      );
+      try {
+        const frameFiles = fs
+          .readdirSync(framesDir, { withFileTypes: true })
+          .filter(entry => entry.isFile())
+          .map(entry => entry.name)
+          .filter(name => /^frame-\d+\.(png|jpe?g)$/i.test(name))
+          .sort();
+        const latest = frameFiles.length > 0 ? frameFiles[frameFiles.length - 1] : undefined;
+        if (latest) {
+          const fullPath = path.join(framesDir, latest);
           if (fs.existsSync(fullPath)) {
             return fullPath;
           }
         }
+      } catch {
+        // ignore lookup failures
       }
     }
 

@@ -168,7 +168,6 @@ const extractScreenshotMedia = (payload: unknown): ScreenshotMedia | null => {
   const candidateKeys = [
     'sessionAssetUri',
     'fileUri',
-    'sharedPath',
     'outputPath',
     'hostScreenshotPath',
     'screenshotPath',
