@@ -88,6 +88,9 @@ Usage:
     let contextTerminalId: string | undefined;
     let resolvedTerminalId: string | undefined;
 
+    let lastResolvedPath: string | null = null;
+    let lastDisplayPath: string | null = null;
+
     try {
       this.validateArgs(args);
 
@@ -156,15 +159,10 @@ Usage:
       const originalInput =
         typeof args.file_path === 'string' ? args.file_path.trim() : String(args.file_path ?? '');
 
-      // Get the file path to use for the cat command
-      let filePathArg = this.normalizeInputPath(args.file_path);
+      let normalizedInputPath = this.normalizeInputPath(originalInput || args.file_path);
 
-      // Execute truncated head command in terminal (visible in live stream)
-      // Show only first 200 chars in terminal output, but tool will return full content
-      const catCommand = `head -c 200 ${this.escapeShellArg(filePathArg)} && echo "... [truncated]"`;
-
-      // Ensure session exists before sendInput
-      if (!terminalService.getSession(resolvedTerminalId)) {
+      let terminalSession = terminalService.getSession(resolvedTerminalId);
+      if (!terminalSession) {
         const securityOptions: TerminalSecurityOptions = {
           headless: true,
           terminalId: resolvedTerminalId,
@@ -175,9 +173,16 @@ Usage:
           securityOptions,
           context?.agentId || 'default'
         );
+        terminalSession = terminalService.getSession(resolvedTerminalId);
       }
 
-      // Send head command to terminal
+      const workingDir = terminalSession?.workingDirectory || process.cwd();
+      const resolvedFilePath = path.isAbsolute(normalizedInputPath)
+        ? normalizedInputPath
+        : path.resolve(workingDir, normalizedInputPath);
+
+      const catCommand = `head -c 200 ${this.escapeShellArg(resolvedFilePath)} && echo "... [truncated]"`;
+
       const commandWithEnter = `${catCommand}\r`;
       await terminalService.sendInput(
         resolvedTerminalId,
@@ -186,21 +191,11 @@ Usage:
         resolvedSessionId
       );
 
-      // Now read the file directly for the tool response
-      // Resolve file path (handle relative paths using terminal's working directory)
-      let filePath = filePathArg;
+      const filePath = resolvedFilePath;
+      const displayPath = this.toDisplayPath(filePath);
+      lastResolvedPath = filePath;
+      lastDisplayPath = displayPath;
 
-      // If not absolute, try to resolve relative to terminal's working directory
-      if (!path.isAbsolute(filePath) && resolvedTerminalId) {
-        const session = terminalService.getSession(resolvedTerminalId);
-        const workingDir = session?.workingDirectory || process.cwd();
-        filePath = path.resolve(workingDir, filePath);
-      } else if (!path.isAbsolute(filePath)) {
-        filePath = path.resolve(process.cwd(), filePath);
-      }
-
-      // Check if file exists
-      const displayPath = originalInput || filePathArg;
       if (!fs.existsSync(filePath)) {
         return {
           content: [
@@ -213,7 +208,8 @@ Usage:
           _meta: {
             sessionId,
             terminalId: resolvedTerminalId,
-            filePath,
+            filePath: displayPath,
+            hostFilePath: filePath,
             command: catCommand,
           },
         };
@@ -234,7 +230,8 @@ Usage:
           _meta: {
             sessionId,
             terminalId: resolvedTerminalId,
-            filePath,
+            filePath: displayPath,
+            hostFilePath: filePath,
             command: catCommand,
           },
         };
@@ -245,7 +242,7 @@ Usage:
 
       const summaryContent = {
         type: 'text' as const,
-        text: `Read file: ${filePath}${isBinary ? ' (binary content returned below)' : ''}`,
+        text: `Read file: ${displayPath}${isBinary ? ' (binary content returned below)' : ''}`,
       };
       const content: CallToolResult['content'] = [summaryContent];
 
@@ -269,7 +266,8 @@ Usage:
         _meta: {
           sessionId,
           terminalId: resolvedTerminalId,
-          filePath,
+          filePath: displayPath,
+          hostFilePath: filePath,
           command: catCommand,
           isBinary,
         },
@@ -286,19 +284,21 @@ Usage:
       );
     } catch (error: any) {
       console.error(`❌ [ReadTool:${executionId}] Error reading file:`, error);
+      const fallbackPath = lastDisplayPath ?? (typeof args.file_path === 'string' ? args.file_path : String(args.file_path ?? ''));
 
       return {
         content: [
           {
             type: 'text',
-            text: `cat: ${args.file_path}: ${error?.message ?? error}`,
+            text: `cat: ${fallbackPath}: ${error?.message ?? error}`,
           },
         ],
         isError: true,
         _meta: {
           sessionId,
           terminalId: resolvedTerminalId,
-          filePath: args.file_path,
+          filePath: fallbackPath,
+          hostFilePath: lastResolvedPath ?? undefined,
           error: error?.message ?? String(error),
         },
       };
@@ -331,7 +331,40 @@ Usage:
       return path.join(os.homedir(), candidate.slice(2));
     }
 
+    if (candidate.startsWith('/session-assets/')) {
+      const parts = candidate.split('/').filter(Boolean);
+      if (parts.length >= 3) {
+        const [, agentSegment, sessionSegment, ...rest] = parts;
+        if (agentSegment && sessionSegment && rest.length > 0) {
+          const basePath = PathManager.getUserDataPath();
+          const decodedAgent = decodeURIComponent(agentSegment);
+          const decodedSession = decodeURIComponent(sessionSegment);
+          const decodedRest = rest.map(segment => decodeURIComponent(segment));
+          return path.join(
+            basePath,
+            'agents',
+            decodedAgent,
+            'sessions',
+            decodedSession,
+            ...decodedRest
+          );
+        }
+      }
+    }
+
     return candidate;
+  }
+
+  private toDisplayPath(filePath: string): string {
+    if (!filePath) {
+      return filePath;
+    }
+    const home = os.homedir();
+    if (filePath.startsWith(home)) {
+      const suffix = filePath.slice(home.length);
+      return suffix ? `~${suffix}` : '~';
+    }
+    return filePath;
   }
 
   private resolveSessionUri(uri: string): string {

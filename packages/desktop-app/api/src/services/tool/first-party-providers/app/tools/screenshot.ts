@@ -103,13 +103,15 @@ export class AppScreenshotTool extends BaseDesktopTool {
         );
       }
 
-      const assetReference =
-        capture.sessionAssetUri ?? capture.sharedPath ?? capture.fileUri ?? capture.outputPath;
+      const screenshotPath = capture.screenshotPath;
+      if (!screenshotPath) {
+        throw new Error('Screenshot path unavailable after capture.');
+      }
 
       const summaryLines = [
         `✅ Captured "${capture.windowTitle || 'Untitled'}" from ${capture.appName} (${bundleId}).`,
         `**Bounds:** x:${capture.bounds.x}, y:${capture.bounds.y}, width:${capture.bounds.width}, height:${capture.bounds.height}`,
-        `**Screenshot:** \`${assetReference}\``,
+        `**Screenshot:** \`${screenshotPath}\``,
         '',
         'Use this screenshot to verify the current UI state before taking additional actions.',
       ];
@@ -121,11 +123,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
         windowTitle: capture.windowTitle,
         bounds: capture.bounds,
         format: capture.format,
-        outputPath: capture.outputPath,
-        fileUri: capture.fileUri,
-        sessionAssetUri: capture.sessionAssetUri,
-        sharedPath: capture.sharedPath,
-        assetPath: capture.assetPath,
+        screenshotPath,
         desktopAppleBundleId: bundleId,
         timestamp: new Date().toISOString(),
       };

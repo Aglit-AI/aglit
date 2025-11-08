@@ -20,5 +20,11 @@
     "incremental": true
   },
   "include": ["src"],
-  "exclude": ["dist", "tests", "**/*.test.ts", "**/*.spec.ts"]
+  "exclude": [
+    "dist",
+    "tests",
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "src/services/tool/first-party-providers/mobile/**/*"
+  ]
 }

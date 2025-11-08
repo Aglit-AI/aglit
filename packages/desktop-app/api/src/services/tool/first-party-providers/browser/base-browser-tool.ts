@@ -18,7 +18,6 @@ type ResourceLinkContent = Extract<ToolContentItem, { type: 'resource_link' }>;
 interface BrowserResourceEntry {
   displayPath: string;
   sharedPath?: string;
-  hostPath?: string;
 }
 
 interface BrowserResourceSummary {
@@ -203,9 +202,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       return {};
     }
 
-    const sessionHost = (sessionPaths.hostPaths ?? {}) as Record<string, string | undefined>;
     const capturePaths = meta.paths?.capture;
-    const captureHost = (capturePaths?.hostPaths ?? {}) as Record<string, string | undefined>;
 
     const summary: BrowserResourceSummary = {};
 
@@ -221,63 +218,49 @@ export abstract class BaseBrowserTool extends BaseTool {
     assign(
       'capture',
       this.resolveResourcePath(
-        captureHost?.capturePath,
         capturePaths?.capturePath,
         meta.capturePath,
-        sessionHost?.sessionPath,
         sessionPaths.sessionPath
       )
     );
     assign(
       'screenshot',
       this.resolveResourcePath(
-        captureHost?.screenshotPath,
         capturePaths?.screenshotPath,
         meta.screenshotPath,
-        sessionHost?.screenshotPath,
         sessionPaths.screenshotPath
       )
     );
     assign(
       'pageMetadata',
       this.resolveResourcePath(
-        captureHost?.pageMetadataPath,
         capturePaths?.pageMetadataPath,
-        sessionHost?.pageMetadataPath,
         sessionPaths.pageMetadataPath
       )
     );
     assign(
       'consoleLogs',
       this.resolveResourcePath(
-        captureHost?.consoleLogsPath,
         capturePaths?.consoleLogsPath,
         meta.consoleLogsPath,
-        sessionHost?.consoleLogsPath,
         sessionPaths.consoleLogsPath
       )
     );
     assign(
       'userActions',
-      this.resolveResourcePath(
-        sessionHost?.userActionsPath,
-        sessionPaths.userActionsPath
-      )
+      this.resolveResourcePath(sessionPaths.userActionsPath)
     );
     assign(
       'networkRequests',
       this.resolveResourcePath(
-        captureHost?.networkRequestsPath,
         capturePaths?.networkRequestsPath,
         meta.networkRequestsPath,
-        sessionHost?.networkRequestsPath,
         sessionPaths.networkRequestsPath
       )
     );
     assign(
       'trace',
       this.resolveResourcePath(
-        captureHost?.traceZipPath,
         capturePaths?.traceZipPath,
         meta.traceZipPath
       )
@@ -289,20 +272,25 @@ export abstract class BaseBrowserTool extends BaseTool {
   private resolveResourcePath(
     ...candidates: (string | null | undefined)[]
   ): BrowserResourceEntry | undefined {
-    const hostPath = candidates.find(
-      candidate => typeof candidate === 'string' && candidate.trim().length > 0
+    const candidate = candidates.find(
+      value => typeof value === 'string' && value.trim().length > 0
     );
-    if (!hostPath) {
+    if (!candidate) {
       return undefined;
     }
 
-    const sharedPath = this.browserService.toSharedPath(hostPath) ?? undefined;
-    const displayPath = sharedPath ?? hostPath;
+    const trimmed = candidate.trim();
+    const sharedPath = trimmed.startsWith('~/.aglit-ai')
+      ? trimmed
+      : this.browserService.toSharedPath(trimmed);
+
+    if (!sharedPath) {
+      return undefined;
+    }
 
     return {
-      displayPath,
+      displayPath: sharedPath,
       sharedPath,
-      hostPath,
     };
   }
 
@@ -766,28 +754,15 @@ export abstract class BaseBrowserTool extends BaseTool {
 
   private formatCaptureMeta(captureData: BrowserToolCaptureData) {
     const formattedEntries = captureData.entries.map(entry => {
-      const sharedCapture =
-        this.browserService.toSharedPath(entry.capturePath) ?? entry.capturePath;
-      const sharedTrace =
-        this.browserService.toSharedPath(entry.traceSnapshotPath ?? undefined) ??
-        entry.traceSnapshotPath ??
-        null;
-
-      const hostPaths =
-        entry.capturePath || entry.traceSnapshotPath
-          ? {
-              capturePath: entry.capturePath,
-              traceSnapshotPath: entry.traceSnapshotPath ?? undefined,
-            }
-          : undefined;
+      const sharedCapture = this.browserService.toSharedPath(entry.capturePath ?? undefined);
+      const sharedTrace = this.browserService.toSharedPath(entry.traceSnapshotPath ?? undefined);
 
       return {
         sessionId: entry.sessionId,
         capturePath: sharedCapture,
-        traceSnapshotPath: sharedTrace,
+        traceSnapshotPath: sharedTrace ?? null,
         captureError: entry.captureError,
         traceError: entry.traceError,
-        hostPaths,
       };
     });
 
@@ -809,12 +784,6 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
       if (entry.traceError !== undefined) {
         captureMeta.traceError = entry.traceError;
-      }
-      if (entry.hostPaths?.capturePath) {
-        captureMeta.hostCapturePath = entry.hostPaths.capturePath;
-      }
-      if (entry.hostPaths?.traceSnapshotPath) {
-        captureMeta.hostTraceSnapshotPath = entry.hostPaths.traceSnapshotPath;
       }
     }
 
