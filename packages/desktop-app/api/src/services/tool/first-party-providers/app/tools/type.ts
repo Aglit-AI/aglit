@@ -263,7 +263,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       }
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
-
+      const screenshotPath = screenshot?.screenshotPath;
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 
       const successResult = this.formatSuccessResult(
@@ -286,9 +286,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
           `\n✨ **Focus preserved** - User's current window restored after typing` +
           (windowFocused ? `\n🔍 Target window was brought to front before typing` : '') +
-          (screenshot?.sessionAssetUri
-            ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``
-            : ''),
+          (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : ''),
         {
           bundleId,
           appBundleId: bundleId,
@@ -300,11 +298,9 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           windowFocused,
           windowBounds,
           windowTitle: screenshot?.windowTitle ?? targetWindow?.title,
-          screenshotFileUri: screenshot?.fileUri,
-          screenshotSessionAssetUri: screenshot?.sessionAssetUri,
+          screenshotPath,
           timestamp: new Date().toISOString(),
           desktopAppleBundleId: bundleId,
-          latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
         },
         {
           bundleId,

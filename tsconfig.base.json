@@ -25,6 +25,7 @@
     "test-results",
     "playwright-report",
     "**/*.test.ts",
-    "**/*.spec.ts"
+    "**/*.spec.ts",
+    "packages/desktop-app/api/src/services/tool/first-party-providers/mobile/**/*"
   ]
 }

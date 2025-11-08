@@ -143,10 +143,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           windowId: number;
           bounds: { x: number; y: number; width: number; height: number };
           isFrontmost: boolean;
-          fileUri: string;
-          sessionAssetUri?: string;
-          sharedPath?: string;
-          assetPath?: string;
+          screenshotPath: string;
         };
       }> = [];
       const failures: Array<{ windowId: number; title: string; reason: string }> = [];
@@ -228,7 +225,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       summaryLines.push('');
 
       for (const capture of captures) {
-        const screenshotRef = capture.screenshot.sessionAssetUri ?? capture.screenshot.fileUri;
+        const screenshotRef = capture.screenshot.screenshotPath ?? 'Unavailable';
         const bounds = capture.bounds;
         const frontmostTag = capture.isFrontmost ? ' (frontmost)' : '';
 
@@ -268,11 +265,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         screenshot: {
           filename: capture.screenshot.filename,
           format: capture.screenshot.format,
-          outputPath: capture.screenshot.outputPath,
-          fileUri: capture.screenshot.fileUri,
-          sessionAssetUri: capture.screenshot.sessionAssetUri,
-          sharedPath: capture.screenshot.sharedPath,
-          assetPath: capture.screenshot.assetPath,
+          screenshotPath: capture.screenshot.screenshotPath,
         },
       }));
 
@@ -285,8 +278,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         failedWindows: failures,
         timestamp: new Date().toISOString(),
         desktopAppleBundleId: bundleId,
-        latestScreenshot:
-          captures[0]?.screenshot.sessionAssetUri ?? captures[0]?.screenshot.fileUri,
+        latestScreenshot: captures[0]?.screenshot.screenshotPath,
       };
 
       return this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);

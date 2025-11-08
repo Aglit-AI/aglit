@@ -2863,35 +2863,27 @@ function SessionViewerLiveStreamWindowComponent({
         >
           {recordingToggleAvailable && isRecordingViewActive ? (
             <div className="relative flex h-full w-full items-center justify-center bg-black">
-              {isAppStream ? (
-                <img
-                  key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
-                  className="max-h-full max-w-full select-none object-contain"
-                  src={activeRecordingSrc ?? undefined}
-                  alt={activeRecording?.displayLabel ?? stream.title ?? 'Application snapshot'}
-                  draggable={false}
-                />
-              ) : (
-                <video
-                  key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
-                  className="h-full w-full select-none object-contain"
-                  src={activeRecordingSrc ?? undefined}
-                  controls
-                  preload="metadata"
-                  autoPlay
-                >
-                  <source src={activeRecordingSrc ?? undefined} type="video/webm" />
-                  Your browser does not support video playback.
-                </video>
-              )}
+              <video
+                key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
+                className="h-full w-full select-none object-contain"
+                src={activeRecordingSrc ?? undefined}
+                controls
+                preload="metadata"
+                autoPlay
+              >
+                <source src={activeRecordingSrc ?? undefined} type="video/webm" />
+                Your browser does not support video playback.
+              </video>
               <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
-                {isAppStream
-                  ? 'Application Snapshot Gallery'
+                {recordingPending
+                  ? 'Generating Replay…'
                   : isSessionPaused && stream.status !== 'done'
                     ? 'Session Paused — Replay Mode'
-                    : 'Desktop Stream Ended — Replay Mode'}
+                    : isAppStream
+                      ? 'Application Replay'
+                      : 'Desktop Stream Replay'}
               </div>
-              {typeof activeRecording?.durationMs === 'number' && !isAppStream ? (
+              {typeof activeRecording?.durationMs === 'number' ? (
                 <div className="absolute top-3 right-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">
                   {formatRecordingDuration(activeRecording.durationMs)}
                 </div>

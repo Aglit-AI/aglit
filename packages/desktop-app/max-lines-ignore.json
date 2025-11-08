@@ -48,7 +48,6 @@
   "api/src/services/tool/first-party-providers/desktop/desktop-service.ts",
   "api/src/services/tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation.ts",
   "api/src/services/tool/first-party-providers/desktop/tools/type.ts",
-  "api/src/services/tool/first-party-providers/mobile/mobile-service.ts",
   "api/src/services/tool/first-party-providers/terminal/terminal-provider.ts",
   "api/src/services/tool/local-tools-provider-service.ts",
   "api/src/services/tool/third-party-mcp-tools-provider-service.ts",

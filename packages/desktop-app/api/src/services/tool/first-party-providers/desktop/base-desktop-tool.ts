@@ -5,7 +5,6 @@ import { ERROR_MESSAGES } from './constants';
 import { exec, ExecOptions } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { pathToFileURL } from 'url';
 import { promisify } from 'util';
 import { DesktopService } from './desktop-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
@@ -101,8 +100,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       return result;
     }
 
-    const assetReference = metadata.sessionAssetUri || metadata.sharedPath || metadata.fileUri;
-    if (!assetReference) {
+    const screenshotPath =
+      typeof metadata.screenshotPath === 'string' ? metadata.screenshotPath : undefined;
+    if (!screenshotPath) {
       return result;
     }
 
@@ -116,15 +116,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     const lines: string[] = [];
     lines.push('📸 **Latest Desktop Screenshot Available**');
-    if (metadata.sessionAssetUri) {
-      lines.push(`• Session asset: \`${metadata.sessionAssetUri}\``);
-    }
-    if (metadata.sharedPath) {
-      lines.push(`• Shared path: \`${metadata.sharedPath}\``);
-    }
-    if (metadata.fileUri && metadata.fileUri !== metadata.sharedPath) {
-      lines.push(`• File URI: \`${metadata.fileUri}\``);
-    }
+    lines.push(`• Screenshot path: \`${screenshotPath}\``);
     if (metadata.timestamp) {
       lines.push(`• Captured: ${metadata.timestamp}`);
     }
@@ -170,7 +162,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     windowTitle: string;
     appName: string;
     bundleId: string;
-    fileUri: string;
     windowId: number;
     bounds: {
       x: number;
@@ -179,9 +170,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       height: number;
     };
     isFrontmost: boolean;
-    sessionAssetUri?: string;
-    sharedPath?: string;
-    assetPath?: string;
+    screenshotPath: string;
   } | null> {
     try {
       const format: 'png' | 'jpg' = options?.format ?? 'png';
@@ -240,10 +229,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       height: number;
     };
     isFrontmost: boolean;
-    fileUri: string;
-    sessionAssetUri?: string;
-    sharedPath?: string;
-    assetPath?: string;
+    screenshotPath: string;
   }> {
     const format: 'png' | 'jpg' = options?.format ?? 'png';
     const bundleId = options?.bundleId ?? window.bundleId;
@@ -288,7 +274,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       }
     );
 
-    const assetInfo = await this.persistScreenshotAsset(
+    const screenshotPath = await this.persistScreenshotAsset(
       outputPath,
       filename,
       context,
@@ -301,13 +287,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       sessionDirs
     );
 
-    if (options?.recordLatest && assetInfo.sessionAssetUri) {
+    if (!screenshotPath) {
+      throw new Error('Failed to persist screenshot asset for session.');
+    }
+
+    if (options?.recordLatest) {
       await this.recordLatestScreenshotMetadata(context, {
-        ...assetInfo,
         appName,
         bundleId,
         appBundleId: bundleId,
         windowTitle: window.title,
+        screenshotPath,
         timestamp: new Date().toISOString(),
       });
     }
@@ -322,7 +312,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       windowId: window.id,
       bounds: { ...window.bounds },
       isFrontmost: window.isFrontmost,
-      ...assetInfo,
+      screenshotPath,
     };
   }
 
@@ -346,10 +336,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       width: number;
       height: number;
     };
-    fileUri: string;
-    sessionAssetUri?: string;
-    sharedPath?: string;
-    assetPath?: string;
+    screenshotPath: string;
   }> {
     if (process.platform !== 'darwin') {
       throw new Error('Display screenshots are currently only supported on macOS');
@@ -389,7 +376,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       }
     );
 
-    const assetInfo = await this.persistScreenshotAsset(
+    const screenshotPath = await this.persistScreenshotAsset(
       outputPath,
       filename,
       context,
@@ -402,13 +389,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       ['desktop', 'screens']
     );
 
-    if (options?.recordLatest && assetInfo.sessionAssetUri) {
+    if (!screenshotPath) {
+      throw new Error('Failed to persist display screenshot for session.');
+    }
+
+    if (options?.recordLatest) {
       await this.recordLatestScreenshotMetadata(context, {
-        ...assetInfo,
         appName: `Display ${display.id}`,
         bundleId: undefined,
         appBundleId: undefined,
         windowTitle: `Display ${display.id}`,
+        screenshotPath,
         timestamp: new Date().toISOString(),
       });
     }
@@ -419,7 +410,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       format,
       displayId: display.id,
       bounds: { ...display.bounds },
-      ...assetInfo,
+      screenshotPath,
     };
   }
 
@@ -430,10 +421,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     outputPath: string;
     filename: string;
     region: { x: number; y: number; width: number; height: number };
-    fileUri: string;
-    sessionAssetUri?: string;
-    sharedPath?: string;
-    assetPath?: string;
+    screenshotPath: string;
   } | null> {
     if (process.platform !== 'darwin') {
       return null;
@@ -479,7 +467,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       const command = `screencapture -R ${region.x},${region.y},${region.width},${region.height} -x -t png "${outputPath}"`;
       await this.executeCommand(command, { timeoutMs: 6000 });
 
-      const assetInfo = await this.persistScreenshotAsset(
+      const screenshotPath = await this.persistScreenshotAsset(
         outputPath,
         filename,
         context,
@@ -491,11 +479,15 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         sessionDirs
       );
 
+      if (!screenshotPath) {
+        return null;
+      }
+
       return {
         outputPath,
         filename,
         region,
-        ...assetInfo,
+        screenshotPath,
       };
     } catch (error) {
       console.warn('⚠️ [DesktopTool] Failed to capture menu bar region:', error);
@@ -510,20 +502,13 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     metadata?: { appName?: string; bundleId?: string; appBundleId?: string; windowTitle?: string },
     sessionDirs?: SessionDirectoryInfo | null,
     assetPathSegments?: string[]
-  ): Promise<{
-    fileUri: string;
-    sessionAssetUri?: string;
-    sharedPath?: string;
-    assetPath?: string;
-  }> {
-    const fileUrl = pathToFileURL(sourcePath).toString();
-
+  ): Promise<string | null> {
     const agentId = context?.agentId;
     const sessionId = context?.sessionId;
     const dirs = sessionDirs ?? this.resolveSessionDirectories(context);
 
     if (!agentId || !sessionId || !dirs) {
-      return { fileUri: fileUrl };
+      return null;
     }
 
     try {
@@ -548,34 +533,19 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         await fs.promises.copyFile(sourcePath, assetPath);
       }
 
-      const encodedAgent = encodeURIComponent(agentId);
-      const encodedSession = encodeURIComponent(sessionId);
-      const encodedRemaining = [...segments, filename]
-        .map(segment => encodeURIComponent(segment))
-        .join('/');
-
-      const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/${encodedRemaining}`;
       const sharedSegments = ['~/.aglit-ai', 'agents', agentId, 'sessions', sessionId, ...segments];
       const sharedPath = `${sharedSegments.join('/')}/${filename}`;
 
       verboseLog('📸 [DesktopTool] Persisted screenshot asset', {
         agentId,
         sessionId,
-        assetPath,
-        sessionAssetUri,
         sharedPath,
         ...metadata,
       });
-
-      return {
-        fileUri: fileUrl,
-        sessionAssetUri,
-        sharedPath,
-        assetPath,
-      };
+      return sharedPath;
     } catch (error) {
       console.warn('⚠️ [DesktopTool] Failed to persist screenshot asset for session:', error);
-      return { fileUri: fileUrl };
+      return null;
     }
   }
 
