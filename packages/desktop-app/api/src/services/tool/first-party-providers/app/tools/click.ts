@@ -1,9 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { DesktopService } from '../../desktop/desktop-service';
 import { ClickType } from '../../desktop/types';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { ToolExecutionContext } from '../../../tool-provider-types';
 
 /**
  * Click tool - clicks at specific coordinates on the desktop
