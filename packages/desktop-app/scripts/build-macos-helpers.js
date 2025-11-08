@@ -8,6 +8,11 @@ const packageDir = path.resolve(__dirname, '..');
 const helpersDir = path.join(packageDir, 'macos-helpers');
 const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'electron', 'bin');
 
+if (process.env.SKIP_MACOS_HELPERS === '1') {
+  console.log('[build-macos-helpers] Skipping macOS helpers build (SKIP_MACOS_HELPERS=1).');
+  process.exit(0);
+}
+
 if (process.platform !== 'darwin') {
   console.log('[build-macos-helpers] Skipping macOS helpers build (not on macOS).');
   process.exit(0);

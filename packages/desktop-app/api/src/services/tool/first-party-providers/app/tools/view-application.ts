@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import { container } from 'tsyringe';
 import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
 import { deriveDesktopStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
@@ -331,6 +332,36 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           },
         });
 
+        const state = liveStreamStateService.loadState(context.agentId, context.sessionId);
+        const existingSnapshot = state?.[streamId] ?? null;
+        const existingMedia = existingSnapshot?.media as LiveStreamMedia | undefined;
+
+        const metadataBase = existingMedia?.metadata && typeof existingMedia.metadata === 'object'
+          ? { ...(existingMedia.metadata as Record<string, unknown>) }
+          : {
+              desktopAppleBundleId: bundleId,
+              windowId: window.id,
+            };
+
+        const errorMetadata = {
+          ...metadataBase,
+          recordingPending: false,
+          statusMessage: message,
+        };
+
+        const mediaPayload: LiveStreamMedia = existingMedia && existingMedia.kind !== 'text'
+          ? {
+              ...existingMedia,
+              metadata: errorMetadata,
+            }
+          : {
+              kind: 'text',
+              text: message,
+              label: appName,
+              format: 'plain',
+              metadata: errorMetadata,
+            };
+
         liveStreamStateService.persistLiveStreamSnapshot(
           context.agentId,
           context.sessionId,
@@ -340,17 +371,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
             title: window.title || appName,
             status: 'error',
             updatedAt: Date.now(),
-            media: {
-              kind: 'text',
-              text: message,
-              label: appName,
-              format: 'plain',
-              metadata: {
-                desktopAppleBundleId: bundleId,
-                windowId: window.id,
-                recordingPending: false,
-              },
-            },
+            media: mediaPayload,
           }
         );
       }

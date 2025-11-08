@@ -156,6 +156,7 @@ export const mapLiveStreamEntryToScreenCard = (
   entry: LiveStreamEntry
 ): SessionScreenCard | null => {
   if (!entry.streamId) {
+    console.log('[LiveStreamPresentation] Skipping stream with no streamId', entry);
     return null;
   }
 
@@ -167,10 +168,18 @@ export const mapLiveStreamEntryToScreenCard = (
     entry.streamType !== 'terminal' &&
     entry.streamType !== 'annotation'
   ) {
+    console.log('[LiveStreamPresentation] Skipping tool stream', {
+      streamId: entry.streamId,
+      streamType: entry.streamType,
+    });
     return null;
   }
 
   if (!ALLOWED_STREAM_TYPES.has(entry.streamType)) {
+    console.log('[LiveStreamPresentation] Skipping disallowed stream type', {
+      streamId: entry.streamId,
+      streamType: entry.streamType,
+    });
     return null;
   }
 

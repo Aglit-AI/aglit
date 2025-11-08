@@ -3,6 +3,8 @@ import { useMemo } from 'react';
 import hljs from 'highlight.js/lib/common';
 import 'highlight.js/styles/github-dark.css';
 
+type CodePreviewTextSize = 'xxs' | 'xs' | 'sm' | 'base';
+
 interface CodePreviewProps {
   value: string;
   language?: string | null;
@@ -10,6 +12,7 @@ interface CodePreviewProps {
   scrollable?: boolean;
   header?: React.ReactNode;
   showLineNumbers?: boolean;
+  textSize?: CodePreviewTextSize;
 }
 
 const formatLanguage = (language?: string | null): string | null => {
@@ -59,6 +62,7 @@ export const CodePreview = ({
   scrollable = true,
   header,
   showLineNumbers = false,
+  textSize = 'sm',
 }: CodePreviewProps) => {
   const resolvedLanguage = formatLanguage(language);
   const highlighted = useMemo(() => {
@@ -86,6 +90,20 @@ export const CodePreview = ({
     ));
   }, [showLineNumbers, value]);
 
+  const textSizeClass = (() => {
+    switch (textSize) {
+      case 'xxs':
+        return 'text-[11px]';
+      case 'xs':
+        return 'text-xs';
+      case 'base':
+        return 'text-base';
+      case 'sm':
+      default:
+        return 'text-sm';
+    }
+  })();
+
   return (
     <div className={`flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}>
       {header ? <div className="shrink-0 border-b border-slate-800/60">{header}</div> : null}
@@ -96,7 +114,9 @@ export const CodePreview = ({
           </div>
         ) : null}
         <div className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}>
-          <pre className="hljs m-0 whitespace-pre text-sm leading-relaxed font-mono text-slate-100">
+          <pre
+            className={`hljs m-0 whitespace-pre leading-relaxed font-mono text-slate-100 ${textSizeClass}`}
+          >
             <code
               className={resolvedLanguage ? `language-${resolvedLanguage}` : undefined}
               dangerouslySetInnerHTML={{ __html: highlighted || '&nbsp;' }}
