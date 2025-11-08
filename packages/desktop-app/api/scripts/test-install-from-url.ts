@@ -1,7 +1,7 @@
 #!/usr/bin/env ts-node
 import 'reflect-metadata';
 import { InstallAppTool } from '../src/services/tool/first-party-providers/desktop/tools/install-app';
-import { DesktopService } from '../src/services/tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../src/services/core/desktop-service';
 
 async function testURLInstallation() {
   console.log('E2E Test: InstallAppTool with URL Download');

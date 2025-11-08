@@ -1240,8 +1240,90 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
           return trimmed.length > 0 ? trimmed : null;
         }
       }
-      return null;
-    };
+  return null;
+};
+
+type ScreenshotPreview = {
+  src: string;
+  link?: string;
+};
+
+const SCREENSHOT_META_KEYS = [
+  'screenshotPath',
+  'latestScreenshot',
+  'sessionAssetUri',
+  'thumbnailPath',
+  'thumbnail',
+  'capturePath',
+  'sharedPath',
+] as const;
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+
+const extractScreenshotCandidatesFromRecord = (
+  record?: Record<string, unknown> | null
+): string[] => {
+  if (!record) {
+    return [];
+  }
+  const candidates: string[] = [];
+  SCREENSHOT_META_KEYS.forEach(key => {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      candidates.push(value.trim());
+    }
+  });
+  const nestedMeta = asRecord((record as Record<string, unknown>)._meta);
+  if (nestedMeta) {
+    candidates.push(...extractScreenshotCandidatesFromRecord(nestedMeta));
+  }
+  return candidates;
+};
+
+const collectScreenshotCandidates = (execution: ToolExecutionRecord): string[] => {
+  const potentialRecords = [
+    asRecord(execution.metadata as Record<string, unknown> | null | undefined),
+    asRecord((execution as any)?._meta),
+    asRecord((execution.result as any)?._meta),
+    asRecord((execution.result as any)?.metadata),
+    asRecord((execution as any)?.fullToolData?.response?._meta),
+    asRecord((execution as any)?.fullToolData?.response?.metadata),
+  ];
+
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  potentialRecords.forEach(record => {
+    extractScreenshotCandidatesFromRecord(record).forEach(value => {
+      if (!seen.has(value)) {
+        seen.add(value);
+        candidates.push(value);
+      }
+    });
+  });
+  return candidates;
+};
+
+const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPreview | null => {
+  const candidates = collectScreenshotCandidates(execution);
+  if (candidates.length === 0) {
+    return null;
+  }
+  const resolved = resolveSessionAssetSrc(candidates);
+  const preferred = resolved ?? candidates[0];
+  if (!preferred) {
+    return null;
+  }
+  const linkCandidate =
+    resolved ??
+    candidates.find(candidate => candidate.startsWith('http://') || candidate.startsWith('https://')) ??
+    preferred;
+
+  return {
+    src: preferred,
+    link: linkCandidate,
+  };
+};
 
     const extractReasonFromObject = (
       source: Record<string, unknown> | null | undefined
@@ -1426,6 +1508,74 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       ? 'px-4 py-4'
       : 'rounded-2xl border border-slate-700/60 bg-slate-800/60 px-4 py-4 shadow-[0_12px_28px_rgba(15,23,42,0.25)]';
 
+    const renderResultContent = (): JSX.Element => {
+      if (inDialog && showRawResponse) {
+        return rawExpandedText ? (
+          <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+            {rawExpandedText}
+          </pre>
+        ) : (
+          <span className="text-xs text-slate-500 italic">No raw result data available.</span>
+        );
+      }
+
+      if (isTerminalTool && (terminalData.command || terminalData.output)) {
+        return (
+          <div className="space-y-2">
+            {terminalData.command && (
+              <div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">Input</div>
+                <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
+                  <span className="text-sky-400">~ </span>
+                  {terminalData.command}
+                </pre>
+              </div>
+            )}
+            {terminalData.output && (
+              <div>
+                <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
+                  Output
+                </div>
+                <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
+                  {terminalData.output.length > 8000
+                    ? `${terminalData.output.slice(0, 8000)}\n\n... (truncated, ${((terminalData.output.length - 8000) / 1024).toFixed(1)}KB more)`
+                    : terminalData.output}
+                </pre>
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      if (isRejected) {
+        return (
+          <span className="text-xs text-rose-300">
+            {rejectionMessage ?? 'Tool execution was rejected by the user.'}
+          </span>
+        );
+      }
+
+      if (rawExpandedText) {
+        return (
+          <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+            {rawExpandedText}
+          </pre>
+        );
+      }
+
+      if (expandedPlainText) {
+        return (
+          <pre className="max-h-48 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
+            {expandedPlainText}
+          </pre>
+        );
+      }
+
+      return (
+        <span className="text-xs text-slate-500 italic">No additional result content recorded.</span>
+      );
+    };
+
     return (
       <div className={containerClass}>
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
@@ -1562,61 +1712,9 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
                 )}
               </div>
               <div
-                className={`px-4 py-3 text-sm text-slate-200 ${inDialog ? 'max-h-[30vh] overflow-y-auto' : ''}`}
+                className={`px-4 py-3 ${inDialog ? 'max-h-[30vh] overflow-y-auto' : ''}`}
               >
-                {inDialog && showRawResponse ? (
-                  rawExpandedText ? (
-                    <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-                      {rawExpandedText}
-                    </pre>
-                  ) : (
-                    <span className="text-xs text-slate-500 italic">
-                      No raw result data available.
-                    </span>
-                  )
-                ) : isTerminalTool && (terminalData.command || terminalData.output) ? (
-                  <div className="space-y-2">
-                    {terminalData.command && (
-                      <div>
-                        <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                          Input
-                        </div>
-                        <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
-                          <span className="text-sky-400">~ </span>
-                          {terminalData.command}
-                        </pre>
-                      </div>
-                    )}
-                    {terminalData.output && (
-                      <div>
-                        <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                          Output
-                        </div>
-                        <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
-                          {terminalData.output.length > 8000
-                            ? `${terminalData.output.slice(0, 8000)}\n\n... (truncated, ${((terminalData.output.length - 8000) / 1024).toFixed(1)}KB more)`
-                            : terminalData.output}
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-                ) : isRejected ? (
-                  <span className="text-xs text-rose-300">
-                    {rejectionMessage ?? 'Tool execution was rejected by the user.'}
-                  </span>
-                ) : rawExpandedText ? (
-                  <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-                    {rawExpandedText}
-                  </pre>
-                ) : expandedPlainText ? (
-                  <pre className="max-h-48 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-                    {expandedPlainText}
-                  </pre>
-                ) : (
-                  <span className="text-xs text-slate-500 italic">
-                    No additional result content recorded.
-                  </span>
-                )}
+                <div className="text-sm text-slate-200">{renderResultContent()}</div>
               </div>
             </div>
           )

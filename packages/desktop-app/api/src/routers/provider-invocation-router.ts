@@ -29,7 +29,7 @@ import {
   removeSubscriber,
   setActiveSessionsChangeCallback,
 } from '../services/session/session-orchestrator-service';
-import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../services/core/desktop-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';

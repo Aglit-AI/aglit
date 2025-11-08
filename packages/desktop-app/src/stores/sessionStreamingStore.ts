@@ -238,7 +238,7 @@ const defaultTitleForType = (type: SessionStreamType): string => {
       return 'Image';
     case 'video':
       return 'Video';
-    case 'annotation':
+    case 'image_annotation':
       return 'Annotation';
     default:
       return 'Live Stream';
@@ -293,8 +293,8 @@ const deriveStreamType = (
   if (eventType.startsWith('terminal_stream_')) {
     return 'terminal';
   }
-  if (eventType.startsWith('annotation_stream')) {
-    return 'annotation';
+  if (eventType.startsWith('annotation_stream') || eventType.startsWith('image_annotation_stream')) {
+    return 'image_annotation';
   }
   if (eventType.startsWith('file_stream')) {
     return 'file';

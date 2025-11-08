@@ -3,7 +3,7 @@ import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { BrowserService } from '../services/core/browser-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
-import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../services/core/desktop-service';
 import { AppClickTool } from '../services/tool/first-party-providers/app/tools/click';
 import { AppTypeTool } from '../services/tool/first-party-providers/app/tools/type';
 import { AppScrollTool } from '../services/tool/first-party-providers/app/tools/scroll';

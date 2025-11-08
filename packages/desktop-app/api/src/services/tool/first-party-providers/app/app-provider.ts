@@ -8,7 +8,7 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { DesktopService } from '../desktop/desktop-service';
+import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from '../desktop/types';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 

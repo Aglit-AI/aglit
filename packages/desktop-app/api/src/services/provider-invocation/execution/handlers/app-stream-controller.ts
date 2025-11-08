@@ -1,5 +1,5 @@
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
-import { DesktopService } from '../../../tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../../../core/desktop-service';
 import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
 import { SessionReplayService } from '../../../live-stream/session-replay-service';
 import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
@@ -286,8 +286,21 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     );
 
     const MAX_APP_STREAM_WINDOWS = 3;
-    const prioritizedWindows = windows
-      .filter(window => window.visible !== false)
+    const MIN_APP_WINDOW_EDGE = 96;
+    const viableWindows = windows.filter(window => {
+      if (window.visible === false || window.isOnScreen === false) {
+        return false;
+      }
+      const bounds = window.bounds;
+      if (!bounds) {
+        return true;
+      }
+      const width = Number.isFinite(bounds.width) ? bounds.width : 0;
+      const height = Number.isFinite(bounds.height) ? bounds.height : 0;
+      return width >= MIN_APP_WINDOW_EDGE && height >= MIN_APP_WINDOW_EDGE;
+    });
+    const windowPool = viableWindows.length > 0 ? viableWindows : windows;
+    const prioritizedWindows = windowPool
       .sort((a: any, b: any) => {
         const aFront = a.frontmost ? 1 : 0;
         const bFront = b.frontmost ? 1 : 0;
@@ -304,9 +317,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       prioritizedWindows.push(windows[0]);
     }
 
-    if (prioritizedWindows.length !== windows.length) {
+    if (prioritizedWindows.length !== windowPool.length) {
       verboseLog(
-        `ℹ️ [AppStreamController] Limiting app stream captures for ${bundleId} to ${prioritizedWindows.length} window(s) (of ${windows.length} visible)`
+        `ℹ️ [AppStreamController] Limiting app stream captures for ${bundleId} to ${prioritizedWindows.length} window(s) (of ${windowPool.length} viable)`
       );
     }
 
@@ -342,13 +355,13 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         : undefined;
 
       const baseLabel =
+        (typeof window.name === 'string' && window.name.trim().length > 0
+          ? window.name.trim()
+          : undefined) ??
         (typeof window.appName === 'string' && window.appName.trim().length > 0
           ? window.appName.trim()
           : undefined) ??
         derivedAppName ??
-        (typeof window.name === 'string' && window.name.trim().length > 0
-          ? window.name.trim()
-          : undefined) ??
         'App Stream';
       const streamLabel = baseLabel;
       const effectiveToolName = streamLabel;
@@ -738,6 +751,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                     durationSeconds,
                     fps: 12,
                     preset: 'ultrafast',
+                    targetCategory: 'app',
                   }
                 )) ??
                 sharedBrowserRecordingInfo ??

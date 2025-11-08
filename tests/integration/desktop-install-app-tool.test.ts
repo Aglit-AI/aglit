@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import { InstallAppTool } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/install-app';
-import type { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
+import type { DesktopService } from '../../packages/desktop-app/api/src/services/core/desktop-service';
 import * as path from 'path';
 
 jest.mock('fs', () => {

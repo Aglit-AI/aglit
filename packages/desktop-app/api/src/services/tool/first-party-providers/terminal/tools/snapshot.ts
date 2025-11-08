@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
 import { augmentResultWithTerminalHistory, buildTerminalHistoryPaths } from '../terminal-history-utils';
-import type { DesktopService } from '../../desktop/desktop-service';
+import type { DesktopService } from '../../../../core/desktop-service';
 
 /**
  * Snapshot tool - captures complete terminal session state for flow recreation

@@ -15,7 +15,7 @@ import { FileStorageManager } from '../../packages/desktop-app/api/src/services/
 import { SessionManager } from '../../packages/desktop-app/api/src/services/core/session-manager';
 import { BrowserProfileService } from '../../packages/desktop-app/api/src/services/profile/browser-profile-service';
 import { SessionsService } from '../../packages/desktop-app/api/src/services/sessions-service';
-import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
+import { DesktopService } from '../../packages/desktop-app/api/src/services/core/desktop-service';
 import { SessionReplayService } from '../../packages/desktop-app/api/src/services/live-stream/session-replay-service';
 import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 import {

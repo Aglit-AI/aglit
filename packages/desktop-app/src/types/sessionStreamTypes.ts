@@ -8,7 +8,7 @@ export type SessionStreamType =
   | 'file'
   | 'image'
   | 'video'
-  | 'annotation'
+  | 'image_annotation'
   | 'tool'
   | 'delegate'
   | 'agent'

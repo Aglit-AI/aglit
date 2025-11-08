@@ -1,8 +1,10 @@
 import { injectable } from 'tsyringe';
-import { exec } from 'child_process';
-import type { NativeImage } from 'electron';
+import { exec, execFile } from 'child_process';
+import { nativeImage, type NativeImage } from 'electron';
 import { promisify } from 'util';
 import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 import { enumerateWindows } from './window-enumerator';
 
@@ -12,10 +14,15 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const EMPTY_FRAME_WARNING_THRESHOLD = 5;
 const EMPTY_FRAME_ABORT_THRESHOLD = 15;
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024; // 5 MB per MCP limits
 const DEFAULT_JPEG_QUALITY = 60; // keep screenshots lean without complex scaling
+const DEFAULT_STREAM_CAPTURE_QUALITY = 60;
+const CLI_CAPTURE_SUPPRESSION_MS = 30_000;
+const CLI_CAPTURE_TIMEOUT_MS = 8000;
+const MIN_WINDOW_CAPTURE_EDGE = 48;
 
 export interface WindowInfo {
   id: string;
@@ -36,11 +43,13 @@ export interface WindowInfo {
 
 type WindowCaptureRequest = {
   id?: string;
-  numericId?: number;
+  numericId?: number | string;
   title?: string;
   name?: string;
   appName?: string;
   bundleId?: string;
+   bounds?: { width: number; height: number };
+   isOnScreen?: boolean;
 };
 
 export interface CaptureOptions {
@@ -69,6 +78,8 @@ interface CaptureSession {
   targetType: 'window' | 'display';
   windowId?: string;
   windowNumericId?: number | string;
+  windowBounds?: { width: number; height: number } | null;
+  windowIsOnScreen?: boolean;
   displayId?: number | string;
   displaySourceId?: string;
   appName: string;
@@ -95,6 +106,7 @@ export class DesktopCapturerService {
   private hasAccessibilityPermissions = false;
   private systemPreferences: any = null;
   private screenPermissionWarningLogged = false;
+  private cliCaptureSuppression = new Map<string, number>();
 
   constructor() {
     try {
@@ -366,14 +378,11 @@ export class DesktopCapturerService {
     }
 
     const format = options.format ?? 'jpeg';
-    const quality = format === 'jpeg' ? (options.quality ?? 40) : 100; // Simplified: 40% quality for low-overhead capture
+    const quality =
+      format === 'jpeg' ? options.quality ?? DEFAULT_STREAM_CAPTURE_QUALITY : 100;
 
-    // Determine thumbnail size based on options
-    // Default to 800x450 for low-overhead capture
-    const thumbnailSize = {
-      width: options.width ?? 800,
-      height: options.height ?? 450,
-    };
+    let thumbnailWidth = options.width ?? 0;
+    let thumbnailHeight = options.height ?? 0;
 
     const sessionKey = windowId;
 
@@ -393,6 +402,18 @@ export class DesktopCapturerService {
           throw new Error(`Window not found: ${windowId}`);
         }
 
+        if ((!thumbnailWidth || thumbnailWidth <= 0) && windowInfo.bounds?.width) {
+          thumbnailWidth = windowInfo.bounds.width;
+        }
+        if ((!thumbnailHeight || thumbnailHeight <= 0) && windowInfo.bounds?.height) {
+          thumbnailHeight = windowInfo.bounds.height;
+        }
+
+        const thumbnailSize = {
+          width: thumbnailWidth && thumbnailWidth > 0 ? Math.round(thumbnailWidth) : 0,
+          height: thumbnailHeight && thumbnailHeight > 0 ? Math.round(thumbnailHeight) : 0,
+        };
+
         const numericMatch = windowId.match(/window:(\d+):/);
         const parsedNumericId = numericMatch ? Number.parseInt(numericMatch[1], 10) : undefined;
         const macWindowNumber = Number.isFinite(parsedNumericId) ? parsedNumericId : undefined;
@@ -402,6 +423,8 @@ export class DesktopCapturerService {
           targetType: 'window',
           windowId,
           windowNumericId: macWindowNumber,
+          windowBounds: windowInfo.bounds ?? null,
+          windowIsOnScreen: windowInfo.isOnScreen,
           appName: windowInfo.appName,
           windowName: windowInfo.name,
           listeners: new Set(),
@@ -477,11 +500,11 @@ export class DesktopCapturerService {
           : '1';
     const sessionKey = `display:${displayKey}`;
     const format = options.format ?? 'jpeg';
-    const quality = format === 'jpeg' ? (options.quality ?? 40) : 100; // Simplified: 40% quality for low-overhead capture
-    // Default to 800x450 for low-overhead capture
+    const quality =
+      format === 'jpeg' ? options.quality ?? DEFAULT_STREAM_CAPTURE_QUALITY : 100;
     const thumbnailSize = {
-      width: options.width ?? 800,
-      height: options.height ?? 450,
+      width: options.width && options.width > 0 ? Math.round(options.width) : 0,
+      height: options.height && options.height > 0 ? Math.round(options.height) : 0,
     };
 
     let session = this.captureSessions.get(sessionKey);
@@ -701,6 +724,13 @@ export class DesktopCapturerService {
               );
             }
 
+            const cliFrameBuffer = await this.captureCliFrameBuffer(session);
+            if (cliFrameBuffer) {
+              session.consecutiveFailures = 0;
+              this.emitFrameFromBuffer(session, cliFrameBuffer, 'cliFallback');
+              return;
+            }
+
             if (session.consecutiveFailures >= EMPTY_FRAME_ABORT_THRESHOLD) {
               const error = this.createEmptyThumbnailError(
                 session.targetType === 'display'
@@ -746,34 +776,7 @@ export class DesktopCapturerService {
             return;
           }
 
-          const frame: CaptureFrame = {
-            data: buffer.toString('base64'),
-            metadata: {
-              timestamp: Date.now(),
-              windowId: session.windowId ?? session.sessionKey,
-              appName: session.appName,
-              windowName: session.windowName,
-              captureWidth: session.thumbnailSize.width,
-              captureHeight: session.thumbnailSize.height,
-              ...(session.targetType === 'display' && session.displayId !== undefined
-                ? {
-                    displayId: session.displayId,
-                    ...(session.displaySourceId
-                      ? { displaySourceId: session.displaySourceId }
-                      : {}),
-                  }
-                : {}),
-            },
-            format: session.format,
-          };
-
-          session.listeners.forEach(listener => {
-            try {
-              listener(frame);
-            } catch (listenerError) {
-              console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
-            }
-          });
+          this.emitFrameFromBuffer(session, buffer);
         } catch (captureError) {
           console.error('❌ [DesktopCapturerService] Frame capture error:', captureError);
           return;
@@ -1032,9 +1035,11 @@ export class DesktopCapturerService {
     }
 
     const format = options?.format ?? 'png';
-    const quality = format === 'jpeg' ? (options?.quality ?? 85) : 100;
-    const width = options?.width ?? 1280;
-    const height = options?.height ?? 720;
+    const quality = format === 'jpeg' ? options?.quality ?? 85 : 100;
+    const derivedWidth = options?.width ?? windowInfo.bounds?.width ?? 0;
+    const derivedHeight = options?.height ?? windowInfo.bounds?.height ?? 0;
+    const width = derivedWidth > 0 ? Math.round(derivedWidth) : 0;
+    const height = derivedHeight > 0 ? Math.round(derivedHeight) : 0;
 
     verboseLog(`📸 [DesktopCapturerService] Capturing screenshot to ${outputPath}`, windowInfo);
 
@@ -1145,6 +1150,15 @@ export class DesktopCapturerService {
       }
 
       if (!buffer || !matchedSource) {
+        const cliBuffer = await this.captureWindowBufferViaCli(windowInfo, format, quality);
+        if (cliBuffer) {
+          await fs.writeFile(outputPath, cliBuffer);
+          verboseLog(
+            `✅ [DesktopCapturerService] CLI fallback screenshot saved: ${outputPath} (${cliBuffer.length} bytes)`
+          );
+          return;
+        }
+
         if (lastError) {
           throw lastError;
         }
@@ -1181,9 +1195,9 @@ export class DesktopCapturerService {
     }
 
     const format = options?.format ?? 'png';
-    const quality = format === 'jpeg' ? (options?.quality ?? 85) : 100;
-    const width = options?.width ?? 1920;
-    const height = options?.height ?? 1080;
+    const quality = format === 'jpeg' ? options?.quality ?? 85 : 100;
+    const width = options?.width && options.width > 0 ? Math.round(options.width) : 0;
+    const height = options?.height && options.height > 0 ? Math.round(options.height) : 0;
 
     const logDisplayLabel =
       typeof displayId === 'string'
@@ -1221,6 +1235,14 @@ export class DesktopCapturerService {
 
       const thumbnail = source.thumbnail;
       if (!thumbnail || thumbnail.isEmpty()) {
+        const cliBuffer = await this.captureDisplayBufferViaCli(displayId, format, quality);
+        if (cliBuffer) {
+          await fs.writeFile(outputPath, cliBuffer);
+          verboseLog(
+            `✅ [DesktopCapturerService] CLI fallback screenshot saved: ${outputPath} (${cliBuffer.length} bytes)`
+          );
+          return;
+        }
         throw this.createEmptyThumbnailError(`display ${logDisplayLabel}`);
       }
 
@@ -1256,30 +1278,49 @@ export class DesktopCapturerService {
   }
 
   private encodeJpegWithFixedCompression(thumbnail: NativeImage, requestedQuality: number): Buffer {
-    const preferredQuality = Math.min(requestedQuality ?? DEFAULT_JPEG_QUALITY, DEFAULT_JPEG_QUALITY);
-    const initial = thumbnail.toJPEG(preferredQuality);
-    if (initial.length <= MAX_SCREENSHOT_BYTES) {
-      return initial;
+    const normalizedQuality =
+      typeof requestedQuality === 'number' && Number.isFinite(requestedQuality)
+        ? requestedQuality
+        : DEFAULT_JPEG_QUALITY;
+    const attempts: number[] = [];
+    const register = (quality: number) => {
+      const clamped = Math.max(5, Math.min(100, Math.round(quality)));
+      if (!attempts.includes(clamped)) {
+        attempts.push(clamped);
+      }
+    };
+
+    register(normalizedQuality);
+    register(DEFAULT_JPEG_QUALITY);
+    register(80);
+    register(70);
+    register(60);
+    register(50);
+    register(40);
+    register(30);
+    register(20);
+    register(15);
+    register(10);
+    register(5);
+
+    let lastBuffer = thumbnail.toJPEG(Math.max(5, Math.min(100, normalizedQuality)));
+    for (const quality of attempts) {
+      const buffer = thumbnail.toJPEG(quality);
+      lastBuffer = buffer;
+      if (buffer.length <= MAX_SCREENSHOT_BYTES) {
+        if (quality !== normalizedQuality) {
+          verboseLog(
+            `ℹ️  [DesktopCapturerService] JPEG screenshot exceeded ${MAX_SCREENSHOT_BYTES} bytes. Re-encoded at quality ${quality} (${buffer.length} bytes).`
+          );
+        }
+        return buffer;
+      }
     }
 
-    const fallbackQuality = Math.max(30, DEFAULT_JPEG_QUALITY - 10);
-    const fallback = thumbnail.toJPEG(fallbackQuality);
-    if (fallback.length <= MAX_SCREENSHOT_BYTES) {
-      verboseLog(
-        `ℹ️  [DesktopCapturerService] JPEG screenshot exceeded ${MAX_SCREENSHOT_BYTES} bytes. Re-encoded at quality ${fallbackQuality} (${fallback.length} bytes).`
-      );
-      return fallback;
-    }
-
-    const scaled = this.resizeNativeImage(thumbnail, 0.75).toJPEG(fallbackQuality);
-    if (scaled.length < fallback.length) {
-      verboseLog(
-        `ℹ️  [DesktopCapturerService] JPEG screenshot still oversized after recompression. Scaled to 75% (${scaled.length} bytes).`
-      );
-      return scaled;
-    }
-
-    return fallback;
+    console.warn(
+      `⚠️ [DesktopCapturerService] JPEG screenshot still exceeds ${MAX_SCREENSHOT_BYTES} bytes after max compression. Returning best-effort buffer (${lastBuffer.length} bytes).`
+    );
+    return lastBuffer;
   }
 
   private encodePngWithFallback(thumbnail: NativeImage): Buffer {
@@ -1288,31 +1329,321 @@ export class DesktopCapturerService {
       return pngBuffer;
     }
 
-    const jpegBuffer = thumbnail.toJPEG(DEFAULT_JPEG_QUALITY);
-    if (jpegBuffer.length <= MAX_SCREENSHOT_BYTES) {
+    const qualitySteps = [DEFAULT_JPEG_QUALITY, 80, 70, 60, 50, 40, 30, 20, 15, 10, 5];
+    let lastJpeg = thumbnail.toJPEG(DEFAULT_JPEG_QUALITY);
+    if (lastJpeg.length <= MAX_SCREENSHOT_BYTES) {
       verboseLog(
-        `ℹ️  [DesktopCapturerService] PNG screenshot exceeded ${MAX_SCREENSHOT_BYTES} bytes. Falling back to JPEG@${DEFAULT_JPEG_QUALITY} (${jpegBuffer.length} bytes).`
+        `ℹ️  [DesktopCapturerService] PNG screenshot exceeded ${MAX_SCREENSHOT_BYTES} bytes. Converted to JPEG@${DEFAULT_JPEG_QUALITY} (${lastJpeg.length} bytes).`
       );
-      return jpegBuffer;
+      return lastJpeg;
     }
 
-    const scaled = this.resizeNativeImage(thumbnail, 0.75).toJPEG(DEFAULT_JPEG_QUALITY);
-    if (scaled.length < jpegBuffer.length) {
-      verboseLog(
-        `ℹ️  [DesktopCapturerService] PNG/JPEG screenshot still oversized. Scaled to 75% (${scaled.length} bytes).`
-      );
-      return scaled;
+    for (const quality of qualitySteps) {
+      const jpeg = thumbnail.toJPEG(quality);
+      lastJpeg = jpeg;
+      if (jpeg.length <= MAX_SCREENSHOT_BYTES) {
+        verboseLog(
+          `ℹ️  [DesktopCapturerService] PNG screenshot exceeded ${MAX_SCREENSHOT_BYTES} bytes. Converted to JPEG@${quality} (${jpeg.length} bytes).`
+        );
+        return jpeg;
+      }
     }
 
-    return jpegBuffer;
+    console.warn(
+      `⚠️ [DesktopCapturerService] PNG/JPEG screenshot exceeds ${MAX_SCREENSHOT_BYTES} bytes even at minimum quality. Returning best-effort buffer (${lastJpeg.length} bytes).`
+    );
+    return lastJpeg;
   }
 
-  private resizeNativeImage(image: NativeImage, scale: number): NativeImage {
-    const size = image.getSize();
-    const width = Math.max(1, Math.round(size.width * scale));
-    const height = Math.max(1, Math.round(size.height * scale));
-    return image.resize({ width, height });
+  private emitFrameFromBuffer(
+    session: CaptureSession,
+    buffer: Buffer,
+    captureSource: 'desktopCapturer' | 'cliFallback' = 'desktopCapturer'
+  ): void {
+    const frame: CaptureFrame = {
+      data: buffer.toString('base64'),
+      metadata: {
+        timestamp: Date.now(),
+        windowId: session.windowId ?? session.sessionKey,
+        appName: session.appName,
+        windowName: session.windowName,
+        captureWidth: session.thumbnailSize.width,
+        captureHeight: session.thumbnailSize.height,
+        captureSource,
+        ...(session.targetType === 'display' && session.displayId !== undefined
+          ? {
+              displayId: session.displayId,
+              ...(session.displaySourceId ? { displaySourceId: session.displaySourceId } : {}),
+            }
+          : {}),
+      },
+      format: session.format,
+    };
+
+    session.listeners.forEach(listener => {
+      try {
+        listener(frame);
+      } catch (listenerError) {
+        console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
+      }
+    });
   }
+
+  private isCliCaptureSupported(): boolean {
+    return process.platform === 'darwin';
+  }
+
+  private buildTempCapturePath(extension = 'png'): string {
+    const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return path.join(os.tmpdir(), `aglit-capture-${process.pid}-${unique}.${extension}`);
+  }
+
+  private async runScreencapture(args: string[]): Promise<Buffer> {
+    if (!this.isCliCaptureSupported()) {
+      throw new Error('CLI capture not supported on this platform');
+    }
+
+    const tmpPath = this.buildTempCapturePath();
+    try {
+      await execFileAsync('screencapture', [...args, tmpPath], {
+        timeout: CLI_CAPTURE_TIMEOUT_MS,
+        maxBuffer: 1024 * 128,
+      });
+      const buffer = await fs.readFile(tmpPath);
+      if (!buffer || buffer.length === 0) {
+        throw new Error('screencapture produced an empty buffer');
+      }
+      return buffer;
+    } finally {
+      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private resolveNumericWindowIdFromAny(
+    identifier?: string,
+    numericId?: number | string
+  ): number | null {
+    if (typeof numericId === 'number' && Number.isFinite(numericId)) {
+      return Math.trunc(numericId);
+    }
+    if (typeof numericId === 'string' && numericId.trim().length > 0) {
+      const parsed = Number.parseInt(numericId.trim(), 10);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    if (identifier) {
+      return parseWindowIdentifier(identifier);
+    }
+    return null;
+  }
+
+  private convertCliBufferToFormat(
+    buffer: Buffer,
+    format: 'jpeg' | 'png',
+    quality: number
+  ): Buffer | null {
+    if (format === 'png') {
+      return buffer;
+    }
+    try {
+      const image = nativeImage.createFromBuffer(buffer);
+      if (image.isEmpty()) {
+        return null;
+      }
+      return this.encodeJpegWithFixedCompression(image, quality);
+    } catch (error) {
+      console.warn(
+        '⚠️ [DesktopCapturerService] Failed to convert CLI capture buffer to JPEG:',
+        error
+      );
+      return null;
+    }
+  }
+
+  private getCliWindowKey(windowInfo: WindowCaptureRequest): string | null {
+    if (typeof windowInfo.id === 'string' && windowInfo.id.trim().length > 0) {
+      return `window:${windowInfo.id.trim()}`;
+    }
+    if (typeof windowInfo.id === 'number' && Number.isFinite(windowInfo.id)) {
+      return `window:${Math.trunc(windowInfo.id)}`;
+    }
+    if (typeof windowInfo.numericId === 'number' && Number.isFinite(windowInfo.numericId)) {
+      return `window:${Math.trunc(windowInfo.numericId)}`;
+    }
+    if (typeof windowInfo.numericId === 'string' && windowInfo.numericId.trim().length > 0) {
+      return `window:${windowInfo.numericId.trim()}`;
+    }
+    return null;
+  }
+
+  private getCliDisplayKey(displayId: number | string | undefined): string | null {
+    if (typeof displayId === 'number' && Number.isFinite(displayId)) {
+      return `display:${Math.trunc(displayId)}`;
+    }
+    if (typeof displayId === 'string' && displayId.trim().length > 0) {
+      return `display:${displayId.trim()}`;
+    }
+    return null;
+  }
+
+  private isCliTargetSuppressed(key: string): boolean {
+    const lastFailure = this.cliCaptureSuppression.get(key);
+    if (!lastFailure) {
+      return false;
+    }
+    const now = Date.now();
+    if (now - lastFailure > CLI_CAPTURE_SUPPRESSION_MS) {
+      this.cliCaptureSuppression.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  private suppressCliTarget(key: string): void {
+    this.cliCaptureSuppression.set(key, Date.now());
+  }
+
+  private isRecoverableCliCaptureError(error: unknown): boolean {
+    if (!error) {
+      return false;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return message.toLowerCase().includes('could not create image');
+  }
+
+  private hasViableWindowBounds(bounds?: { width: number; height: number } | null): boolean {
+    if (!bounds) {
+      return true;
+    }
+    const width = Number.isFinite(bounds.width) ? bounds.width : 0;
+    const height = Number.isFinite(bounds.height) ? bounds.height : 0;
+    return width >= MIN_WINDOW_CAPTURE_EDGE && height >= MIN_WINDOW_CAPTURE_EDGE;
+  }
+
+  private async captureWindowBufferViaCli(
+    windowInfo: WindowCaptureRequest,
+    format: 'jpeg' | 'png',
+    quality: number
+  ): Promise<Buffer | null> {
+    if (!this.isCliCaptureSupported()) {
+      return null;
+    }
+
+    if (windowInfo.isOnScreen === false) {
+      return null;
+    }
+
+    if (!this.hasViableWindowBounds(windowInfo.bounds ?? null)) {
+      return null;
+    }
+
+    const suppressionKey = this.getCliWindowKey(windowInfo);
+    if (suppressionKey && this.isCliTargetSuppressed(suppressionKey)) {
+      return null;
+    }
+
+    const windowNumericId = this.resolveNumericWindowIdFromAny(windowInfo.id, windowInfo.numericId);
+    if (!windowNumericId) {
+      return null;
+    }
+
+    try {
+      const rawBuffer = await this.runScreencapture(['-x', '-l', String(windowNumericId)]);
+      const converted =
+        this.convertCliBufferToFormat(rawBuffer, format, quality) ?? rawBuffer;
+      return converted;
+    } catch (error) {
+      if (suppressionKey && this.isRecoverableCliCaptureError(error)) {
+        this.suppressCliTarget(suppressionKey);
+      }
+      console.warn('⚠️ [DesktopCapturerService] CLI window capture failed:', error);
+      return null;
+    }
+  }
+
+  private resolveDisplayIndex(displayId: number | string | undefined): number | null {
+    if (typeof displayId === 'number' && Number.isFinite(displayId)) {
+      return Math.max(1, Math.trunc(displayId));
+    }
+    if (typeof displayId === 'string' && displayId.trim().length > 0) {
+      const trimmed = displayId.trim();
+      const direct = Number.parseInt(trimmed, 10);
+      if (Number.isFinite(direct)) {
+        return Math.max(1, direct);
+      }
+      const match = trimmed.match(/display:(\d+)/i);
+      if (match && match[1]) {
+        const parsed = Number.parseInt(match[1], 10);
+        if (Number.isFinite(parsed)) {
+          return Math.max(1, parsed);
+        }
+      }
+    }
+    return 1;
+  }
+
+  private async captureDisplayBufferViaCli(
+    displayId: number | string | undefined,
+    format: 'jpeg' | 'png',
+    quality: number
+  ): Promise<Buffer | null> {
+    if (!this.isCliCaptureSupported()) {
+      return null;
+    }
+    const displayIndex = this.resolveDisplayIndex(displayId);
+    if (!displayIndex) {
+      return null;
+    }
+
+    const key = this.getCliDisplayKey(displayId);
+    if (key && this.isCliTargetSuppressed(key)) {
+      return null;
+    }
+
+    try {
+      const rawBuffer = await this.runScreencapture(['-x', '-D', String(displayIndex)]);
+      const converted =
+        this.convertCliBufferToFormat(rawBuffer, format, quality) ?? rawBuffer;
+      return converted;
+    } catch (error) {
+      if (key && this.isRecoverableCliCaptureError(error)) {
+        this.suppressCliTarget(key);
+      }
+      console.warn('⚠️ [DesktopCapturerService] CLI display capture failed:', error);
+      return null;
+    }
+  }
+
+  private async captureCliFrameBuffer(session: CaptureSession): Promise<Buffer | null> {
+    let rawBuffer: Buffer | null = null;
+    if (session.targetType === 'window') {
+      const windowRequest: WindowCaptureRequest = {
+        id: session.windowId,
+        bounds: session.windowBounds ?? undefined,
+        isOnScreen: session.windowIsOnScreen,
+      };
+      if (typeof session.windowNumericId !== 'undefined') {
+        windowRequest.numericId = session.windowNumericId;
+      }
+      rawBuffer = await this.captureWindowBufferViaCli(
+        windowRequest,
+        session.format,
+        session.quality
+      );
+    } else if (session.targetType === 'display') {
+      rawBuffer = await this.captureDisplayBufferViaCli(
+        session.displayId,
+        session.format,
+        session.quality
+      );
+    }
+    if (!rawBuffer) {
+      return null;
+    }
+    return rawBuffer;
+  }
+
 
   /**
    * Determine the current screen recording permission status, if available

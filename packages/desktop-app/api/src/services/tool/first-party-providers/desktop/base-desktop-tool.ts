@@ -6,7 +6,7 @@ import { exec, ExecOptions } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
-import { DesktopService } from './desktop-service';
+import { DesktopService } from '../../../core/desktop-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import {
   readLatestScreenshotMetadata,

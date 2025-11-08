@@ -668,6 +668,82 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     })
   );
 
+  withChatApiPrefixes(prefix =>
+    app.use(`${prefix}/session-layouts`, async (req: any, res: any) => {
+      try {
+        const agentId = req.resolvedAgent?.agentId;
+        if (!agentId) {
+          return res.status(400).json({
+            error: 'Bad Request',
+            message: 'Agent ID could not be determined from subdomain',
+          });
+        }
+
+        const rawPath = req.path || '';
+        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+        const segments = normalizedPath.split('/').filter(Boolean);
+        if (segments.length === 0 || segments[0] !== agentId) {
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Agent ID mismatch for session layout request',
+          });
+        }
+
+        const queryParams = new URLSearchParams();
+        Object.entries(req.query || {}).forEach(([key, value]) => {
+          if (Array.isArray(value)) {
+            value.forEach(entry => queryParams.append(key, String(entry)));
+          } else if (value !== undefined && value !== null) {
+            queryParams.append(key, String(value));
+          }
+        });
+
+        const targetPath = `/session-layouts${normalizedPath}`;
+        const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
+          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+        }`;
+
+        const headers: Record<string, string> = {};
+        const acceptHeader = req.headers['accept'];
+        if (typeof acceptHeader === 'string') {
+          headers.Accept = acceptHeader;
+        }
+
+        let body: string | undefined;
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          headers['Content-Type'] = 'application/json';
+          body = JSON.stringify(req.body ?? {});
+        }
+
+        const response = await fetch(targetUrl, {
+          method: req.method,
+          headers,
+          body,
+        });
+
+        res.status(response.status);
+        response.headers.forEach((value, key) => {
+          res.setHeader(key, value);
+        });
+
+        if (response.status === 204 || req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+
+        const responseBody = await response.text();
+        res.send(responseBody);
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to proxy session layout request:', error);
+        res.status(500).json({
+          error: 'Proxy Error',
+          message:
+            error instanceof Error ? error.message : 'Failed to proxy session layout request',
+        });
+      }
+    })
+  );
+
   // Proxy /provider-invocations/* endpoints (agent ID derived from subdomain)
   // Requires API key authentication
   withChatApiPrefixes(prefix =>

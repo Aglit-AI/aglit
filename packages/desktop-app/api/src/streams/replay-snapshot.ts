@@ -19,7 +19,7 @@ type SnapshotMedia =
     };
 
 export interface BuildReplaySnapshotArgs {
-  streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
+  streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'image_annotation' | 'other';
   title: string;
   /**
    * Status to use when we do not have a recording available.
