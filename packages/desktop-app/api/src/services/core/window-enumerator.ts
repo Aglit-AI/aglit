@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
+import * as os from 'os';
 
 const execFileAsync = promisify(execFile);
 
@@ -43,206 +44,159 @@ export async function enumerateWindows(filter: WindowFilter = {}): Promise<Enume
   }
 }
 
+const SWIFT_WINDOW_ENUMERATOR = `import Foundation
+import ApplicationServices
+import AppKit
+
+struct Bounds: Codable {
+    let x: Int
+    let y: Int
+    let width: Int
+    let height: Int
+}
+
+func normalized(_ value: String?) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+        return nil
+    }
+    return trimmed.lowercased()
+}
+
+let env = ProcessInfo.processInfo.environment
+let filterJSON = env["AGLIT_WINDOW_FILTER"] ?? "{}"
+let filterData = filterJSON.data(using: .utf8) ?? Data()
+var filterBundle: String? = nil
+var filterApp: String? = nil
+if let json = try? JSONSerialization.jsonObject(with: filterData, options: []),
+   let dict = json as? [String: Any] {
+    filterBundle = normalized(dict["bundleId"] as? String)
+    filterApp = normalized(dict["appName"] as? String)
+    if filterApp == nil, let bundle = filterBundle, let last = bundle.split(separator: ".").last {
+        filterApp = String(last)
+    }
+}
+
+let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+let windowInfoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+var results: [[String: Any]] = []
+
+func matchesFilter(bundleId: String, ownerName: String, title: String) -> Bool {
+    if filterBundle == nil && filterApp == nil {
+        return true
+    }
+
+    if let bundleFilter = filterBundle, !bundleId.isEmpty {
+        let bundleLower = bundleId.lowercased()
+        if bundleLower.contains(bundleFilter) || bundleFilter.contains(bundleLower) {
+            return true
+        }
+    }
+
+    if let appFilter = filterApp {
+        let normalizedOwner = ownerName.lowercased()
+        if normalizedOwner.contains(appFilter) {
+            return true
+        }
+        if !title.isEmpty && title.lowercased().contains(appFilter) {
+            return true
+        }
+    }
+
+    return filterBundle == nil && filterApp == nil
+}
+
+for info in windowInfoList {
+    guard let ownerName = info[kCGWindowOwnerName as String] as? String else { continue }
+    let pid = info[kCGWindowOwnerPID as String] as? Int ?? 0
+    let windowName = info[kCGWindowName as String] as? String ?? ""
+
+    var bundleIdentifier = ""
+    if let app = NSRunningApplication(processIdentifier: pid_t(pid)) {
+        bundleIdentifier = app.bundleIdentifier ?? ""
+    }
+
+    if !matchesFilter(bundleId: bundleIdentifier, ownerName: ownerName, title: windowName) {
+        continue
+    }
+
+    let boundsDict = info[kCGWindowBounds as String] as? [String: Any] ?? [:]
+    let x = Int(boundsDict["X"] as? Double ?? 0)
+    let y = Int(boundsDict["Y"] as? Double ?? 0)
+    let width = Int(boundsDict["Width"] as? Double ?? 0)
+    let height = Int(boundsDict["Height"] as? Double ?? 0)
+    let windowNumber = info[kCGWindowNumber as String] as? Int ?? 0
+    let isOnScreen = info[kCGWindowIsOnscreen as String] as? Bool ?? false
+
+    var entry: [String: Any] = [:]
+    entry["id"] = "window:\(windowNumber):0"
+    entry["title"] = windowName
+    entry["appName"] = ownerName
+    entry["ownerName"] = ownerName
+    entry["bundleId"] = bundleIdentifier
+    entry["pid"] = pid
+    entry["isOnScreen"] = isOnScreen
+    entry["isFrontmost"] = pid == Int(frontPid)
+    entry["bounds"] = ["x": x, "y": y, "width": width, "height": height]
+    results.append(entry)
+}
+
+if let data = try? JSONSerialization.data(withJSONObject: results, options: []) {
+    if let jsonString = String(data: data, encoding: .utf8) {
+        print(jsonString)
+    } else {
+        print("[]")
+    }
+} else {
+    print("[]")
+}
+`;
+
+let swiftScriptCache: { path: string | null } = { path: null };
+
+async function ensureSwiftEnumeratorScript(): Promise<string> {
+  if (swiftScriptCache.path) {
+    try {
+      await fs.access(swiftScriptCache.path);
+      return swiftScriptCache.path;
+    } catch {
+      swiftScriptCache.path = null;
+    }
+  }
+
+  const scriptPath = path.join(os.tmpdir(), `aglit-window-enumerator-${process.pid}.swift`);
+  await fs.writeFile(scriptPath, SWIFT_WINDOW_ENUMERATOR, { mode: 0o755 });
+  swiftScriptCache.path = scriptPath;
+  return scriptPath;
+}
+
 async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
   const startTime = Date.now();
   console.log(`🔍 [WindowEnumerator] Starting window enumeration for filter:`, filter);
-
-  let lastError: Error | null = null;
-  let windows: EnumeratedWindow[] = [];
-
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    if (attempt > 1) {
-      console.warn(`⚠️ [WindowEnumerator] Retrying AppleScript enumeration (attempt ${attempt}) due to previous failure`);
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
-
-    const asStart = Date.now();
-    console.log(`🔍 [WindowEnumerator] Performing AppleScript enumeration (attempt ${attempt})...`);
-    try {
-      windows = await enumerateMacWindowsAppleScript(filter);
-      console.log(
-        `🔍 [WindowEnumerator] AppleScript enumeration returned ${windows.length} windows (attempt ${attempt}, took ${Date.now() - asStart}ms)`
-      );
-      lastError = null;
-      break;
-    } catch (error) {
-      lastError = error as Error;
-      console.warn(
-        `⚠️ [WindowEnumerator] AppleScript enumeration attempt ${attempt} failed:`,
-        lastError?.message || lastError
-      );
-    }
-  }
-
-  if (lastError) {
-    console.error('❌ [WindowEnumerator] AppleScript enumeration ultimately failed:', lastError);
-    throw lastError;
-  }
-
-  console.log(`✅ [WindowEnumerator] Total enumeration time: ${Date.now() - startTime}ms`);
-
-  return windows;
-}
-
-async function enumerateMacWindowsAppleScript(filter: WindowFilter): Promise<EnumeratedWindow[]> {
-  const filterBundle = normalizeFilterValue(filter.bundleId);
-  const filterName = normalizeFilterValue(filter.appName);
-  const script = `
-set targetBundle to "${filter.bundleId ? filter.bundleId.replace(/"/g, '\\"') : ''}"
-set output to ""
-set lineSep to "\\n"
-tell application "System Events"
-  set frontProcName to ""
-  try
-    set frontProcName to name of first process whose frontmost is true
-  end try
-  set procList to {}
-  try
-    set procList to every process whose background only is false
-  on error errMsg number errNum
-    -- Some processes disappear during enumeration (e.g., -1719). Fallback to manual filter.
-    set procList to {}
-    repeat with fallbackProc in every process
-      try
-        if background only of fallbackProc is false then
-          set procList to procList & {fallbackProc}
-        end if
-      end try
-    end repeat
-  end try
-  repeat with proc in procList
-    set procName to ""
-    try
-      set procName to name of proc as text
-    end try
-    if procName is not "" then
-      set procBundleId to ""
-      try
-        set procBundleId to bundle identifier of proc
-      end try
-      if targetBundle is not "" and procBundleId is "" then
-        -- Skip windows when we cannot resolve a bundle identifier; prevents capturing unrelated apps
-      else if targetBundle = "" or (procBundleId is not "" and procBundleId contains targetBundle) then
-        set isFrontProc to (procName = frontProcName)
-        set winIndex to 0
-        repeat with winRef in windows of proc
-          set winIndex to winIndex + 1
-          set winTitle to ""
-          try
-            set winTitle to name of winRef as text
-          end try
-          set winId to ""
-          try
-            set winId to id of winRef as text
-          end try
-          set pos to {0, 0}
-          set sizeVals to {0, 0}
-          try
-            set pos to position of winRef
-            set sizeVals to size of winRef
-          end try
-          set xPos to item 1 of pos
-          set yPos to item 2 of pos
-          set wWidth to item 1 of sizeVals
-          set wHeight to item 2 of sizeVals
-          set output to output & procName & "|||" & procBundleId & "|||" & winId & "|||" & winTitle & "|||" & isFrontProc & "|||" & winIndex & "|||" & xPos & "|||" & yPos & "|||" & wWidth & "|||" & wHeight & lineSep
-        end repeat
-      end if
-    end if
-  end repeat
-end tell
-return output
-`;
+  const scriptPath = await ensureSwiftEnumeratorScript();
 
   try {
-    const asStart = Date.now();
-    console.log(`🔍 [WindowEnumerator] Executing AppleScript enumeration...`);
-    const { stdout } = await execFileAsync('osascript', ['-e', script], {
+    const env = {
+      ...process.env,
+      AGLIT_WINDOW_FILTER: JSON.stringify(filter ?? {}),
+    } as NodeJS.ProcessEnv;
+    const { stdout } = await execFileAsync('swift', [scriptPath], {
+      env,
+      timeout: 8000,
       maxBuffer: 10 * 1024 * 1024,
-      timeout: 8000, // Reduced timeout to keep tools responsive
     });
-    const duration = Date.now() - asStart;
-    console.log(`✅ [WindowEnumerator] AppleScript execution completed (took ${duration}ms)`);
-    if (duration >= 7000) {
-      console.warn(
-        `⚠️ [WindowEnumerator] AppleScript enumeration took ${(duration / 1000).toFixed(2)}s. System Events may be unresponsive.`
-      );
+    const parsed = stdout.trim().length
+      ? (JSON.parse(stdout) as EnumeratedWindow[])
+      : [];
+    console.log(
+      `✅ [WindowEnumerator] Swift enumeration returned ${parsed.length} windows (took ${Date.now() - startTime}ms)`
+    );
+    return parsed;
+  } catch (error: any) {
+    if (error?.code === 'ENOENT') {
+      console.error('❌ [WindowEnumerator] Swift executable not found. Install Xcode Command Line Tools to enable window enumeration.');
     }
-    const lines = stdout
-      .split('\n')
-      .map(line => line.trim())
-      .filter(Boolean);
-    console.log(`🔍 [WindowEnumerator] AppleScript returned ${lines.length} lines to parse`);
-
-    return lines
-      .map(line => {
-        const [
-          procName = '',
-          rawBundleId = '',
-          windowIdRaw = '',
-          title = '',
-          frontFlag = 'false',
-          ,
-          xRaw = '0',
-          yRaw = '0',
-          widthRaw = '0',
-          heightRaw = '0',
-        ] = line.split('|||');
-
-        if (!procName) {
-          return null;
-        }
-
-        if (filterName) {
-          const normalized = filterName;
-          if (!procName.toLowerCase().includes(normalized) && !title.toLowerCase().includes(normalized)) {
-            return null;
-          }
-        }
-
-        const procBundleId = rawBundleId || '';
-        if (filterBundle) {
-          const bundleLower = procBundleId.toLowerCase();
-          if (!bundleLower.includes(filterBundle)) {
-            return null;
-          }
-        }
-
-        if (filterName) {
-          const normalized = filterName;
-          const nameLower = procName.toLowerCase();
-          const titleLower = title.toLowerCase();
-          if (!nameLower.includes(normalized) && !titleLower.includes(normalized)) {
-            return null;
-          }
-        }
-
-        if (filterBundle && procBundleId === '') {
-          return null;
-        }
-
-        const parsedId = Number.parseInt(windowIdRaw, 10);
-        const numericId = Number.isFinite(parsedId) && !Number.isNaN(parsedId) ? parsedId : undefined;
-
-        return {
-          id: `window:${numericId ?? Math.abs((procBundleId + procName + title).split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0))}:0`,
-          title: title || '',
-          appName: procName,
-          ownerName: procName,
-          bundleId: procBundleId || '',
-          isOnScreen: true,
-          isFrontmost: frontFlag === 'true',
-          bounds: {
-            x: Number.parseFloat(xRaw) || 0,
-            y: Number.parseFloat(yRaw) || 0,
-            width: Number.parseFloat(widthRaw) || 0,
-            height: Number.parseFloat(heightRaw) || 0,
-          },
-        } as EnumeratedWindow;
-      })
-      .filter((item): item is EnumeratedWindow => Boolean(item));
-  } catch (error) {
-    console.warn('⚠️ [WindowEnumerator] Failed to enumerate macOS windows via AppleScript:', error);
+    console.error('❌ [WindowEnumerator] Swift enumeration failed:', error);
     throw error;
   }
 }

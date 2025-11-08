@@ -1,9 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
-import { DesktopService } from '../../desktop/desktop-service';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { MenuBarTarget, MenuSelectionRequest } from '../../desktop/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import { DesktopService } from '../../desktop/desktop-service';
+import { MenuBarTarget, MenuSelectionRequest } from '../../desktop/types';
 
 /**
  * SelectMenuItemTool - invokes a menu item on the macOS menu bar

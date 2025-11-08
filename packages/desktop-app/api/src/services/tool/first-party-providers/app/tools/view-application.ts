@@ -1,11 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { container } from 'tsyringe';
+import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
+import { deriveDesktopStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { container } from 'tsyringe';
-import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
-import { deriveDesktopStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
 
 export class AppViewApplicationTool extends BaseDesktopTool {
   get id(): string {
