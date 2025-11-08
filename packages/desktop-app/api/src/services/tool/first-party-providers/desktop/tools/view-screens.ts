@@ -123,7 +123,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       return baseResult;
     }
 
-    const format: 'png' | 'jpg' = args?.format === 'jpg' ? 'jpg' : 'png';
+    const format: 'png' | 'jpg' = args?.format === 'png' ? 'png' : 'jpg';
     const displays = await this.desktopService.getDisplays();
 
     if (!Array.isArray(displays) || displays.length === 0) {

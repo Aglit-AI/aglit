@@ -27,11 +27,12 @@ export class ReadTool {
   }
 
   get description(): string {
-    return `Read a file completely without truncation.
+    return `Read a file completely without truncation. This MUST be used for reading screenshots before deciding where to click, scoll, type, or etc.
 
 Usage:
-- Provide the absolute or relative path to the file.
-- For binary files (images, PDFs, etc.), content is returned as base64 in a separate content block.`;
+- Provide the absolute or relative path to the file (resolves relative paths using the last terminal session).
+- Use this whenever you need to inspect screenshots or other artifacts saved to disk. Binary files (PNG/JPEG/PDF, etc.) are automatically base64-encoded so you can quote the data even if you cannot open the image inline.
+- Supports aglit-session paths—pass the resolved on-disk path (e.g., from ~/.aglit-ai/session-assets/...).`;
   }
 
   get shortDescription(): string {
@@ -249,19 +250,8 @@ Usage:
       const content: CallToolResult['content'] = [summaryContent];
 
       if (isBinary) {
-        // Read as base64 for binary files (images, PDFs, etc.)
         const buffer = fs.readFileSync(filePath);
-        const base64 = buffer.toString('base64');
-
-        // Determine MIME type
-        const ext = path.extname(filePath).toLowerCase();
-        const mimeType = this.getMimeType(ext);
-
-        content.push({
-          type: 'image' as const,
-          data: base64,
-          mimeType: mimeType,
-        });
+        content.push(this.buildBinaryContent(buffer, filePath));
       } else {
         // Read as text - return full content to the agent
         // (terminal output is truncated but tool result is complete)
@@ -405,5 +395,15 @@ Usage:
       '.gz': 'application/gzip',
     };
     return mimeTypes[ext] || 'application/octet-stream';
+  }
+
+  private buildBinaryContent(buffer: Buffer, filePath: string): CallToolResult['content'][number] {
+    const ext = path.extname(filePath).toLowerCase();
+    const mimeType = this.getMimeType(ext);
+    return {
+      type: 'image',
+      data: buffer.toString('base64'),
+      mimeType,
+    };
   }
 }

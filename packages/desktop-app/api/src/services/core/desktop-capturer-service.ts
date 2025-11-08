@@ -712,6 +712,7 @@ export class DesktopCapturerService {
 
               session.isCapturing = false;
               await this.stopWindowCapture(session.sessionKey);
+              return;
             }
 
             // Continue sampling—macOS can report empty thumbnails when windows are initializing.
@@ -1072,6 +1073,19 @@ export class DesktopCapturerService {
       let buffer: Buffer | null = null;
       let matchedSource: Electron.DesktopCapturerSource | undefined;
 
+      if (windowInfo.bundleId) {
+        try {
+          const activateScript = `tell application id "${windowInfo.bundleId}" to activate`;
+          await execAsync(`osascript -e '${activateScript.replace(/'/g, "'\\''")}'`);
+          await new Promise(resolve => setTimeout(resolve, 150));
+        } catch (activationError) {
+          console.warn(
+            `⚠️ [DesktopCapturerService] Failed to activate ${windowInfo.bundleId} before screenshot:`,
+            activationError
+          );
+        }
+      }
+
       for (let attempt = 0; attempt < 3; attempt++) {
         const attemptSize =
           attempt === 2
@@ -1215,6 +1229,7 @@ export class DesktopCapturerService {
       console.error(`❌ [DesktopCapturerService] Screenshot capture failed:`, error);
       throw error;
     }
+  }
 
   /**
    * Determine the current screen recording permission status, if available
@@ -1245,6 +1260,9 @@ export class DesktopCapturerService {
    */
   private createEmptyThumbnailError(targetDescription: string): Error {
     const status = this.getScreenRecordingStatus();
+    console.warn(
+      `⚠️ [DesktopCapturerService] Empty thumbnail returned for ${targetDescription} (screen recording status: ${status})`
+    );
     if (status !== 'unknown' && status !== 'granted') {
       if (!this.screenPermissionWarningLogged) {
         console.warn(

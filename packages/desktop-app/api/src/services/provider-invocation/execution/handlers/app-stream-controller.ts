@@ -147,10 +147,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     streamRegistry.deleteDesktopStreamState(sessionId, streamKey);
   };
 
-  const previewFrameCache = new Map<
-    string,
-    { timestamp: number; path: string; mimeType: string; localPath: string }
-  >();
+  const lastFramePersistTimestamp = new Map<string, number>();
 
   const resolveStreamKeyFromPayload = (payload: any): string | null => {
     if (!payload || typeof payload !== 'object') {
@@ -434,9 +431,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               () => {
                 if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
                   const now = Date.now();
-                  const previous = previewFrameCache.get(streamEntry.streamId);
-                  const shouldPersist = !previous || now - previous.timestamp > 1500;
-                  if (shouldPersist) {
+                  const lastPersist = lastFramePersistTimestamp.get(streamEntry.streamId) ?? 0;
+                  if (now - lastPersist >= 1000) {
                     try {
                       const persisted = liveStreamStateService.persistFrameAsset(
                         agentId,
@@ -446,12 +442,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                         frame.data
                       );
                       if (persisted) {
-                        previewFrameCache.set(streamEntry.streamId, {
-                          timestamp: now,
-                          path: persisted.path,
-                          mimeType: persisted.mimeType,
-                          localPath: persisted.localPath,
-                        });
+                        lastFramePersistTimestamp.set(streamEntry.streamId, now);
                         metadata.previewFramePath = persisted.path;
                         metadata.previewFrameLocalPath = persisted.localPath;
                         try {
@@ -489,9 +480,6 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                         persistError
                       );
                     }
-                  } else if (previous) {
-                    metadata.previewFramePath = previous.path;
-                    metadata.previewFrameLocalPath = previous.localPath;
                   }
                 }
 
@@ -605,7 +593,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
 
       deleteStreamState(streamKey);
       for (const entry of activeStream.streams ?? []) {
-        previewFrameCache.delete(entry.streamId);
+        lastFramePersistTimestamp.delete(entry.streamId);
       }
 
       verboseLog(`🛑 [AppStreamController] Stopping ${activeStream.stops.length} app capture(s)`);

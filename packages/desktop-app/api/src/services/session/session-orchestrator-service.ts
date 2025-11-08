@@ -826,6 +826,12 @@ export class SessionOrchestratorService {
 
       rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memories);
       rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
+
+      const containsSelfAutomation = rawSystemPrompt?.includes('aglit-self') ?? false;
+      const versionLabel = agentConfig.version ? `v${agentConfig.version}` : 'v?';
+      console.log(
+        `📋 [SessionOrchestratorService] Built system prompt for agent ${agentConfig.id} (${versionLabel}) — self-automation hint: ${containsSelfAutomation ? 'present' : 'absent'}`
+      );
     }
 
     rawSystemPrompt = appendSessionContext(rawSystemPrompt, sessionContext);
@@ -1026,8 +1032,9 @@ export class SessionOrchestratorService {
           interactiveSystemPrefill.length > 120
             ? `${interactiveSystemPrefill.slice(0, 120)}…`
             : interactiveSystemPrefill;
+        const versionLabel = agentConfig?.version ? `v${agentConfig.version}` : 'v?';
         console.log(
-          `📝 [SessionOrchestratorService] Prefilling system prompt for interactive session ${sessionId} (${interactiveSystemPrefill.length} chars)`
+          `📝 [SessionOrchestratorService] Prefilling system prompt for session ${sessionId} (agent ${agentId} ${versionLabel}, ${interactiveSystemPrefill.length} chars)`
         );
         if (process.env.AGLIT_DEBUG_CLI === '1') {
           console.log(`[SessionOrchestratorService] System prompt preview: ${preview}`);
