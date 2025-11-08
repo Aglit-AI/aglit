@@ -1,12 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
-import { DesktopService } from '../../desktop/desktop-service';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES, SPECIAL_KEYS } from '../../desktop/constants';
-import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   AppleScriptTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
 } from '../../../shared/text-input-processor';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import { DesktopService } from '../../desktop/desktop-service';
 
 /**
  * Type tool - types text into the currently focused application

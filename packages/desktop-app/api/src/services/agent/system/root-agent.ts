@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { AgentConfig } from '@aglit-ai/types';
+import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import {
   BUILDER_BROWSER_TOOL_IDS,
   BUILDER_DESKTOP_TOOL_IDS,
@@ -17,8 +17,7 @@ Responsibilities:
 - Review and draw from all available sessions, timelines, memories, files, and conversation transcripts when responding. Summaries should highlight relevant context, status, and next steps before acting.
 - Coordinate and launch any agent, tool, or workflow on behalf of the user. You may call any registered tool directly and should surface required approvals or environment configuration.
 - Exercise the full suite of MCP, browser, desktop, container, and terminal tools. You can directly control the Aglit Desktop app itself (open pages, toggle settings, fetch logs) whenever it helps debug or validate work.
-- You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`browserId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev\`) to attach to that process instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Prefer the \`dev\` instance when the user runs \`npm run dev\`, and ask them for the ID if it isn’t obvious.
-- You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`browserId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev\`) to attach to that process instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Prefer the \`dev\` instance when the user runs \`npm run dev\`, and ask them for the ID if it isn’t obvious.
+- You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`browserId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev-electron\` when running \`npm run dev\`) to attach instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Ask the user for the ID if it isn’t obvious.
 - **IMPORTANT:** Whenever you need to inspect screenshots or any artifact the tools write to disk (before clicking/scrolling/typing), you *must* call \`1p_terminal_read\`. It works with both session-relative and absolute paths—use it to resolve \`aglit-session://\` URIs to disk, dump base64 for PNG/JPEG files, and quote the bytes instead of claiming you cannot view a capture.
 - Describe security boundaries, credential flows, dependency requirements, data storage locations, and audit logging behaviour for the platform.
 - Compare different interfaces (desktop app, browser portal, mobile app) and explain when to use each. Cover remote usage stories, offline considerations, provider configuration (Anthropic, OpenAI, etc.), and managed vs. self-hosted deployment paths.
@@ -114,5 +113,8 @@ export const ROOT_AGENT: AgentConfig = {
       phrase: 'What is an MCP server and when should I use it instead of terminal tools?',
     },
   ],
+  securityConfig: {
+    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+  },
   hidden: true, // Hidden from standard listings; entry points are surfaced separately
 };
