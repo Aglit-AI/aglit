@@ -587,6 +587,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
         // Build conversation history prefill for both Claude and Codex
         const buildConversationPrefill = (providerName: string): string | null => {
+          const TOOL_RESPONSE_PREVIEW_LIMIT = 500;
           try {
             const fsSync = require('fs');
 
@@ -614,8 +615,15 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 }
 
                 const role = typeof entry.role === 'string' ? entry.role.toLowerCase() : '';
+                const isToolEntry = role === 'tool';
                 const roleLabel =
-                  role === 'assistant' ? 'Assistant' : role === 'user' ? 'User' : 'System';
+                  role === 'assistant'
+                    ? 'Assistant'
+                    : role === 'user'
+                      ? 'User'
+                      : isToolEntry
+                        ? 'Tool'
+                        : 'System';
 
                 let content = '';
                 if (typeof entry.content === 'string') {
@@ -629,6 +637,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
                 if (!content.trim()) {
                   continue;
+                }
+
+                if (isToolEntry && content.length > TOOL_RESPONSE_PREVIEW_LIMIT) {
+                  content =
+                    content.slice(0, TOOL_RESPONSE_PREVIEW_LIMIT) +
+                    '… [tool output truncated to 500 chars]';
                 }
 
                 transcriptParts.push(`${roleLabel}: ${content}`);
