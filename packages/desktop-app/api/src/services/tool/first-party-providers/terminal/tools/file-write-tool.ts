@@ -29,7 +29,7 @@ export class FileWriteTool {
   }
 
   get description(): string {
-    return `Write (or overwrite) an entire file with new contents directly from the agent.
+    return `Write (or overwrite) an entire file with new contents directly from the agent. You MUST use this tool to write files. Do NOT try to write it in the terminal with the type tool.
 
 Usage:
 - Provide \`file_path\` as an absolute path or a path relative to the active terminal's working directory.
