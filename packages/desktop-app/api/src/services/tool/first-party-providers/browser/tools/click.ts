@@ -4,6 +4,11 @@ import { inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
+import {
+  buildClickResourceLink,
+  ClickAnnotationInput,
+  ClickPhase,
+} from '../../../../../utils/click-annotation';
 
 /**
  * Click tool - clicks on elements and provides page overview
@@ -123,6 +128,8 @@ export class ClickTool extends BaseBrowserTool {
         `🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId}, browserId: ${browserId})`
       );
 
+      const beforeCapture = await this.captureBrowserClickScreenshot(sessionId);
+
       // Perform the coordinate-based click
       const clickResult = await this.browserService.clickAtCoordinates(sessionId, args.x, args.y);
 
@@ -214,8 +221,44 @@ Session: ${metadata.sessionId}`;
         },
       };
 
+      const afterCapture = await this.captureBrowserClickScreenshot(sessionId);
+
+      const viewportSize = this.resolveViewportSize(session, metadata);
+      const screenshotEntries = this.buildBrowserScreenshotEntries({
+        captures: [
+          ...(beforeCapture
+            ? [{ ...beforeCapture, phase: 'before' as ClickPhase }]
+            : []),
+          ...(afterCapture ? [{ ...afterCapture, phase: 'after' as ClickPhase }] : []),
+        ],
+        frameSize: viewportSize,
+        coordinates: { x: args.x, y: args.y },
+        browserId,
+        url: currentUrl,
+        title,
+      });
+
+      let finalResult = result;
+      if (screenshotEntries.length > 0) {
+        const mergedMeta = {
+          ...(result._meta ?? {}),
+          screenshotAnnotations: [
+            ...((Array.isArray((result._meta as any)?.screenshotAnnotations)
+              ? ((result._meta as any).screenshotAnnotations as any[])
+              : []) ?? []),
+            ...screenshotEntries.map(entry => entry._meta),
+          ],
+        };
+
+        finalResult = {
+          ...result,
+          content: [...result.content, ...screenshotEntries],
+          _meta: mergedMeta,
+        };
+      }
+
       return {
-        result,
+        result: finalResult,
         sessionId,
         captureUrl: currentUrl,
       };
@@ -241,5 +284,117 @@ Session: ${metadata.sessionId}`;
         skipAutomaticCapture: true,
       };
     }
+  }
+
+  private async captureBrowserClickScreenshot(
+    sessionId: string
+  ): Promise<{ uri: string; hostPath: string } | null> {
+    try {
+      const screenshotPath = await this.browserService.captureScreenshot(sessionId);
+      if (!screenshotPath) {
+        return null;
+      }
+      const sessionAssetUri = this.browserService.toSessionAssetUri(screenshotPath) ?? screenshotPath;
+      return {
+        uri: sessionAssetUri,
+        hostPath: screenshotPath,
+      };
+    } catch (error) {
+      console.warn('⚠️ [BrowserClick] Failed to capture screenshot for click annotation:', error);
+      return null;
+    }
+  }
+
+  private resolveViewportSize(
+    session: any,
+    metadata?: Record<string, any> | null
+  ): { width: number; height: number } | null {
+    const metadataViewport = metadata?.pageOverview?.page?.viewport;
+    if (
+      metadataViewport &&
+      Number.isFinite(metadataViewport.width) &&
+      Number.isFinite(metadataViewport.height)
+    ) {
+      return {
+        width: metadataViewport.width,
+        height: metadataViewport.height,
+      };
+    }
+
+    const pageViewport = typeof session.page.viewport === 'function' ? session.page.viewport() : null;
+    if (
+      pageViewport &&
+      Number.isFinite(pageViewport.width) &&
+      Number.isFinite(pageViewport.height)
+    ) {
+      return {
+        width: pageViewport.width,
+        height: pageViewport.height,
+      };
+    }
+
+    return null;
+  }
+
+  private buildBrowserScreenshotEntries(options: {
+    captures: Array<{ uri: string; hostPath: string; phase: ClickPhase }>;
+    frameSize: { width: number; height: number } | null;
+    coordinates: { x: number; y: number };
+    browserId: string;
+    url?: string;
+    title?: string;
+  }): Array<{
+    type: 'resource_link';
+    name: string;
+    description: string;
+    uri: string;
+    _meta: Record<string, unknown>;
+  }> {
+    if (!options.captures.length) {
+      return [];
+    }
+
+    const annotationInput = this.deriveBrowserAnnotationInput(options.frameSize, options.coordinates);
+
+    return options.captures.map(capture =>
+      buildClickResourceLink({
+        name: `${capture.phase === 'before' ? 'Before' : 'After'} browser click`,
+        description: `${capture.phase === 'before' ? 'Captured before' : 'Captured after'} clicking at (${options.coordinates.x}, ${options.coordinates.y})`,
+        uri: capture.uri,
+        sessionAssetUri: capture.uri,
+        screenshotPath: capture.uri,
+        clickPhase: capture.phase,
+        coordinateSystem: 'viewport',
+        screenCoordinates: options.coordinates,
+        annotationInput: annotationInput ?? undefined,
+        annotationLabel: 'Browser click',
+        annotationText: `Click at (${options.coordinates.x}, ${options.coordinates.y})`,
+        annotationId: `${options.browserId}:${capture.phase}:${Date.now()}`,
+        metadata: {
+          browserId: options.browserId,
+          url: options.url,
+          pageTitle: options.title,
+          hostPath: capture.hostPath,
+          toolName: this.id,
+        },
+      })
+    );
+  }
+
+  private deriveBrowserAnnotationInput(
+    frameSize: { width: number; height: number } | null,
+    coordinates: { x: number; y: number }
+  ): ClickAnnotationInput | null {
+    if (!frameSize || frameSize.width <= 0 || frameSize.height <= 0) {
+      return null;
+    }
+
+    const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+    return {
+      frameWidth: frameSize.width,
+      frameHeight: frameSize.height,
+      pointX: clamp(coordinates.x, 0, frameSize.width),
+      pointY: clamp(coordinates.y, 0, frameSize.height),
+    };
   }
 }

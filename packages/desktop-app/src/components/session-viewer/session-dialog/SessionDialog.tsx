@@ -1219,19 +1219,19 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   }, [exportJson, currentSession]);
 
   const handleCopyExport = useCallback(async () => {
-    if (!exportJson) {
+    if (!sessionId) {
       return;
     }
     try {
-      await navigator.clipboard.writeText(exportJson);
+      await navigator.clipboard.writeText(sessionId);
       setCopyStatus('copied');
       setTimeout(() => setCopyStatus('idle'), 2000);
     } catch (error) {
-      console.error('❌ Failed to copy export JSON:', error);
+      console.error('❌ Failed to copy session ID:', error);
       setCopyStatus('error');
       setTimeout(() => setCopyStatus('idle'), 2000);
     }
-  }, [exportJson]);
+  }, [sessionId]);
 
   const handleToggleMessageCollapsed = useCallback((key: string) => {
     setCollapsedMessages(prev => ({ ...prev, [key]: !prev[key] }));
@@ -1493,7 +1493,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       if (missing.length === 0 && retained.length === prev.length) {
         return prev;
       }
-      return [...retained, ...missing];
+      return [...missing, ...retained];
     });
   }, [layoutHydrated, streamCards]);
 
@@ -2057,6 +2057,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       copyStatus={copyStatus}
       onDownload={handleDownloadExport}
       onCopy={handleCopyExport}
+      sessionId={sessionId}
     />
   );
 

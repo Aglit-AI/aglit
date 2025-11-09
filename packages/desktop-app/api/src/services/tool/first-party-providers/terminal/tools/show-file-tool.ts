@@ -163,6 +163,7 @@ Use this when you want the UI to surface a file preview (text or image) alongsid
             ...metadataBase,
             sessionAssetUri,
             sharedPath,
+            operation: 'file_show',
           },
         },
       };

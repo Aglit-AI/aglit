@@ -18,6 +18,10 @@ import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/pr
 import { usePageStore } from '../../../stores/pageStore';
 import { useSessionStreamingStore, type LiveStreamEntry } from '../../../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import {
+  computeNormalizedAnnotationBox,
+  extractAnnotationMetadata,
+} from '../../../utils/annotationMetadata';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { CodePreview } from './CodePreview';
@@ -521,52 +525,29 @@ function SessionViewerLiveStreamWindowComponent({
   );
 
   const annotationMetadata = useMemo(() => {
-    if (!isAnnotationStream || !streamMedia || streamMedia.kind !== 'image') {
-      return null;
-    }
-    const metadata = streamMedia.metadata as Record<string, any> | null | undefined;
-    if (metadata?.annotation && typeof metadata.annotation === 'object') {
-      return metadata.annotation as Record<string, any>;
-    }
-    if (metadata && typeof metadata === 'object') {
-      const candidate = metadata as Record<string, any>;
-      if (
-        candidate.normalizedBoundingBox ||
-        candidate.boundingBox ||
-        typeof candidate.label === 'string' ||
-        typeof candidate.text === 'string'
-      ) {
-        return candidate;
+    const sources = [streamMedia?.metadata, mediaMetadata];
+    for (const source of sources) {
+      const resolved = extractAnnotationMetadata(source ?? null);
+      if (resolved) {
+        return resolved;
       }
     }
     return null;
-  }, [isAnnotationStream, streamMedia]);
+  }, [mediaMetadata, streamMedia]);
 
   const annotationBox = useMemo(() => {
-    if (!annotationMetadata?.normalizedBoundingBox) {
+    const normalized = computeNormalizedAnnotationBox(annotationMetadata);
+    if (!normalized) {
       return null;
     }
-    const poly = annotationMetadata.normalizedBoundingBox as Record<
-      string,
-      { x: number; y: number }
-    >;
-    const tl = poly.topLeft;
-    const tr = poly.topRight;
-    const br = poly.bottomRight;
-    const bl = poly.bottomLeft;
-    if (!tl || !tr || !br || !bl) {
-      return null;
-    }
-    const minX = Math.min(tl.x, bl.x);
-    const maxX = Math.max(tr.x, br.x);
-    const minY = Math.min(tl.y, tr.y);
-    const maxY = Math.max(bl.y, br.y);
-    const width = Math.max(maxX - minX, 0);
-    const height = Math.max(maxY - minY, 0);
-    if (width <= 0 || height <= 0) {
-      return null;
-    }
-    return { minX, maxX, minY, maxY, width, height };
+    return {
+      minX: normalized.minX,
+      maxX: normalized.minX + normalized.width,
+      minY: normalized.minY,
+      maxY: normalized.minY + normalized.height,
+      width: normalized.width,
+      height: normalized.height,
+    };
   }, [annotationMetadata]);
 
   const annotationLabel = useMemo(() => {
@@ -2826,7 +2807,7 @@ function SessionViewerLiveStreamWindowComponent({
               </video>
             </div>
           ) : streamMedia?.kind === 'image' ? (
-            isAnnotationStream && annotationBox ? (
+            annotationBox ? (
               <div className="relative flex h-full w-full items-center justify-center">
                 <img
                   key={lastUpdatedKey}

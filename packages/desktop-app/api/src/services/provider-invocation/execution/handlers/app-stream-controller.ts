@@ -15,6 +15,64 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 
+const MIN_APP_CAPTURE_DIMENSION = 96;
+
+const coerceDimension = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : 0;
+
+const computeWindowArea = (window: Record<string, unknown> | null | undefined): number => {
+  if (!window || typeof window !== 'object') {
+    return 0;
+  }
+  const bounds = window.bounds as { width?: number; height?: number } | undefined;
+  if (!bounds) {
+    return 0;
+  }
+  const width = coerceDimension(bounds.width);
+  const height = coerceDimension(bounds.height);
+  return Math.max(0, width) * Math.max(0, height);
+};
+
+const isCaptureableWindow = (window: Record<string, unknown>): boolean => {
+  if (window.visible === false) {
+    return false;
+  }
+  if (window.isOnScreen === false) {
+    return false;
+  }
+  const bounds = window.bounds as { width?: number; height?: number } | undefined;
+  if (!bounds) {
+    return true;
+  }
+  const width = coerceDimension(bounds.width);
+  const height = coerceDimension(bounds.height);
+  return width >= MIN_APP_CAPTURE_DIMENSION && height >= MIN_APP_CAPTURE_DIMENSION;
+};
+
+const deriveStreamLabel = (
+  window: Record<string, unknown>,
+  derivedAppName?: string | null
+): string => {
+  const windowTitle =
+    typeof window.name === 'string' && window.name.trim().length > 0 ? window.name.trim() : '';
+  const appLabel =
+    typeof window.appName === 'string' && window.appName.trim().length > 0
+      ? window.appName.trim()
+      : derivedAppName && derivedAppName.trim().length > 0
+        ? derivedAppName.trim()
+        : '';
+
+  if (
+    windowTitle &&
+    appLabel &&
+    windowTitle.localeCompare(appLabel, undefined, { sensitivity: 'base' }) !== 0
+  ) {
+    return `${windowTitle} — ${appLabel}`;
+  }
+
+  return windowTitle || appLabel || 'App Stream';
+};
+
 interface AppStreamControllerDeps {
   sessionId: string;
   agentId?: string;
@@ -285,21 +343,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       windows.map(window => window.name)
     );
 
-    const MAX_APP_STREAM_WINDOWS = 3;
-    const MIN_APP_WINDOW_EDGE = 96;
-    const viableWindows = windows.filter(window => {
-      if (window.visible === false || window.isOnScreen === false) {
-        return false;
-      }
-      const bounds = window.bounds;
-      if (!bounds) {
-        return true;
-      }
-      const width = Number.isFinite(bounds.width) ? bounds.width : 0;
-      const height = Number.isFinite(bounds.height) ? bounds.height : 0;
-      return width >= MIN_APP_WINDOW_EDGE && height >= MIN_APP_WINDOW_EDGE;
-    });
-    const windowPool = viableWindows.length > 0 ? viableWindows : windows;
+    const captureableWindows = windows.filter(isCaptureableWindow);
+    const windowPool = captureableWindows.length > 0 ? captureableWindows : windows;
     const prioritizedWindows = windowPool
       .sort((a: any, b: any) => {
         const aFront = a.frontmost ? 1 : 0;
@@ -307,19 +352,28 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         if (bFront !== aFront) {
           return bFront - aFront;
         }
-        const aTitle = (a.name || '').length;
-        const bTitle = (b.name || '').length;
-        return bTitle - aTitle;
+        const areaDelta = computeWindowArea(b) - computeWindowArea(a);
+        if (areaDelta !== 0) {
+          return areaDelta;
+        }
+        const aUpdated = typeof a.updated_at === 'number' ? a.updated_at : 0;
+        const bUpdated = typeof b.updated_at === 'number' ? b.updated_at : 0;
+        if (aUpdated !== bUpdated) {
+          return bUpdated - aUpdated;
+        }
+        const aNameLength = typeof a.name === 'string' ? a.name.length : 0;
+        const bNameLength = typeof b.name === 'string' ? b.name.length : 0;
+        return bNameLength - aNameLength;
       })
-      .slice(0, MAX_APP_STREAM_WINDOWS);
+      .slice(0, windowPool.length);
 
-    if (prioritizedWindows.length === 0) {
+    if (prioritizedWindows.length === 0 && windows.length > 0) {
       prioritizedWindows.push(windows[0]);
     }
 
     if (prioritizedWindows.length !== windowPool.length) {
       verboseLog(
-        `ℹ️ [AppStreamController] Limiting app stream captures for ${bundleId} to ${prioritizedWindows.length} window(s) (of ${windowPool.length} viable)`
+        `ℹ️ [AppStreamController] Limiting app stream captures for ${bundleId} to ${prioritizedWindows.length} window(s) (of ${windowPool.length} captureable)`
       );
     }
 
@@ -354,16 +408,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
             .join(' ')
         : undefined;
 
-      const baseLabel =
-        (typeof window.name === 'string' && window.name.trim().length > 0
-          ? window.name.trim()
-          : undefined) ??
-        (typeof window.appName === 'string' && window.appName.trim().length > 0
-          ? window.appName.trim()
-          : undefined) ??
-        derivedAppName ??
-        'App Stream';
-      const streamLabel = baseLabel;
+      const streamLabel = deriveStreamLabel(window, derivedAppName ?? null);
       const effectiveToolName = streamLabel;
 
       streamEntries.push({
@@ -381,7 +426,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           streamId,
           toolName: effectiveToolName,
           appBundleId: bundleId,
-          appName: window.appName ?? derivedAppName ?? baseLabel,
+          appName: window.appName ?? derivedAppName ?? streamLabel,
           windowId: window.id,
           windowTitle: window.name,
           windowIndex,
