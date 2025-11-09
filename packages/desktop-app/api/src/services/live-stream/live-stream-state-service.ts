@@ -129,6 +129,36 @@ const convertMetadataHistory = (value: unknown): SnapshotRecordingAsset[] => {
   );
 };
 
+const TERMINAL_SUFFIX_PATTERN = /terminal_([A-Za-z0-9_-]+)$/i;
+
+const normalizeTerminalStreamKey = (value: string): string => {
+  if (!value || typeof value !== 'string') {
+    return 'terminal';
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return 'terminal';
+  }
+  const suffixMatch = trimmed.match(TERMINAL_SUFFIX_PATTERN);
+  if (suffixMatch && suffixMatch[1]) {
+    const sanitizedSuffix = sanitizeStreamId(suffixMatch[1]);
+    return sanitizedSuffix || 'terminal';
+  }
+  const sanitized = sanitizeStreamId(trimmed);
+  return sanitized || 'terminal';
+};
+
+const isLegacyTerminalLayoutId = (value: string): boolean => {
+  if (!value || typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return trimmed.includes(':terminal_') || trimmed.startsWith('terminal_');
+};
+
 const sanitizeLayoutIdList = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
     return [];
@@ -139,12 +169,21 @@ const sanitizeLayoutIdList = (value: unknown): string[] => {
     if (typeof entry !== 'string') {
       continue;
     }
-    const trimmed = entry.trim();
-    if (!trimmed || seen.has(trimmed)) {
+    if (!entry.trim()) {
       continue;
     }
-    seen.add(trimmed);
-    results.push(trimmed);
+    const trimmed = entry.trim();
+    const normalized = isLegacyTerminalLayoutId(trimmed)
+      ? normalizeTerminalStreamKey(trimmed)
+      : trimmed;
+    if (!normalized) {
+      continue;
+    }
+    if (seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    results.push(normalized);
   }
   return results;
 };
@@ -157,7 +196,11 @@ const sanitizeLayoutStateRecord = (value: unknown): StreamLayoutState | null => 
   const order = sanitizeLayoutIdList(record.order);
   const minimized = sanitizeLayoutIdList(record.minimized);
   const expandedRaw = typeof record.expanded === 'string' ? record.expanded.trim() : '';
-  const expanded = expandedRaw.length > 0 ? expandedRaw : null;
+  const expandedNormalized =
+    expandedRaw && isLegacyTerminalLayoutId(expandedRaw)
+      ? normalizeTerminalStreamKey(expandedRaw)
+      : expandedRaw;
+  const expanded = expandedNormalized.length > 0 ? expandedNormalized : null;
   const updatedAt =
     typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
       ? record.updatedAt
@@ -229,6 +272,16 @@ export class LiveStreamStateService {
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
+  private normalizeStreamIdentifier(streamId: string, streamType?: string): string {
+    if (!streamId || typeof streamId !== 'string') {
+      return streamId;
+    }
+    if (streamType === 'terminal') {
+      return normalizeTerminalStreamKey(streamId);
+    }
+    return streamId;
+  }
+
   loadState(agent: string, session: string): Record<string, any> {
     // Always read fresh from disk - no caching
     return this.readStateFromDisk(agent, session);
@@ -242,7 +295,8 @@ export class LiveStreamStateService {
 
     try {
       const raw = fs.readFileSync(statePath, 'utf-8');
-      return raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
+      const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
+      return this.normalizeLegacyTerminalStateKeys(parsed);
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamStateService] Failed to read live stream state for ${agent}/${session}:`,
@@ -250,6 +304,39 @@ export class LiveStreamStateService {
       );
       return {};
     }
+  }
+
+  private normalizeLegacyTerminalStateKeys(state: Record<string, any>): Record<string, any> {
+    if (!state || typeof state !== 'object') {
+      return {};
+    }
+
+    const entries = Object.entries(state);
+    for (const [key, entry] of entries) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const streamType = typeof (entry as Record<string, unknown>).streamType === 'string'
+        ? ((entry as Record<string, unknown>).streamType as string)
+        : undefined;
+      if (streamType !== 'terminal') {
+        continue;
+      }
+      const normalizedKey = this.normalizeStreamIdentifier(key, 'terminal');
+      if (!normalizedKey || normalizedKey === key) {
+        (entry as Record<string, unknown>).streamId = normalizedKey ?? key;
+        continue;
+      }
+      if (!state[normalizedKey]) {
+        state[normalizedKey] = {
+          ...(entry as Record<string, unknown>),
+          streamId: normalizedKey,
+        };
+      }
+      delete state[key];
+    }
+
+    return state;
   }
 
   persistLiveStreamSnapshot(
@@ -272,7 +359,26 @@ export class LiveStreamStateService {
     try {
       // Read current state from disk (no caching)
       const state = this.readStateFromDisk(agent, session);
-      const existing = state[streamId] || {};
+      const candidateExisting = state[streamId];
+      const incomingStreamType =
+        update.streamType ?? candidateExisting?.streamType ?? update.type ?? 'other';
+
+      const normalizedStreamId = this.normalizeStreamIdentifier(streamId, incomingStreamType);
+      if (!normalizedStreamId) {
+        console.warn(
+          `⚠️ [LiveStreamStateService] Missing stream identifier for ${agent}/${session}/${streamId}`
+        );
+        return;
+      }
+
+      if (normalizedStreamId !== streamId && state[streamId]) {
+        if (!state[normalizedStreamId]) {
+          state[normalizedStreamId] = { ...state[streamId], streamId: normalizedStreamId };
+        }
+        delete state[streamId];
+      }
+
+      const existing = state[normalizedStreamId] || {};
       const existingMedia =
         existing.media && typeof existing.media === 'object'
           ? (existing.media as Record<string, any>)
@@ -293,9 +399,6 @@ export class LiveStreamStateService {
             : 'running';
       const existingFinalized = existingStatusNormalized === 'ended' || existingStatusNormalized === 'error';
       const finalizedWithVideo = existingFinalized && existingMediaKind === 'video';
-      const incomingStreamType =
-        update.streamType ?? existing.streamType ?? update.type ?? 'other';
-
       if (!ALLOWED_STREAM_TYPES.has(incomingStreamType)) {
         console.warn(
           `⚠️ [LiveStreamStateService] Ignoring unsupported stream type "${incomingStreamType}" for ${agent}/${session}/${streamId}`
@@ -369,7 +472,7 @@ export class LiveStreamStateService {
         recording: SnapshotRecordingInfo | null;
         fileHistory?: FileStreamHistoryEntry[];
       } = {
-        streamId,
+        streamId: normalizedStreamId,
         streamType: incomingStreamType,
         title: update.title ?? existing.title ?? 'Live Stream',
         status:
@@ -483,7 +586,7 @@ export class LiveStreamStateService {
           next.media.text ?? '',
           typeof next.media.format === 'string' ? next.media.format : undefined,
           next.updatedAt,
-          streamId,
+          normalizedStreamId,
           next.title
         );
         if (historyEntry) {
@@ -549,7 +652,7 @@ export class LiveStreamStateService {
         next.recording = null;
       }
 
-      const sanitizedStreamIdValue = sanitizeStreamId(streamId);
+      const sanitizedStreamIdValue = sanitizeStreamId(normalizedStreamId);
 
       if (normalizedRecordingInfo?.current?.src) {
         mediaMetadataRecord.recordingPath = normalizedRecordingInfo.current.src;
@@ -558,7 +661,7 @@ export class LiveStreamStateService {
         }
         mediaMetadataRecord.recordingUpdatedAt =
           normalizedRecordingInfo.current.updatedAt ?? next.updatedAt;
-        mediaMetadataRecord.streamId = streamId;
+        mediaMetadataRecord.streamId = normalizedStreamId;
         if (sanitizedStreamIdValue) {
           mediaMetadataRecord.streamSanitizedId = sanitizedStreamIdValue;
         } else {
@@ -636,7 +739,7 @@ export class LiveStreamStateService {
           sharedRecordingMetadata.streamLabel = next.title;
         }
 
-        sharedRecordingMetadata.streamId = streamId;
+        sharedRecordingMetadata.streamId = normalizedStreamId;
         if (sanitizedStreamIdValue) {
           sharedRecordingMetadata.streamSanitizedId = sanitizedStreamIdValue;
         }
@@ -666,11 +769,11 @@ export class LiveStreamStateService {
       next.recordingPath = recordingPath;
       next.thumbnailPath = thumbnailPath;
 
-      state[streamId] = next;
+      state[normalizedStreamId] = next;
       const shouldFlushImmediately = next.status !== 'running';
       this.scheduleStateWrite(agent, session, state, shouldFlushImmediately);
 
-      this.syncSnapshotWithRemote(agent, session, streamId, next);
+      this.syncSnapshotWithRemote(agent, session, normalizedStreamId, next);
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamStateService] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,

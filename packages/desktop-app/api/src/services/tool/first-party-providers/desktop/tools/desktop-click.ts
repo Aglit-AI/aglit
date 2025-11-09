@@ -369,11 +369,12 @@ export class DesktopClickTool extends BaseDesktopTool {
         .filter(Boolean)
         .join(':');
 
+      const sessionAssetUri = this.toSessionAssetUri(capture.screenshotPath) ?? capture.screenshotPath;
       return buildClickResourceLink({
         name: `${phase === 'before' ? 'Before' : 'After'} desktop click`,
         description: `${phase === 'before' ? 'Captured before' : 'Captured after'} clicking at (${options.screenCoordinates.x}, ${options.screenCoordinates.y})`,
-        uri: capture.screenshotPath,
-        sessionAssetUri: capture.screenshotPath,
+        uri: sessionAssetUri,
+        sessionAssetUri,
         screenshotPath: capture.screenshotPath,
         clickPhase: phase,
         coordinateSystem: options.coordinateSystem,
