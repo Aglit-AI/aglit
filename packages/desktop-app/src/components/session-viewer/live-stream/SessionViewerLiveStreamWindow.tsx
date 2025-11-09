@@ -12,6 +12,8 @@ import ReactDOM from 'react-dom';
 
 import { Keyboard, Loader2 } from 'lucide-react';
 
+import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
+
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
@@ -178,6 +180,7 @@ function SessionViewerLiveStreamWindowComponent({
   const [navigationUrl, setNavigationUrl] = useState('');
   const [navigationDirty, setNavigationDirty] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
+  const [selectedFileHistoryId, setSelectedFileHistoryId] = useState<string | null>(null);
 
   // Fullscreen support for iframe context
   const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 
 import type { ToolExecutionRecord } from '@aglit-ai/types';
+import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { Play, ScreenShare, Sparkles, TerminalSquare, Wrench, X } from 'lucide-react';
 
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
@@ -85,6 +86,7 @@ export interface SessionScreenCard {
   thumbnailPath?: string; // Thumbnail image path for video replay
   recording?: LiveStreamRecordingInfo | null;
   agentId?: string | null;
+  fileHistory?: FileStreamHistoryEntry[];
 }
 
 interface ToolActivityPanelProps {
