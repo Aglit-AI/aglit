@@ -48,6 +48,17 @@ export class LiveStreamBroadcaster {
 
         // Check if there are subscribers (reconnected per-session event streams)
         const hasSubscribers = entry?.subscribers && entry.subscribers.size > 0;
+        const hasWriteEvent = typeof entry?.writeEvent === 'function';
+
+        // Debug logging for first few events
+        if (event.type === 'terminal_stream_data') {
+          console.log(`[LiveStreamBroadcaster] Emitting terminal event:`, {
+            streamId: session.streamId,
+            subscriberCount: entry?.subscribers?.size ?? 0,
+            hasWriteEvent,
+            willBroadcast: hasSubscribers ? 'subscribers' : hasWriteEvent ? 'writeEvent' : 'none'
+          });
+        }
 
         if (hasSubscribers) {
           // Broadcast ONLY to subscribers to avoid duplicates
