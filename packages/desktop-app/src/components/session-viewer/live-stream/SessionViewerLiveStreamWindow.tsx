@@ -198,10 +198,10 @@ function SessionViewerLiveStreamWindowComponent({
   const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Detect if running in iframe (remote chat)
-  const isEmbeddedInIframe = useMemo(() => {
+  // Detect if running in remote chat (should use Fullscreen API instead of portal)
+  const isRemoteChat = useMemo(() => {
     if (typeof window === 'undefined') return false;
-    return window !== window.parent || (window as any).__AGLIT_EMBEDDED_REMOTE_CHAT__ === true;
+    return (window as any).__PUBLIC_CHAT_MODE__ === true;
   }, []);
 
   const owningSessionId = useMemo(() => {
@@ -2824,9 +2824,9 @@ function SessionViewerLiveStreamWindowComponent({
     };
   }, [api, streamKey]);
 
-  // Handle fullscreen changes when using Fullscreen API (iframe context)
+  // Handle fullscreen changes when using Fullscreen API (remote chat)
   useEffect(() => {
-    if (!isEmbeddedInIframe) return;
+    if (!isRemoteChat) return;
 
     const handleFullscreenChange = () => {
       const isCurrentlyFullscreen = document.fullscreenElement === fullscreenContainerRef.current;
@@ -2841,11 +2841,11 @@ function SessionViewerLiveStreamWindowComponent({
     return () => {
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
-  }, [isEmbeddedInIframe, isExpanded]);
+  }, [isRemoteChat, isExpanded]);
 
   const toggleExpanded = useCallback(() => {
-    if (isEmbeddedInIframe) {
-      // Use Fullscreen API in iframe context
+    if (isRemoteChat) {
+      // Use Fullscreen API in remote chat
       if (!isExpanded && fullscreenContainerRef.current) {
         fullscreenContainerRef.current
           .requestFullscreen()
@@ -2868,10 +2868,10 @@ function SessionViewerLiveStreamWindowComponent({
         setIsFullscreen(false);
       }
     } else {
-      // Use portal in non-iframe context (desktop app)
+      // Use portal in desktop app
       setIsExpanded(previous => !previous);
     }
-  }, [isEmbeddedInIframe, isExpanded]);
+  }, [isRemoteChat, isExpanded]);
 
 
   if (typeof document === 'undefined') {
@@ -2921,10 +2921,10 @@ function SessionViewerLiveStreamWindowComponent({
           </div>
           <div className="ml-3 min-w-0">
             <p
-              className="truncate text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
+              className="truncate-start text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
               title={headerTitleTooltip ?? undefined}
             >
-              {headerDisplayTitle}
+              <span>{headerDisplayTitle}</span>
             </p>
             <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
               {isFileHistoryViewActive
@@ -3052,11 +3052,10 @@ function SessionViewerLiveStreamWindowComponent({
             annotationBox ? (
               <div className="relative flex h-full w-full items-center justify-center">
                 <img
-                  key={lastUpdatedKey}
                   ref={setMediaElementRef as any}
                   src={streamMedia.src}
                   alt={annotationLabel}
-                  className="max-h-full max-w-full select-none object-contain"
+                  className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
                   draggable={false}
                 />
                 <div
@@ -3076,11 +3075,10 @@ function SessionViewerLiveStreamWindowComponent({
             ) : (
               <div className="flex h-full w-full items-center justify-center">
                 <img
-                  key={lastUpdatedKey}
                   ref={setMediaElementRef as any}
                   src={streamMedia.src}
                   alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
-                  className="max-h-full max-w-full select-none object-contain p-4"
+                  className="max-h-full max-w-full select-none object-contain p-4 transition-opacity duration-150"
                   draggable={false}
                 />
               </div>
@@ -3420,8 +3418,8 @@ function SessionViewerLiveStreamWindowComponent({
     : 'bg-slate-950/70 backdrop-blur-md';
 
   if (isExpanded) {
-    // In iframe context, render in-place with fullscreen styles (Fullscreen API handles the expansion)
-    if (isEmbeddedInIframe) {
+    // In remote chat, render in-place with fullscreen styles (Fullscreen API handles the expansion)
+    if (isRemoteChat) {
       return (
         <div
           ref={fullscreenContainerRef}
@@ -3460,7 +3458,7 @@ function SessionViewerLiveStreamWindowComponent({
     >
       <div className="flex h-full w-full min-h-0 flex-1 justify-end">
         <div
-          ref={isEmbeddedInIframe ? fullscreenContainerRef : null}
+          ref={isRemoteChat ? fullscreenContainerRef : null}
           className="h-full w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl"
         >
           {windowContent}

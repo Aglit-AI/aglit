@@ -18,6 +18,27 @@ const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
 
+const isTruthyQueryValue = (value: unknown): boolean => {
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return normalized === '1' || normalized === 'true' || normalized === 'yes';
+  }
+
+  if (Array.isArray(value)) {
+    return value.some(entry => isTruthyQueryValue(entry));
+  }
+
+  return false;
+};
+
+const shouldForceChallengeReset = (req: RemoteAccessRequest): boolean => {
+  const query = req.query as Record<string, unknown> | undefined;
+  if (!query) {
+    return false;
+  }
+  return isTruthyQueryValue(query['resetChallenge']);
+};
+
 const sanitizeHeaderValue = (value: unknown): string | null => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
@@ -397,6 +418,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
 
         const clientInstanceId = getClientInstanceId(remoteReq);
+        const forceChallengeReset = shouldForceChallengeReset(remoteReq);
         const fingerprint = remoteSessionService.computeDeviceFingerprint(
           remoteReq.remoteUser.email,
           req.get('user-agent') ?? undefined,
@@ -411,7 +433,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             userAgent: req.get('user-agent') ?? undefined,
             ipAddress: req.ip ?? undefined,
           },
-          { reset: reason === 'invalid_session' }
+          { reset: forceChallengeReset || reason === 'invalid_session' }
         );
 
         return response.json({

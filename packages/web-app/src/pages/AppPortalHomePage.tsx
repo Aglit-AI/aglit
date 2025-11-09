@@ -149,6 +149,8 @@ export function AppPortalHomePage() {
   const [chatPage, setChatPage] = useState(0);
 
   const [authError, setAuthError] = useState<string | null>(null);
+  const footerRef = useRef<HTMLElement | null>(null);
+  const [assistantButtonOffset, setAssistantButtonOffset] = useState(112);
 
   const userInitials =
     user?.email && user.email.length > 0
@@ -628,6 +630,23 @@ export function AppPortalHomePage() {
       return;
     }
 
+    const updateAssistantOffset = () => {
+      const footerHeight = footerRef.current?.offsetHeight ?? 0;
+      setAssistantButtonOffset(Math.max(footerHeight + 24, 96));
+    };
+
+    updateAssistantOffset();
+    window.addEventListener('resize', updateAssistantOffset);
+    return () => {
+      window.removeEventListener('resize', updateAssistantOffset);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
@@ -1034,95 +1053,100 @@ export function AppPortalHomePage() {
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="relative flex min-h-screen flex-col bg-slate-950 text-slate-100">
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950" />
       <div className="pointer-events-none absolute inset-x-0 top-[-30%] h-[480px] bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.45),transparent_65%)] opacity-70 blur-3xl" />
 
-      <div className="relative z-30 border-b border-sky-400/20 bg-sky-500/10">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
-          <div className="flex items-center gap-3 text-sm">
-            <Sparkles className="h-4 w-4 text-sky-300" />
-            <span>
-              Install the Aglit AI Desktop app to get started with building agents
-            </span>
+      <div className="relative z-10 flex h-screen min-h-screen flex-col overflow-hidden">
+        <div className="flex flex-col flex-shrink-0">
+          <div className="relative z-20 border-b border-sky-400/20 bg-sky-500/10">
+            <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
+              <div className="flex items-center gap-3 text-sm">
+                <Sparkles className="h-4 w-4 text-sky-300" />
+                <span>
+                  Install the Aglit AI Desktop app to get started with building agents
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleDesktopDownload}
+                className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+              >
+                <Download className="h-4 w-4" />
+                Download desktop app
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={handleDesktopDownload}
-            className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
-          >
-            <Download className="h-4 w-4" />
-            Download desktop app
-          </button>
-        </div>
-      </div>
 
-      <header className="sticky top-0 z-30 border-b border-slate-800/60 bg-slate-950/85 backdrop-blur-lg">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
-          <button
-            type="button"
-            onClick={() => setShowNavDrawer(true)}
-            className="relative flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-200 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-100"
-            aria-label="Open navigation menu"
-          >
-            <MessageSquare className="h-5 w-5" />
-            {user && hasRemoteAccess && (
-              <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-400" />
-              </span>
-            )}
-          </button>
+          <header className="relative z-20 border-b border-slate-800/60 bg-slate-950/85 backdrop-blur-lg">
+            <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
+              <button
+                type="button"
+                onClick={() => setShowNavDrawer(true)}
+                className="relative flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-200 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-100"
+                aria-label="Open navigation menu"
+              >
+                <MessageSquare className="h-5 w-5" />
+                {user && hasRemoteAccess && (
+                  <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-400" />
+                  </span>
+                )}
+              </button>
 
-          <LogoBadge className="hover:scale-105 transition-transform duration-500" />
+              <LogoBadge className="hover:scale-105 transition-transform duration-500" />
 
-          {user ? (
-            <button
-              type="button"
-              onClick={() => setShowAccountDrawer(true)}
-              className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
-            >
-              <span className="max-w-[180px] truncate">{user.email}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={signIn}
-              className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
-            >
-              <LogIn className="h-4 w-4" />
-              Sign in
-            </button>
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAccountDrawer(true)}
+                  className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
+                >
+                  <span className="max-w-[180px] truncate">{user.email}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={signIn}
+                  className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Sign in
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => (user ? setShowAccountDrawer(true) : signIn())}
+                className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:hidden"
+                aria-label={user ? 'Open account settings' : 'Sign in'}
+              >
+                {user ? (
+                  <span className="text-xs font-semibold uppercase">{userInitials}</span>
+                ) : (
+                  <LogIn className="h-5 w-5" />
+                )}
+              </button>
+            </div>
+          </header>
+
+          {authError && (
+            <div className="relative z-20 border-b border-amber-400/30 bg-amber-500/10">
+              <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-4 py-3 text-sm text-amber-200 sm:px-6">
+                <span className="font-semibold uppercase tracking-[0.3em] text-amber-300">
+                  Alert
+                </span>
+                <span className="text-amber-100">{authError}</span>
+              </div>
+            </div>
           )}
-
-          <button
-            type="button"
-            onClick={() => (user ? setShowAccountDrawer(true) : signIn())}
-            className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:hidden"
-            aria-label={user ? 'Open account settings' : 'Sign in'}
-          >
-            {user ? (
-              <span className="text-xs font-semibold uppercase">{userInitials}</span>
-            ) : (
-              <LogIn className="h-5 w-5" />
-            )}
-          </button>
         </div>
-      </header>
 
-      {authError && (
-        <div className="relative z-20 border-b border-amber-400/30 bg-amber-500/10">
-          <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-4 py-3 text-sm text-amber-200 sm:px-6">
-            <span className="font-semibold uppercase tracking-[0.3em] text-amber-300">Alert</span>
-            <span className="text-amber-100">{authError}</span>
-          </div>
-        </div>
-      )}
-
-      <main className="relative z-10 flex-1 pb-20 pt-10 sm:pb-24 sm:pt-16">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 sm:px-6">
-          {user && (
-            <section className="space-y-12">
+        <main className="relative z-10 flex-1 overflow-y-auto pb-32 pt-10 sm:pb-36 sm:pt-16">
+          <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 sm:px-6">
+            {user && (
+              <section className="space-y-12">
               <div className="space-y-6">
                 <div className="flex flex-col gap-2">
                   <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
@@ -1244,30 +1268,34 @@ export function AppPortalHomePage() {
                   </>
                 )}
               </div>
-            </section>
-          )}
-        </div>
-      </main>
-
-      <footer className="sticky bottom-0 z-30 border-t border-slate-800/60 bg-slate-950/85 backdrop-blur-lg py-6">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-3 px-4 text-sm text-slate-400 sm:px-6">
-          <p className="text-xs sm:text-sm">© {new Date().getFullYear()} Aglit AI</p>
-          <div className="ml-auto flex items-center gap-4 text-xs sm:text-sm">
-            <a
-              href="https://aglit.ai/privacy"
-              className="text-slate-400 transition hover:text-sky-200 hover:underline"
-            >
-              Privacy
-            </a>
-            <a
-              href="https://aglit.ai/terms"
-              className="text-slate-400 transition hover:text-sky-200 hover:underline"
-            >
-              Terms
-            </a>
+              </section>
+            )}
           </div>
-        </div>
-      </footer>
+        </main>
+
+        <footer
+          ref={footerRef}
+          className="relative z-20 flex-shrink-0 border-t border-slate-800/60 bg-slate-950/85 backdrop-blur-lg py-6"
+        >
+          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-3 px-4 text-sm text-slate-400 sm:px-6">
+            <p className="text-xs sm:text-sm">© {new Date().getFullYear()} Aglit AI</p>
+            <div className="ml-auto flex items-center gap-4 text-xs sm:text-sm">
+              <a
+                href="https://aglit.ai/privacy"
+                className="text-slate-400 transition hover:text-sky-200 hover:underline"
+              >
+                Privacy
+              </a>
+              <a
+                href="https://aglit.ai/terms"
+                className="text-slate-400 transition hover:text-sky-200 hover:underline"
+              >
+                Terms
+              </a>
+            </div>
+          </div>
+        </footer>
+      </div>
 
       <ToolBuilderModal
         isOpen={showToolBuilderModal}
@@ -1275,7 +1303,10 @@ export function AppPortalHomePage() {
         onSelect={handleSelectToolBuilder}
       />
 
-      <div className="pointer-events-none fixed bottom-6 right-4 z-[65] sm:bottom-8 sm:right-8">
+      <div
+        className="pointer-events-none fixed right-4 z-[65] sm:right-8"
+        style={{ bottom: assistantButtonOffset }}
+      >
         <button
           type="button"
           onClick={openRootAgentChat}
