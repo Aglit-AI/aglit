@@ -6,7 +6,6 @@ import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
-import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import api from '../../../hooks/api';
@@ -194,10 +193,10 @@ const mergeFileHistoryEntries = (
   return Array.from(map.values());
 };
 
-const buildFileHistoryFromTimeline = (
-  items: SessionTimelineItem[]
+const buildFileHistoryFromToolExecutions = (
+  executions?: ToolExecutionRecord[] | null
 ): Record<string, FileStreamHistoryEntry[]> => {
-  if (!items || items.length === 0) {
+  if (!executions || executions.length === 0) {
     return {};
   }
 
@@ -212,7 +211,7 @@ const buildFileHistoryFromTimeline = (
     map[key] = mergeFileHistoryEntries(current, [entry]);
   };
 
-  const processExecution = (execution: ToolExecutionRecord | undefined | null) => {
+  executions.forEach(execution => {
     if (!execution) {
       return;
     }
@@ -273,20 +272,40 @@ const buildFileHistoryFromTimeline = (
     };
 
     appendEntry(filePath, entry);
-  };
-
-  items.forEach(item => {
-    if (item.type === 'message' && Array.isArray(item.data?.tools)) {
-      item.data.tools.forEach(tool => processExecution(tool));
-    } else if (item.type === 'tool') {
-      processExecution(item.data as ToolExecutionRecord);
-    }
   });
 
   return map;
 };
 
 const TRUNCATION_MARKER = '... [Output truncated';
+
+const collectToolExecutionsFromTimeline = (
+  items: SessionTimelineItem[]
+): ToolExecutionRecord[] => {
+  if (!items || items.length === 0) {
+    return [];
+  }
+  const executions: ToolExecutionRecord[] = [];
+  items.forEach(item => {
+    if (item.type === 'message' && Array.isArray(item.data?.tools)) {
+      item.data.tools.forEach(tool => {
+        if (tool) {
+          executions.push(tool);
+        }
+      });
+    } else if (item.type === 'tool' && item.data) {
+      executions.push(item.data as ToolExecutionRecord);
+    }
+  });
+  return executions;
+};
+
+const buildFileHistoryFromTimeline = (
+  items: SessionTimelineItem[]
+): Record<string, FileStreamHistoryEntry[]> => {
+  const timelineExecutions = collectToolExecutionsFromTimeline(items);
+  return buildFileHistoryFromToolExecutions(timelineExecutions);
+};
 
 type StoredStreamLayoutState = {
   order?: string[];
@@ -960,10 +979,23 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     [currentSession, props.hideToolEvents]
   );
 
-  const derivedFileHistoryByPath = useMemo(
+  const derivedHistoryFromTools = useMemo(
+    () => buildFileHistoryFromToolExecutions(currentSession?.toolExecutions ?? []),
+    [currentSession?.toolExecutions]
+  );
+
+  const derivedHistoryFromTimeline = useMemo(
     () => buildFileHistoryFromTimeline(timelineItems),
     [timelineItems]
   );
+
+  const derivedFileHistoryByPath = useMemo(() => {
+    const merged: Record<string, FileStreamHistoryEntry[]> = { ...derivedHistoryFromTimeline };
+    Object.entries(derivedHistoryFromTools).forEach(([path, entries]) => {
+      merged[path] = mergeFileHistoryEntries(merged[path] ?? [], entries);
+    });
+    return merged;
+  }, [derivedHistoryFromTimeline, derivedHistoryFromTools]);
 
   const latestAssistantMessage = useMemo(
     () => getLatestAssistantMessage(timelineItems),

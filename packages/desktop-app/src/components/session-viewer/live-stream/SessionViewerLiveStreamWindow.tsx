@@ -27,6 +27,7 @@ import {
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { CodePreview } from './CodePreview';
+import { SplitDiffPreview } from './SplitDiffPreview';
 import {
   buildRecordingMetadata,
   formatRecordingLabels,
@@ -181,6 +182,7 @@ function SessionViewerLiveStreamWindowComponent({
   const [navigationDirty, setNavigationDirty] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
   const [selectedFileHistoryId, setSelectedFileHistoryId] = useState<string | null>(null);
+  const userFileHistorySelectionRef = useRef(false);
 
   // Fullscreen support for iframe context
   const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
@@ -801,6 +803,15 @@ function SessionViewerLiveStreamWindowComponent({
     return extractMetadataFileHistory(combinedMetadata);
   }, [combinedMetadata]);
 
+  const streamLabel =
+    stream.title && stream.title.trim().length > 0 ? stream.title : 'Live Stream';
+  const headerDisplayTitle =
+    stream.kind === 'file'
+      ? shortenFileDisplayPath(assetFilePath ?? streamLabel)
+      : streamLabel;
+  const headerTitleTooltip =
+    stream.kind === 'file' ? assetFilePath ?? streamLabel : streamLabel;
+
   const fileHistoryEntries = useMemo(() => {
     const sources: FileStreamHistoryEntry[] = [];
     if (Array.isArray(stream.fileHistory) && stream.fileHistory.length > 0) {
@@ -852,34 +863,67 @@ function SessionViewerLiveStreamWindowComponent({
   ]);
 
   useEffect(() => {
-    if (!selectedFileHistoryId) {
+    if (fileHistoryEntries.length === 0) {
+      if (!userFileHistorySelectionRef.current) {
+        setSelectedFileHistoryId(null);
+      }
       return;
     }
-    const exists = fileHistoryEntries.some(entry => entry.id === selectedFileHistoryId);
-    if (!exists) {
-      setSelectedFileHistoryId(null);
+    const exists = selectedFileHistoryId
+      ? fileHistoryEntries.some(entry => entry.id === selectedFileHistoryId)
+      : false;
+    if (!selectedFileHistoryId && !userFileHistorySelectionRef.current) {
+      setSelectedFileHistoryId(fileHistoryEntries[0].id);
+      return;
     }
+    if (selectedFileHistoryId && !exists) {
+      setSelectedFileHistoryId(fileHistoryEntries[0].id);
+    }
+  }, [fileHistoryEntries, selectedFileHistoryId]);
+
+  const selectedHistoryIndex = useMemo(() => {
+    if (!selectedFileHistoryId) {
+      return -1;
+    }
+    return fileHistoryEntries.findIndex(entry => entry.id === selectedFileHistoryId);
   }, [fileHistoryEntries, selectedFileHistoryId]);
 
   const activeFileHistoryEntry = useMemo(() => {
-    if (!selectedFileHistoryId) {
+    if (selectedHistoryIndex < 0) {
       return null;
     }
-    return fileHistoryEntries.find(entry => entry.id === selectedFileHistoryId) ?? null;
-  }, [fileHistoryEntries, selectedFileHistoryId]);
+    return fileHistoryEntries[selectedHistoryIndex] ?? null;
+  }, [fileHistoryEntries, selectedHistoryIndex]);
+
+  const previousFileHistoryEntry = useMemo(() => {
+    if (selectedHistoryIndex < 0) {
+      return null;
+    }
+    return fileHistoryEntries[selectedHistoryIndex + 1] ?? null;
+  }, [fileHistoryEntries, selectedHistoryIndex]);
 
   const historyFilePath = extractHistoryFilePath(activeFileHistoryEntry);
+  const streamMediaText = streamMedia?.kind === 'text' ? streamMedia.text ?? '' : '';
   const filePreviewText =
     activeFileHistoryEntry?.snapshotText ??
-    (streamMedia?.kind === 'text' ? streamMedia.text ?? '' : '');
+    streamMediaText;
   const filePreviewFormat = activeFileHistoryEntry?.snapshotFormat ?? assetFormat;
   const filePreviewStatusMessage = activeFileHistoryEntry
     ? buildHistoryStatusMessage(activeFileHistoryEntry, formatRelativeTime)
     : assetStatusMessage;
   const filePreviewPath = historyFilePath ?? assetFilePath;
   const fileHistoryDiffText = activeFileHistoryEntry?.diffText ?? null;
-  const fileHistoryDiffFormat = activeFileHistoryEntry?.diffFormat ?? null;
   const isFileHistoryViewActive = Boolean(activeFileHistoryEntry);
+  const hasComparisonView = Boolean(isFileHistoryViewActive && previousFileHistoryEntry);
+  const previousFilePreviewText =
+    previousFileHistoryEntry?.snapshotText ?? streamMediaText;
+  const previousFilePreviewFormat =
+    previousFileHistoryEntry?.snapshotFormat ?? assetFormat;
+  const previousFilePreviewPath =
+    extractHistoryFilePath(previousFileHistoryEntry) ?? assetFilePath;
+  const previousFilePreviewStatusMessage = previousFileHistoryEntry
+    ? buildHistoryStatusMessage(previousFileHistoryEntry, formatRelativeTime)
+    : null;
 
   const baseLiveAvailability = useMemo(
     () => isStreamActive && !streamFinished,
@@ -2720,15 +2764,6 @@ function SessionViewerLiveStreamWindowComponent({
   }
 
   const lastUpdatedKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
-  const streamLabel =
-    stream.title && stream.title.trim().length > 0 ? stream.title : 'Live Stream';
-  const headerDisplayTitle =
-    stream.kind === 'file'
-      ? shortenFileDisplayPath(assetFilePath ?? streamLabel)
-      : streamLabel;
-  const headerTitleTooltip =
-    stream.kind === 'file' ? assetFilePath ?? streamLabel : streamLabel;
-
   const baseHeaderClasses =
     'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
 
@@ -2976,35 +3011,58 @@ function SessionViewerLiveStreamWindowComponent({
                     </span>
                   </div>
                 ) : null}
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <FileTextPreview
-                    text={filePreviewText}
-                    format={filePreviewFormat}
-                    filePath={filePreviewPath}
-                    statusMessage={filePreviewStatusMessage}
-                    fallbackLabel={headerDisplayTitle}
-                  />
-                </div>
-                {fileHistoryDiffText ? (
-                  <div className="flex h-48 min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950/60">
-                    <CodePreview
-                      value={fileHistoryDiffText}
-                      language={fileHistoryDiffFormat ?? 'diff'}
-                      className="flex-1"
-                      textSize="xxs"
-                      header={
-                        <div className="flex items-center justify-between bg-slate-950/80 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">
-                          <span>Diff vs Previous</span>
-                          {activeFileHistoryEntry?.updatedAt ? (
-                            <span className="text-[10px] font-normal normal-case tracking-normal text-slate-400">
-                              {formatRelativeTime(activeFileHistoryEntry.updatedAt)}
-                            </span>
-                          ) : null}
-                        </div>
-                      }
+                {fileHistoryDiffText && hasComparisonView ? (
+                  <SplitDiffPreview diffText={fileHistoryDiffText} className="flex-1" />
+                ) : hasComparisonView ? (
+                  <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden rounded-2xl md:grid-cols-2">
+                    <div className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-800/60 bg-slate-950/40">
+                      <div className="flex items-center justify-between border-b border-slate-800/60 px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-300">
+                        <span>Before</span>
+                        {previousFileHistoryEntry?.updatedAt ? (
+                          <span className="text-[10px] font-normal normal-case text-slate-500">
+                            {formatRelativeTime(previousFileHistoryEntry.updatedAt)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <FileTextPreview
+                        text={previousFilePreviewText}
+                        format={previousFilePreviewFormat}
+                        filePath={previousFilePreviewPath}
+                        statusMessage={
+                          previousFilePreviewStatusMessage ?? 'Previous state of the file.'
+                        }
+                        fallbackLabel={headerDisplayTitle}
+                      />
+                    </div>
+                    <div className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-800/60 bg-slate-950/40">
+                      <div className="flex items-center justify-between border-b border-slate-800/60 px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-300">
+                        <span>After</span>
+                        {activeFileHistoryEntry?.updatedAt ? (
+                          <span className="text-[10px] font-normal normal-case text-slate-500">
+                            {formatRelativeTime(activeFileHistoryEntry.updatedAt)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <FileTextPreview
+                        text={filePreviewText}
+                        format={filePreviewFormat}
+                        filePath={filePreviewPath}
+                        statusMessage={filePreviewStatusMessage}
+                        fallbackLabel={headerDisplayTitle}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    <FileTextPreview
+                      text={filePreviewText}
+                      format={filePreviewFormat}
+                      filePath={filePreviewPath}
+                      statusMessage={filePreviewStatusMessage}
+                      fallbackLabel={headerDisplayTitle}
                     />
                   </div>
-                ) : null}
+                )}
               </div>
             ) : (
               <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -3064,7 +3122,10 @@ function SessionViewerLiveStreamWindowComponent({
                   <button
                     key={entry.id}
                     type="button"
-                    onClick={() => setSelectedFileHistoryId(entry.id)}
+                    onClick={() => {
+                      userFileHistorySelectionRef.current = true;
+                      setSelectedFileHistoryId(entry.id);
+                    }}
                     className={`group flex min-w-[220px] flex-col overflow-hidden rounded-xl border text-left shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                       isSelected
                         ? 'border-sky-400/70 bg-sky-400/10'
@@ -3097,7 +3158,10 @@ function SessionViewerLiveStreamWindowComponent({
               })}
               <button
                 type="button"
-                onClick={() => setSelectedFileHistoryId(null)}
+                onClick={() => {
+                  userFileHistorySelectionRef.current = true;
+                  setSelectedFileHistoryId(null);
+                }}
                 className={`flex min-w-[180px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                   isFileHistoryViewActive
                     ? 'border-slate-700/60 bg-slate-950/60 text-slate-300 hover:border-slate-500/70'
