@@ -797,6 +797,90 @@ function SessionViewerLiveStreamWindowComponent({
     return hasEntries ? merged : null;
   }, [liveMediaMetadata, mediaMetadata]);
 
+  const metadataFileHistoryEntries = useMemo(() => {
+    return extractMetadataFileHistory(combinedMetadata);
+  }, [combinedMetadata]);
+
+  const fileHistoryEntries = useMemo(() => {
+    const sources: FileStreamHistoryEntry[] = [];
+    if (Array.isArray(stream.fileHistory) && stream.fileHistory.length > 0) {
+      sources.push(...stream.fileHistory);
+    }
+    const liveHistory = Array.isArray(liveEntry?.fileHistory)
+      ? (liveEntry?.fileHistory as FileStreamHistoryEntry[])
+      : null;
+    if (liveHistory && liveHistory.length > 0) {
+      sources.push(...liveHistory);
+    }
+    if (metadataFileHistoryEntries.length > 0) {
+      sources.push(...metadataFileHistoryEntries);
+    }
+
+    if (sources.length === 0 && streamMedia?.kind === 'text') {
+      const fallbackSummary =
+        assetStatusMessage && assetStatusMessage.trim().length > 0
+          ? assetStatusMessage
+          : headerDisplayTitle
+            ? `Latest update — ${headerDisplayTitle}`
+            : 'Latest file contents';
+      sources.push({
+        id: `${streamId}-current`,
+        summary: fallbackSummary,
+        operation: null,
+        updatedAt: stream.lastUpdatedAt ?? Date.now(),
+        snapshotText: streamMedia.text ?? '',
+        snapshotFormat: assetFormat ?? null,
+        diffText: null,
+        diffFormat: null,
+        metadata: assetFilePath ? { filePath: assetFilePath } : null,
+      });
+    }
+
+    return normalizeFileHistoryEntriesForView(sources, streamId);
+  }, [
+    assetFilePath,
+    assetFormat,
+    assetStatusMessage,
+    headerDisplayTitle,
+    liveEntry?.fileHistory,
+    metadataFileHistoryEntries,
+    stream.fileHistory,
+    stream.lastUpdatedAt,
+    streamId,
+    streamMedia?.kind,
+    streamMedia?.text,
+  ]);
+
+  useEffect(() => {
+    if (!selectedFileHistoryId) {
+      return;
+    }
+    const exists = fileHistoryEntries.some(entry => entry.id === selectedFileHistoryId);
+    if (!exists) {
+      setSelectedFileHistoryId(null);
+    }
+  }, [fileHistoryEntries, selectedFileHistoryId]);
+
+  const activeFileHistoryEntry = useMemo(() => {
+    if (!selectedFileHistoryId) {
+      return null;
+    }
+    return fileHistoryEntries.find(entry => entry.id === selectedFileHistoryId) ?? null;
+  }, [fileHistoryEntries, selectedFileHistoryId]);
+
+  const historyFilePath = extractHistoryFilePath(activeFileHistoryEntry);
+  const filePreviewText =
+    activeFileHistoryEntry?.snapshotText ??
+    (streamMedia?.kind === 'text' ? streamMedia.text ?? '' : '');
+  const filePreviewFormat = activeFileHistoryEntry?.snapshotFormat ?? assetFormat;
+  const filePreviewStatusMessage = activeFileHistoryEntry
+    ? buildHistoryStatusMessage(activeFileHistoryEntry, formatRelativeTime)
+    : assetStatusMessage;
+  const filePreviewPath = historyFilePath ?? assetFilePath;
+  const fileHistoryDiffText = activeFileHistoryEntry?.diffText ?? null;
+  const fileHistoryDiffFormat = activeFileHistoryEntry?.diffFormat ?? null;
+  const isFileHistoryViewActive = Boolean(activeFileHistoryEntry);
+
   const baseLiveAvailability = useMemo(
     () => isStreamActive && !streamFinished,
     [isStreamActive, streamFinished]
@@ -1279,6 +1363,7 @@ function SessionViewerLiveStreamWindowComponent({
   }, [activeRecording?.src, recordingCacheBust]);
   const isRecordingViewActive = Boolean(activeRecording);
   const recordingToggleAvailable = recordingAvailable;
+  const showFileHistoryTimeline = fileHistoryEntries.length > 0;
 
   const canInteract =
     isInteractiveStream &&
@@ -2692,7 +2777,11 @@ function SessionViewerLiveStreamWindowComponent({
               {headerDisplayTitle}
             </p>
             <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
-              {isRecordingViewActive ? 'Replay Mode' : 'Live preview'}
+              {isFileHistoryViewActive
+                ? 'History preview'
+                : isRecordingViewActive
+                  ? 'Replay Mode'
+                  : 'Live preview'}
             </p>
           </div>
         </div>
@@ -2876,14 +2965,46 @@ function SessionViewerLiveStreamWindowComponent({
             )
           ) : streamMedia?.kind === 'text' ? (
             stream.kind === 'file' ? (
-              <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                <FileTextPreview
-                  text={streamMedia.text ?? ''}
-                  format={assetFormat}
-                  filePath={assetFilePath}
-                  statusMessage={assetStatusMessage}
-                  fallbackLabel={headerDisplayTitle}
-                />
+              <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
+                {isFileHistoryViewActive && activeFileHistoryEntry ? (
+                  <div className="flex items-center justify-between rounded-2xl border border-slate-800/70 bg-slate-950/70 px-4 py-2 text-[12px] text-slate-200">
+                    <span className="font-semibold text-slate-100">
+                      {activeFileHistoryEntry.summary}
+                    </span>
+                    <span className="text-slate-400">
+                      Changed {formatRelativeTime(activeFileHistoryEntry.updatedAt)}
+                    </span>
+                  </div>
+                ) : null}
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <FileTextPreview
+                    text={filePreviewText}
+                    format={filePreviewFormat}
+                    filePath={filePreviewPath}
+                    statusMessage={filePreviewStatusMessage}
+                    fallbackLabel={headerDisplayTitle}
+                  />
+                </div>
+                {fileHistoryDiffText ? (
+                  <div className="flex h-48 min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950/60">
+                    <CodePreview
+                      value={fileHistoryDiffText}
+                      language={fileHistoryDiffFormat ?? 'diff'}
+                      className="flex-1"
+                      textSize="xxs"
+                      header={
+                        <div className="flex items-center justify-between bg-slate-950/80 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">
+                          <span>Diff vs Previous</span>
+                          {activeFileHistoryEntry?.updatedAt ? (
+                            <span className="text-[10px] font-normal normal-case tracking-normal text-slate-400">
+                              {formatRelativeTime(activeFileHistoryEntry.updatedAt)}
+                            </span>
+                          ) : null}
+                        </div>
+                      }
+                    />
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -2921,7 +3042,78 @@ function SessionViewerLiveStreamWindowComponent({
           ) : null}
         </div>
 
-        {recordingOptions.length > 0 || stream.status === 'running' ? (
+        {showFileHistoryTimeline ? (
+          <div className="border-t border-slate-800/70 bg-slate-900/80 px-4 py-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">
+                File History
+              </span>
+              {isFileHistoryViewActive && activeFileHistoryEntry ? (
+                <span className="text-[11px] text-slate-500">
+                  Changed {formatRelativeTime(activeFileHistoryEntry.updatedAt)}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-1 pr-1">
+              {fileHistoryEntries.map(entry => {
+                const isSelected = isFileHistoryViewActive && activeFileHistoryEntry?.id === entry.id;
+                const operationLabel = formatHistoryOperationLabel(entry.operation);
+                const snippet = buildHistorySnippet(entry);
+
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => setSelectedFileHistoryId(entry.id)}
+                    className={`group flex min-w-[220px] flex-col overflow-hidden rounded-xl border text-left shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      isSelected
+                        ? 'border-sky-400/70 bg-sky-400/10'
+                        : 'border-slate-700/60 bg-slate-950/60 hover:border-slate-500/70'
+                    }`}
+                    title={entry.summary}
+                  >
+                    <div className="flex flex-1 flex-col gap-2 px-4 py-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-100 line-clamp-2">
+                          {entry.summary}
+                        </p>
+                        {operationLabel ? (
+                          <span className="rounded-full border border-slate-600/50 bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">
+                            {operationLabel}
+                          </span>
+                        ) : null}
+                      </div>
+                      {snippet ? (
+                        <pre className="line-clamp-4 whitespace-pre-wrap text-[11px] font-mono text-slate-400">
+                          {snippet}
+                        </pre>
+                      ) : null}
+                      <span className="text-[10px] text-slate-500">
+                        Changed {formatRelativeTime(entry.updatedAt)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setSelectedFileHistoryId(null)}
+                className={`flex min-w-[180px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                  isFileHistoryViewActive
+                    ? 'border-slate-700/60 bg-slate-950/60 text-slate-300 hover:border-slate-500/70'
+                    : 'border-emerald-400/70 bg-emerald-400/15 text-emerald-50'
+                }`}
+              >
+                <div className="rounded-full border border-emerald-500/60 bg-emerald-500/15 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-emerald-100">
+                  View Latest
+                </div>
+                <p className="mt-2 text-[12px] text-slate-400">
+                  See the most recent file contents.
+                </p>
+              </button>
+            </div>
+          </div>
+        ) : recordingOptions.length > 0 || stream.status === 'running' ? (
           <div className="border-t border-slate-800/70 bg-slate-900/80 px-4 py-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">
@@ -3099,6 +3291,20 @@ function SessionViewerLiveStreamWindowComponent({
   );
 }
 
+const buildFileHistorySignature = (entries?: FileStreamHistoryEntry[] | null): string => {
+  if (!entries || entries.length === 0) {
+    return '';
+  }
+  return entries
+    .map(entry => {
+      const id = typeof entry.id === 'string' ? entry.id : '';
+      const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : 0;
+      const summary = typeof entry.summary === 'string' ? entry.summary : '';
+      return `${id}:${updatedAt}:${summary}`;
+    })
+    .join('|');
+};
+
 const getStreamSignature = (stream: SessionScreenCard) => {
   const streamId = stream.streamId;
   const lastUpdated =
@@ -3124,6 +3330,7 @@ const getStreamSignature = (stream: SessionScreenCard) => {
     lastUpdated,
     mediaSignature,
     recordingPath: stream.recordingPath ?? null,
+    fileHistorySignature: buildFileHistorySignature(stream.fileHistory),
   };
 };
 
@@ -3148,7 +3355,8 @@ const areLiveStreamWindowPropsEqual = (
     prevSignature.status === nextSignature.status &&
     prevSignature.lastUpdated === nextSignature.lastUpdated &&
     prevSignature.mediaSignature === nextSignature.mediaSignature &&
-    prevSignature.recordingPath === nextSignature.recordingPath
+    prevSignature.recordingPath === nextSignature.recordingPath &&
+    prevSignature.fileHistorySignature === nextSignature.fileHistorySignature
   );
 };
 
@@ -3206,6 +3414,148 @@ const FileTextPreview = ({
       }
     />
   );
+};
+
+const isFileHistoryEntry = (value: unknown): value is FileStreamHistoryEntry => {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === 'string' &&
+    typeof record.summary === 'string' &&
+    typeof record.snapshotText === 'string' &&
+    typeof record.updatedAt === 'number'
+  );
+};
+
+const extractMetadataFileHistory = (
+  metadata: Record<string, unknown> | null
+): FileStreamHistoryEntry[] => {
+  if (!metadata) {
+    return [];
+  }
+  const raw = (metadata as { fileHistory?: unknown }).fileHistory;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter(isFileHistoryEntry) as FileStreamHistoryEntry[];
+};
+
+const normalizeFileHistoryEntriesForView = (
+  entries: FileStreamHistoryEntry[],
+  fallbackIdBase: string
+): FileStreamHistoryEntry[] => {
+  if (!entries || entries.length === 0) {
+    return [];
+  }
+
+  const deduped = new Map<string, FileStreamHistoryEntry>();
+  entries.forEach((entry, index) => {
+    if (!entry) {
+      return;
+    }
+
+    const normalizedId =
+      typeof entry.id === 'string' && entry.id.trim().length > 0
+        ? entry.id
+        : `${fallbackIdBase || 'file'}-${index}-${entry.updatedAt ?? Date.now()}`;
+    const normalizedSummary =
+      typeof entry.summary === 'string' && entry.summary.trim().length > 0
+        ? entry.summary
+        : 'File updated';
+    const normalizedSnapshotText =
+      typeof entry.snapshotText === 'string' ? entry.snapshotText : '';
+    const normalizedUpdatedAt =
+      typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now();
+    const normalizedOperation =
+      typeof entry.operation === 'string' && entry.operation.trim().length > 0
+        ? entry.operation
+        : null;
+
+    const normalizedEntry: FileStreamHistoryEntry = {
+      ...entry,
+      id: normalizedId,
+      summary: normalizedSummary,
+      snapshotText: normalizedSnapshotText,
+      updatedAt: normalizedUpdatedAt,
+      operation: normalizedOperation,
+      snapshotFormat:
+        typeof entry.snapshotFormat === 'string' ? entry.snapshotFormat : null,
+      diffText: typeof entry.diffText === 'string' ? entry.diffText : null,
+      diffFormat: typeof entry.diffFormat === 'string' ? entry.diffFormat : null,
+      metadata: entry.metadata ?? null,
+    };
+
+    const existing = deduped.get(normalizedId);
+    if (!existing || normalizedEntry.updatedAt > existing.updatedAt) {
+      deduped.set(normalizedId, normalizedEntry);
+    }
+  });
+
+  return Array.from(deduped.values()).sort((a, b) => {
+    if (a.updatedAt !== b.updatedAt) {
+      return b.updatedAt - a.updatedAt;
+    }
+    return a.id.localeCompare(b.id);
+  });
+};
+
+const formatHistoryOperation = (operation?: string | null): string => {
+  if (!operation) {
+    return '';
+  }
+  return operation
+    .split(/[_-]+/g)
+    .filter(Boolean)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+};
+
+const formatHistoryOperationLabel = (operation?: string | null): string => {
+  const formatted = formatHistoryOperation(operation);
+  return formatted ? formatted.toUpperCase() : '';
+};
+
+const buildHistorySnippet = (entry: FileStreamHistoryEntry): string => {
+  const source =
+    typeof entry.diffText === 'string' && entry.diffText.trim().length > 0
+      ? entry.diffText
+      : entry.snapshotText ?? '';
+  return source
+    .split('\n')
+    .slice(0, 4)
+    .map(line => line.trimEnd())
+    .join('\n')
+    .trim();
+};
+
+const extractHistoryFilePath = (
+  entry: FileStreamHistoryEntry | null
+): string | undefined => {
+  if (!entry || !entry.metadata || typeof entry.metadata !== 'object') {
+    return undefined;
+  }
+  const record = entry.metadata as Record<string, unknown>;
+  if (typeof record.filePath === 'string') {
+    return record.filePath;
+  }
+  if (typeof record.path === 'string') {
+    return record.path;
+  }
+  return undefined;
+};
+
+const buildHistoryStatusMessage = (
+  entry: FileStreamHistoryEntry,
+  formatRelativeTime: (value: number | Date) => string
+): string => {
+  const operation = formatHistoryOperation(entry.operation);
+  const relative = formatRelativeTime(entry.updatedAt);
+  if (operation) {
+    return `${entry.summary} • ${operation} • ${relative}`;
+  }
+  return `${entry.summary} • ${relative}`;
 };
 
 interface InteractiveTerminalStreamProps {

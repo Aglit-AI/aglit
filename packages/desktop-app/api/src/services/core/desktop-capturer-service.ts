@@ -1047,44 +1047,29 @@ export class DesktopCapturerService {
       const matchWindowSource = (
         sources: Electron.DesktopCapturerSource[]
       ): Electron.DesktopCapturerSource | undefined => {
-        // 1. ID match
-        if (windowInfo.id) {
-          const byId = sources.find((s: Electron.DesktopCapturerSource) => s.id === windowInfo.id);
-          if (byId) {
-            verboseLog(`📸 [DesktopCapturerService] Matched window by ID: ${windowInfo.id}`);
-            return byId;
-          }
-        }
-
-        // 2. Title match
-        if (windowInfo.title) {
-          const title = windowInfo.title;
-          const byTitle = sources.find(
-            (s: Electron.DesktopCapturerSource) =>
-              s.name === title || s.name.includes(title) || title.includes(s.name)
+        // ONLY match by exact ID - no fuzzy matching
+        // This ensures we always capture the correct window when multiple windows exist
+        if (!windowInfo.id) {
+          throw new Error(
+            `Window ID required for screenshot. Received: ${JSON.stringify({
+              title: windowInfo.title,
+              appName: windowInfo.appName,
+              bundleId: windowInfo.bundleId,
+            })}`
           );
-          if (byTitle) {
-            verboseLog(
-              `📸 [DesktopCapturerService] Matched window by title: "${title}" -> "${byTitle.name}"`
-            );
-            return byTitle;
-          }
         }
 
-        // 3. App name match
-        if (windowInfo.appName) {
-          const appName = windowInfo.appName.toLowerCase();
-          const byApp = sources.find((s: Electron.DesktopCapturerSource) =>
-            s.name.toLowerCase().includes(appName)
-          );
-          if (byApp) {
-            verboseLog(
-              `📸 [DesktopCapturerService] Matched window by app name: "${windowInfo.appName}" -> "${byApp.name}"`
-            );
-            return byApp;
-          }
+        const matched = sources.find((s: Electron.DesktopCapturerSource) => s.id === windowInfo.id);
+        if (matched) {
+          verboseLog(`📸 [DesktopCapturerService] Matched window by ID: ${windowInfo.id} -> "${matched.name}"`);
+          return matched;
         }
 
+        // No match found
+        verboseLog(
+          `❌ [DesktopCapturerService] Window ID not found: ${windowInfo.id}. Available sources:`,
+          sources.map(s => ({ id: s.id, name: s.name }))
+        );
         return undefined;
       };
 

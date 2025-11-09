@@ -5,6 +5,8 @@ import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
+import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import api from '../../../hooks/api';
@@ -118,6 +120,170 @@ const normalizeToolIdentifier = (value: unknown): string => {
   }
   const segments = trimmed.split('__').filter(Boolean);
   return segments.length > 0 ? segments[segments.length - 1] : trimmed;
+};
+
+const buildFileHistorySignature = (
+  entries?: FileStreamHistoryEntry[] | null
+): string => {
+  if (!entries || entries.length === 0) {
+    return '';
+  }
+  return entries
+    .map(entry => {
+      const id = typeof entry.id === 'string' ? entry.id : '';
+      const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : 0;
+      const summary = typeof entry.summary === 'string' ? entry.summary : '';
+      return `${id}:${updatedAt}:${summary}`;
+    })
+    .join('|');
+};
+
+const fileHistoryListsEqual = (
+  a?: FileStreamHistoryEntry[] | null,
+  b?: FileStreamHistoryEntry[] | null
+): boolean => buildFileHistorySignature(a) === buildFileHistorySignature(b);
+
+const getCardFilePath = (card: SessionScreenCard): string | null => {
+  const mediaMetadata =
+    card.media && typeof card.media === 'object' && 'metadata' in card.media
+      ? ((card.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
+  if (mediaMetadata && typeof mediaMetadata.filePath === 'string') {
+    return mediaMetadata.filePath;
+  }
+  const thumbnailMetadata =
+    card.thumbnail && typeof card.thumbnail === 'object' && 'metadata' in card.thumbnail
+      ? ((card.thumbnail as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
+  if (thumbnailMetadata && typeof thumbnailMetadata.filePath === 'string') {
+    return thumbnailMetadata.filePath;
+  }
+  if (typeof card.description === 'string') {
+    const match = card.description.match(/`([^`]+)`/);
+    if (match && match[1]) {
+      return match[1];
+    }
+  }
+  return null;
+};
+
+const normalizeFilePathKey = (value: string | null | undefined): string | null => {
+  if (!value) {
+    return null;
+  }
+  return value.replace(/\\/g, '/');
+};
+
+const mergeFileHistoryEntries = (
+  primary: FileStreamHistoryEntry[] = [],
+  secondary: FileStreamHistoryEntry[] = []
+): FileStreamHistoryEntry[] => {
+  if (secondary.length === 0) {
+    return primary;
+  }
+  const map = new Map<string, FileStreamHistoryEntry>();
+  [...primary, ...secondary].forEach(entry => {
+    if (!entry) {
+      return;
+    }
+    const key = entry.id && entry.id.trim().length > 0 ? entry.id : `${entry.updatedAt}-${entry.summary}`;
+    if (!map.has(key)) {
+      map.set(key, entry);
+    }
+  });
+  return Array.from(map.values());
+};
+
+const buildFileHistoryFromTimeline = (
+  items: SessionTimelineItem[]
+): Record<string, FileStreamHistoryEntry[]> => {
+  if (!items || items.length === 0) {
+    return {};
+  }
+
+  const map: Record<string, FileStreamHistoryEntry[]> = {};
+
+  const appendEntry = (filePath: string, entry: FileStreamHistoryEntry) => {
+    const key = normalizeFilePathKey(filePath);
+    if (!key) {
+      return;
+    }
+    const current = map[key] ?? [];
+    map[key] = mergeFileHistoryEntries(current, [entry]);
+  };
+
+  const processExecution = (execution: ToolExecutionRecord | undefined | null) => {
+    if (!execution) {
+      return;
+    }
+    const meta = (execution as { _meta?: any })._meta;
+    const assetEvent = meta?.assetEvent;
+    const media = assetEvent?.media;
+    if (!assetEvent || !media || media.kind !== 'text') {
+      return;
+    }
+    const metadata = media.metadata as Record<string, unknown> | null | undefined;
+    const filePath = typeof metadata?.filePath === 'string' ? metadata.filePath : null;
+    if (!filePath) {
+      return;
+    }
+
+    const updatedAt = (() => {
+      const timestamp = execution.timestamp;
+      if (timestamp instanceof Date) {
+        return timestamp.getTime();
+      }
+      if (typeof timestamp === 'number') {
+        return timestamp;
+      }
+      if (typeof timestamp === 'string') {
+        const parsed = Date.parse(timestamp);
+        if (!Number.isNaN(parsed)) {
+          return parsed;
+        }
+      }
+      return Date.now();
+    })();
+
+    const entry: FileStreamHistoryEntry = {
+      id:
+        (typeof metadata?.eventId === 'string' && metadata.eventId.trim().length > 0
+          ? metadata.eventId.trim()
+          : execution.id || `${filePath}-${updatedAt}`) ?? `${filePath}-${updatedAt}`,
+      summary:
+        typeof assetEvent.message === 'string' && assetEvent.message.trim().length > 0
+          ? assetEvent.message.trim()
+          : execution.toolName ?? 'File updated',
+      operation:
+        typeof metadata?.operation === 'string' && metadata.operation.trim().length > 0
+          ? metadata.operation.trim()
+          : null,
+      updatedAt,
+      snapshotText: media.text ?? '',
+      snapshotFormat: media.format ?? null,
+      diffText:
+        typeof metadata?.diffText === 'string' && metadata.diffText.trim().length > 0
+          ? (metadata.diffText as string)
+          : null,
+      diffFormat:
+        typeof metadata?.diffFormat === 'string' && metadata.diffFormat.trim().length > 0
+          ? (metadata.diffFormat as string)
+          : null,
+      metadata: metadata ?? null,
+    };
+
+    appendEntry(filePath, entry);
+  };
+
+  items.forEach(item => {
+    if (item.type === 'message' && Array.isArray(item.data?.tools)) {
+      item.data.tools.forEach(tool => processExecution(tool));
+    } else if (item.type === 'tool') {
+      processExecution(item.data as ToolExecutionRecord);
+    }
+  });
+
+  return map;
 };
 
 const TRUNCATION_MARKER = '... [Output truncated';
@@ -794,6 +960,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     [currentSession, props.hideToolEvents]
   );
 
+  const derivedFileHistoryByPath = useMemo(
+    () => buildFileHistoryFromTimeline(timelineItems),
+    [timelineItems]
+  );
+
   const latestAssistantMessage = useMemo(
     () => getLatestAssistantMessage(timelineItems),
     [timelineItems]
@@ -1445,14 +1616,39 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const streamCards = useMemo(() => {
     const cards = liveStreams
       .map(mapLiveStreamEntryToScreenCard)
-      .filter((card): card is SessionScreenCard => Boolean(card));
+      .filter((card): card is SessionScreenCard => Boolean(card))
+      .map(card => {
+        if (card.kind !== 'file') {
+          return card;
+        }
+        const filePath = getCardFilePath(card);
+        if (!filePath) {
+          return card;
+        }
+        const normalizedPath = normalizeFilePathKey(filePath);
+        if (!normalizedPath) {
+          return card;
+        }
+        const derivedHistory = derivedFileHistoryByPath[normalizedPath];
+        if (!derivedHistory || derivedHistory.length === 0) {
+          return card;
+        }
+        const mergedHistory = mergeFileHistoryEntries(card.fileHistory ?? [], derivedHistory);
+        if (fileHistoryListsEqual(card.fileHistory ?? null, mergedHistory)) {
+          return card;
+        }
+        return {
+          ...card,
+          fileHistory: mergedHistory,
+        };
+      });
     console.log('[SessionDialog] streamCards after mapping', {
       sourceCount: liveStreams.length,
       cardCount: cards.length,
       streamIds: cards.map(card => card.streamId),
     });
     return cards;
-  }, [liveStreams]);
+  }, [derivedFileHistoryByPath, liveStreams]);
 
   const orderedStreamCards = useMemo(() => {
     if (streamOrder.length === 0) {
@@ -1772,11 +1968,16 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
     const recordingPending = Boolean(activeStreamCard.recording?.pending);
     const nextRecordingPending = Boolean(updatedCard.recording?.pending);
+    const fileHistoryChanged = !fileHistoryListsEqual(
+      activeStreamCard.fileHistory,
+      updatedCard.fileHistory
+    );
     const shouldUpdate =
       activeStreamCard.lastUpdatedAt !== updatedCard.lastUpdatedAt ||
       activeStreamCard.status !== updatedCard.status ||
       activeStreamCard.isLive !== updatedCard.isLive ||
-      recordingPending !== nextRecordingPending;
+      recordingPending !== nextRecordingPending ||
+      fileHistoryChanged;
 
     if (shouldUpdate) {
       setActiveStreamCard(updatedCard);
