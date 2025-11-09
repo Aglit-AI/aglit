@@ -74,8 +74,16 @@ export function createSessionHistoryRouter(
         sortBy: (req.query.sortBy as any) || 'lastActivity',
         sortOrder: (req.query.sortOrder as any) || 'desc',
         includeMessages: req.query.includeMessages === 'true',
-        includeToolExecutions: req.query.includeToolExecutions === 'true',
+        // Default to true to ensure tool executions are always loaded
+        includeToolExecutions: req.query.includeToolExecutions !== 'false',
       };
+
+      console.log('[SessionsRouter] getRecentConversations query:', {
+        includeToolExecutions: query.includeToolExecutions,
+        includeToolExecutionsRaw: req.query.includeToolExecutions,
+        agentId: query.agentId,
+        limit: query.limit,
+      });
 
       const result = await sessionHistoryService.getRecentConversations(query);
 

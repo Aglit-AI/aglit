@@ -155,6 +155,16 @@ function SessionViewerLiveStreamWindowComponent({
   onClose,
   formatRelativeTime,
 }: SessionViewerLiveStreamWindowProps) {
+  // Log stream prop at entry point
+  console.log('[SessionViewerLiveStreamWindow] Component rendered with stream prop', {
+    streamId: stream.streamId,
+    hasFileHistory: !!stream.fileHistory,
+    fileHistoryLength: stream.fileHistory?.length ?? 0,
+    fileHistoryIds: stream.fileHistory?.map(e => e.id) ?? [],
+    fileHistoryWithDiffs: stream.fileHistory?.filter(e => e.diffText).length ?? 0,
+    streamKeys: Object.keys(stream),
+  });
+
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const markActive = useSessionStreamingStore(state => state.markActive);
@@ -812,6 +822,8 @@ function SessionViewerLiveStreamWindowComponent({
   const headerTitleTooltip =
     stream.kind === 'file' ? assetFilePath ?? streamLabel : streamLabel;
 
+  const streamMediaText = streamMedia?.kind === 'text' ? streamMedia.text ?? '' : '';
+
   const fileHistoryEntries = useMemo(() => {
     const sources: FileStreamHistoryEntry[] = [];
     if (Array.isArray(stream.fileHistory) && stream.fileHistory.length > 0) {
@@ -827,6 +839,25 @@ function SessionViewerLiveStreamWindowComponent({
       sources.push(...metadataFileHistoryEntries);
     }
 
+    console.log('[SessionViewerLiveStreamWindow] fileHistory sources', {
+      streamId,
+      fromStream: stream.fileHistory?.length ?? 0,
+      fromLive: liveHistory?.length ?? 0,
+      fromMetadata: metadataFileHistoryEntries.length,
+      totalSources: sources.length,
+      hasDiffs: sources.filter(s => s.diffText).length,
+      streamFileHistoryEntries: stream.fileHistory?.map(e => ({
+        summary: e.summary,
+        hasDiff: !!e.diffText,
+        diffLen: e.diffText?.length ?? 0
+      })),
+      allSourceEntries: sources.map(e => ({
+        summary: e.summary,
+        hasDiff: !!e.diffText,
+        diffLen: e.diffText?.length ?? 0
+      }))
+    });
+
     if (sources.length === 0 && streamMedia?.kind === 'text') {
       const fallbackSummary =
         assetStatusMessage && assetStatusMessage.trim().length > 0
@@ -839,7 +870,7 @@ function SessionViewerLiveStreamWindowComponent({
         summary: fallbackSummary,
         operation: null,
         updatedAt: stream.lastUpdatedAt ?? Date.now(),
-        snapshotText: streamMedia.text ?? '',
+        snapshotText: streamMediaText,
         snapshotFormat: assetFormat ?? null,
         diffText: null,
         diffFormat: null,
@@ -847,7 +878,38 @@ function SessionViewerLiveStreamWindowComponent({
       });
     }
 
-    return normalizeFileHistoryEntriesForView(sources, streamId);
+    console.log('[SessionViewerLiveStreamWindow] RAW sources before normalization', {
+      streamId,
+      sourcesCount: sources.length,
+      rawSources: sources.map(s => ({
+        id: s.id,
+        summary: s.summary,
+        hasDiff: !!s.diffText,
+        diffLen: s.diffText?.length ?? 0,
+        diffTextType: typeof s.diffText,
+        diffTextValue: s.diffText?.substring(0, 50) ?? null,
+      }))
+    });
+
+    const normalized = normalizeFileHistoryEntriesForView(sources, streamId);
+
+    // Sort by updatedAt ascending (oldest first) for correct timeline order
+    const sorted = [...normalized].sort((a, b) => a.updatedAt - b.updatedAt);
+
+    console.log('[SessionViewerLiveStreamWindow] NORMALIZED fileHistoryEntries', {
+      streamId,
+      normalizedCount: sorted.length,
+      normalizedEntries: sorted.map(e => ({
+        id: e.id,
+        summary: e.summary,
+        hasDiff: !!e.diffText,
+        diffLen: e.diffText?.length ?? 0,
+        diffTextType: typeof e.diffText,
+        updatedAt: e.updatedAt,
+      }))
+    });
+
+    return sorted;
   }, [
     assetFilePath,
     assetFormat,
@@ -859,10 +921,18 @@ function SessionViewerLiveStreamWindowComponent({
     stream.lastUpdatedAt,
     streamId,
     streamMedia?.kind,
-    streamMedia?.text,
+    streamMediaText,
   ]);
 
   useEffect(() => {
+    console.log('[SessionViewerLiveStreamWindow] File history selection effect', {
+      streamId,
+      entriesCount: fileHistoryEntries.length,
+      currentSelectedId: selectedFileHistoryId,
+      userSelection: userFileHistorySelectionRef.current,
+      entryIds: fileHistoryEntries.map(e => e.id),
+    });
+
     if (fileHistoryEntries.length === 0) {
       if (!userFileHistorySelectionRef.current) {
         setSelectedFileHistoryId(null);
@@ -873,13 +943,24 @@ function SessionViewerLiveStreamWindowComponent({
       ? fileHistoryEntries.some(entry => entry.id === selectedFileHistoryId)
       : false;
     if (!selectedFileHistoryId && !userFileHistorySelectionRef.current) {
+      console.log('[SessionViewerLiveStreamWindow] Auto-selecting first history entry', {
+        streamId,
+        firstEntryId: fileHistoryEntries[0].id,
+        firstEntrySummary: fileHistoryEntries[0].summary,
+        hasDiff: !!fileHistoryEntries[0].diffText,
+      });
       setSelectedFileHistoryId(fileHistoryEntries[0].id);
       return;
     }
     if (selectedFileHistoryId && !exists) {
+      console.log('[SessionViewerLiveStreamWindow] Selected ID not found, auto-selecting first', {
+        streamId,
+        oldId: selectedFileHistoryId,
+        newId: fileHistoryEntries[0].id,
+      });
       setSelectedFileHistoryId(fileHistoryEntries[0].id);
     }
-  }, [fileHistoryEntries, selectedFileHistoryId]);
+  }, [fileHistoryEntries, selectedFileHistoryId, streamId]);
 
   const selectedHistoryIndex = useMemo(() => {
     if (!selectedFileHistoryId) {
@@ -903,7 +984,6 @@ function SessionViewerLiveStreamWindowComponent({
   }, [fileHistoryEntries, selectedHistoryIndex]);
 
   const historyFilePath = extractHistoryFilePath(activeFileHistoryEntry);
-  const streamMediaText = streamMedia?.kind === 'text' ? streamMedia.text ?? '' : '';
   const filePreviewText =
     activeFileHistoryEntry?.snapshotText ??
     streamMediaText;
@@ -912,7 +992,42 @@ function SessionViewerLiveStreamWindowComponent({
     ? buildHistoryStatusMessage(activeFileHistoryEntry, formatRelativeTime)
     : assetStatusMessage;
   const filePreviewPath = historyFilePath ?? assetFilePath;
-  const fileHistoryDiffText = activeFileHistoryEntry?.diffText ?? null;
+
+  // Try to get diff from diffText, or generate it from beforeSnapshot + snapshotText
+  const fileHistoryDiffText = useMemo(() => {
+    if (!activeFileHistoryEntry) {
+      return null;
+    }
+
+    // If we already have a diffText, use it
+    if (activeFileHistoryEntry.diffText) {
+      return activeFileHistoryEntry.diffText;
+    }
+
+    // Otherwise, try to generate diff from beforeSnapshot and snapshotText
+    if (activeFileHistoryEntry.beforeSnapshot && activeFileHistoryEntry.snapshotText) {
+      return generateUnifiedDiff(
+        activeFileHistoryEntry.beforeSnapshot,
+        activeFileHistoryEntry.snapshotText,
+        filePreviewPath ?? 'file'
+      );
+    }
+
+    return null;
+  }, [activeFileHistoryEntry, filePreviewPath]);
+
+  console.log('[SessionViewerLiveStreamWindow] activeFileHistoryEntry', {
+    streamId,
+    hasActiveEntry: !!activeFileHistoryEntry,
+    selectedIndex: selectedHistoryIndex,
+    totalEntries: fileHistoryEntries.length,
+    hasDiffText: !!fileHistoryDiffText,
+    diffLength: fileHistoryDiffText?.length ?? 0,
+    diffSource: activeFileHistoryEntry?.diffText ? 'stored' : activeFileHistoryEntry?.beforeSnapshot ? 'generated' : 'none',
+    hasBeforeSnapshot: !!activeFileHistoryEntry?.beforeSnapshot,
+    beforeSnapshotLength: activeFileHistoryEntry?.beforeSnapshot?.length ?? 0,
+    entrySummary: activeFileHistoryEntry?.summary,
+  });
   const isFileHistoryViewActive = Boolean(activeFileHistoryEntry);
   const hasComparisonView = Boolean(isFileHistoryViewActive && previousFileHistoryEntry);
   const previousFilePreviewText =
@@ -3011,7 +3126,7 @@ function SessionViewerLiveStreamWindowComponent({
                     </span>
                   </div>
                 ) : null}
-                {fileHistoryDiffText && hasComparisonView ? (
+                {fileHistoryDiffText ? (
                   <SplitDiffPreview diffText={fileHistoryDiffText} className="flex-1" />
                 ) : hasComparisonView ? (
                   <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden rounded-2xl md:grid-cols-2">
@@ -3162,7 +3277,7 @@ function SessionViewerLiveStreamWindowComponent({
                   userFileHistorySelectionRef.current = true;
                   setSelectedFileHistoryId(null);
                 }}
-                className={`flex min-w-[180px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                className={`flex min-w-[220px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                   isFileHistoryViewActive
                     ? 'border-slate-700/60 bg-slate-950/60 text-slate-300 hover:border-slate-500/70'
                     : 'border-emerald-400/70 bg-emerald-400/15 text-emerald-50'
@@ -3546,6 +3661,7 @@ const normalizeFileHistoryEntriesForView = (
       operation: normalizedOperation,
       snapshotFormat:
         typeof entry.snapshotFormat === 'string' ? entry.snapshotFormat : null,
+      beforeSnapshot: typeof entry.beforeSnapshot === 'string' ? entry.beforeSnapshot : null,
       diffText: typeof entry.diffText === 'string' ? entry.diffText : null,
       diffFormat: typeof entry.diffFormat === 'string' ? entry.diffFormat : null,
       metadata: entry.metadata ?? null,
@@ -3620,6 +3736,84 @@ const buildHistoryStatusMessage = (
     return `${entry.summary} • ${operation} • ${relative}`;
   }
   return `${entry.summary} • ${relative}`;
+};
+
+/**
+ * Generates a unified diff from before and after content
+ */
+const generateUnifiedDiff = (
+  beforeContent: string,
+  afterContent: string,
+  filePath: string
+): string => {
+  const beforeLines = beforeContent.split('\n');
+  const afterLines = afterContent.split('\n');
+
+  // Simple line-by-line comparison
+  const diffLines: string[] = [];
+  diffLines.push(`--- ${filePath}`);
+  diffLines.push(`+++ ${filePath}`);
+
+  let beforeIndex = 0;
+  let afterIndex = 0;
+
+  while (beforeIndex < beforeLines.length || afterIndex < afterLines.length) {
+    // Find next difference
+    let contextStart = beforeIndex;
+    while (
+      beforeIndex < beforeLines.length &&
+      afterIndex < afterLines.length &&
+      beforeLines[beforeIndex] === afterLines[afterIndex]
+    ) {
+      beforeIndex++;
+      afterIndex++;
+    }
+
+    // If we found a difference, output it
+    if (beforeIndex < beforeLines.length || afterIndex < afterLines.length) {
+      const contextBefore = Math.max(0, beforeIndex - 3);
+      const contextAfter = contextStart;
+
+      // Calculate the range
+      const beforeStart = contextBefore + 1;
+      const beforeCount = Math.min(beforeLines.length - contextBefore, beforeIndex - contextBefore + 10);
+      const afterStart = contextBefore + 1;
+      const afterCount = Math.min(afterLines.length - contextBefore, afterIndex - contextBefore + 10);
+
+      diffLines.push(`@@ -${beforeStart},${beforeCount} +${afterStart},${afterCount} @@`);
+
+      // Add context before
+      for (let i = contextBefore; i < beforeIndex && i < beforeLines.length; i++) {
+        diffLines.push(` ${beforeLines[i]}`);
+      }
+
+      // Add removed lines
+      let removedCount = 0;
+      while (
+        beforeIndex < beforeLines.length &&
+        (afterIndex >= afterLines.length || beforeLines[beforeIndex] !== afterLines[afterIndex]) &&
+        removedCount < 100
+      ) {
+        diffLines.push(`-${beforeLines[beforeIndex]}`);
+        beforeIndex++;
+        removedCount++;
+      }
+
+      // Add added lines
+      let addedCount = 0;
+      while (
+        afterIndex < afterLines.length &&
+        (beforeIndex >= beforeLines.length || beforeLines[beforeIndex] !== afterLines[afterIndex]) &&
+        addedCount < 100
+      ) {
+        diffLines.push(`+${afterLines[afterIndex]}`);
+        afterIndex++;
+        addedCount++;
+      }
+    }
+  }
+
+  return diffLines.join('\n');
 };
 
 interface InteractiveTerminalStreamProps {

@@ -1243,6 +1243,11 @@ const resolveAgentBaseUrl = async (
   const now = Date.now();
   const cached = agentTunnelCache.get(cacheKey);
   if (cached && cached.expiresAt >= now) {
+    console.debug('[RemoteChatProxy] Using cached tunnel for agent', {
+      agentId,
+      userId: user.id,
+      baseUrl: cached.baseUrl,
+    });
     return cached.baseUrl;
   }
 
@@ -1279,6 +1284,11 @@ const resolveAgentBaseUrl = async (
   }
 
   let agentVerified = false;
+  console.info('[RemoteChatProxy] Resolving agent metadata via tunnel', {
+    agentId,
+    userId: user.id,
+    tunnelOrigin,
+  });
   try {
     const headers = new Headers();
     headers.set('Accept', 'application/json');
@@ -1292,6 +1302,11 @@ const resolveAgentBaseUrl = async (
       }
     }
     const agentsUrl = `${tunnelOrigin.replace(/\/$/, '')}/public/agents`;
+    console.debug('[RemoteChatProxy] Fetching remote agent list', {
+      agentId,
+      agentsUrl,
+      userEmail: authenticatedUser.email,
+    });
     const agentResponse = await fetch(agentsUrl, {
       method: 'GET',
       headers,
@@ -1300,6 +1315,7 @@ const resolveAgentBaseUrl = async (
       console.warn('[RemoteChatProxy] Failed to load agent metadata', {
         status: agentResponse.status,
         statusText: agentResponse.statusText,
+        agentId,
       });
       agentVerified = true;
     } else {
@@ -1310,7 +1326,12 @@ const resolveAgentBaseUrl = async (
       };
       const targetAgent = payload.agents?.find(a => a.id === agentId);
       if (!targetAgent) {
-        console.warn('[RemoteChatProxy] Agent not found in metadata response', agentId);
+        const availableAgents = (payload.agents ?? []).map(agent => agent.id);
+        console.warn('[RemoteChatProxy] Agent not found in metadata response', {
+          requestedAgentId: agentId,
+          availableAgentIds: availableAgents.slice(0, 25),
+          totalRemoteAgents: availableAgents.length,
+        });
         return respondWithError(
           c,
           {
@@ -1351,6 +1372,13 @@ const resolveAgentBaseUrl = async (
   agentTunnelCache.set(cacheKey, {
     baseUrl: tunnelOrigin,
     expiresAt: now + AGENT_TUNNEL_CACHE_TTL_MS,
+  });
+
+  console.info('[RemoteChatProxy] Cached tunnel origin for agent', {
+    agentId,
+    userId: user.id,
+    tunnelOrigin,
+    cacheKey,
   });
 
   return tunnelOrigin;

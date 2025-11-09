@@ -4,6 +4,7 @@
 
 import { API_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from './icons';
 
@@ -27,6 +28,7 @@ interface ChatsSidebarProps {
 
 const CHATS_PAGE_SIZE = 20;
 const SCROLL_THRESHOLD_PX = 160;
+const ROOT_AGENT_ID = 'root-agent';
 
 export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -198,6 +200,18 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   }, [conversations.length, handleLoadMore, hasMoreConversations, isLoadingMore, isOpen]);
 
   const handleConversationClick = (conversation: ConversationSummary) => {
+    const builderContext = getBuilderContextForAgentId(conversation.agentId);
+    if (builderContext) {
+      const contextPayload = resolveRootAgentContext(builderContext.contextId);
+      const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
+        sessionId: conversation.id,
+        context: contextPayload.sessionContext,
+        examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+      });
+      window.open(builderPath, '_blank', 'noopener');
+      return;
+    }
+
     window.open(buildUserChatPath(conversation.agentId, conversation.id), '_blank', 'noopener');
   };
 

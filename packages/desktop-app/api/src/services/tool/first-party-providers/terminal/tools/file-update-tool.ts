@@ -217,6 +217,7 @@ Usage:
               replacementLineCount: replacementLines.length,
               bytesBefore,
               bytesAfter,
+              beforeSnapshot: originalRaw,
               diffText: diff,
               diffFormat: fence,
               eventId: changeId,
