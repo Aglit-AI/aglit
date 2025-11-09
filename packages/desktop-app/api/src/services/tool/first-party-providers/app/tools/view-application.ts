@@ -164,7 +164,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
                   );
                 }
               }
-              await new Promise(resolve => setTimeout(resolve, 150));
+              await new Promise(resolve => setTimeout(resolve, 1500));
             } catch (focusError) {
               console.warn(
                 `⚠️ [AppViewApplication] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,

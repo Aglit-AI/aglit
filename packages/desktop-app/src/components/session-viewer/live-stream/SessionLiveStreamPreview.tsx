@@ -1000,7 +1000,7 @@ export function SessionLiveStreamPreview({
               <div className="flex items-center gap-1.5">
                 {renderWindowControlButtons()}
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  {displayCard.title} Stream
+                  {displayCard.title}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -1041,7 +1041,7 @@ export function SessionLiveStreamPreview({
               <div className="flex items-center gap-1.5">
                 {renderWindowControlButtons()}
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  {displayCard.title} Stream
+                  {displayCard.title}
                 </span>
               </div>
               <div className="flex items-center gap-2">

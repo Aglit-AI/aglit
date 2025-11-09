@@ -717,6 +717,7 @@ ${toolsList}
         result[streamId] = normalized;
       }
 
+      this.mergeFileStreamSnapshots(result, sessionPath);
       return result;
     } catch (error) {
       console.warn(
@@ -725,6 +726,123 @@ ${toolsList}
       );
       return {};
     }
+  }
+
+  private mergeFileStreamSnapshots(
+    target: Record<string, SessionLiveStreamSnapshot>,
+    sessionPath: string
+  ): void {
+    const eventsPath = path.join(sessionPath, 'live-stream', 'events.jsonl');
+    if (!fs.existsSync(eventsPath)) {
+      return;
+    }
+
+    let content = '';
+    try {
+      content = fs.readFileSync(eventsPath, 'utf-8');
+    } catch (error) {
+      console.warn('⚠️  [SessionsService] Failed to read live stream events:', error);
+      return;
+    }
+
+    if (!content.trim()) {
+      return;
+    }
+
+    const latest = new Map<string, { event: Record<string, any>; timestamp: number }>();
+    for (const line of content.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        continue;
+      }
+      let parsed: Record<string, any> | null = null;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        continue;
+      }
+      if (!parsed || parsed.type !== 'file_stream_update') {
+        continue;
+      }
+      const streamId = typeof parsed.streamId === 'string' ? parsed.streamId : null;
+      if (!streamId) {
+        continue;
+      }
+      const ts = parsed.timestamp;
+      const timestamp =
+        typeof ts === 'number'
+          ? ts
+          : typeof ts === 'string'
+            ? Date.parse(ts)
+            : Date.now();
+      latest.set(streamId, {
+        event: parsed,
+        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+      });
+    }
+
+    latest.forEach(({ event, timestamp }, streamId) => {
+      if (target[streamId]) {
+        return;
+      }
+      const streamName = typeof event.streamName === 'string' ? event.streamName : 'File Stream';
+      const status =
+        event.status === 'running' || event.status === 'ended' || event.status === 'error'
+          ? event.status
+          : 'ended';
+      const mediaPayload = event.media ?? null;
+      let snapshotMedia: SessionLiveStreamSnapshot['media'];
+      if (mediaPayload && typeof mediaPayload === 'object') {
+        if (mediaPayload.kind === 'text') {
+          snapshotMedia = {
+            kind: 'text',
+            text: mediaPayload.text ?? event.frame ?? '',
+            label: mediaPayload.label ?? streamName,
+            format: mediaPayload.format,
+            metadata:
+              mediaPayload.metadata && typeof mediaPayload.metadata === 'object'
+                ? mediaPayload.metadata
+                : null,
+          };
+        } else if (mediaPayload.kind === 'image' || mediaPayload.kind === 'video') {
+          snapshotMedia = {
+            kind: mediaPayload.kind,
+            path: typeof mediaPayload.path === 'string' ? mediaPayload.path : '',
+            mimeType: typeof mediaPayload.mimeType === 'string' ? mediaPayload.mimeType : undefined,
+            label: mediaPayload.label ?? streamName,
+            metadata:
+              mediaPayload.metadata && typeof mediaPayload.metadata === 'object'
+                ? mediaPayload.metadata
+                : null,
+          };
+        } else {
+          snapshotMedia = {
+            kind: 'text',
+            text: event.frame ?? '',
+            label: streamName,
+            format: 'plain',
+            metadata: null,
+          };
+        }
+      } else {
+        snapshotMedia = {
+          kind: 'text',
+          text: event.frame ?? '',
+          label: streamName,
+          format: 'plain',
+          metadata: null,
+        };
+      }
+
+      target[streamId] = {
+        streamId,
+        streamType: 'file',
+        title: streamName,
+        status,
+        updatedAt: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined,
+        media: snapshotMedia,
+      };
+    });
   }
 
   /**

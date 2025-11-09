@@ -5,6 +5,7 @@ import { ERROR_MESSAGES } from './constants';
 import { exec, ExecOptions } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import { promisify } from 'util';
 import { DesktopService } from '../../../core/desktop-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
@@ -915,5 +916,35 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       console.warn(`⚠️ Could not get app name for ${bundleId}:`, error.message);
       return bundleId;
     }
+  }
+
+  protected toSessionAssetUri(hostPath: string | null | undefined): string | undefined {
+    if (!hostPath || typeof hostPath !== 'string') {
+      return undefined;
+    }
+    let expanded = hostPath;
+    if (hostPath.startsWith('~/')) {
+      expanded = path.join(os.homedir(), hostPath.slice(2));
+    } else if (hostPath.startsWith('~')) {
+      expanded = path.join(os.homedir(), hostPath.slice(1));
+    }
+    const normalized = path.resolve(expanded);
+    const marker = `${path.sep}agents${path.sep}`;
+    const idx = normalized.indexOf(marker);
+    if (idx === -1) {
+      return undefined;
+    }
+    const segments = normalized.slice(idx + marker.length).split(path.sep);
+    if (segments.length < 3 || segments[1] !== 'sessions') {
+      return undefined;
+    }
+    const [agentId, , sessionId, ...rest] = segments;
+    if (!agentId || !sessionId || rest.length === 0) {
+      return undefined;
+    }
+    const encoded = [agentId, sessionId, ...rest]
+      .map(segment => encodeURIComponent(segment))
+      .join('/');
+    return `/session-assets/${encoded}`;
   }
 }

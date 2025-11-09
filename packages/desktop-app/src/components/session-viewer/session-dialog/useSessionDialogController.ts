@@ -2474,6 +2474,27 @@ export function useSessionDialogController({
   const liveStreamHydrationStateRef = useRef<
     Record<string, { inflight: boolean; lastHydratedAt: number }>
   >({});
+  const hadLiveStreamsRef = useRef(false);
+  const pruneToolStreams = useCallback((targetSessionId: string) => {
+    const store = useSessionStreamingStore.getState();
+    const streams = store.liveStreams[targetSessionId];
+    if (!streams) {
+      return;
+    }
+    Object.entries(streams).forEach(([streamId, entry]) => {
+      if (!entry) {
+        return;
+      }
+      const title = typeof entry.title === 'string' ? entry.title.toLowerCase() : '';
+      const isToolStream =
+        streamId.includes(':tool:') ||
+        entry.streamType === 'tool' ||
+        title.startsWith('1p_');
+      if (isToolStream) {
+        store.clearLiveStream(targetSessionId, streamId, { broadcast: false });
+      }
+    });
+  }, []);
 
   const updateToolExecutionRecord = useCallback(
     (
@@ -3800,7 +3821,15 @@ export function useSessionDialogController({
         showError('Unable to reject tool. Please try again.');
       }
     },
-    [agentId, info, pendingToolApproval, resolveRejectToolPath, showError, storeSessionKey]
+    [
+      agentId,
+      info,
+      pendingToolApproval,
+      pruneToolStreams,
+      resolveRejectToolPath,
+      showError,
+      storeSessionKey,
+    ]
   );
 
   const processStreamEvent = useCallback(
@@ -3845,10 +3874,17 @@ export function useSessionDialogController({
         }
         setLoading(false);
         markSessionEnded(trackedSessionId);
+        pruneToolStreams(trackedSessionId);
 
         const streamingStore = useSessionStreamingStore.getState();
         const existingStreams = streamingStore.liveStreams[trackedSessionId];
-        const shouldPollForRecordings = sessionHasPendingRecordings(existingStreams);
+        const shouldPollForRecordings = (() => {
+          let needsPoll = sessionHasPendingRecordings(existingStreams);
+          if (!needsPoll && hadLiveStreamsRef.current) {
+            needsPoll = true;
+          }
+          return needsPoll;
+        })();
         setRecordingPollActive(shouldPollForRecordings);
         if (!shouldPollForRecordings && recordingPollRef.current) {
           clearTimeout(recordingPollRef.current);
@@ -4776,6 +4812,19 @@ export function useSessionDialogController({
       }
     }
   }, [recordingPollActive, currentSession?.liveStreamSnapshots]);
+
+  useEffect(() => {
+    if (hadLiveStreamsRef.current) {
+      return;
+    }
+    const storeCount = liveStreamMap ? Object.keys(liveStreamMap).length : 0;
+    const snapshotCount = currentSession?.liveStreamSnapshots
+      ? Object.keys(currentSession.liveStreamSnapshots).length
+      : 0;
+    if (storeCount > 0 || snapshotCount > 0) {
+      hadLiveStreamsRef.current = true;
+    }
+  }, [liveStreamMap, currentSession?.liveStreamSnapshots]);
 
   useEffect(() => {
     if (!recordingPollActive) {
