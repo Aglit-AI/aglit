@@ -110,11 +110,15 @@ Usage:
 
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, terminalId);
       const existedBefore = fs.existsSync(absolutePath);
+      let beforeSnapshot: string | null = null;
+
       if (existedBefore) {
         const stats = fs.statSync(absolutePath);
         if (stats.isDirectory()) {
           throw new Error(`Cannot write to directory: ${absolutePath}`);
         }
+        // Store snapshot of file before overwriting
+        beforeSnapshot = fs.readFileSync(absolutePath, 'utf8');
       }
 
       ensureParentDirectoryExists(absolutePath);
@@ -158,6 +162,7 @@ Usage:
               operation: 'file_write',
               bytesWritten,
               existedBefore,
+              beforeSnapshot: beforeSnapshot,
               eventId: changeId,
             },
           }),

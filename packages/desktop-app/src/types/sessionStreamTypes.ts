@@ -67,6 +67,7 @@ export interface FileStreamHistoryEntry {
   updatedAt: number;
   snapshotText: string;
   snapshotFormat?: string | null;
+  beforeSnapshot?: string | null;
   diffText?: string | null;
   diffFormat?: string | null;
   metadata?: Record<string, unknown> | null;

@@ -118,3 +118,66 @@ export const ROOT_AGENT_CONTEXT_IDS = {
   agentEvaluator: 'agent_evaluator' as RootAgentContextId,
   mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,
 } as const;
+
+type BuilderAgentDefinition = {
+  contextId: RootAgentContextId;
+  title: string;
+};
+
+export const BUILDER_AGENT_CONTEXTS: Record<string, BuilderAgentDefinition> = {
+  'agent-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.agentBuilder,
+    title: 'Agent Builder',
+  },
+  'task-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.taskBuilder,
+    title: 'Task Builder',
+  },
+  'tool-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
+    title: 'Tool Builder',
+  },
+  'browser-tool-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
+    title: 'Browser Tool Builder',
+  },
+  'shell-script-tool-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
+    title: 'Shell Script Tool Builder',
+  },
+  'app-tool-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
+    title: 'App Tool Builder',
+  },
+  'mcp-tool-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
+    title: 'MCP Tool Builder',
+  },
+  'browser-profile-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.browserProfile,
+    title: 'Browser Profile Builder',
+  },
+  'container-profile-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.containerProfile,
+    title: 'Container Profile Builder',
+  },
+  'container-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.containerProfile,
+    title: 'Container Builder',
+  },
+  'chat-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.chatBuilder,
+    title: 'Chat Builder',
+  },
+} as const;
+
+export const BUILDER_AGENT_IDS = Object.keys(BUILDER_AGENT_CONTEXTS);
+
+export const getBuilderContextForAgentId = (
+  agentId?: string | null
+): BuilderAgentDefinition | null => {
+  if (!agentId) {
+    return null;
+  }
+  return BUILDER_AGENT_CONTEXTS[agentId] ?? null;
+};
