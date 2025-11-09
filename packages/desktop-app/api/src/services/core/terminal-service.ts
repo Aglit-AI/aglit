@@ -3038,6 +3038,7 @@ This README is generated once per session and provides guidance for analyzing te
     pty.onExit(event => {
       session.isActive = false;
       const exitMessage = `[process exited with code ${event?.exitCode ?? 0}]`;
+      console.log(`[TerminalService] PTY exited for ${session.terminalId} (sessionId: ${session.sessionId}, headless: ${session.headless}, exitCode: ${event?.exitCode ?? 0})`);
 
       // Don't broadcast the exit message to subscribers - keeps the terminal output clean
       // The exit status is still logged internally for diagnostics

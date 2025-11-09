@@ -3,6 +3,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { Loader2, RefreshCcw, ShieldCheck } from 'lucide-react';
 
 import { AgentConfig } from '@aglit-ai/types';
+import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
@@ -30,6 +31,7 @@ interface PersistedStreamSnapshot {
   sessionId?: string | null;
   metadata?: Record<string, unknown> | null;
   interaction?: StreamInteractionDefinition | null;
+  fileHistory?: FileStreamHistoryEntry[];
 }
 
 type PersistedSnapshotCollection =

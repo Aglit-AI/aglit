@@ -2,7 +2,7 @@ import { inject, injectable } from 'tsyringe';
 
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
-import { emitEventToSession } from '../session/session-orchestrator-service';
+import { broadcastToSubscribers, getActiveProviderInvocations, getProviderInvocationEntry } from '../session/session-orchestrator-service';
 import { LiveStreamEventStore } from './live-stream-event-store';
 
 @injectable()
@@ -17,6 +17,12 @@ export class LiveStreamBroadcaster {
       return;
     }
 
+    // Debug logging to detect duplicate publications
+    if (event.type === 'terminal_stream_data') {
+      const framePreview = event.frame ? (event.frame.length > 50 ? event.frame.substring(0, 50) + '...' : event.frame) : '';
+      console.log(`[LiveStreamBroadcaster] Publishing ${event.type} for ${event.streamId}: ${JSON.stringify(framePreview)}`);
+    }
+
     try {
       await this.liveStreamEventStore.appendEvent(agentId, sessionId, event);
     } catch (error) {
@@ -27,12 +33,31 @@ export class LiveStreamBroadcaster {
     }
 
     try {
-      emitEventToSession(sessionId, {
-        type: 'live_stream_event',
-        sessionId,
-        agentId,
-        event,
-      });
+      // Find the streamId for this session
+      const activeSessions = getActiveProviderInvocations();
+      const session = activeSessions.find(s => s.sessionId === sessionId);
+
+      if (session) {
+        const entry = getProviderInvocationEntry(session.streamId);
+        const eventPayload = {
+          type: 'live_stream_event',
+          sessionId,
+          agentId,
+          event,
+        };
+
+        // Check if there are subscribers (reconnected per-session event streams)
+        const hasSubscribers = entry?.subscribers && entry.subscribers.size > 0;
+
+        if (hasSubscribers) {
+          // Broadcast ONLY to subscribers to avoid duplicates
+          // (Primary connection already gets events via the one-shot handler)
+          broadcastToSubscribers(session.streamId, eventPayload);
+        } else if (entry?.writeEvent) {
+          // No subscribers yet - emit to primary writeEvent as fallback
+          entry.writeEvent(eventPayload);
+        }
+      }
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamBroadcaster] Failed to broadcast event for ${agentId}/${sessionId}:`,
