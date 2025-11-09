@@ -281,7 +281,35 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         latestScreenshot: captures[0]?.screenshot.screenshotPath,
       };
 
-      return this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
+      const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
+      const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
+
+      captures.forEach((capture, index) => {
+        const screenshotPath = capture.screenshot?.screenshotPath;
+        if (!screenshotPath) {
+          return;
+        }
+        content.push({
+          type: 'resource_link',
+          name: capture.title || appName || `Window ${index + 1}`,
+          description: capture.title || appName || `Captured window #${index + 1}`,
+          uri: screenshotPath,
+          _meta: {
+            'x-type-subtype': 'image',
+            sessionAssetUri: screenshotPath,
+            screenshotPath,
+            desktopAppleBundleId: bundleId,
+            bundleId,
+            appName,
+            windowId: capture.windowId,
+          },
+        });
+      });
+
+      return {
+        ...baseResult,
+        content,
+      };
     } catch (error: any) {
       console.error('❌ [AppViewApplication] Error:', error);
       const bundleId: string = args.bundleId;

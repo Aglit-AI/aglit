@@ -25,79 +25,11 @@ import {
   toNonEmptyString,
   type RecordingCandidateBase,
 } from './recordingMetadataUtils';
-
-interface BoundingBoxCorner {
-  x: number;
-  y: number;
-  [key: string]: unknown;
-}
-
-interface NormalizedBoundingBoxRecord {
-  topLeft?: BoundingBoxCorner;
-  topRight?: BoundingBoxCorner;
-  bottomRight?: BoundingBoxCorner;
-  bottomLeft?: BoundingBoxCorner;
-  [key: string]: unknown;
-}
-
-interface AnnotationMetadataRecord {
-  annotation?: AnnotationMetadataRecord;
-  normalizedBoundingBox?: unknown;
-  boundingBox?: unknown;
-  label?: unknown;
-  text?: unknown;
-  annotationId?: unknown;
-  statusMessage?: unknown;
-  reason?: unknown;
-  thumbnailPath?: unknown;
-  [key: string]: unknown;
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
-
-const isBoundingBoxCorner = (value: unknown): value is BoundingBoxCorner => {
-  if (!isRecord(value)) {
-    return false;
-  }
-  const candidate = value as Record<string, unknown>;
-  return typeof candidate.x === 'number' && typeof candidate.y === 'number';
-};
-
-const isNormalizedBoundingBox = (value: unknown): value is NormalizedBoundingBoxRecord => {
-  if (!isRecord(value)) {
-    return false;
-  }
-  const candidate = value as NormalizedBoundingBoxRecord;
-  return (
-    isBoundingBoxCorner(candidate.topLeft) &&
-    isBoundingBoxCorner(candidate.topRight) &&
-    isBoundingBoxCorner(candidate.bottomRight) &&
-    isBoundingBoxCorner(candidate.bottomLeft)
-  );
-};
-
-const selectAnnotationMetadata = (value: unknown): AnnotationMetadataRecord | null => {
-  if (!isRecord(value)) {
-    return null;
-  }
-
-  const candidate = value as AnnotationMetadataRecord;
-  if (candidate.annotation && isRecord(candidate.annotation)) {
-    return candidate.annotation;
-  }
-
-  if (
-    'normalizedBoundingBox' in candidate ||
-    'boundingBox' in candidate ||
-    'label' in candidate ||
-    'text' in candidate
-  ) {
-    return candidate;
-  }
-
-  return null;
-};
+import {
+  AnnotationMetadataRecord,
+  computeNormalizedAnnotationBox,
+  extractAnnotationMetadata,
+} from '../../../utils/annotationMetadata';
 
 interface LiveStreamPreviewProps {
   sessionId: string;
@@ -665,36 +597,18 @@ export function SessionLiveStreamPreview({
   const isRecordingViewActive = Boolean(recordingToggleAvailable && streamFinished);
 
   const annotationMetadata = useMemo<AnnotationMetadataRecord | null>(() => {
-    if (!isAnnotation || !imageMedia?.metadata) {
-      return null;
+    const metadataCandidates = [imageMedia?.metadata, combinedMetadataRecord];
+    for (const candidate of metadataCandidates) {
+      const resolved = extractAnnotationMetadata(candidate ?? null);
+      if (resolved) {
+        return resolved;
+      }
     }
-    return selectAnnotationMetadata(imageMedia.metadata);
-  }, [imageMedia?.metadata, isAnnotation]);
+    return null;
+  }, [combinedMetadataRecord, imageMedia?.metadata]);
 
-  const annotationBox = useMemo(() => {
-    if (!annotationMetadata) {
-      return null;
-    }
-    const boxSource =
-      annotationMetadata.normalizedBoundingBox ?? annotationMetadata.boundingBox ?? null;
-    if (!isNormalizedBoundingBox(boxSource)) {
-      return null;
-    }
-    const { topLeft, topRight, bottomRight, bottomLeft } = boxSource;
-    if (!topLeft || !topRight || !bottomRight || !bottomLeft) {
-      return null;
-    }
-    const minX = Math.min(topLeft.x, bottomLeft.x);
-    const maxX = Math.max(topRight.x, bottomRight.x);
-    const minY = Math.min(topLeft.y, topRight.y);
-    const maxY = Math.max(bottomLeft.y, bottomRight.y);
-    const width = Math.max(maxX - minX, 0);
-    const height = Math.max(maxY - minY, 0);
-    if (width <= 0 || height <= 0) {
-      return null;
-    }
-    return { minX, minY, width, height };
-  }, [annotationMetadata]);
+  const annotationBox = useMemo(() => computeNormalizedAnnotationBox(annotationMetadata), [annotationMetadata]);
+  const hasAnnotationOverlay = Boolean(annotationMetadata && annotationBox);
 
   const annotationId = useMemo(() => {
     if (!annotationMetadata) {
@@ -793,8 +707,8 @@ export function SessionLiveStreamPreview({
         <div
           className={
             options?.scrollable
-              ? 'h-full w-full overflow-auto rounded-xl bg-blue-950'
-              : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-blue-950'
+              ? 'h-full w-full overflow-auto rounded-xl bg-[#030915]'
+              : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-[#030915]'
           }
         >
           <div
@@ -944,13 +858,13 @@ export function SessionLiveStreamPreview({
   }, []);
 
   useEffect(() => {
-    if (!isAnnotation) {
+    if (!hasAnnotationOverlay) {
       return;
     }
     setShouldFlash(true);
     const timeout = setTimeout(() => setShouldFlash(false), 900);
     return () => clearTimeout(timeout);
-  }, [isAnnotation, annotationId, mediaKey]);
+  }, [hasAnnotationOverlay, annotationId, mediaKey]);
 
   const rootClasses =
     appearance === 'compact'
@@ -1014,6 +928,36 @@ export function SessionLiveStreamPreview({
     </>
   );
 
+  const renderAnnotationButton = () => {
+    if (!annotationBox || !hasAnnotationOverlay) {
+      return null;
+    }
+    return (
+      <button
+        type="button"
+        onClick={e => {
+          e.stopPropagation();
+          if (canOpenStream) {
+            onOpen?.(streamId);
+          }
+        }}
+        className={`absolute border-[3px] border-amber-400/90 bg-amber-400/10 transition-all duration-700 ease-out ${
+          shouldFlash ? 'animate-pulse' : ''
+        } focus:outline-none focus:ring-2 focus:ring-amber-400/60`}
+        style={{
+          left: `${annotationBox.minX * 100}%`,
+          top: `${annotationBox.minY * 100}%`,
+          width: `${annotationBox.width * 100}%`,
+          height: `${annotationBox.height * 100}%`,
+        }}
+      >
+        <span className="pointer-events-none absolute -top-7 left-0 rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-slate-900 shadow-lg">
+          {annotationLabel}
+        </span>
+      </button>
+    );
+  };
+
   return (
     <div
       className={`${rootClasses} min-h-0 shrink-0 transition-all duration-300 ease-out transform ${
@@ -1040,28 +984,7 @@ export function SessionLiveStreamPreview({
                 alt={annotationLabel}
                 className="block w-full h-auto object-contain"
               />
-              <button
-                type="button"
-                onClick={e => {
-                  e.stopPropagation();
-                  if (canOpenStream) {
-                    onOpen?.(streamId);
-                  }
-                }}
-                className={`absolute border-[3px] border-amber-400/90 bg-amber-400/10 transition-all duration-700 ease-out ${
-                  shouldFlash ? 'animate-pulse' : ''
-                } focus:outline-none focus:ring-2 focus:ring-amber-400/60`}
-                style={{
-                  left: `${annotationBox.minX * 100}%`,
-                  top: `${annotationBox.minY * 100}%`,
-                  width: `${annotationBox.width * 100}%`,
-                  height: `${annotationBox.height * 100}%`,
-                }}
-              >
-                <span className="pointer-events-none absolute -top-7 left-0 rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-slate-900 shadow-lg">
-                  {annotationLabel}
-                </span>
-              </button>
+              {renderAnnotationButton()}
             </div>
             {annotationText ? (
               <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
@@ -1209,13 +1132,16 @@ export function SessionLiveStreamPreview({
 
               if (resolvedImageSrc && !assetError) {
                 return renderMediaShell(
-                  <img
-                    key={`${mediaKey}-${assetRetryCount}`}
-                    src={resolvedImageSrc}
-                    alt={imageMedia?.label ?? 'Browser stream preview'}
-                    className="max-h-full w-auto max-w-full rounded-lg object-contain"
-                    onError={handleImageError}
-                  />
+                  <div className="relative w-full">
+                    <img
+                      key={`${mediaKey}-${assetRetryCount}`}
+                      src={resolvedImageSrc}
+                      alt={imageMedia?.label ?? 'Browser stream preview'}
+                      className="max-h-full w-auto max-w-full rounded-lg object-contain"
+                      onError={handleImageError}
+                    />
+                    {renderAnnotationButton()}
+                  </div>
                 );
               }
 

@@ -197,6 +197,32 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
     const baseMetadata = mergeMetadata(records);
 
     switch (action) {
+      case 'screenshot': {
+        const src = pickPreferredAssetUri([screenshotPath, recordingPath]);
+        if (!src) {
+          return null;
+        }
+
+        const media: LiveStreamMedia = {
+          kind: 'image',
+          path: src,
+          mimeType: inferMimeType(src, baseMetadata?.mimeType),
+          label: streamLabel ?? 'Screenshot',
+          metadata: {
+            ...baseMetadata,
+            assetAction: action,
+          },
+        };
+
+        return {
+          callId,
+          title: streamLabel ?? 'Screenshot',
+          status: 'ended',
+          message: 'Screenshot captured.',
+          media,
+        };
+      }
+
       case 'start-recording': {
         const media: LiveStreamMedia = {
           kind: 'text',
@@ -243,32 +269,6 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
           title: streamLabel ?? 'Screen Recording',
           status: 'ended',
           message: 'Screen recording stopped.',
-          media,
-        };
-      }
-
-      case 'screenshot': {
-        const src = pickPreferredAssetUri([screenshotPath, recordingPath]);
-        if (!src) {
-          return null;
-        }
-
-        const media: LiveStreamMedia = {
-          kind: 'image',
-          path: src,
-          mimeType: inferMimeType(src, baseMetadata?.mimeType),
-          label: streamLabel ?? 'Screenshot',
-          metadata: {
-            ...baseMetadata,
-            assetAction: action,
-          },
-        };
-
-        return {
-          callId,
-          title: streamLabel ?? 'Screenshot',
-          status: 'ended',
-          message: 'Screenshot captured.',
           media,
         };
       }

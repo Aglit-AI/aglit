@@ -10,12 +10,14 @@ module.exports = {
   roots: [
     '<rootDir>/packages/desktop-app/src',
     '<rootDir>/packages/desktop-app/electron',
+    '<rootDir>/packages/desktop-app/api/src',
     '<rootDir>/tests',
   ],
   testMatch: [
     // Unit tests (mocked dependencies) - currently none, but ready for future tests
     '<rootDir>/packages/desktop-app/src/**/*.test.+(ts|tsx|js)',
     '<rootDir>/packages/desktop-app/electron/**/*.test.+(ts|tsx|js)',
+    '<rootDir>/packages/desktop-app/api/src/**/*.test.+(ts|tsx|js)',
     '<rootDir>/tests/unit/**/*.test.+(ts|tsx|js)',
     '<rootDir>/tests/integration/**/*.test.+(ts|tsx|js)',
     '<rootDir>/tests/ipc/**/*.test.+(ts|tsx|js)',
