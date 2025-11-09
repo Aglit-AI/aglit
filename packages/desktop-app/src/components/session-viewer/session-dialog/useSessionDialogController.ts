@@ -1298,6 +1298,10 @@ const snapshotToLiveStreamEntry = (
     recordingPath: resolvedRecordingPath ?? undefined,
     thumbnailPath: resolvedThumbnailPath ?? undefined,
     recording: recordingInfo ?? undefined,
+    fileHistory:
+      Array.isArray(snapshot.fileHistory) && snapshot.fileHistory.length > 0
+        ? snapshot.fileHistory
+        : undefined,
   } as LiveStreamEntryWithRecording | LiveStreamEntry;
 };
 

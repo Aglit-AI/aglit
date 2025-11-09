@@ -320,5 +320,9 @@ export const mapLiveStreamEntryToScreenCard = (
     recordingPath: resolvedRecordingSrc,
     thumbnailPath: resolvedThumbnailSrc,
     recording: entryWithRecording.recording ?? undefined,
+    fileHistory:
+      Array.isArray(entry.fileHistory) && entry.fileHistory.length > 0
+        ? entry.fileHistory
+        : undefined,
   };
 };

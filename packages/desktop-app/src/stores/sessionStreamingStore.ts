@@ -9,7 +9,10 @@
  */
 
 import type { ActiveSessionSnapshot } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type {
+  FileStreamHistoryEntry,
+  LiveStreamEvent,
+} from '@aglit-ai/types/dist/live-stream-types';
 import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -169,6 +172,7 @@ export interface LiveStreamEntry {
   recording?: LiveStreamRecordingInfo | null;
   interaction?: StreamInteractionDefinition | null;
   media: LiveStreamMedia;
+  fileHistory?: FileStreamHistoryEntry[];
 }
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;
@@ -539,6 +543,76 @@ const liveStreamMediaEqual = (a: LiveStreamMedia, b: LiveStreamMedia): boolean =
   return false;
 };
 
+const normalizeFileHistoryEntries = (
+  entries?: FileStreamHistoryEntry[]
+): Array<{
+  id: string;
+  updatedAt: number;
+  summary: string;
+  operation?: string | null;
+  snapshotText: string;
+  snapshotFormat?: string | null;
+  diffText?: string | null;
+  diffFormat?: string | null;
+}> => {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return [];
+  }
+  return entries.map(entry => ({
+    id: typeof entry.id === 'string' ? entry.id : String(entry.updatedAt ?? Date.now()),
+    updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
+    summary: typeof entry.summary === 'string' ? entry.summary : '',
+    operation: typeof entry.operation === 'string' ? entry.operation : null,
+    snapshotText: typeof entry.snapshotText === 'string' ? entry.snapshotText : '',
+    snapshotFormat: typeof entry.snapshotFormat === 'string' ? entry.snapshotFormat : null,
+    diffText: typeof entry.diffText === 'string' ? entry.diffText : null,
+    diffFormat: typeof entry.diffFormat === 'string' ? entry.diffFormat : null,
+  }));
+};
+
+const fileHistoryEntriesEqual = (
+  a?: FileStreamHistoryEntry[],
+  b?: FileStreamHistoryEntry[]
+): boolean => {
+  if (a === b) {
+    return true;
+  }
+  const normalizedA = normalizeFileHistoryEntries(a);
+  const normalizedB = normalizeFileHistoryEntries(b);
+  if (normalizedA.length !== normalizedB.length) {
+    return false;
+  }
+  for (let index = 0; index < normalizedA.length; index += 1) {
+    const entryA = normalizedA[index];
+    const entryB = normalizedB[index];
+    if (entryA.id !== entryB.id) {
+      return false;
+    }
+    if (entryA.updatedAt !== entryB.updatedAt) {
+      return false;
+    }
+    if (entryA.summary !== entryB.summary) {
+      return false;
+    }
+    if (entryA.operation !== entryB.operation) {
+      return false;
+    }
+    if (entryA.snapshotText !== entryB.snapshotText) {
+      return false;
+    }
+    if (entryA.snapshotFormat !== entryB.snapshotFormat) {
+      return false;
+    }
+    if (entryA.diffText !== entryB.diffText) {
+      return false;
+    }
+    if (entryA.diffFormat !== entryB.diffFormat) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean => {
   if (a === b) {
     return true;
@@ -577,6 +651,7 @@ const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean
     a.recordingPath === b.recordingPath &&
     a.thumbnailPath === b.thumbnailPath &&
     recordingEqual &&
+    fileHistoryEntriesEqual(a.fileHistory, b.fileHistory) &&
     liveStreamMediaEqual(a.media, b.media) &&
     ((a.interaction === undefined && b.interaction === undefined) ||
       JSON.stringify(a.interaction ?? null) === JSON.stringify(b.interaction ?? null))
@@ -793,6 +868,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         updatedAt: normalizedUpdatedAt,
       };
 
+      if (entry.fileHistory === undefined && existing?.fileHistory) {
+        normalizedEntry.fileHistory = existing.fileHistory;
+      }
+
       if (
         entry.streamType === 'terminal' &&
         rawStreamId &&
@@ -975,6 +1054,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         ? true
         : undefined;
 
+    const metadataFileHistory: FileStreamHistoryEntry[] = Array.isArray(
+      (mediaMetadata as { fileHistory?: unknown })?.fileHistory
+    )
+      ? ((mediaMetadata as { fileHistory?: FileStreamHistoryEntry[] }).fileHistory as FileStreamHistoryEntry[])
+      : [];
+
     const historyFromMetadata: LiveStreamRecordingAsset[] = (() => {
       let historySource: unknown[] = [];
       if (Array.isArray(mediaMetadata?.recordingHistory)) {
@@ -1036,6 +1121,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       recording: recordingInfo,
       interaction,
       media,
+      fileHistory:
+        metadataFileHistory.length > 0
+          ? metadataFileHistory
+          : existingEntry?.fileHistory ?? undefined,
     };
 
     const nextStreams = { ...currentStreams };
