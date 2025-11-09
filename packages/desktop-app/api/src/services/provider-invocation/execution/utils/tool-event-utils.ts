@@ -71,9 +71,19 @@ export const isDesktopToolEvent = (eventData: any): boolean => {
   }
 
   const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
+  if (!identifier) {
+    return false;
+  }
 
-  // Only check provider name - desktop or app provider
-  return !!(identifier && (identifier.startsWith('1p_desktop_') || identifier.startsWith('1p_app_')));
+  if (identifier.startsWith('1p_desktop_')) {
+    return true;
+  }
+
+  if (identifier.startsWith('1p_app_')) {
+    return true;
+  }
+
+  return false;
 };
 
 export const deriveDesktopStreamId = (

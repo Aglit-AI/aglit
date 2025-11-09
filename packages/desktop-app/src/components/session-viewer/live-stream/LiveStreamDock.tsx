@@ -42,6 +42,20 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   );
   const topScrollContainerRef = useRef<HTMLDivElement | null>(null);
 
+  const streamAutoScrollKey = useMemo(
+    () =>
+      validStreams
+        .map(card => {
+          if (!card) {
+            return '';
+          }
+          const identifiers = [card.streamId, card.id, card.sessionId].filter(Boolean);
+          return identifiers.length > 0 ? identifiers.join(':') : '';
+        })
+        .join('|'),
+    [validStreams]
+  );
+
   const getReorderState = (streamId?: string | null) => {
     if (!reorderable || !onReorderStream || !streamId) {
       return { canMoveForward: false, canMoveBackward: false };
@@ -77,10 +91,9 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     }
 
     requestAnimationFrame(() => {
-      const maxScroll = container.scrollWidth - container.clientWidth;
-      container.scrollLeft = maxScroll > 0 ? maxScroll : 0;
+      container.scrollLeft = 0;
     });
-  }, [streams.length, placement]);
+  }, [placement, streamAutoScrollKey]);
 
   if (validStreams.length === 0) {
     return null;
@@ -145,19 +158,6 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   const stickyClasses = mergeClasses('sticky top-6 w-full', stickyClassName);
   const maxHeightClass = 'max-h-[calc(100vh-134px)]';
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const streamAutoScrollKey = useMemo(
-    () =>
-      streams
-        .map(card => {
-          if (!card) {
-            return '';
-          }
-          const identifiers = [card.streamId, card.id, card.sessionId].filter(Boolean);
-          return identifiers.length > 0 ? identifiers.join(':') : '';
-        })
-        .join('|'),
-    [streams]
-  );
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -171,7 +171,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     return () => {
       container.removeEventListener('scroll', handleScroll);
     };
-  }, [streams.length]);
+  }, [validStreams.length]);
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
@@ -179,7 +179,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
       return;
     }
     requestAnimationFrame(() => {
-      container.scrollTop = container.scrollHeight;
+      container.scrollTop = 0;
     });
   }, [streamAutoScrollKey]);
 

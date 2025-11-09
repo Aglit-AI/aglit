@@ -35,6 +35,10 @@ import {
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../utils/debugFlags';
+import {
+  computeNormalizedAnnotationBox,
+  extractAnnotationMetadata,
+} from '../../utils/annotationMetadata';
 
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   const lines: string[] = [];
@@ -464,18 +468,47 @@ const renderToolContentBlocks = (
         if (!resolvedUri) {
           return;
         }
+        const annotationMetadata = extractAnnotationMetadata(meta);
+        const annotationBox = computeNormalizedAnnotationBox(annotationMetadata);
+        const annotationLabel = (() => {
+          if (annotationMetadata && typeof annotationMetadata.label === 'string') {
+            const trimmed = annotationMetadata.label.trim();
+            if (trimmed.length > 0) {
+              return trimmed;
+            }
+          }
+          return displayLabel;
+        })();
+
         blocks.push(
           <div
             key={`tool-content-resource-link-${index}`}
             className="flex flex-col gap-2 rounded-lg border border-slate-700/60 bg-slate-950/40 p-3"
           >
-            <img
-              src={resolvedUri}
-              alt={displayLabel}
-              referrerPolicy="no-referrer"
-              className="max-h-[28rem] w-full rounded border border-slate-800 bg-slate-900 object-contain"
-              loading="lazy"
-            />
+            <div className="relative">
+              <img
+                src={resolvedUri}
+                alt={displayLabel}
+                referrerPolicy="no-referrer"
+                className="max-h-[28rem] w-full rounded border border-slate-800 bg-slate-900 object-contain"
+                loading="lazy"
+              />
+              {annotationBox ? (
+                <div
+                  className="pointer-events-none absolute border-[3px] border-amber-400/90 bg-amber-400/10 animate-pulse"
+                  style={{
+                    left: `${annotationBox.minX * 100}%`,
+                    top: `${annotationBox.minY * 100}%`,
+                    width: `${annotationBox.width * 100}%`,
+                    height: `${annotationBox.height * 100}%`,
+                  }}
+                >
+                  <span className="absolute -top-7 left-0 rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-slate-900 shadow-lg">
+                    {annotationLabel}
+                  </span>
+                </div>
+              ) : null}
+            </div>
             <a
               href={resolvedUri}
               className="text-[11px] text-slate-300 underline underline-offset-2 break-all"

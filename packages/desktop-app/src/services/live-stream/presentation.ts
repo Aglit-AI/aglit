@@ -230,14 +230,16 @@ export const mapLiveStreamEntryToScreenCard = (
     mediaMetadata && typeof mediaMetadata === 'object'
       ? (mediaMetadata as Record<string, unknown>)
       : null;
+  let effectiveMedia = media;
+  let effectiveMediaMetadataRecord = mediaMetadataRecord;
   const createdAt =
     typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
       ? entry.createdAt
       : entry.updatedAt ?? Date.now();
   const timestamp = new Date(createdAt);
   const statusMessage =
-    mediaMetadataRecord && typeof mediaMetadataRecord.statusMessage === 'string'
-      ? (mediaMetadataRecord.statusMessage as string)
+    effectiveMediaMetadataRecord && typeof effectiveMediaMetadataRecord.statusMessage === 'string'
+      ? (effectiveMediaMetadataRecord.statusMessage as string)
       : null;
 
   const fallbackThumbnailFromMedia =
@@ -257,9 +259,31 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const baseTitle = DEFAULT_TITLE_BY_TYPE[entry.streamType] ?? 'Session';
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
-  const looksLikeInternalToolName = rawTitle.length > 0 && /^1p_[a-z0-9_-]+$/i.test(rawTitle);
-  const effectiveTitle = looksLikeInternalToolName ? baseTitle : rawTitle || baseTitle;
-  const formattedTitle = formatStreamTitle(effectiveTitle, entry.streamType, mediaMetadataRecord);
+  const effectiveTitle = rawTitle || baseTitle;
+  const formattedTitle = formatStreamTitle(
+    effectiveTitle,
+    entry.streamType,
+    effectiveMediaMetadataRecord
+  );
+
+  if ((!effectiveMedia || effectiveMedia.kind === 'text') && resolvedThumbnailSrc) {
+    const resolvedPreviewSrc = resolveSessionAssetSrc([resolvedThumbnailSrc]) ?? resolvedThumbnailSrc;
+    const fallbackMetadata: Record<string, unknown> = {
+      ...(effectiveMediaMetadataRecord ?? {}),
+      fallbackPreview: true,
+      thumbnailSource: resolvedThumbnailSrc,
+    };
+
+    effectiveMedia = {
+      kind: 'image',
+      src: resolvedPreviewSrc,
+      mimeType: 'image/png',
+      label: formattedTitle,
+      metadata: fallbackMetadata,
+    };
+
+    effectiveMediaMetadataRecord = fallbackMetadata;
+  }
 
   return {
     id: entry.streamId,
@@ -289,7 +313,7 @@ export const mapLiveStreamEntryToScreenCard = (
     ...(statusMessage && (entry.streamType === 'file' || entry.status !== 'running')
       ? { description: statusMessage }
       : {}),
-    media,
+    media: effectiveMedia,
     isLive: entry.status === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,

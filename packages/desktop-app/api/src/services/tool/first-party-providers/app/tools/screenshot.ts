@@ -128,7 +128,28 @@ export class AppScreenshotTool extends BaseDesktopTool {
         timestamp: new Date().toISOString(),
       };
 
-      return this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
+      const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
+      const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
+      content.push({
+        type: 'resource_link',
+        name: capture.windowTitle || capture.appName || 'Screenshot',
+        uri: screenshotPath,
+        description: capture.windowTitle || capture.appName || 'Application screenshot',
+        _meta: {
+          'x-type-subtype': 'image',
+          sessionAssetUri: screenshotPath,
+          screenshotPath,
+          desktopAppleBundleId: bundleId,
+          bundleId,
+          appName: capture.appName,
+          windowId: capture.windowId,
+        },
+      });
+
+      return {
+        ...baseResult,
+        content,
+      };
     } catch (error: any) {
       console.error('❌ [AppScreenshot] Error:', error);
       const message =

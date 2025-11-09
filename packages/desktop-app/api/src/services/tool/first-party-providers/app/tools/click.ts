@@ -4,6 +4,11 @@ import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { DesktopService } from '../../../../core/desktop-service';
 import { ClickType } from '../../desktop/types';
+import {
+  buildClickResourceLink,
+  ClickAnnotationInput,
+  ClickPhase,
+} from '../../../../../utils/click-annotation';
 
 /**
  * Click tool - clicks at specific coordinates on the desktop
@@ -268,6 +273,24 @@ export class AppClickTool extends BaseDesktopTool {
         } at ${coordinateSummary} - type: ${clickType}`
       );
 
+      type WindowCapture = Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>>;
+
+      let preClickCapture: WindowCapture | null = null;
+      if (targetWindow) {
+        try {
+          preClickCapture = await this.captureWindowScreenshot(targetWindow, context, {
+            appName,
+            bundleId,
+            recordLatest: false,
+          });
+        } catch (error: any) {
+          console.warn(
+            `⚠️  [AppClick] Failed to capture pre-click screenshot for window ${targetWindow.id}:`,
+            error?.message || error
+          );
+        }
+      }
+
       // Use executeWithFocusPreservation to minimize user disruption
       let windowFocused = false;
       const method = await this.executeWithFocusPreservation(async () => {
@@ -344,7 +367,7 @@ export class AppClickTool extends BaseDesktopTool {
         return method;
       });
 
-      let screenshot = null;
+      let screenshot: WindowCapture | null = null;
       if (targetWindow) {
         try {
           screenshot = await this.captureWindowScreenshot(targetWindow, context, {
@@ -439,7 +462,47 @@ export class AppClickTool extends BaseDesktopTool {
         }
       );
 
-      return result;
+      const screenshotEntries = this.buildScreenshotEntries({
+        preClickCapture,
+        postClickCapture: screenshot,
+        bundleId,
+        appName,
+        coordinateSystem,
+        screenCoordinates: { x: screenX, y: screenY },
+        windowCoordinates,
+        coordinateSummary,
+        sessionId: context?.sessionId,
+      });
+
+      if (screenshotEntries.length === 0) {
+        return result;
+      }
+
+      const mergedContent = Array.isArray(result.content)
+        ? [...result.content, ...screenshotEntries]
+        : screenshotEntries;
+
+      const annotationMeta = screenshotEntries
+        .map(entry => entry._meta)
+        .filter((meta): meta is Record<string, unknown> => Boolean(meta));
+
+      const mergedMeta = annotationMeta.length
+        ? {
+            ...(result._meta ?? {}),
+            screenshotAnnotations: [
+              ...((Array.isArray((result._meta as any)?.screenshotAnnotations)
+                ? ((result._meta as any).screenshotAnnotations as any[])
+                : []) ?? []),
+              ...annotationMeta,
+            ],
+          }
+        : result._meta;
+
+      return {
+        ...result,
+        content: mergedContent,
+        _meta: mergedMeta,
+      };
     } catch (error: any) {
       console.error(`❌ [AppClick] Error:`, error);
 
@@ -459,4 +522,134 @@ export class AppClickTool extends BaseDesktopTool {
     }
   }
 
+  private buildScreenshotEntries(options: {
+    preClickCapture: Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>> | null;
+    postClickCapture: Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>> | null;
+    bundleId: string;
+    appName: string;
+    coordinateSystem: 'screen' | 'window';
+    screenCoordinates: { x: number; y: number };
+    windowCoordinates?: { x: number; y: number } | null;
+    coordinateSummary: string;
+    sessionId?: string;
+  }): Array<{
+    type: 'resource_link';
+    name: string;
+    description: string;
+    uri: string;
+    _meta: Record<string, unknown>;
+  }> {
+    const entries: Array<{
+      type: 'resource_link';
+      name: string;
+      description: string;
+      uri: string;
+      _meta: Record<string, unknown>;
+    }> = [];
+
+    const buildEntry = (
+      capture: Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>>,
+      phase: ClickPhase
+    ) => {
+      const { annotation, relative } = this.deriveAnnotationInput({
+        capture,
+        screenCoordinates: options.screenCoordinates,
+        windowCoordinates: options.windowCoordinates,
+      });
+
+      const annotationIdBase = [
+        options.sessionId ?? 'session',
+        options.bundleId ?? 'app',
+        capture.windowId,
+        phase,
+      ]
+        .filter(Boolean)
+        .join(':');
+
+      return buildClickResourceLink({
+        name: `${phase === 'before' ? 'Before' : 'After'} click — ${options.appName}`,
+        description: `${phase === 'before' ? 'Captured before' : 'Captured after'} clicking at ${options.coordinateSummary}`,
+        uri: capture.screenshotPath,
+        sessionAssetUri: capture.screenshotPath,
+        screenshotPath: capture.screenshotPath,
+        clickPhase: phase,
+        coordinateSystem: options.coordinateSystem,
+        screenCoordinates: options.screenCoordinates,
+        windowCoordinates: relative ?? options.windowCoordinates ?? undefined,
+        windowBounds: capture.bounds,
+        bundleId: options.bundleId,
+        windowId: capture.windowId,
+        annotationInput: annotation ?? undefined,
+        annotationLabel: `${options.appName} click`,
+        annotationText: options.coordinateSummary,
+        annotationId: `${annotationIdBase}-${Date.now()}`,
+        metadata: {
+          appName: options.appName,
+          toolName: this.id,
+          screenshotPhase: phase,
+        },
+      });
+    };
+
+    if (options.preClickCapture) {
+      entries.push(buildEntry(options.preClickCapture, 'before'));
+    }
+
+    if (options.postClickCapture) {
+      entries.push(buildEntry(options.postClickCapture, 'after'));
+    }
+
+    return entries;
+  }
+
+  private deriveAnnotationInput(options: {
+    capture: Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>>;
+    screenCoordinates: { x: number; y: number };
+    windowCoordinates?: { x: number; y: number } | null;
+  }): { annotation: ClickAnnotationInput | null; relative: { x: number; y: number } | null } {
+    const { capture, screenCoordinates } = options;
+    const frameWidth = capture.bounds.width;
+    const frameHeight = capture.bounds.height;
+    if (!Number.isFinite(frameWidth) || !Number.isFinite(frameHeight)) {
+      return { annotation: null, relative: null };
+    }
+
+    const relativeCoordinates = options.windowCoordinates ?? this.computeRelativeCoordinates(screenCoordinates, capture.bounds);
+
+    if (!relativeCoordinates) {
+      return { annotation: null, relative: null };
+    }
+
+    return {
+      annotation: {
+        frameWidth,
+        frameHeight,
+        pointX: relativeCoordinates.x,
+        pointY: relativeCoordinates.y,
+      },
+      relative: relativeCoordinates,
+    };
+  }
+
+  private computeRelativeCoordinates(
+    screenCoordinates: { x: number; y: number },
+    bounds: { x: number; y: number; width: number; height: number }
+  ): { x: number; y: number } | null {
+    if (!bounds) {
+      return null;
+    }
+    const relativeX = screenCoordinates.x - bounds.x;
+    const relativeY = screenCoordinates.y - bounds.y;
+
+    if (
+      relativeX < 0 ||
+      relativeY < 0 ||
+      relativeX > bounds.width ||
+      relativeY > bounds.height
+    ) {
+      return null;
+    }
+
+    return { x: relativeX, y: relativeY };
+  }
 }
