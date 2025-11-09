@@ -2476,7 +2476,7 @@ export function useSessionDialogController({
   // Track locked streams to prevent status regression
   const streamStatusLocksRef = useRef<Set<string>>(new Set());
   const liveStreamHydrationStateRef = useRef<
-    Record<string, { inflight: boolean; lastHydratedAt: number }>
+    Record<string, { inflight: boolean; lastHydratedAt: number; hydratedOnce: boolean }>
   >({});
   const hadLiveStreamsRef = useRef(false);
   const pruneToolStreams = useCallback((targetSessionId: string) => {
@@ -3123,7 +3123,9 @@ export function useSessionDialogController({
         return;
       }
 
-      if (!forceRefresh) {
+      const hasHydratedOnce = hydrationState?.hydratedOnce === true;
+
+      if (!forceRefresh && hasHydratedOnce) {
         const storeStreams = useSessionStreamingStore.getState().liveStreams[targetSessionId];
         if (
           storeStreams &&
@@ -3142,6 +3144,7 @@ export function useSessionDialogController({
       liveStreamHydrationStateRef.current[targetSessionId] = {
         inflight: true,
         lastHydratedAt: hydrationState?.lastHydratedAt ?? 0,
+        hydratedOnce: hydrationState?.hydratedOnce ?? false,
       };
 
       if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -3251,6 +3254,7 @@ export function useSessionDialogController({
         liveStreamHydrationStateRef.current[targetSessionId] = {
           inflight: false,
           lastHydratedAt: Date.now(),
+          hydratedOnce: true,
         };
       }
     },
@@ -4845,11 +4849,16 @@ export function useSessionDialogController({
       return;
     }
 
+    const pollAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+
     let cancelled = false;
 
     const runPoll = async () => {
       try {
         await hydrateSession(targetSessionId, { force: true });
+        if (pollAgentId) {
+          await hydrateSessionLiveStreams(pollAgentId, targetSessionId, { force: true });
+        }
       } catch (error) {
         console.warn('⚠️ [SessionDialogController] Replay polling hydrate failed:', error);
       }
@@ -4869,7 +4878,17 @@ export function useSessionDialogController({
         recordingPollRef.current = null;
       }
     };
-  }, [recordingPollActive, hydrateSession, initialSession?.id, sessionId, storeSessionKey]);
+  }, [
+    agentId,
+    currentSession?.agentId,
+    hydrateSession,
+    hydrateSessionLiveStreams,
+    initialSession?.id,
+    recordingPollActive,
+    resolvedAgent?.id,
+    sessionId,
+    storeSessionKey,
+  ]);
 
   useEffect(() => {
     if (!sessionId) {

@@ -11,6 +11,7 @@ import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { LiveStreamBroadcaster } from '../live-stream/live-stream-broadcaster';
+import { LiveStreamStateService } from '../live-stream/live-stream-state-service';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
@@ -271,7 +272,8 @@ export class TerminalService {
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject('ContainerBackendManager') private containerManager: ContainerBackendManager,
     @inject('WarmSessionManager') private warmSessionManager: WarmSessionManager,
-    @inject(LiveStreamBroadcaster) private readonly liveStreamBroadcaster: LiveStreamBroadcaster
+    @inject(LiveStreamBroadcaster) private readonly liveStreamBroadcaster: LiveStreamBroadcaster,
+    @inject(LiveStreamStateService) private readonly liveStreamStateService: LiveStreamStateService
   ) {
     this.storageManager = storageManager;
     console.log(
@@ -3472,8 +3474,24 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
 
-    if (!this.activeTerminalStreams.has(context.streamId)) {
+    const isFirstChunk = !this.activeTerminalStreams.has(context.streamId);
+    if (isFirstChunk) {
       this.activeTerminalStreams.add(context.streamId);
+
+      // Persist the numbered terminal title to state.json so it survives app restarts
+      if (context.agentId && context.sessionId) {
+        this.liveStreamStateService.persistLiveStreamSnapshot(
+          context.agentId,
+          context.sessionId,
+          context.streamId,
+          {
+            streamType: 'terminal',
+            title: context.streamName, // This is the numbered title like "Terminal #1"
+            status: 'running',
+            updatedAt: Date.now(),
+          }
+        );
+      }
     }
 
     const terminalId = session.terminalId;
@@ -3553,6 +3571,21 @@ This README is generated once per session and provides guidance for analyzing te
     this.streamChunkBuffers.delete(terminalId);
     this.streamFlushTimers.delete(terminalId);
     this.activeTerminalStreams.delete(context.streamId);
+
+    // Persist the final state as "ended" while keeping the numbered title
+    if (context.agentId && context.sessionId) {
+      this.liveStreamStateService.persistLiveStreamSnapshot(
+        context.agentId,
+        context.sessionId,
+        context.streamId,
+        {
+          streamType: 'terminal',
+          title: context.streamName,
+          status: 'ended',
+          updatedAt: Date.now(),
+        }
+      );
+    }
 
     await this.publishTerminalEvent(session, {
       type: 'terminal_stream_stop',
