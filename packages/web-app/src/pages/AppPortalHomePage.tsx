@@ -25,7 +25,12 @@ import {
 } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
-import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
+import {
+  BUILDER_AGENT_IDS,
+  getBuilderContextForAgentId,
+  ROOT_AGENT_CONTEXT_IDS,
+  resolveRootAgentContext,
+} from '../utils/rootAgentContext';
 import {
   consumeOAuthState,
   ensureHostSessionCookies,
@@ -36,7 +41,6 @@ import {
 
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Aglit Assistant';
-const TOOL_BUILDER_ID = 'tool-builder';
 
 const AGENTS_PER_PAGE = 4;
 const AGENTS_PER_ROW = 2;
@@ -57,16 +61,7 @@ type ConversationSummary = {
   lastActivity: string;
 };
 
-const builderAgentIds = new Set([
-  'agent-builder',
-  'task-builder',
-  TOOL_BUILDER_ID,
-  'browser-tool-builder',
-  'shell-script-tool-builder',
-  'app-tool-builder',
-  'mcp-tool-builder',
-  'container-builder',
-]);
+const builderAgentIds = new Set(BUILDER_AGENT_IDS);
 
 const CHAT_FETCH_LIMIT = 20;
 const CHAT_FETCH_STEP = 20;
@@ -455,12 +450,36 @@ export function AppPortalHomePage() {
       return;
     }
 
-    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id)}`;
+    const builderContext = getBuilderContextForAgentId(agent.id);
+    if (builderContext) {
+      const contextPayload = resolveRootAgentContext(builderContext.contextId);
+      const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
+        context: contextPayload.sessionContext,
+        examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+      });
+      const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
 
+    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id)}`;
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
 
   const openConversationChat = useCallback((conversation: ConversationSummary) => {
+    const builderContext = getBuilderContextForAgentId(conversation.agentId);
+    if (builderContext) {
+      const contextPayload = resolveRootAgentContext(builderContext.contextId);
+      const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
+        sessionId: conversation.id,
+        context: contextPayload.sessionContext,
+        examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+      });
+      const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
     const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(
       conversation.agentId,
       conversation.id

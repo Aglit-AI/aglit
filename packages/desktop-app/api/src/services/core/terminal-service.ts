@@ -1006,7 +1006,6 @@ export class TerminalService {
     const isNoSandboxProfile = profileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
     const shouldDisableSandbox =
       isNoSandboxProfile || (!profileId && executionMode !== 'container');
-    const isNoSandbox = shouldDisableSandbox;
 
     if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
       const sessionWorkspace = this.storageManager.getFullFilePath(
@@ -1054,8 +1053,11 @@ export class TerminalService {
         }
       }
 
-      if (!resolvedWorkingDirectory && agentSessionDir && !shouldDisableSandbox) {
+      if (!resolvedWorkingDirectory && agentSessionDir) {
         resolvedWorkingDirectory = agentSessionDir;
+        console.log(
+          `📁 [TerminalService] Defaulting working directory to agent session path: ${resolvedWorkingDirectory}`
+        );
       }
 
       if (!resolvedWorkingDirectory) {
@@ -1068,12 +1070,6 @@ export class TerminalService {
           resolvedWorkingDirectory = this.normalizePath(sessionWorkspace);
           console.log(
             `📁 [TerminalService] Created isolated session workspace for container: ${resolvedWorkingDirectory}`
-          );
-        } else if (executionMode === 'unrestricted' && agentSessionDir && !shouldDisableSandbox) {
-          // For unrestricted sandboxed profiles, prefer agent session directory if available
-          resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
-          console.log(
-            `📁 [TerminalService] Using agent session directory for ${isNoSandbox ? 'No Sandbox' : 'unrestricted'} mode: ${resolvedWorkingDirectory}`
           );
         } else {
           // Final fallback: use HOME for no-sandbox, otherwise current directory

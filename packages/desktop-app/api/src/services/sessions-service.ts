@@ -453,6 +453,48 @@ ${toolsList}
    */
   private async loadToolExecutions(sessionPath: string): Promise<ToolExecutionRecord[]> {
     const executions: ToolExecutionRecord[] = [];
+    const isBlankResult = (value: unknown): boolean => {
+      if (value === null || typeof value === 'undefined') {
+        return true;
+      }
+      if (typeof value === 'string') {
+        return value.trim().length === 0;
+      }
+      return false;
+    };
+    const mergeMetadata = (
+      base: Record<string, any> | undefined,
+      extra: Record<string, any> | null | undefined
+    ): Record<string, any> | undefined => {
+      if (!extra || typeof extra !== 'object') {
+        return base;
+      }
+      const merged = { ...(base ?? {}) };
+      let changed = false;
+      Object.entries(extra).forEach(([key, value]) => {
+        if (value !== undefined) {
+          merged[key] = value;
+          changed = true;
+        }
+      });
+      return changed ? merged : base;
+    };
+    const attachMeta = (
+      target: ToolExecutionRecord,
+      meta: Record<string, any> | null | undefined
+    ): void => {
+      if (!meta || typeof meta !== 'object') {
+        return;
+      }
+      const recordWithMeta = target as ToolExecutionRecord & { _meta?: Record<string, any> };
+      if (!recordWithMeta._meta) {
+        recordWithMeta._meta = { ...meta };
+        return;
+      }
+      if (!recordWithMeta._meta.assetEvent && meta.assetEvent) {
+        recordWithMeta._meta = { ...meta, ...recordWithMeta._meta };
+      }
+    };
 
     // Load tool executions from conversation.jsonl (all provider tools logged here)
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
@@ -494,6 +536,21 @@ ${toolsList}
                 approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined),
             };
 
+            const structuredContent =
+              entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
+                ? (entry.content as Record<string, any>)
+                : null;
+            if (structuredContent) {
+              attachMeta(toolRecord, structuredContent._meta as Record<string, any> | undefined);
+              toolRecord.metadata = mergeMetadata(
+                toolRecord.metadata as Record<string, any> | undefined,
+                structuredContent.metadata as Record<string, any> | undefined
+              );
+              if (isBlankResult(toolRecord.result) && structuredContent.content !== undefined) {
+                toolRecord.result = structuredContent.content;
+              }
+            }
+
             const toolUseFilePath =
               typeof entryMetadata?.toolUseFilePath === 'string'
                 ? entryMetadata.toolUseFilePath
@@ -503,6 +560,20 @@ ${toolsList}
                 const rawToolContent = fs.readFileSync(toolUseFilePath, 'utf-8');
                 const parsedToolData = JSON.parse(rawToolContent);
                 (toolRecord as any).fullToolData = parsedToolData;
+
+                // Debug logging for file tools
+                if (toolRecord.toolName?.includes('file')) {
+                  const beforeSnapshot = parsedToolData?.response?._meta?.assetEvent?.media?.metadata?.beforeSnapshot;
+                  const diffText = parsedToolData?.response?._meta?.assetEvent?.media?.metadata?.diffText;
+                  console.log(`[SessionsService] Loaded fullToolData for ${toolRecord.toolName}:`, {
+                    toolUseId: toolRecord.id,
+                    hasFullToolData: !!parsedToolData,
+                    hasBeforeSnapshot: !!beforeSnapshot,
+                    beforeSnapshotLength: beforeSnapshot?.length ?? 0,
+                    hasDiffText: !!diffText,
+                    diffTextLength: diffText?.length ?? 0,
+                  });
+                }
                 if (
                   (toolRecord.result === null ||
                     typeof toolRecord.result === 'undefined' ||
@@ -510,6 +581,20 @@ ${toolsList}
                   parsedToolData?.response
                 ) {
                   toolRecord.result = parsedToolData.response;
+                }
+                const responsePayload =
+                  parsedToolData && typeof parsedToolData.response === 'object'
+                    ? (parsedToolData.response as Record<string, any>)
+                    : null;
+                if (responsePayload) {
+                  attachMeta(toolRecord, responsePayload._meta as Record<string, any> | undefined);
+                  toolRecord.metadata = mergeMetadata(
+                    toolRecord.metadata as Record<string, any> | undefined,
+                    responsePayload.metadata as Record<string, any> | undefined
+                  );
+                  if (isBlankResult(toolRecord.result) && responsePayload.content !== undefined) {
+                    toolRecord.result = responsePayload.content;
+                  }
                 }
               } catch (toolDataError) {
                 console.warn(

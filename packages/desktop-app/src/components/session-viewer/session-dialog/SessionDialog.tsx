@@ -193,12 +193,58 @@ const mergeFileHistoryEntries = (
   return Array.from(map.values());
 };
 
+const resolveAssetEventFromExecution = (
+  execution: ToolExecutionRecord
+): { assetEvent: Record<string, any>; media: { kind?: string; [key: string]: any } } | null => {
+  if (!execution) {
+    return null;
+  }
+  const tryGet = (source: unknown) => {
+    if (!source || typeof source !== 'object') {
+      return null;
+    }
+    const record = source as Record<string, any>;
+    const event = record.assetEvent;
+    if (event && typeof event === 'object') {
+      const media = (event as Record<string, any>).media;
+      return media && typeof media === 'object'
+        ? ({ assetEvent: event as Record<string, any>, media } as const)
+        : null;
+    }
+    return null;
+  };
+
+  const candidates: Array<Record<string, any> | null | undefined> = [
+    (execution as any)._meta as Record<string, any> | undefined,
+    execution.metadata as Record<string, any> | undefined,
+    ((execution.fullToolData as any)?.response?._meta ?? null) as Record<string, any> | null,
+    ((execution.fullToolData as any)?._meta ?? null) as Record<string, any> | null,
+  ];
+
+  for (const candidate of candidates) {
+    const resolved = tryGet(candidate);
+    if (resolved) {
+      return resolved;
+    }
+  }
+  return null;
+};
+
 const buildFileHistoryFromToolExecutions = (
   executions?: ToolExecutionRecord[] | null
 ): Record<string, FileStreamHistoryEntry[]> => {
   if (!executions || executions.length === 0) {
+    console.log('[SessionDialog] buildFileHistoryFromToolExecutions: NO EXECUTIONS');
     return {};
   }
+
+  const fileTools = executions.filter(e => e?.toolName?.includes('file'));
+  console.log('[SessionDialog] buildFileHistoryFromToolExecutions', {
+    executionCount: executions.length,
+    fileToolsCount: fileTools.length,
+    fileToolNames: fileTools.map(e => e.toolName),
+    fileToolsWithFullData: fileTools.filter(e => !!(e as any).fullToolData).length,
+  });
 
   const map: Record<string, FileStreamHistoryEntry[]> = {};
 
@@ -215,14 +261,43 @@ const buildFileHistoryFromToolExecutions = (
     if (!execution) {
       return;
     }
-    const meta = (execution as { _meta?: any })._meta;
-    const assetEvent = meta?.assetEvent;
-    const media = assetEvent?.media;
-    if (!assetEvent || !media || media.kind !== 'text') {
+
+    // Debug logging for file tools before resolution
+    if (execution.toolName?.includes('file')) {
+      const fullToolData = (execution as any).fullToolData;
+      console.log('[SessionDialog] Processing file tool BEFORE resolution', {
+        toolName: execution.toolName,
+        executionId: execution.id,
+        hasMeta: !!(execution as any)._meta,
+        hasMetadata: !!execution.metadata,
+        hasFullToolData: !!fullToolData,
+        fullToolDataKeys: fullToolData ? Object.keys(fullToolData) : [],
+        hasFullToolDataResponse: !!fullToolData?.response,
+        hasFullToolDataResponseMeta: !!fullToolData?.response?._meta,
+        hasFullToolDataResponseAssetEvent: !!fullToolData?.response?._meta?.assetEvent,
+      });
+    }
+
+    const resolved = resolveAssetEventFromExecution(execution);
+    if (!resolved) {
+      if (execution.toolName?.includes('file')) {
+        console.log('[SessionDialog] No assetEvent resolved for file tool', {
+          toolName: execution.toolName,
+          hasMeta: !!(execution as any)._meta,
+          hasMetadata: !!execution.metadata,
+          hasFullToolData: !!(execution as any).fullToolData
+        });
+      }
+      return;
+    }
+    const { assetEvent, media } = resolved;
+    if (!media || media.kind !== 'text') {
       return;
     }
     const metadata = media.metadata as Record<string, unknown> | null | undefined;
-    const filePath = typeof metadata?.filePath === 'string' ? metadata.filePath : null;
+    const filePath =
+      (typeof metadata?.filePath === 'string' && metadata.filePath) ||
+      (typeof assetEvent.title === 'string' ? assetEvent.title : null);
     if (!filePath) {
       return;
     }
@@ -244,6 +319,30 @@ const buildFileHistoryFromToolExecutions = (
       return Date.now();
     })();
 
+    const diffTextFromMetadata = typeof metadata?.diffText === 'string' && metadata.diffText.trim().length > 0
+      ? (metadata.diffText as string)
+      : null;
+    const diffTextFromAssetEvent = typeof (assetEvent as { diffText?: string }).diffText === 'string'
+      ? ((assetEvent as { diffText?: string }).diffText as string)
+      : null;
+    const finalDiffText = diffTextFromMetadata || diffTextFromAssetEvent;
+
+    const beforeSnapshotFromMetadata = typeof metadata?.beforeSnapshot === 'string'
+      ? (metadata.beforeSnapshot as string)
+      : null;
+
+    console.log('[SessionDialog] Creating file history entry', {
+      filePath,
+      toolName: execution.toolName,
+      hasDiffInMetadata: !!diffTextFromMetadata,
+      hasDiffInAssetEvent: !!diffTextFromAssetEvent,
+      finalHasDiff: !!finalDiffText,
+      diffLength: finalDiffText?.length ?? 0,
+      hasBeforeSnapshot: !!beforeSnapshotFromMetadata,
+      beforeSnapshotLength: beforeSnapshotFromMetadata?.length ?? 0,
+      metadataKeys: metadata ? Object.keys(metadata).slice(0, 10) : [],
+    });
+
     const entry: FileStreamHistoryEntry = {
       id:
         (typeof metadata?.eventId === 'string' && metadata.eventId.trim().length > 0
@@ -260,14 +359,14 @@ const buildFileHistoryFromToolExecutions = (
       updatedAt,
       snapshotText: media.text ?? '',
       snapshotFormat: media.format ?? null,
-      diffText:
-        typeof metadata?.diffText === 'string' && metadata.diffText.trim().length > 0
-          ? (metadata.diffText as string)
-          : null,
+      beforeSnapshot: beforeSnapshotFromMetadata,
+      diffText: finalDiffText,
       diffFormat:
         typeof metadata?.diffFormat === 'string' && metadata.diffFormat.trim().length > 0
           ? (metadata.diffFormat as string)
-          : null,
+          : typeof (assetEvent as { diffFormat?: string }).diffFormat === 'string'
+            ? ((assetEvent as { diffFormat?: string }).diffFormat as string)
+            : null,
       metadata: metadata ?? null,
     };
 
@@ -288,7 +387,7 @@ const collectToolExecutionsFromTimeline = (
   const executions: ToolExecutionRecord[] = [];
   items.forEach(item => {
     if (item.type === 'message' && Array.isArray(item.data?.tools)) {
-      item.data.tools.forEach(tool => {
+      item.data.tools.forEach((tool: ToolExecutionRecord | undefined | null) => {
         if (tool) {
           executions.push(tool);
         }
@@ -979,10 +1078,18 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     [currentSession, props.hideToolEvents]
   );
 
-  const derivedHistoryFromTools = useMemo(
-    () => buildFileHistoryFromToolExecutions(currentSession?.toolExecutions ?? []),
-    [currentSession?.toolExecutions]
-  );
+  const derivedHistoryFromTools = useMemo(() => {
+    const toolExecutions = currentSession?.toolExecutions ?? [];
+    console.log('[SessionDialog] derivedHistoryFromTools', {
+      hasCurrentSession: !!currentSession,
+      currentSessionKeys: currentSession ? Object.keys(currentSession) : [],
+      hasToolExecutions: !!currentSession?.toolExecutions,
+      toolExecutionsIsArray: Array.isArray(currentSession?.toolExecutions),
+      toolExecutionsCount: toolExecutions.length,
+      fileToolsCount: toolExecutions.filter(e => e?.toolName?.includes('file')).length,
+    });
+    return buildFileHistoryFromToolExecutions(toolExecutions);
+  }, [currentSession?.toolExecutions]);
 
   const derivedHistoryFromTimeline = useMemo(
     () => buildFileHistoryFromTimeline(timelineItems),
@@ -993,6 +1100,18 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     const merged: Record<string, FileStreamHistoryEntry[]> = { ...derivedHistoryFromTimeline };
     Object.entries(derivedHistoryFromTools).forEach(([path, entries]) => {
       merged[path] = mergeFileHistoryEntries(merged[path] ?? [], entries);
+    });
+    console.log('[SessionDialog] derivedFileHistoryByPath', {
+      fromTimeline: Object.keys(derivedHistoryFromTimeline).length,
+      fromTools: Object.keys(derivedHistoryFromTools).length,
+      merged: Object.keys(merged).length,
+      paths: Object.keys(merged),
+      mergedEntries: Object.entries(merged).map(([path, entries]) => ({
+        path,
+        count: entries.length,
+        hasDiffs: entries.filter(e => e.diffText).length,
+        entries: entries.map(e => ({ summary: e.summary, hasDiff: !!e.diffText, diffLen: e.diffText?.length ?? 0 }))
+      }))
     });
     return merged;
   }, [derivedHistoryFromTimeline, derivedHistoryFromTools]);
@@ -1645,27 +1764,97 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
   }, [isOpen]);
 
+  const findDerivedHistoryForPath = useCallback(
+    (filePath: string | null | undefined): FileStreamHistoryEntry[] | undefined => {
+      const normalized = normalizeFilePathKey(filePath);
+      if (!normalized) {
+        return undefined;
+      }
+
+      const direct = derivedFileHistoryByPath[normalized];
+      if (direct && direct.length > 0) {
+        return direct;
+      }
+
+      let bestMatch: FileStreamHistoryEntry[] | undefined;
+      let bestScore = 0;
+      const filename = normalized.split('/').pop();
+
+      Object.entries(derivedFileHistoryByPath).forEach(([key, entries]) => {
+        if (!entries || entries.length === 0) {
+          return;
+        }
+        const normalizedKey = normalizeFilePathKey(key);
+        if (!normalizedKey) {
+          return;
+        }
+        if (normalized.endsWith(normalizedKey) || normalizedKey.endsWith(normalized)) {
+          const score = Math.max(normalized.length, normalizedKey.length);
+          if (score > bestScore) {
+            bestScore = score;
+            bestMatch = entries;
+          }
+          return;
+        }
+        if (filename && (normalizedKey.endsWith(`/${filename}`) || normalizedKey === filename)) {
+          const score = filename.length;
+          if (score > bestScore) {
+            bestScore = score;
+            bestMatch = entries;
+          }
+        }
+      });
+
+      return bestMatch;
+    },
+    [derivedFileHistoryByPath]
+  );
+
   const streamCards = useMemo(() => {
+    console.log('[SessionDialog] Building streamCards', {
+      liveStreamsCount: liveStreams.length,
+      liveStreamTypes: liveStreams.map(s => ({ id: s.streamId, streamType: s.streamType })),
+    });
     const cards = liveStreams
       .map(mapLiveStreamEntryToScreenCard)
       .filter((card): card is SessionScreenCard => Boolean(card))
       .map(card => {
+        console.log('[SessionDialog] Processing card', {
+          streamId: card.streamId,
+          kind: card.kind,
+          isFileCard: card.kind === 'file',
+        });
         if (card.kind !== 'file') {
           return card;
         }
         const filePath = getCardFilePath(card);
+        console.log('[SessionDialog] Processing file card', {
+          streamId: card.streamId,
+          cardFilePath: filePath,
+          hasCardFileHistory: !!card.fileHistory,
+          cardFileHistoryLength: card.fileHistory?.length ?? 0,
+        });
         if (!filePath) {
+          console.log('[SessionDialog] No file path for card', { streamId: card.streamId });
           return card;
         }
-        const normalizedPath = normalizeFilePathKey(filePath);
-        if (!normalizedPath) {
-          return card;
-        }
-        const derivedHistory = derivedFileHistoryByPath[normalizedPath];
+        const derivedHistory = findDerivedHistoryForPath(filePath);
+        console.log('[SessionDialog] Derived history for path', {
+          filePath,
+          derivedHistoryLength: derivedHistory?.length ?? 0,
+          hasDiffs: derivedHistory?.filter(e => e.diffText).length ?? 0,
+        });
         if (!derivedHistory || derivedHistory.length === 0) {
           return card;
         }
         const mergedHistory = mergeFileHistoryEntries(card.fileHistory ?? [], derivedHistory);
+        console.log('[SessionDialog] Merged history', {
+          streamId: card.streamId,
+          beforeLength: card.fileHistory?.length ?? 0,
+          derivedLength: derivedHistory.length,
+          afterLength: mergedHistory.length,
+          mergedHasDiffs: mergedHistory.filter(e => e.diffText).length,
+        });
         if (fileHistoryListsEqual(card.fileHistory ?? null, mergedHistory)) {
           return card;
         }
@@ -1680,7 +1869,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       streamIds: cards.map(card => card.streamId),
     });
     return cards;
-  }, [derivedFileHistoryByPath, liveStreams]);
+  }, [derivedFileHistoryByPath, findDerivedHistoryForPath, liveStreams]);
 
   const orderedStreamCards = useMemo(() => {
     if (streamOrder.length === 0) {
@@ -1732,6 +1921,13 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
     const match = orderedStreamCards.find(card => card.streamId === pendingStreamId);
     if (match) {
+      console.log('[SessionDialog] Setting activeStreamCard', {
+        streamId: match.streamId,
+        hasFileHistory: !!match.fileHistory,
+        fileHistoryLength: match.fileHistory?.length ?? 0,
+        fileHistoryIds: match.fileHistory?.map(e => e.id) ?? [],
+        fileHistoryWithDiffs: match.fileHistory?.filter(e => e.diffText).length ?? 0,
+      });
       setActiveStreamCard(match);
       pendingExpandedStreamRef.current = null;
     }
@@ -1992,7 +2188,13 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       }
       return;
     }
-    const updatedCard = mapLiveStreamEntryToScreenCard(updated);
+
+    // Use the card from orderedStreamCards (which has merged fileHistory) instead of creating a fresh one
+    const cardWithMergedHistory = orderedStreamCards.find(
+      card => card.streamId === activeStreamCard.streamId
+    );
+
+    const updatedCard = cardWithMergedHistory || mapLiveStreamEntryToScreenCard(updated);
     if (!updatedCard) {
       // Keep the activeStreamCard even if mapping fails
       return;
@@ -2012,9 +2214,16 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       fileHistoryChanged;
 
     if (shouldUpdate) {
+      console.log('[SessionDialog] Updating activeStreamCard from useEffect', {
+        streamId: updatedCard.streamId,
+        usedMergedHistory: !!cardWithMergedHistory,
+        hasFileHistory: !!updatedCard.fileHistory,
+        fileHistoryLength: updatedCard.fileHistory?.length ?? 0,
+        fileHistoryWithDiffs: updatedCard.fileHistory?.filter(e => e.diffText).length ?? 0,
+      });
       setActiveStreamCard(updatedCard);
     }
-  }, [activeStreamCard, liveStreams]);
+  }, [activeStreamCard, liveStreams, orderedStreamCards]);
 
   const formatRelativeStreamTime = useCallback((value: number | Date) => {
     const date = typeof value === 'number' ? new Date(value) : value;

@@ -20,6 +20,9 @@ const formatLanguage = (language?: string | null): string | null => {
     return null;
   }
   const normalized = language.toLowerCase();
+  if (normalized === 'plain' || normalized === 'text' || normalized === 'plaintext') {
+    return null;
+  }
   const map: Record<string, string> = {
     typescript: 'typescript',
     ts: 'typescript',

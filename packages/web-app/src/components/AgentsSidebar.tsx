@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { API_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
 
 interface Agent {
@@ -24,6 +25,8 @@ interface AgentsSidebarProps {
   isOpen: boolean;
   onClose: () => void;
 }
+
+const ROOT_AGENT_ID = 'root-agent';
 
 export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -86,8 +89,18 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       return;
     }
 
-    const targetUrl = buildUserChatPath(agent.id);
+    const builderContext = getBuilderContextForAgentId(agent.id);
+    if (builderContext) {
+      const contextPayload = resolveRootAgentContext(builderContext.contextId);
+      const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
+        context: contextPayload.sessionContext,
+        examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+      });
+      window.open(builderPath, '_blank', 'noopener');
+      return;
+    }
 
+    const targetUrl = buildUserChatPath(agent.id);
     window.open(targetUrl, '_blank', 'noopener');
   };
 

@@ -28,6 +28,7 @@ import {
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
 import { getAppBaseUrl } from '../config/remote-config';
+import { ROOT_AGENT_ID } from '../services/agent/system/root-agent';
 
 const APP_BASE_URL = getAppBaseUrl();
 
@@ -120,7 +121,7 @@ export function createPublicApiRouter(
       console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
 
       // Get all agents
-      const agents = await agentManagementService.getAllAgents();
+      const agents = await agentManagementService.getAllAgents(true);
 
       // Enhance agents with remote access status if service is available
       let enhancedAgents = agents;

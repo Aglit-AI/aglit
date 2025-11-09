@@ -165,6 +165,26 @@ const ROOT_AGENT_CONTEXT_IDS = {
   mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,
 } as const;
 
+const WEB_BACK_HOSTS = new Set(['aglit.ai', 'www.aglit.ai', 'app.aglit.ai']);
+
+const shouldInterceptWebBackNavigation = (url: string): boolean => {
+  if (!url) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    const hostname = parsed.hostname?.toLowerCase();
+    if (!hostname || !WEB_BACK_HOSTS.has(hostname)) {
+      return false;
+    }
+    const pathname = parsed.pathname || '/';
+    return pathname === '/' || pathname === '';
+  } catch (error) {
+    console.warn('[chatWebView] Failed to parse navigation URL', error);
+    return false;
+  }
+};
+
 type FetchRetryOptions = {
   attempts?: number;
   retryDelayMs?: number;
@@ -2311,6 +2331,10 @@ true;
                 const url = request?.url ?? '';
                 if (!url) {
                   return true;
+                }
+                if (shouldInterceptWebBackNavigation(url)) {
+                  setActiveChat(null);
+                  return false;
                 }
                 if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
                   console.log('[chatWebView] blocked navigation to unsupported scheme', url);
