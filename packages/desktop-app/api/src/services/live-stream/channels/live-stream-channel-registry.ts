@@ -7,6 +7,7 @@ import { BrowserLiveStreamChannel } from './browser-live-stream-channel';
 import { DesktopLiveStreamChannel } from './desktop-live-stream-channel';
 import { AnnotationLiveStreamChannel } from './annotation-live-stream-channel';
 import { TerminalLiveStreamChannel } from './terminal-live-stream-channel';
+import { AssetLiveStreamChannel } from './asset-live-stream-channel';
 
 @injectable()
 export class LiveStreamChannelRegistry {
@@ -20,13 +21,16 @@ export class LiveStreamChannelRegistry {
     @inject(AnnotationLiveStreamChannel)
     private readonly annotationChannel: AnnotationLiveStreamChannel,
     @inject(TerminalLiveStreamChannel)
-    private readonly terminalChannel: TerminalLiveStreamChannel
+    private readonly terminalChannel: TerminalLiveStreamChannel,
+    @inject(AssetLiveStreamChannel)
+    private readonly assetChannel: AssetLiveStreamChannel
   ) {
     this.channels = [
       this.browserChannel,
       this.desktopChannel,
       this.annotationChannel,
       this.terminalChannel,
+      this.assetChannel,
     ];
   }
 

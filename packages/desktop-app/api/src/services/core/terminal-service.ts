@@ -3445,6 +3445,12 @@ This README is generated once per session and provides guidance for analyzing te
       timestamp: event.timestamp ?? Date.now(),
     };
 
+    // Debug logging to detect duplicate publications
+    if (event.type === 'terminal_stream_data' && event.frame) {
+      const framePreview = event.frame.length > 50 ? event.frame.substring(0, 50) + '...' : event.frame;
+      console.log(`[TerminalService] Publishing terminal_stream_data for ${context.streamId}: ${JSON.stringify(framePreview)}`);
+    }
+
     await this.liveStreamBroadcaster.publish(context.agentId, context.sessionId, payload);
   }
 

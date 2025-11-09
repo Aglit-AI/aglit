@@ -99,6 +99,14 @@ export function buildSystemPromptWithAssets(
 
   const mcpOnlyInstruction =
     'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER\'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.';
+  const terminalWorkflowChecklist = [
+    'Terminal Workflow (always follow these steps instead of calling `shell`):',
+    '1. Open a terminal with `1p_terminal_open_terminal` (one per task is OK).',
+    '2. Send commands via `1p_terminal_terminal_type`, remembering to include `\\n` to press Enter.',
+    '3. View output with `1p_terminal_view_terminal` and keep using the same terminal_id for follow-up commands.',
+    '4. Use `1p_terminal_file_write` / `file_update` for edits; never rely on direct shell redirections.',
+    '5. Close finished sessions with `1p_terminal_close_terminal` to keep things tidy.',
+  ].join('\n');
   const communicationGuidance = [
     'You are running from the Aglit AI Desktop App.',
     'Communication and Formatting:',
@@ -142,6 +150,10 @@ export function buildSystemPromptWithAssets(
 
   const parts: string[] = [];
 
+  // Always lead with the MCP-only directive so it takes precedence
+  parts.push(mcpOnlyInstruction);
+  parts.push(terminalWorkflowChecklist);
+
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
   }
@@ -171,14 +183,7 @@ export function buildSystemPromptWithAssets(
     parts.push(`Follow-Up Suggestion Tool Instructions:\n${SUGGEST_FOLLOW_UP_TOOL_DESCRIPTION}`);
   }
 
-  // Always add the MCP-only instruction if we have any content
-  if (parts.length > 0) {
-    parts.push(mcpOnlyInstruction);
-    return parts.join('\n\n');
-  }
-
-  // If there's no base prompt or assets, just return the MCP-only instruction
-  return mcpOnlyInstruction;
+  return parts.join('\n\n');
 }
 
 /**

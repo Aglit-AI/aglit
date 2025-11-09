@@ -662,6 +662,8 @@ export function emitEventToSession(
   }
 
   // Fallback: search by entry.sessionId field
+  // Note: We return after the first match to avoid emitting the same event multiple times
+  // if there are multiple stream entries for the same session
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId === sessionId) {
       return emitEventToProcess(streamId, event);
