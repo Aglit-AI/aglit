@@ -861,3 +861,16 @@ textarea:focus {
     opacity: 1;
   }
 }
+
+/* Truncate from start (left side) utility - useful for file paths */
+.truncate-start {
+  direction: rtl;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.truncate-start > * {
+  direction: ltr;
+  unicode-bidi: bidi-override;
+}

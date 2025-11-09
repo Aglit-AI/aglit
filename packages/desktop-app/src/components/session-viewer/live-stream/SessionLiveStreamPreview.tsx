@@ -972,8 +972,8 @@ export function SessionLiveStreamPreview({
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
                 {renderWindowControlButtons()}
-                <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  {displayCard.title}
+                <span className="truncate-start ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+                  <span>{displayCard.title}</span>
                 </span>
               </div>
             </div>
@@ -999,8 +999,8 @@ export function SessionLiveStreamPreview({
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
                 {renderWindowControlButtons()}
-                <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  {displayCard.title}
+                <span className="truncate-start ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+                  <span>{displayCard.title}</span>
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -1040,8 +1040,8 @@ export function SessionLiveStreamPreview({
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
                 {renderWindowControlButtons()}
-                <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  {displayCard.title}
+                <span className="truncate-start ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+                  <span>{displayCard.title}</span>
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -1134,10 +1134,9 @@ export function SessionLiveStreamPreview({
                 return renderMediaShell(
                   <div className="relative w-full">
                     <img
-                      key={`${mediaKey}-${assetRetryCount}`}
                       src={resolvedImageSrc}
                       alt={imageMedia?.label ?? 'Browser stream preview'}
-                      className="max-h-full w-auto max-w-full rounded-lg object-contain"
+                      className="max-h-full w-auto max-w-full rounded-lg object-contain transition-opacity duration-150"
                       onError={handleImageError}
                     />
                     {renderAnnotationButton()}

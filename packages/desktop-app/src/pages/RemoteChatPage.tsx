@@ -1,6 +1,6 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 
-import { Loader2, RefreshCcw, ShieldCheck } from 'lucide-react';
+import { Loader2, ShieldCheck } from 'lucide-react';
 
 import { AgentConfig } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
@@ -264,8 +264,11 @@ export function RemoteChatPage() {
     [remoteChatApiBasePath]
   );
 
+  const [requestingNewCode, setRequestingNewCode] = useState(false);
+  const twoFactorCodeInputId = useId();
+
   const runSessionValidation = useCallback(
-    async (options?: { silent?: boolean }) => {
+    async (options?: { silent?: boolean; forceChallengeReset?: boolean }) => {
       if (allowLocalBypass) {
         setIsAuthenticated(true);
         setRequiresTwoFactor(false);
@@ -299,7 +302,12 @@ export function RemoteChatPage() {
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
-        const response = await fetch(remoteChatAuthPath, {
+        const authUrl =
+          options?.forceChallengeReset === true
+            ? `${remoteChatAuthPath}${remoteChatAuthPath.includes('?') ? '&' : '?'}resetChallenge=1`
+            : remoteChatAuthPath;
+
+        const response = await fetch(authUrl, {
           method: 'GET',
           credentials: 'include',
           headers,
@@ -410,7 +418,17 @@ export function RemoteChatPage() {
     setTwoFactorCode('');
     setTwoFactorError(null);
     setVerifyingTwoFactor(false);
-    void runSessionValidation();
+    setRequestingNewCode(true);
+    void (async () => {
+      try {
+        await runSessionValidation({ silent: true, forceChallengeReset: true });
+      } catch (error) {
+        console.error('Failed to request new two-factor code:', error);
+        setTwoFactorError('Unable to send a new code. Please try again.');
+      } finally {
+        setRequestingNewCode(false);
+      }
+    })();
   }, [runSessionValidation]);
 
   const handleSubmitTwoFactor = useCallback(
@@ -846,32 +864,35 @@ export function RemoteChatPage() {
           {challenge ? (
             <form className="space-y-6" onSubmit={handleSubmitTwoFactor}>
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
-                  6-digit code
-                </label>
-                <div className="flex items-center gap-3">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    autoComplete="one-time-code"
-                    placeholder="000000"
-                    value={twoFactorCode}
-                    onChange={event => handleTwoFactorCodeChange(event.target.value)}
-                    maxLength={TWO_FACTOR_CODE_LENGTH}
-                    disabled={verifyingTwoFactor}
-                    className="flex-1 rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
-                  />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label
+                    htmlFor={twoFactorCodeInputId}
+                    className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70"
+                  >
+                    6-digit code
+                  </label>
                   <button
                     type="button"
                     onClick={handleResendTwoFactor}
-                    disabled={verifyingTwoFactor}
-                    className="inline-flex items-center gap-2 rounded-full border border-blue-400/30 px-3 py-2 text-xs font-medium text-blue-100 transition hover:border-blue-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={verifyingTwoFactor || requestingNewCode}
+                    className="text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
                   >
-                    <RefreshCcw className="h-3.5 w-3.5" />
-                    Send new code
+                    {requestingNewCode ? 'Sending…' : 'Send new code'}
                   </button>
                 </div>
+                <input
+                  id={twoFactorCodeInputId}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="one-time-code"
+                  placeholder="000000"
+                  value={twoFactorCode}
+                  onChange={event => handleTwoFactorCodeChange(event.target.value)}
+                  maxLength={TWO_FACTOR_CODE_LENGTH}
+                  disabled={verifyingTwoFactor}
+                  className="w-full rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
+                />
               </div>
 
               <div className="space-y-2">

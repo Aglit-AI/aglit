@@ -238,6 +238,17 @@ export class OpenTerminalTool {
         console.warn(`⚠️ [OpenTerminalTool] Terminal ${session.terminalId} may not be fully active yet`);
       }
 
+      // Enable terminal stream for remote chat visibility
+      if (context?.streamUpdate) {
+        context.streamUpdate('terminal_stream_enable', {
+          sessionId: session.sessionId,
+          streamId: `${session.sessionId}:terminal_${session.terminalId}`,
+          terminalId: session.terminalId,
+          toolName: 'Terminal',
+          force: true,
+        });
+      }
+
       const availableApps = ['terminal', 'iterm2', 'system'];
 
       const baseResult: CallToolResult = {
