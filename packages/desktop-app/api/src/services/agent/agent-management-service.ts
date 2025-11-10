@@ -667,10 +667,16 @@ export class AgentManagementService {
       );
     }
 
-    return filteredAgents.map(agent => ({
+    const normalizedAgents = filteredAgents.map(agent => ({
       ...agent,
       toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
     }));
+
+    const hydratedAgents = await Promise.all(
+      normalizedAgents.map(agent => this.hydrateRootAgentTools(agent))
+    );
+
+    return hydratedAgents;
   }
 
   // Get agent data (includes hidden agents)
@@ -681,7 +687,7 @@ export class AgentManagementService {
         ...ephemeral,
         toolIdToAgentSpecificToolContext: ephemeral.toolIdToAgentSpecificToolContext || {},
       };
-      return agentWithContext;
+      return this.hydrateRootAgentTools(agentWithContext);
     }
 
     // Check for user-specific overrides (also covers default agents that were updated)
@@ -694,7 +700,7 @@ export class AgentManagementService {
         ...persistedAgent,
         toolIdToAgentSpecificToolContext: persistedAgent.toolIdToAgentSpecificToolContext || {},
       };
-      return agentWithContext;
+      return this.hydrateRootAgentTools(agentWithContext);
     }
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
@@ -702,7 +708,7 @@ export class AgentManagementService {
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
       };
-      return agent;
+      return this.hydrateRootAgentTools(agent);
     }
     return null;
   }
@@ -774,7 +780,7 @@ export class AgentManagementService {
         ...agentVersion,
         toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
       };
-      return agent;
+      return this.hydrateRootAgentTools(agent);
     }
 
     // Fallback to latest version if specific version not found
@@ -796,7 +802,42 @@ export class AgentManagementService {
       ...latestVersion,
       toolIdToAgentSpecificToolContext: latestVersion.toolIdToAgentSpecificToolContext || {},
     };
-    return agent;
+    return this.hydrateRootAgentTools(agent);
+  }
+
+  private async hydrateRootAgentTools(agent: AgentConfig): Promise<AgentConfig> {
+    if (!agent || agent.id !== ROOT_AGENT_ID) {
+      return agent;
+    }
+
+    const provider = this.toolsProviderService;
+    if (!provider) {
+      return agent;
+    }
+
+    try {
+      const tools = await provider.getAllProviderTools();
+      if (!Array.isArray(tools) || tools.length === 0) {
+        return agent;
+      }
+
+      const toolIds = Array.from(new Set(tools.map(tool => tool.id as ToolId))).sort();
+      const existing = Array.isArray(agent.toolIds) ? agent.toolIds : [];
+      const unchanged =
+        existing.length === toolIds.length && existing.every((id, index) => id === toolIds[index]);
+
+      if (unchanged) {
+        return agent;
+      }
+
+      return {
+        ...agent,
+        toolIds,
+      };
+    } catch (error) {
+      console.warn('[AgentManagement] Failed to hydrate root-agent tool list:', error);
+      return agent;
+    }
   }
 
   // Resolve version string to actual version

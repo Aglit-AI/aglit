@@ -37,6 +37,17 @@ export class LiveStreamBroadcaster {
       const activeSessions = getActiveProviderInvocations();
       const session = activeSessions.find(s => s.sessionId === sessionId);
 
+      // Debug logging for terminal events
+      if (event.type === 'terminal_stream_data') {
+        console.log(`[LiveStreamBroadcaster] Looking up session for terminal event:`, {
+          sessionId,
+          foundSession: !!session,
+          sessionStreamId: session?.streamId,
+          activeSessionsCount: activeSessions.length,
+          activeSessionIds: activeSessions.map(s => ({ sid: s.sessionId, streamId: s.streamId }))
+        });
+      }
+
       if (session) {
         const entry = getProviderInvocationEntry(session.streamId);
         const eventPayload = {
@@ -60,13 +71,11 @@ export class LiveStreamBroadcaster {
           });
         }
 
-        if (hasSubscribers) {
-          // Broadcast ONLY to subscribers to avoid duplicates
-          // (Primary connection already gets events via the one-shot handler)
-          broadcastToSubscribers(session.streamId, eventPayload);
-        } else if (entry?.writeEvent) {
-          // No subscribers yet - emit to primary writeEvent as fallback
+        if (entry?.writeEvent) {
           entry.writeEvent(eventPayload);
+        }
+        if (hasSubscribers) {
+          broadcastToSubscribers(session.streamId, eventPayload);
         }
       }
     } catch (error) {

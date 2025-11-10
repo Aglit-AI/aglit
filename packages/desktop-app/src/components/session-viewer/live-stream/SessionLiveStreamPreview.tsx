@@ -239,16 +239,31 @@ export function SessionLiveStreamPreview({
     (textMedia?.format === 'ansi' ||
       displayCard.kind === 'terminal' ||
       streamId.toLowerCase().includes('terminal'));
-  const terminalSessionId =
+  const metadataTerminalSessionId =
     terminalMetadata && typeof terminalMetadata['terminalSessionId'] === 'string'
       ? (terminalMetadata['terminalSessionId'] as string)
       : null;
+  const liveEntryTerminalSessionId =
+    liveEntry?.media?.kind === 'text' &&
+    typeof (liveEntry.media.metadata as Record<string, unknown> | null)?.terminalSessionId === 'string'
+      ? ((liveEntry.media.metadata as Record<string, unknown>).terminalSessionId as string)
+      : null;
+  const terminalSessionId = metadataTerminalSessionId ?? liveEntryTerminalSessionId ?? null;
 
   const persistedTerminalContent =
     isTerminal && textMedia ? stripTruncationNotice(textMedia.text ?? '') : '';
-  const isLiveTerminalAvailable = Boolean(isTerminal && liveEntry && liveEntry.status === 'running');
+  const isLiveTerminalAvailable = Boolean(
+    isTerminal &&
+      liveEntry &&
+      // Treat anything except an explicit error as "live" so snapshot replays don't disable the stream
+      liveEntry.status !== 'error'
+  );
 
-  const { content: terminalPreviewContent, lastChunk: terminalPreviewChunk } = useTerminalStream({
+  const {
+    content: terminalPreviewContent,
+    lastChunk: terminalPreviewChunk,
+    lastChunkRevision: terminalPreviewChunkRevision,
+  } = useTerminalStream({
     sessionId,
     streamId,
     title: displayCard.title,
@@ -1019,6 +1034,7 @@ export function SessionLiveStreamPreview({
               <TerminalStreamView
                 content={resolvedTerminalPreview}
                 chunk={terminalPreviewChunk}
+                chunkRevision={terminalPreviewChunkRevision}
                 className="h-full w-full"
                 autoScroll={false}
                 variant="compact"

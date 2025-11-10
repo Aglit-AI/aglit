@@ -13,7 +13,7 @@ interface UseTerminalStreamParams {
   metadata?: Record<string, unknown> | null;
   initialContent?: string;
   enabled?: boolean;
-  skipStoreUpdate?: boolean;
+  skipStoreUpdate?: boolean; // Retained for backward compatibility – no longer used
   agentId?: string | null;
 }
 
@@ -26,96 +26,12 @@ interface UseTerminalStreamResult {
   resize: (dimensions: { cols: number; rows: number }) => void;
 }
 
-interface RegistryEntry {
-  key: string;
-  sessionId: string;
-  streamId: string;
-  title: string;
-  resolvedTerminalSessionId: string;
-  agentId: string | null;
-  metadata: Record<string, unknown> | null;
-  content: string;
-  status: TerminalStreamStatus;
-  transport: 'fetch-sse';
-  connectionActive: boolean;
-  createdAt: number;
-  abortController: AbortController | null;
-  reader: ReadableStreamDefaultReader<Uint8Array> | null;
-  reconnectTimer: number | null;
-  subscribers: Set<
-    (state: { content: string; status: TerminalStreamStatus; chunk?: string | null }) => void
-  >;
-  pendingUserInput: {
-    buffer: string;
-    timerId: number | null;
-  };
-  skipStoreUpdate: boolean;
-  lastBroadcastTime: number;
-  pendingBroadcast: number | null;
-  privacyMode: 'standard' | 'private';
-  pendingChunks: string[];
-  chunkRevision: number;
-}
-
-const registry = new Map<string, RegistryEntry>();
-const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
-const BROADCAST_THROTTLE_MS = 50; // Throttle broadcasts to max 20 updates/second
-const TERMINAL_TEXT_TRUNCATE = 200000;
 
-const normalizeStreamChunk = (chunk: string): string => (chunk ? chunk.replace(/\u0000/g, '') : '');
-
-const appendTerminalText = (previous: string, addition: string): string => {
-  if (!addition) {
-    return previous;
-  }
-
-  let output = previous;
-  const normalizedAddition = addition.replace(/\u0000/g, '');
-
-  const removeCurrentLine = () => {
-    const lastNewline = output.lastIndexOf('\n');
-    if (lastNewline === -1) {
-      output = '';
-    } else {
-      output = output.slice(0, lastNewline + 1);
-    }
-  };
-
-  for (let index = 0; index < normalizedAddition.length; index += 1) {
-    const char = normalizedAddition[index];
-
-    if (char === '\r') {
-      const nextChar = normalizedAddition[index + 1];
-      if (nextChar === '\n') {
-        output += '\n';
-        index += 1;
-      } else {
-        removeCurrentLine();
-      }
-      continue;
-    }
-
-    if (char === '\b') {
-      if (output.length > 0) {
-        output = output.slice(0, -1);
-      }
-      continue;
-    }
-
-    output += char;
-  }
-
-  if (output.length > TERMINAL_TEXT_TRUNCATE) {
-    return output.slice(output.length - TERMINAL_TEXT_TRUNCATE);
-  }
-  return output;
-};
-
-type StreamPayload = {
-  type: 'init' | 'data' | 'exit';
-  chunk?: string;
+type PendingUserInputBuffer = {
+  buffer: string;
+  timerId: number | null;
 };
 
 const getGlobalAgentId = (): string | null => {
@@ -148,25 +64,19 @@ export const resolveTerminalSessionIdentifier = ({
   explicitTerminalSessionId?: string | null;
   metadata?: Record<string, unknown> | null;
 }): string | null => {
-  // If an explicit terminal session ID is provided, use it directly without normalization
-  // This is critical for inline terminals that receive IDs from backend APIs
   if (typeof explicitTerminalSessionId === 'string' && explicitTerminalSessionId.trim().length > 0) {
     return explicitTerminalSessionId.trim();
   }
 
-  // Try to extract terminal ID from metadata (for replayed sessions)
   if (metadata) {
     const metadataTerminalId =
-      metadata.terminalSessionId ??
-      metadata.terminalId ??
-      metadata.terminal_id;
+      metadata.terminalSessionId ?? metadata.terminalId ?? metadata.terminal_id;
 
     if (typeof metadataTerminalId === 'string' && metadataTerminalId.trim().length > 0) {
       return metadataTerminalId.trim();
     }
   }
 
-  // Attempt to derive terminal ID from the streamId (sessionId:terminal_<id>)
   if (typeof streamId === 'string' && streamId.includes(':')) {
     const segments = streamId.split(':');
     const suffix = segments[segments.length - 1];
@@ -178,10 +88,8 @@ export const resolveTerminalSessionIdentifier = ({
     }
   }
 
-  // Fallback to sessionId (will be used for both terminal lookup and session context)
   return sessionId && sessionId.trim().length > 0 ? sessionId.trim() : null;
 };
-const getTerminalStreamPathPrefix = (): string => '/terminal-stream';
 
 const extractAgentId = (metadata: Record<string, unknown> | null | undefined): string | null => {
   let candidate: string | undefined;
@@ -203,194 +111,21 @@ const extractAgentId = (metadata: Record<string, unknown> | null | undefined): s
   return candidate ?? null;
 };
 
-const broadcastImmediate = (entry: RegistryEntry) => {
-  let chunkPayload: string | null = null;
-  if (entry.pendingChunks.length > 0) {
-    chunkPayload = entry.pendingChunks.join('');
-    entry.pendingChunks = [];
-    entry.chunkRevision += 1;
-  }
-  const snapshot = {
-    content: entry.content,
-    status: entry.status,
-    chunk: chunkPayload,
-    chunkRevision: entry.chunkRevision,
-  };
-  entry.subscribers.forEach(subscriber => {
-    try {
-      subscriber(snapshot);
-    } catch (error) {
-      console.warn('[TerminalStream] Subscriber update failed:', error);
-    }
-  });
-};
-
-const broadcast = (entry: RegistryEntry, immediate = false) => {
-  const now = Date.now();
-
-  // Always broadcast immediately for status changes or if immediate flag is set
-  if (immediate || entry.status !== 'running') {
-    if (entry.pendingBroadcast) {
-      clearTimeout(entry.pendingBroadcast);
-      entry.pendingBroadcast = null;
-    }
-    entry.lastBroadcastTime = now;
-    broadcastImmediate(entry);
-    return;
-  }
-
-  // Throttle broadcasts for running terminal output
-  const timeSinceLastBroadcast = now - entry.lastBroadcastTime;
-
-  if (timeSinceLastBroadcast >= BROADCAST_THROTTLE_MS) {
-    // Enough time has passed, broadcast immediately
-    if (entry.pendingBroadcast) {
-      clearTimeout(entry.pendingBroadcast);
-      entry.pendingBroadcast = null;
-    }
-    entry.lastBroadcastTime = now;
-    broadcastImmediate(entry);
-  } else if (!entry.pendingBroadcast) {
-    // Schedule a broadcast for later
-    const delay = BROADCAST_THROTTLE_MS - timeSinceLastBroadcast;
-    entry.pendingBroadcast = window.setTimeout(() => {
-      entry.pendingBroadcast = null;
-      entry.lastBroadcastTime = Date.now();
-      broadcastImmediate(entry);
-    }, delay);
-  }
-  // else: There's already a pending broadcast, let it handle this update
-};
-
-const updateStoreSnapshot = (entry: RegistryEntry) => {
-  if (entry.skipStoreUpdate) {
-    return;
-  }
-  const { updateLiveStream } = useSessionStreamingStore.getState();
-
-  const normalizedContent = normalizeStreamChunk(entry.content);
-
-  updateLiveStream(entry.sessionId, {
-    streamId: entry.streamId,
-    title: entry.title,
-    streamType: 'terminal',
-    status: entry.status,
-    createdAt: entry.createdAt,
-    updatedAt: Date.now(),
-    media: {
-      kind: 'text',
-      text: normalizedContent,
-      label: entry.title,
-      format: 'ansi',
-      metadata: entry.metadata ?? null,
-    },
-    interaction: {
-      actions: ['type'],
-      target: 'terminal',
-      requiresFocus: true,
-    },
-  });
-};
-
-const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
-  console.log('[useTerminalStream] handleStreamPayload:', {
-    streamId: entry.streamId,
-    payloadType: payload.type,
-    chunkLength: payload.chunk?.length ?? 0,
-    currentContentLength: entry.content.length,
-    chunkPreview: payload.chunk ? payload.chunk.substring(0, 100) : '',
-  });
-
-  if (payload.type === 'init') {
-    const rawInitChunk = payload.chunk ?? '';
-    const nextChunk = normalizeStreamChunk(rawInitChunk);
-    const next = appendTerminalText('', nextChunk).slice(-MAX_TERMINAL_BUFFER);
-    console.log('[useTerminalStream] Init payload processed:', {
-      streamId: entry.streamId,
-      chunkLength: nextChunk.length,
-      finalContentLength: next.length,
-      wasTruncated: next.length < nextChunk.length,
-    });
-    entry.content = next;
-    entry.status = 'running';
-    entry.connectionActive = true;
-    broadcast(entry);
-    updateStoreSnapshot(entry);
-    return;
-  }
-
-  if (payload.type === 'data') {
-    const rawChunk = payload.chunk ?? '';
-    if (rawChunk.length === 0) {
-      return;
-    }
-    entry.pendingChunks.push(rawChunk);
-    const chunk = normalizeStreamChunk(rawChunk);
-    const previousLength = entry.content.length;
-    entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
-    console.log('[useTerminalStream] Data payload processed:', {
-      streamId: entry.streamId,
-      chunkLength: chunk.length,
-      previousContentLength: previousLength,
-      newContentLength: entry.content.length,
-      wasTruncated: entry.content.length < (previousLength + chunk.length),
-    });
-    entry.status = 'running';
-    entry.connectionActive = true;
-    broadcast(entry);
-    updateStoreSnapshot(entry);
-    return;
-  }
-
-  if (payload.type === 'exit') {
-    const rawChunk = payload.chunk ?? '';
-    if (rawChunk) {
-      entry.pendingChunks.push(rawChunk);
-    }
-    const chunk = normalizeStreamChunk(rawChunk);
-    const previousLength = entry.content.length;
-    entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
-    console.log('[useTerminalStream] Exit payload processed:', {
-      streamId: entry.streamId,
-      chunkLength: chunk.length,
-      previousContentLength: previousLength,
-      finalContentLength: entry.content.length,
-    });
-    const exitMatch = EXIT_STATUS_PATTERN.exec(entry.content);
-    if (exitMatch) {
-      const code = Number.parseInt(exitMatch[1] ?? '', 10);
-      entry.status = Number.isFinite(code) && code === 0 ? 'ended' : 'error';
-    } else {
-      entry.status = 'ended';
-    }
-    entry.connectionActive = false;
-    broadcast(entry, true);
-    updateStoreSnapshot(entry);
-  }
-};
-
-const stripAnsiSequences = (value: string): string => value.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
-
-const normalizeTerminalInputForDisplay = (value: string): string => {
-  const withoutAnsi = stripAnsiSequences(value);
-  return withoutAnsi.replace(/\r/g, '\n');
-};
-
-const EXIT_STATUS_PATTERN = /\[process exited with code (-?\d+)\]/;
-
-const buildUserInputMessage = (rawInput: string): { content: string; truncated: boolean } => {
-  const normalized = normalizeTerminalInputForDisplay(rawInput);
-  const trimmed = normalized.trimEnd();
-
-  if (!trimmed) {
+const buildUserInputMessage = (
+  rawInput: string
+): {
+  content: string;
+  truncated: boolean;
+} => {
+  if (typeof rawInput !== 'string' || !rawInput.trim()) {
     return {
       content: '⌨️ User sent control input to the terminal.',
       truncated: false,
     };
   }
 
-  const isTruncated = trimmed.length > USER_MESSAGE_MAX_CHARS;
-  const slice = isTruncated ? trimmed.slice(-USER_MESSAGE_MAX_CHARS) : trimmed;
+  const isTruncated = rawInput.length > USER_MESSAGE_MAX_CHARS;
+  const slice = isTruncated ? rawInput.slice(-USER_MESSAGE_MAX_CHARS) : rawInput;
   const safeSlice = slice.replace(/```/g, '``\u200B`');
 
   const lines: string[] = ['```terminal', safeSlice, '```'];
@@ -405,441 +140,218 @@ const buildUserInputMessage = (rawInput: string): { content: string; truncated: 
   };
 };
 
-const startConnection = (entry: RegistryEntry) => {
-  if (entry.connectionActive || entry.reconnectTimer !== null) {
-    return;
-  }
-
-  const connect = () => {
-    const basePath = getTerminalStreamPathPrefix();
-    const query = new URLSearchParams();
-    query.set('stream', entry.streamId);
-    if (entry.sessionId && entry.sessionId.length > 0) {
-      query.set('sessionId', entry.sessionId);
-    }
-    if (entry.agentId && entry.agentId.length > 0) {
-      query.set('agentId', entry.agentId);
-    }
-    const streamPath = `${basePath}/${encodeURIComponent(entry.resolvedTerminalSessionId)}/stream?${query.toString()}`;
-    const streamUrl = api.resolveUrl(streamPath);
-
-    console.info('[TerminalStream] Opening stream connection', {
-      streamId: entry.streamId,
-      sessionId: entry.resolvedTerminalSessionId,
-      agentId: entry.agentId,
-      url: streamUrl,
-      hasAgentId: Boolean(entry.agentId),
-      transport: 'auto',
-    });
-
-    if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
-      console.info('[TerminalStream] Skipping live connection in public chat mode');
-      entry.transport = 'fetch-sse';
-      entry.connectionActive = false;
-      entry.abortController = null;
-      entry.reader = null;
-      return;
-    }
-
-    entry.transport = 'fetch-sse';
-    entry.connectionActive = true;
-    entry.abortController = null;
-    entry.reader = null;
-
-    const controller = new AbortController();
-    entry.abortController = controller;
-
-    (async () => {
-      try {
-        const response = await api.call<Response>({
-          method: 'GET',
-          path: streamPath,
-          rawResponse: true,
-          headers: {
-            Accept: 'text/event-stream',
-            'Cache-Control': 'no-cache',
-            Pragma: 'no-cache',
-          },
-        });
-
-        if (!response.body) {
-          throw new Error('Terminal stream response has no body');
-        }
-
-        const reader = response.body.getReader();
-        entry.reader = reader;
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        const processBuffer = (final = false) => {
-          let delimiterIndex = buffer.indexOf('\n\n');
-          while (delimiterIndex !== -1) {
-            const rawEvent = buffer.slice(0, delimiterIndex);
-            buffer = buffer.slice(delimiterIndex + 2);
-            handleRawEvent(rawEvent);
-            delimiterIndex = buffer.indexOf('\n\n');
-          }
-          if (final && buffer.trim().length > 0) {
-            handleRawEvent(buffer);
-            buffer = '';
-          }
-        };
-
-        const handleRawEvent = (rawEvent: string) => {
-          const lines = rawEvent.split('\n');
-          const dataLines = lines
-            .filter(line => line.startsWith('data:'))
-            .map(line => line.slice(5).trimStart());
-          if (dataLines.length === 0) {
-            return;
-          }
-          const data = dataLines.join('\n');
-          if (!data) {
-            return;
-          }
-          try {
-            const payload = JSON.parse(data) as StreamPayload;
-            handleStreamPayload(entry, payload);
-          } catch (error) {
-            console.warn('[TerminalStream] Failed to parse streamed payload:', {
-              error,
-              data,
-            });
-          }
-        };
-
-        try {
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) {
-              break;
-            }
-            if (!value) {
-              continue;
-            }
-            buffer += decoder.decode(value, { stream: true });
-            processBuffer(false);
-          }
-          buffer += decoder.decode();
-          processBuffer(true);
-        } finally {
-          entry.reader = null;
-          entry.abortController = null;
-        }
-
-        entry.connectionActive = false;
-
-        if (controller.signal.aborted) {
-          return;
-        }
-
-        if (entry.status !== 'ended' && entry.status !== 'error') {
-          handleStreamPayload(entry, { type: 'exit', chunk: '' });
-        }
-      } catch (error) {
-        entry.reader = null;
-        entry.abortController = null;
-        if (controller.signal.aborted) {
-          entry.connectionActive = false;
-          return;
-        }
-
-        entry.connectionActive = false;
-        console.warn('[TerminalStream] Fetch-based terminal stream failed, scheduling retry', {
-          streamId: entry.streamId,
-          sessionId: entry.resolvedTerminalSessionId,
-          error,
-        });
-        if (entry.reconnectTimer !== null) {
-          window.clearTimeout(entry.reconnectTimer);
-          entry.reconnectTimer = null;
-        }
-        entry.reconnectTimer = window.setTimeout(connect, 2000);
-      }
-    })();
-  };
-
-  connect();
-};
-
-const disposeEntry = (entry: RegistryEntry) => {
-  console.log('[useTerminalStream] Disposing terminal stream entry:', {
-    streamId: entry.streamId,
-    sessionId: entry.sessionId,
-    status: entry.status,
-    connectionActive: entry.connectionActive,
-    contentLength: entry.content.length,
-    subscribersCount: entry.subscribers.size,
-    reason: 'All subscribers removed',
-  });
-
-  if (entry.abortController) {
-    console.log('[useTerminalStream] Aborting active connection during dispose');
-    entry.abortController.abort();
-    entry.abortController = null;
-  }
-
-  if (entry.reconnectTimer !== null) {
-    window.clearTimeout(entry.reconnectTimer);
-    entry.reconnectTimer = null;
-  }
-  if (entry.pendingUserInput.timerId !== null) {
-    window.clearTimeout(entry.pendingUserInput.timerId);
-    entry.pendingUserInput.timerId = null;
-  }
-  if (entry.pendingBroadcast !== null) {
-    window.clearTimeout(entry.pendingBroadcast);
-    entry.pendingBroadcast = null;
-  }
-  entry.pendingUserInput.buffer = '';
-  registry.delete(entry.key);
-};
-
-const ensureEntry = ({
-  sessionId,
-  streamId,
-  title,
-  terminalSessionId,
-  metadata,
-  initialContent,
-  skipStoreUpdate = false,
-  agentId,
-}: UseTerminalStreamParams): RegistryEntry => {
-  const normalizedStreamId = normalizeTerminalStreamId(streamId);
-  const key = `${sessionId}:${normalizedStreamId}`;
-  const existing = registry.get(key);
-  const explicitTerminalId =
-    typeof terminalSessionId === 'string' && terminalSessionId.trim().length > 0
-      ? terminalSessionId.trim()
-      : null;
-  const metadataRecord =
-    metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : null;
-  const explicitAgentIdParam =
-    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-  const metadataPrivacyMode =
-    metadataRecord && typeof (metadataRecord as any).privacyMode === 'string'
-      ? ((metadataRecord as any).privacyMode as string)
-      : undefined;
-  const metadataPrivacyFallback =
-    metadataRecord && typeof (metadataRecord as any).privacy === 'string'
-      ? ((metadataRecord as any).privacy as string)
-      : undefined;
-  const metadataPrivacy = metadataPrivacyMode ?? metadataPrivacyFallback;
-  const explicitPrivacy: 'standard' | 'private' =
-    metadataPrivacy === 'private' ? 'private' : 'standard';
-  const derivedTerminalSessionId =
-    resolveTerminalSessionIdentifier({
-      sessionId,
-      streamId,
-      explicitTerminalSessionId: explicitTerminalId,
-      metadata: metadataRecord,
-    }) ?? sessionId;
-  const globalAgentId = getGlobalAgentId();
-  const resolvedAgentId =
-    extractAgentId(metadataRecord) ?? explicitAgentIdParam ?? globalAgentId ?? null;
-
-  if (existing) {
-    if (!Array.isArray(existing.pendingChunks)) {
-      existing.pendingChunks = [];
-    }
-    existing.skipStoreUpdate = skipStoreUpdate;
-    if (!existing.pendingUserInput) {
-      existing.pendingUserInput = { buffer: '', timerId: null };
-    }
-    if (existing.lastBroadcastTime === undefined) {
-      existing.lastBroadcastTime = 0;
-    }
-    if (existing.pendingBroadcast === undefined) {
-      existing.pendingBroadcast = null;
-    }
-    existing.sessionId = sessionId;
-    existing.streamId = normalizedStreamId;
-    existing.title = title ?? existing.title;
-    existing.resolvedTerminalSessionId = derivedTerminalSessionId;
-    if (metadataRecord) {
-      existing.metadata = metadataRecord;
-      const agentCandidate = extractAgentId(metadataRecord);
-      if (agentCandidate) {
-        existing.agentId = agentCandidate;
-      }
-    }
-    if (!existing.agentId && explicitAgentIdParam) {
-      existing.agentId = explicitAgentIdParam;
-    }
-    if (!existing.agentId && globalAgentId) {
-      existing.agentId = globalAgentId;
-    }
-    existing.privacyMode = explicitPrivacy;
-    if (typeof initialContent === 'string' && initialContent.length > existing.content.length) {
-      existing.content = initialContent;
-      broadcast(existing);
-      updateStoreSnapshot(existing);
-    }
-
-    // Don't start a new connection if terminal has ended
-    if (
-      existing.status === 'ended' ||
-      existing.status === 'error'
-    ) {
-      return existing;
-    }
-
-    // Don't start connection if already connected or reconnecting
-    if (existing.connectionActive || existing.abortController || existing.reconnectTimer !== null) {
-      return existing;
-    }
-
-    startConnection(existing);
-    return existing;
-  }
-
-  // Check the store for existing terminal status to prevent reconnecting to dead terminals
-  // This handles the case where an entry was disposed (all subscribers left) but the
-  // terminal has already ended. Without this check, we'd create a new entry with
-  // status='running' and try to reconnect to a dead terminal.
-  const storeState = useSessionStreamingStore.getState();
-  const storeEntry = storeState.liveStreams[sessionId]?.[streamId];
-  const storeStatus = storeEntry?.status;
-
-  // Use store status if it's 'ended' or 'error', otherwise default to 'running'
-  const initialStatus: TerminalStreamStatus =
-    (storeStatus === 'ended' || storeStatus === 'error') ? storeStatus : 'running';
-
-  const entry: RegistryEntry = {
-    key,
-    sessionId,
-    streamId: normalizedStreamId,
-    title: title ?? 'Terminal',
-    resolvedTerminalSessionId: derivedTerminalSessionId,
-    agentId: resolvedAgentId,
-    metadata: metadataRecord ?? null,
-    content: normalizeStreamChunk(initialContent ?? ''),
-    status: initialStatus,
-    transport: 'fetch-sse',
-    connectionActive: false,
-    createdAt: Date.now(),
-    reconnectTimer: null,
-    abortController: null,
-    reader: null,
-    subscribers: new Set(),
-    pendingUserInput: {
-      buffer: '',
-      timerId: null,
-    },
-    skipStoreUpdate,
-    lastBroadcastTime: 0,
-    pendingBroadcast: null,
-    privacyMode: explicitPrivacy,
-    pendingChunks: [],
-    chunkRevision: 0,
-  };
-
-  registry.set(key, entry);
-
-  // Only start connection if terminal hasn't ended
-  if (initialStatus !== 'ended' && initialStatus !== 'error') {
-    startConnection(entry);
-  } else {
-    console.log('[TerminalStream] Skipping connection for already-ended terminal', {
-      streamId: entry.streamId,
-      sessionId: entry.sessionId,
-      status: initialStatus,
-    });
-  }
-
-  return entry;
-};
-
 export function useTerminalStream({
   sessionId,
   streamId,
-  title,
+  title: _title,
   terminalSessionId,
   metadata,
   initialContent,
   enabled = true,
-  skipStoreUpdate = false,
+  skipStoreUpdate: _skipStoreUpdate = false, // eslint-disable-line @typescript-eslint/no-unused-vars
   agentId,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
-  const metadataRef = useRef(metadata);
+  const apiClient = api;
+  const normalizedStreamId = useMemo(() => normalizeTerminalStreamId(streamId), [streamId]);
+
+  const liveStreamEntry = useSessionStreamingStore(
+    useCallback(
+      state => {
+        if (!sessionId) {
+          return null;
+        }
+        const sessionStreams = state.liveStreams[sessionId];
+        if (!sessionStreams) {
+          return null;
+        }
+        if (normalizedStreamId && sessionStreams[normalizedStreamId]) {
+          return sessionStreams[normalizedStreamId];
+        }
+        return sessionStreams[streamId] ?? null;
+      },
+      [sessionId, normalizedStreamId, streamId]
+    )
+  );
+
+  const chunkSnapshot = useSessionStreamingStore(
+    useCallback(
+      state => {
+        if (!sessionId) {
+          return null;
+        }
+        const sessionChunks = state.terminalChunks[sessionId];
+        if (!sessionChunks) {
+          return null;
+        }
+        if (normalizedStreamId && sessionChunks[normalizedStreamId]) {
+          return sessionChunks[normalizedStreamId];
+        }
+        return sessionChunks[streamId] ?? null;
+      },
+      [sessionId, normalizedStreamId, streamId]
+    )
+  );
+
+  const metadataRecord = useMemo(() => {
+    if (metadata && typeof metadata === 'object') {
+      return metadata;
+    }
+    const media = liveStreamEntry?.media;
+    if (media && typeof media === 'object' && 'metadata' in media && media.metadata) {
+      return media.metadata as Record<string, unknown>;
+    }
+    return null;
+  }, [metadata, liveStreamEntry]);
+
+  const resolvedTerminalSessionId = useMemo(
+    () =>
+      resolveTerminalSessionIdentifier({
+        sessionId,
+        streamId,
+        explicitTerminalSessionId: terminalSessionId,
+        metadata: metadataRecord,
+      }),
+    [sessionId, streamId, terminalSessionId, metadataRecord]
+  );
+
+  const globalAgentId = useMemo(() => getGlobalAgentId(), []);
+  const resolvedAgentId = useMemo(
+    () => extractAgentId(metadataRecord) ?? agentId ?? globalAgentId ?? null,
+    [metadataRecord, agentId, globalAgentId]
+  );
+
+  const privacyMode: 'standard' | 'private' = useMemo(() => {
+    if (metadataRecord && typeof metadataRecord === 'object') {
+      const candidate =
+        (metadataRecord['privacyMode'] as string | undefined) ??
+        (metadataRecord['privacy'] as string | undefined);
+      if (candidate === 'private') {
+        return 'private';
+      }
+    }
+    return 'standard';
+  }, [metadataRecord]);
+
+  const [content, setContent] = useState<string>(initialContent ?? '');
+  const [status, setStatus] = useState<TerminalStreamStatus>('running');
+
   useEffect(() => {
-    metadataRef.current = metadata;
-  }, [metadata]);
+    setContent(initialContent ?? '');
+    setStatus('running');
+  }, [sessionId, streamId, initialContent]);
 
-const stateRef = useRef<{
-  content: string;
-  status: TerminalStreamStatus;
-  chunk: string | null;
-  chunkRevision: number;
-}>({
-  content: initialContent ?? '',
-  status: 'running',
-  chunk: null,
-  chunkRevision: 0,
-});
-  const [, forceRender] = useState(0);
-
-  const entryRef = useRef<RegistryEntry | null>(null);
-  const disabled = !enabled || !sessionId || !streamId;
-
-  const postUserInputMessage = useCallback((entry: RegistryEntry, rawInput: string) => {
-    // DISABLED: User input messages are redundant when we have terminal backlog
-    // The terminal backlog (stored in terminal.json) contains the complete PTY output
-    // including all user input (echoed by the shell). Logging separate user input
-    // messages creates duplicates in the conversation history.
-    //
-    // Keeping this function for potential future use, but returning early to prevent
-    // duplicate content in session viewer.
-    return;
-
-    // eslint-disable-next-line no-unreachable
-    if (!entry.sessionId) {
+  useEffect(() => {
+    if (!enabled) {
+      console.log('[TerminalStream] Disabled, resetting content', {
+        sessionId,
+        streamId,
+        terminalSessionId,
+      });
+      setContent(initialContent ?? '');
+      setStatus('running');
       return;
     }
 
-    const { content, truncated } = buildUserInputMessage(rawInput);
-    const body: Record<string, unknown> = {
-      content,
-      metadata: {
-        source: 'user',
-        action: 'terminal_type',
-        toolName: '1p_terminal_terminal_type',
-        streamType: 'terminal',
-        streamId: entry.streamId,
-        terminalSessionId: entry.resolvedTerminalSessionId,
-        rawInput,
-        truncated,
-      },
-    };
+    const nextText =
+      liveStreamEntry && liveStreamEntry.media?.kind === 'text'
+        ? liveStreamEntry.media.text ?? ''
+        : null;
 
-    if (entry.agentId) {
-      body.agentId = entry.agentId;
+    if (typeof nextText === 'string') {
+      console.log('[TerminalStream] Applying live text update', {
+        sessionId,
+        streamId,
+        textLength: nextText.length,
+        status: liveStreamEntry?.status,
+      });
+      setContent(prev => (prev === nextText ? prev : nextText));
+    } else if (!liveStreamEntry && typeof initialContent === 'string') {
+      console.log('[TerminalStream] Using initial content fallback', {
+        sessionId,
+        streamId,
+        initialLength: initialContent.length,
+      });
+      setContent(prev => (prev === initialContent ? prev : initialContent));
     }
 
-    void api
-      .call({
-        method: 'POST',
-        path: '/sessions/:sessionId/user-message',
-        params: { sessionId: entry.sessionId },
-        body,
-      })
-      .catch(error => {
-        console.warn('[TerminalStream] Failed to log terminal user message:', error);
+    if (liveStreamEntry) {
+      const nextStatus: TerminalStreamStatus =
+        liveStreamEntry.status === 'error'
+          ? 'error'
+          : liveStreamEntry.status === 'ended'
+            ? 'ended'
+            : 'running';
+      console.log('[TerminalStream] Updating status from entry', {
+        sessionId,
+        streamId,
+        entryStatus: liveStreamEntry.status,
+        nextStatus,
       });
-  }, []);
+      setStatus(prev => (prev === nextStatus ? prev : nextStatus));
+    }
+  }, [enabled, liveStreamEntry, initialContent]);
 
-  const queueUserInputMessage = useCallback(
-    (entry: RegistryEntry, chunk: string) => {
-      if (!entry.sessionId) {
+  const lastChunk = chunkSnapshot?.chunk ?? null;
+  const lastChunkRevision = chunkSnapshot?.revision ?? 0;
+
+  const pendingUserInputRef = useRef<PendingUserInputBuffer>({ buffer: '', timerId: null });
+  useEffect(
+    () => () => {
+      const pending = pendingUserInputRef.current;
+      if (pending.timerId !== null) {
+        window.clearTimeout(pending.timerId);
+        pending.timerId = null;
+      }
+      pending.buffer = '';
+    },
+    []
+  );
+
+  const postUserInputMessage = useCallback(
+    (rawInput: string) => {
+      if (!sessionId || !resolvedTerminalSessionId) {
         return;
       }
+      const { content: messageContent, truncated } = buildUserInputMessage(rawInput);
 
-      const pending = entry.pendingUserInput ?? {
-        buffer: '',
-        timerId: null,
+      const body: Record<string, unknown> = {
+        content: messageContent,
+        metadata: {
+          source: 'user',
+          action: 'terminal_type',
+          toolName: '1p_terminal_terminal_type',
+          streamType: 'terminal',
+          streamId,
+          terminalSessionId: resolvedTerminalSessionId,
+          rawInput,
+          truncated,
+        },
       };
-      entry.pendingUserInput = pending;
 
+      if (resolvedAgentId) {
+        body.agentId = resolvedAgentId;
+      }
+
+      void apiClient
+        .call({
+          method: 'POST',
+          path: '/sessions/:sessionId/user-message',
+          params: { sessionId },
+          body,
+        })
+        .catch(error => {
+          console.warn('[TerminalStream] Failed to log terminal user message:', error);
+        });
+    },
+    [apiClient, sessionId, streamId, resolvedTerminalSessionId, resolvedAgentId]
+  );
+
+  const queueUserInputMessage = useCallback(
+    (chunk: string) => {
+      if (!chunk || privacyMode === 'private') {
+        return;
+      }
+      const pending = pendingUserInputRef.current;
       pending.buffer += chunk;
 
       const flushBuffer = () => {
@@ -852,7 +364,7 @@ const stateRef = useRef<{
         if (!buffered) {
           return;
         }
-        postUserInputMessage(entry, buffered);
+        postUserInputMessage(buffered);
       };
 
       if (/\r|\n/.test(chunk)) {
@@ -861,172 +373,86 @@ const stateRef = useRef<{
         if (pending.timerId !== null) {
           window.clearTimeout(pending.timerId);
         }
-        pending.timerId = window.setTimeout(() => {
-          flushBuffer();
-        }, USER_MESSAGE_FLUSH_DELAY);
+        pending.timerId = window.setTimeout(flushBuffer, USER_MESSAGE_FLUSH_DELAY);
       }
     },
-    [postUserInputMessage]
+    [postUserInputMessage, privacyMode]
   );
-
-  useEffect(() => {
-    if (disabled) {
-      entryRef.current = null;
-      stateRef.current = {
-        content: initialContent ?? '',
-        status: 'running',
-        chunk: null,
-        chunkRevision: 0,
-      };
-      return;
-    }
-
-    const entry = ensureEntry({
-      sessionId,
-      streamId,
-      title,
-      terminalSessionId,
-      metadata: metadataRef.current,
-      initialContent,
-      skipStoreUpdate,
-      agentId,
-    });
-    entryRef.current = entry;
-
-    const subscriber = (next: {
-      content: string;
-      status: TerminalStreamStatus;
-      chunk?: string | null;
-      chunkRevision?: number;
-    }) => {
-      stateRef.current = {
-        content: next.content,
-        status: next.status,
-        chunk: next.chunk ?? null,
-        chunkRevision:
-          typeof next.chunkRevision === 'number' ? next.chunkRevision : stateRef.current.chunkRevision,
-      };
-      forceRender(value => value + 1);
-    };
-
-    entry.subscribers.add(subscriber);
-    console.log('[useTerminalStream] Subscriber added:', {
-      streamId: entry.streamId,
-      totalSubscribers: entry.subscribers.size,
-    });
-    subscriber({
-      content: entry.content,
-      status: entry.status,
-      chunk: null,
-      chunkRevision: entry.chunkRevision,
-    });
-
-    return () => {
-      entry.subscribers.delete(subscriber);
-      console.log('[useTerminalStream] Subscriber removed:', {
-        streamId: entry.streamId,
-        remainingSubscribers: entry.subscribers.size,
-        willDispose: entry.subscribers.size === 0,
-      });
-      if (entry.subscribers.size === 0) {
-        disposeEntry(entry);
-      }
-      entryRef.current = null;
-    };
-  }, [sessionId, streamId, title, terminalSessionId, initialContent, disabled, agentId, skipStoreUpdate]);
 
   const sendInput = useCallback(
     (data: string) => {
-      const entry = entryRef.current;
-      if (!entry) {
+      if (!data || !resolvedTerminalSessionId) {
         return;
       }
 
-      const trimmedAgentId = entry.agentId ? entry.agentId.trim() : '';
-      const conversationSessionId = entry.sessionId?.trim();
-      const isPrivate = entry.privacyMode === 'private';
+      const trimmedAgentId = resolvedAgentId?.trim() ?? '';
+      const conversationSessionId = sessionId?.trim();
+      const isPrivateTerminal = privacyMode === 'private';
 
-      const queueUserLog = () => {
-        if (conversationSessionId) {
-          queueUserInputMessage(entry, data);
-        }
-      };
+      if (!trimmedAgentId || !conversationSessionId) {
+        console.warn('[TerminalStream] Missing agent/session context for terminal input');
+        return;
+      }
 
-      const fallbackToStreamInput = () => {
-        const basePath = getTerminalStreamPathPrefix();
-        void api
-          .call({
-            method: 'POST',
-            path: `${basePath}/:sessionId/input`,
-            params: { sessionId: entry.resolvedTerminalSessionId },
-            body: { data },
-          })
-          .catch(error => {
-            console.warn('[TerminalStream] Failed to send terminal input:', error);
-          });
-      };
+      if (!isPrivateTerminal) {
+        queueUserInputMessage(data);
+      }
 
-      if (!isPrivate && trimmedAgentId && conversationSessionId) {
-        queueUserLog();
-        void api
-          .call({
-            method: 'POST',
-            path: '/agents/:agentId/tools/execute',
-            params: { agentId: trimmedAgentId },
-            body: {
-              jsonrpc: '2.0',
-              id: `terminal_type-${Date.now()}`,
-              params: {
-                name: '1p_terminal_terminal_type',
-                arguments: {
-                  text_to_be_typed: data,
-                  terminal_id: entry.resolvedTerminalSessionId,
-                  __userInitiated: true,
-                },
-              },
-              _meta: {
-                sessionId: conversationSessionId,
-                conversationSessionId,
-                stream: false,
-                source: 'user',
-                toolSource: 'user',
-                terminalSessionId: entry.resolvedTerminalSessionId,
+      void apiClient
+        .call({
+          method: 'POST',
+          path: '/agents/:agentId/tools/execute',
+          params: { agentId: trimmedAgentId },
+          body: {
+            jsonrpc: '2.0',
+            id: `terminal_type-${Date.now()}`,
+            params: {
+              name: '1p_terminal_terminal_type',
+              arguments: {
+                text_to_be_typed: data,
+                terminal_id: resolvedTerminalSessionId,
+                __userInitiated: true,
               },
             },
-          })
-          .catch(error => {
-            fallbackToStreamInput();
-          });
-      } else {
-        fallbackToStreamInput();
-      }
+            _meta: {
+              sessionId: conversationSessionId,
+              conversationSessionId,
+              stream: false,
+              source: 'user',
+              toolSource: 'user',
+              terminalSessionId: resolvedTerminalSessionId,
+            },
+          },
+        })
+        .catch(error => {
+          console.warn('[TerminalStream] Failed to send terminal input:', error);
+        });
     },
-    [queueUserInputMessage]
+    [
+      apiClient,
+      resolvedAgentId,
+      resolvedTerminalSessionId,
+      sessionId,
+      queueUserInputMessage,
+      privacyMode,
+    ]
   );
 
-  const resize = useCallback((dimensions: { cols: number; rows: number }) => {
-    const entry = entryRef.current;
-    if (!entry) {
-      return;
-    }
-    const basePath = getTerminalStreamPathPrefix();
-    void api
-      .call({
-        method: 'POST',
-        path: `${basePath}/:sessionId/resize`,
-        params: { sessionId: entry.resolvedTerminalSessionId },
-        body: dimensions,
-      })
-      .catch(error => {
-        console.warn('[TerminalStream] Failed to update terminal size:', error);
-      });
-  }, []);
+  const resize = useCallback(
+    (dimensions: { cols: number; rows: number }) => {
+      if (!resolvedTerminalSessionId) {
+        return;
+      }
+      // Terminal resizing now handled automatically via consolidated stream service.
+    },
+    [resolvedTerminalSessionId]
+  );
 
   return {
-    content: stateRef.current.content,
-    status: stateRef.current.status,
-    lastChunk: stateRef.current.chunk ?? null,
-    lastChunkRevision: stateRef.current.chunkRevision,
+    content,
+    status,
+    lastChunk,
+    lastChunkRevision,
     sendInput,
     resize,
   };

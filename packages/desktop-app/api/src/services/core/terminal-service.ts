@@ -2998,6 +2998,7 @@ This README is generated once per session and provides guidance for analyzing te
       ...process.env,
       ...session.environmentVariables,
       TERM: 'xterm-256color',
+      PROMPT_EOL_MARK: '', // Disable zsh's % marker for incomplete lines
     };
 
     if (session.allowedReadDirectories?.length) {
@@ -3534,7 +3535,22 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   private normalizeTerminalChunk(chunk: string): string {
-    return chunk ? chunk.replace(/\r\n/g, '\n') : '';
+    if (!chunk) {
+      return '';
+    }
+
+    // Replace CRLF with LF
+    let normalized = chunk.replace(/\r\n/g, '\n');
+
+    // Filter out zsh PROMPT_EOL_MARK artifacts (% followed by excessive whitespace)
+    // The PROMPT_EOL_MARK is padded to terminal width (~120 chars), so match % with 20+ spaces
+    // This won't match legitimate output like "echo '%'" which would just be "%\n"
+    normalized = normalized.replace(/^%[ \t]{20,}$/gm, '');
+
+    // Clean up excessive consecutive empty lines (more than 2 in a row)
+    normalized = normalized.replace(/\n{4,}/g, '\n\n\n');
+
+    return normalized;
   }
 
   private async handleTerminalStop(

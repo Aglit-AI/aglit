@@ -316,6 +316,14 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   };
 
   useEffect(() => {
+    console.log('[TerminalStreamView] Content effect run', {
+      streamId: resolvedStreamId,
+      contentLength: memoizedContent.length,
+      chunkLength: chunk?.length ?? 0,
+      chunkRevision,
+      previousLength: previousContentRef.current?.length ?? 0,
+      hasTerminal: Boolean(terminalRef.current),
+    });
     const terminal = terminalRef.current;
     if (!terminal) {
       return;
@@ -336,7 +344,10 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
 
     if (previousContentRef.current === memoizedContent) {
-      console.log('[TerminalStreamView] Content unchanged, skipping update');
+      console.log('[TerminalStreamView] Content unchanged, skipping update', {
+        streamId: resolvedStreamId,
+        length: memoizedContent.length,
+      });
       return;
     }
 

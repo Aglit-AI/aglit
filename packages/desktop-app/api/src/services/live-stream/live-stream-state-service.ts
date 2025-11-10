@@ -129,34 +129,12 @@ const convertMetadataHistory = (value: unknown): SnapshotRecordingAsset[] => {
   );
 };
 
-const TERMINAL_SUFFIX_PATTERN = /terminal_([A-Za-z0-9_-]+)$/i;
-
 const normalizeTerminalStreamKey = (value: string): string => {
   if (!value || typeof value !== 'string') {
     return 'terminal';
   }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return 'terminal';
-  }
-  const suffixMatch = trimmed.match(TERMINAL_SUFFIX_PATTERN);
-  if (suffixMatch && suffixMatch[1]) {
-    const sanitizedSuffix = sanitizeStreamId(suffixMatch[1]);
-    return sanitizedSuffix || 'terminal';
-  }
-  const sanitized = sanitizeStreamId(trimmed);
+  const sanitized = sanitizeStreamId(value.trim());
   return sanitized || 'terminal';
-};
-
-const isLegacyTerminalLayoutId = (value: string): boolean => {
-  if (!value || typeof value !== 'string') {
-    return false;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return false;
-  }
-  return trimmed.includes(':terminal_') || trimmed.startsWith('terminal_');
 };
 
 const sanitizeLayoutIdList = (value: unknown): string[] => {
@@ -173,9 +151,7 @@ const sanitizeLayoutIdList = (value: unknown): string[] => {
       continue;
     }
     const trimmed = entry.trim();
-    const normalized = isLegacyTerminalLayoutId(trimmed)
-      ? normalizeTerminalStreamKey(trimmed)
-      : trimmed;
+    const normalized = normalizeTerminalStreamKey(trimmed);
     if (!normalized) {
       continue;
     }
@@ -196,10 +172,7 @@ const sanitizeLayoutStateRecord = (value: unknown): StreamLayoutState | null => 
   const order = sanitizeLayoutIdList(record.order);
   const minimized = sanitizeLayoutIdList(record.minimized);
   const expandedRaw = typeof record.expanded === 'string' ? record.expanded.trim() : '';
-  const expandedNormalized =
-    expandedRaw && isLegacyTerminalLayoutId(expandedRaw)
-      ? normalizeTerminalStreamKey(expandedRaw)
-      : expandedRaw;
+  const expandedNormalized = expandedRaw ? normalizeTerminalStreamKey(expandedRaw) : '';
   const expanded = expandedNormalized.length > 0 ? expandedNormalized : null;
   const updatedAt =
     typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)

@@ -29,6 +29,21 @@ import type { SessionDialogProps } from './types';
 import type { AttachmentPayload } from './useSessionDialogController';
 import { useSessionDialogController } from './useSessionDialogController';
 
+const ENABLE_SESSION_DIALOG_DEBUG_LOGS = false;
+const ENABLE_SESSION_DIALOG_STREAM_DEBUG_LOGS = false;
+
+const sessionDialogDebugLog = (...args: unknown[]): void => {
+  if (ENABLE_SESSION_DIALOG_DEBUG_LOGS) {
+    console.log(...args);
+  }
+};
+
+const sessionDialogStreamLog = (...args: unknown[]): void => {
+  if (ENABLE_SESSION_DIALOG_STREAM_DEBUG_LOGS) {
+    console.log(...args);
+  }
+};
+
 type PendingAttachmentState = {
   file: File;
   previewUrl: string | null;
@@ -234,12 +249,12 @@ const buildFileHistoryFromToolExecutions = (
   executions?: ToolExecutionRecord[] | null
 ): Record<string, FileStreamHistoryEntry[]> => {
   if (!executions || executions.length === 0) {
-    console.log('[SessionDialog] buildFileHistoryFromToolExecutions: NO EXECUTIONS');
+    sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions: NO EXECUTIONS');
     return {};
   }
 
   const fileTools = executions.filter(e => e?.toolName?.includes('file'));
-  console.log('[SessionDialog] buildFileHistoryFromToolExecutions', {
+sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions', {
     executionCount: executions.length,
     fileToolsCount: fileTools.length,
     fileToolNames: fileTools.map(e => e.toolName),
@@ -265,7 +280,7 @@ const buildFileHistoryFromToolExecutions = (
     // Debug logging for file tools before resolution
     if (execution.toolName?.includes('file')) {
       const fullToolData = (execution as any).fullToolData;
-      console.log('[SessionDialog] Processing file tool BEFORE resolution', {
+      sessionDialogDebugLog('[SessionDialog] Processing file tool BEFORE resolution', {
         toolName: execution.toolName,
         executionId: execution.id,
         hasMeta: !!(execution as any)._meta,
@@ -281,7 +296,7 @@ const buildFileHistoryFromToolExecutions = (
     const resolved = resolveAssetEventFromExecution(execution);
     if (!resolved) {
       if (execution.toolName?.includes('file')) {
-        console.log('[SessionDialog] No assetEvent resolved for file tool', {
+        sessionDialogDebugLog('[SessionDialog] No assetEvent resolved for file tool', {
           toolName: execution.toolName,
           hasMeta: !!(execution as any)._meta,
           hasMetadata: !!execution.metadata,
@@ -331,7 +346,7 @@ const buildFileHistoryFromToolExecutions = (
       ? (metadata.beforeSnapshot as string)
       : null;
 
-    console.log('[SessionDialog] Creating file history entry', {
+    sessionDialogDebugLog('[SessionDialog] Creating file history entry', {
       filePath,
       toolName: execution.toolName,
       hasDiffInMetadata: !!diffTextFromMetadata,
@@ -964,7 +979,7 @@ function createPlaceholderSession({
 
 const isStreamCardReady = (card: SessionScreenCard): boolean => {
   if (!card.streamId) {
-    console.log('[SessionDialog] stream card missing streamId', card);
+    sessionDialogStreamLog('[SessionDialog] stream card missing streamId', card);
     return false;
   }
 
@@ -972,7 +987,7 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
   if (!media) {
     const ready = Boolean(card.thumbnailPath || card.recordingPath);
     if (!ready) {
-      console.log('[SessionDialog] stream card missing media, thumbnail, and recording', card);
+      sessionDialogStreamLog('[SessionDialog] stream card missing media, thumbnail, and recording', card);
     }
     return ready;
   }
@@ -981,7 +996,7 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
     const text = stripTruncationNotice(media.text ?? '');
     const ready = text.trim().length > 0;
     if (!ready) {
-      console.log('[SessionDialog] text media empty', { streamId: card.streamId });
+      sessionDialogStreamLog('[SessionDialog] text media empty', { streamId: card.streamId });
     }
     return ready;
   }
@@ -989,7 +1004,7 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
   if (media.kind === 'image' || media.kind === 'video') {
     const ready = Boolean(media.src && media.src.trim().length > 0);
     if (!ready) {
-      console.log('[SessionDialog] media missing src', {
+      sessionDialogStreamLog('[SessionDialog] media missing src', {
         streamId: card.streamId,
         kind: media.kind,
         metadata: media.metadata,
@@ -1080,7 +1095,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const derivedHistoryFromTools = useMemo(() => {
     const toolExecutions = currentSession?.toolExecutions ?? [];
-    console.log('[SessionDialog] derivedHistoryFromTools', {
+    sessionDialogDebugLog('[SessionDialog] derivedHistoryFromTools', {
       hasCurrentSession: !!currentSession,
       currentSessionKeys: currentSession ? Object.keys(currentSession) : [],
       hasToolExecutions: !!currentSession?.toolExecutions,
@@ -1101,7 +1116,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     Object.entries(derivedHistoryFromTools).forEach(([path, entries]) => {
       merged[path] = mergeFileHistoryEntries(merged[path] ?? [], entries);
     });
-    console.log('[SessionDialog] derivedFileHistoryByPath', {
+    sessionDialogDebugLog('[SessionDialog] derivedFileHistoryByPath', {
       fromTimeline: Object.keys(derivedHistoryFromTimeline).length,
       fromTools: Object.keys(derivedHistoryFromTools).length,
       merged: Object.keys(merged).length,
@@ -1811,7 +1826,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   );
 
   const streamCards = useMemo(() => {
-    console.log('[SessionDialog] Building streamCards', {
+    sessionDialogStreamLog('[SessionDialog] Building streamCards', {
       liveStreamsCount: liveStreams.length,
       liveStreamTypes: liveStreams.map(s => ({ id: s.streamId, streamType: s.streamType })),
     });
@@ -1819,7 +1834,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       .map(mapLiveStreamEntryToScreenCard)
       .filter((card): card is SessionScreenCard => Boolean(card))
       .map(card => {
-        console.log('[SessionDialog] Processing card', {
+        sessionDialogStreamLog('[SessionDialog] Processing card', {
           streamId: card.streamId,
           kind: card.kind,
           isFileCard: card.kind === 'file',
@@ -1828,18 +1843,18 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           return card;
         }
         const filePath = getCardFilePath(card);
-        console.log('[SessionDialog] Processing file card', {
+        sessionDialogStreamLog('[SessionDialog] Processing file card', {
           streamId: card.streamId,
           cardFilePath: filePath,
           hasCardFileHistory: !!card.fileHistory,
           cardFileHistoryLength: card.fileHistory?.length ?? 0,
         });
         if (!filePath) {
-          console.log('[SessionDialog] No file path for card', { streamId: card.streamId });
+          sessionDialogStreamLog('[SessionDialog] No file path for card', { streamId: card.streamId });
           return card;
         }
         const derivedHistory = findDerivedHistoryForPath(filePath);
-        console.log('[SessionDialog] Derived history for path', {
+        sessionDialogStreamLog('[SessionDialog] Derived history for path', {
           filePath,
           derivedHistoryLength: derivedHistory?.length ?? 0,
           hasDiffs: derivedHistory?.filter(e => e.diffText).length ?? 0,
@@ -1848,7 +1863,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           return card;
         }
         const mergedHistory = mergeFileHistoryEntries(card.fileHistory ?? [], derivedHistory);
-        console.log('[SessionDialog] Merged history', {
+        sessionDialogStreamLog('[SessionDialog] Merged history', {
           streamId: card.streamId,
           beforeLength: card.fileHistory?.length ?? 0,
           derivedLength: derivedHistory.length,
@@ -1863,7 +1878,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           fileHistory: mergedHistory,
         };
       });
-    console.log('[SessionDialog] streamCards after mapping', {
+    sessionDialogStreamLog('[SessionDialog] streamCards after mapping', {
       sourceCount: liveStreams.length,
       cardCount: cards.length,
       streamIds: cards.map(card => card.streamId),
@@ -1921,7 +1936,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
     const match = orderedStreamCards.find(card => card.streamId === pendingStreamId);
     if (match) {
-      console.log('[SessionDialog] Setting activeStreamCard', {
+      sessionDialogStreamLog('[SessionDialog] Setting activeStreamCard', {
         streamId: match.streamId,
         hasFileHistory: !!match.fileHistory,
         fileHistoryLength: match.fileHistory?.length ?? 0,
@@ -1946,7 +1961,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         }
         return !minimizedStreamIds.has(streamId);
       });
-    console.log('[SessionDialog] visibleStreamCards', {
+    sessionDialogStreamLog('[SessionDialog] visibleStreamCards', {
       total: orderedStreamCards.length,
       visible: cards.length,
       minimizedIds: Array.from(minimizedStreamIds.values()),
@@ -1966,7 +1981,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const readyStreamCards = useMemo(() => {
     const cards = visibleStreamCards.filter(isStreamCardReady);
-    console.log('[SessionDialog] readyStreamCards', {
+    sessionDialogStreamLog('[SessionDialog] readyStreamCards', {
       visible: visibleStreamCards.length,
       ready: cards.length,
     });
@@ -2009,7 +2024,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const dockStreamsAvailable = readyStreamCards.length > 0;
   if (!dockStreamsAvailable) {
-    console.log('[SessionDialog] Dock hidden – no ready streams', {
+    sessionDialogStreamLog('[SessionDialog] Dock hidden – no ready streams', {
       readyCount: readyStreamCards.length,
       visibleCount: visibleStreamCards.length,
     });
@@ -2214,7 +2229,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       fileHistoryChanged;
 
     if (shouldUpdate) {
-      console.log('[SessionDialog] Updating activeStreamCard from useEffect', {
+      sessionDialogStreamLog('[SessionDialog] Updating activeStreamCard from useEffect', {
         streamId: updatedCard.streamId,
         usedMergedHistory: !!cardWithMergedHistory,
         hasFileHistory: !!updatedCard.fileHistory,
