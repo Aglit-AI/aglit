@@ -1,13 +1,11 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
-
-import { Loader2, ShieldCheck } from 'lucide-react';
+import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
+import { Loader2, ShieldCheck } from 'lucide-react';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
-import { DialogPortalContext } from '../contexts/DialogPortalContext';
 import {
   clearRemoteSessionToken,
   getRemoteSessionClientId,
@@ -98,10 +96,7 @@ const buildDefaultDeviceLabel = (): string => {
 
   const userAgent = navigator.userAgent ?? '';
   const platformSource =
-    (navigator as any).userAgentData?.platform ??
-    navigator.platform ??
-    navigator.userAgent ??
-    '';
+    (navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent ?? '';
 
   const platformLabel =
     typeof platformSource === 'string' && platformSource.trim().length > 0
@@ -193,7 +188,6 @@ export function RemoteChatPage() {
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
-  const portalContainerRef = useRef<HTMLDivElement>(null);
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
@@ -296,7 +290,8 @@ export function RemoteChatPage() {
         }
 
         const effectiveLabel = (deviceLabelRef.current ?? twoFactorDeviceLabel)?.trim();
-        const resolvedLabel = effectiveLabel && effectiveLabel.length > 0 ? effectiveLabel : buildDefaultDeviceLabel();
+        const resolvedLabel =
+          effectiveLabel && effectiveLabel.length > 0 ? effectiveLabel : buildDefaultDeviceLabel();
         headers['X-Aglit-Device-Label'] = resolvedLabel;
 
         const existingToken = getRemoteSessionToken();
@@ -448,7 +443,9 @@ export function RemoteChatPage() {
       }
 
       const resolvedLabel =
-        twoFactorDeviceLabel.trim().length > 0 ? twoFactorDeviceLabel.trim() : buildDefaultDeviceLabel();
+        twoFactorDeviceLabel.trim().length > 0
+          ? twoFactorDeviceLabel.trim()
+          : buildDefaultDeviceLabel();
       deviceLabelRef.current = resolvedLabel;
 
       try {
@@ -547,10 +544,10 @@ export function RemoteChatPage() {
     return 'claude';
   }, []);
 
-  const resolvedProvider = useMemo(() => normalizeProvider(agent?.provider), [
-    agent?.provider,
-    normalizeProvider,
-  ]);
+  const resolvedProvider = useMemo(
+    () => normalizeProvider(agent?.provider),
+    [agent?.provider, normalizeProvider]
+  );
 
   const resolvedModel = useMemo(() => {
     if (typeof agent?.model === 'string' && agent.model.trim().length > 0) {
@@ -1003,12 +1000,10 @@ export function RemoteChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <DialogPortalContext.Provider value={{ portalContainer: portalContainerRef.current }}>
-      <div
-        ref={portalContainerRef}
-        className="safe-area-container flex h-screen min-h-screen w-full flex-col overflow-hidden overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 pb-0"
-        style={{ paddingBottom: 0 }}
-      >
+    <div
+      className="safe-area-container flex h-screen min-h-screen w-full flex-col overflow-hidden overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 pb-0"
+      style={{ paddingBottom: 0 }}
+    >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
@@ -1100,7 +1095,6 @@ export function RemoteChatPage() {
           </div>
         </main>
       ) : null}
-      </div>
-    </DialogPortalContext.Provider>
+    </div>
   );
 }
