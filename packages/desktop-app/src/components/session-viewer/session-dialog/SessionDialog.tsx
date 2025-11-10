@@ -2519,7 +2519,22 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   );
 
   if (isPublicLayout) {
-    return dialogContent;
+    return (
+      <>
+        {dialogContent}
+        {publishDialog}
+        {exportDialog}
+        {activeStreamCard && !isToolDialogOpen ? (
+          <SessionViewerLiveStreamWindow
+            stream={activeStreamCard}
+            onDismiss={handleCloseLiveStream}
+            onMinimize={handleMinimizeStream}
+            onClose={handleCloseStream}
+            formatRelativeTime={formatRelativeStreamTime}
+          />
+        ) : null}
+      </>
+    );
   }
 
   return (

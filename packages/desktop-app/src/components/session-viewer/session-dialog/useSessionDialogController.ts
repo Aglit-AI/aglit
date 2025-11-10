@@ -2969,6 +2969,7 @@ export function useSessionDialogController({
 
   const agents = useAgentStore(state => state.agents);
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
+  const hydrationInflightRef = useRef<Record<string, boolean>>({});
   const streamHydrationOpenRef = useRef(false);
 
   const applySnapshotsToLiveStreamStore = useCallback(
@@ -3521,18 +3522,32 @@ export function useSessionDialogController({
       if (!targetSessionId) {
         return;
       }
+
+      // Skip if already hydrated and not forcing
       if (!force && hydratedSessionsRef.current.has(targetSessionId)) {
         return;
       }
+
+      // Skip if request is already inflight to prevent duplicate concurrent requests
+      if (hydrationInflightRef.current[targetSessionId]) {
+        console.log(`[SessionDialog] Skipping duplicate hydration request for session ${targetSessionId}`);
+        return;
+      }
+
       const sessionPath = resolveGetSessionPath(targetSessionId, agentId);
       if (!sessionPath) {
         return;
       }
+
       const attempts = hydrationRetryAttemptsRef.current[targetSessionId] ?? 0;
       const shouldDelay = force || attempts === 0;
       if (shouldDelay) {
         await new Promise(resolve => setTimeout(resolve, force ? 400 : 600));
       }
+
+      // Mark as inflight
+      hydrationInflightRef.current[targetSessionId] = true;
+
       try {
         const result = await api.call<{
           success: boolean;
@@ -3566,7 +3581,20 @@ export function useSessionDialogController({
           }
           return;
         }
+
+        // Handle 502/500 errors - don't retry tunnel errors, just wait for next poll
+        const is5xxError = message.includes('502') || message.includes('500') || message.includes('Bad Gateway');
+        if (is5xxError) {
+          hydratedSessionsRef.current.delete(targetSessionId);
+          hydrationRetryAttemptsRef.current[targetSessionId] = 0;
+          // Don't retry - let the recording poll handle it naturally
+          return;
+        }
+
         console.warn('⚠️ Failed to hydrate session history:', error);
+      } finally {
+        // Always clear inflight flag when request completes
+        hydrationInflightRef.current[targetSessionId] = false;
       }
     },
     [agentId, resolveGetSessionPath, hydrateSessionLiveStreams, initializeSessionFromConversation]
@@ -3884,13 +3912,31 @@ export function useSessionDialogController({
   }, [agentModelOverride, defaultModel]);
 
   const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(
-    () => normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any),
-    [resolvedAgent?.examplePhrases]
+    () => {
+      const normalized = normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
+      console.log('[SessionDialog] Normalized example phrases:', {
+        agentId: resolvedAgent?.id,
+        count: normalized.length,
+        phrases: normalized,
+      });
+      return normalized;
+    },
+    [resolvedAgent?.examplePhrases, resolvedAgent?.id]
   );
 
   const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(
-    () => filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter),
-    [normalizedExamplePhrases, examplePhraseTagFilter]
+    () => {
+      const filtered = filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
+      console.log('[SessionDialog] Filtered example phrases:', {
+        agentId: resolvedAgent?.id,
+        tagFilter: examplePhraseTagFilter,
+        inputCount: normalizedExamplePhrases.length,
+        outputCount: filtered.length,
+        phrases: filtered,
+      });
+      return filtered;
+    },
+    [normalizedExamplePhrases, examplePhraseTagFilter, resolvedAgent?.id]
   );
 
   const examplePhrases = useMemo(
@@ -5132,15 +5178,16 @@ export function useSessionDialogController({
       return;
     }
 
-    const pollAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-
     let cancelled = false;
 
     const runPoll = async () => {
       try {
-        await hydrateSession(targetSessionId, { force: true });
+        // Remove force: true to allow built-in deduplication
+        await hydrateSession(targetSessionId);
+        // Get fresh agentId on each poll instead of capturing it in dependency
+        const pollAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
         if (pollAgentId) {
-          await hydrateSessionLiveStreams(pollAgentId, targetSessionId, { force: true });
+          await hydrateSessionLiveStreams(pollAgentId, targetSessionId);
         }
       } catch (error) {
         console.warn('⚠️ [SessionDialogController] Replay polling hydrate failed:', error);
@@ -5162,13 +5209,11 @@ export function useSessionDialogController({
       }
     };
   }, [
-    agentId,
-    currentSession?.agentId,
+    // Removed currentSession?.agentId to prevent effect re-runs on store updates
     hydrateSession,
     hydrateSessionLiveStreams,
     initialSession?.id,
     recordingPollActive,
-    resolvedAgent?.id,
     sessionId,
     storeSessionKey,
   ]);

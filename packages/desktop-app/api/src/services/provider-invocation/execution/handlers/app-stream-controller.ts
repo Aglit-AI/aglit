@@ -5,7 +5,7 @@ import { SessionReplayService } from '../../../live-stream/session-replay-servic
 import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
 import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
-import { extractAppNameFromTool, resolveDesktopMediaLocalPath } from './stream-controller-utils';
+import { compressFrameIfNeeded, extractAppNameFromTool, resolveDesktopMediaLocalPath } from './stream-controller-utils';
 import { InvocationStreamRegistry, AppStreamState } from './stream-registry';
 import { BrowserService } from '../../../core/browser-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
@@ -89,7 +89,7 @@ interface AppStreamControllerDeps {
     map: Map<string, FrameThrottleState>,
     key: string,
     interval: number,
-    emit: () => void
+    emit: () => void | Promise<void>
   ) => void;
   safeWrite: (event: Record<string, unknown>) => void;
 }
@@ -486,7 +486,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               desktopFrameThrottle,
               throttleKey,
               DESKTOP_STREAM_FRAME_INTERVAL_MS,
-              () => {
+              async () => {
                 if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
                   const now = Date.now();
                   const lastPersist = lastFramePersistTimestamp.get(streamEntry.streamId) ?? 0;
@@ -541,6 +541,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                   }
                 }
 
+                // Compress frame if needed to prevent SSE fragmentation
+                const { frameData, format } = await compressFrameIfNeeded(frame.data, frame.format);
+
                 safeWrite({
                   type: 'desktop_stream_frame',
                   data: {
@@ -551,8 +554,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                     windowId: streamEntry.windowId,
                     windowIndex: streamEntry.windowIndex,
                     windowNumber: streamEntry.windowNumber,
-                    frame: frame.data,
-                    format: frame.format,
+                    frame: frameData,
+                    format,
                     metadata,
                     label: streamLabel,
                     streamMode: 'app',

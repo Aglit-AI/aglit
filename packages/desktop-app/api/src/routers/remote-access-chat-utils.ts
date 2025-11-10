@@ -26,7 +26,7 @@ const sanitizeAgentText = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const sanitizeExamplePhrases = (input: unknown): Array<{ phrase: string }> => {
+const sanitizeExamplePhrases = (input: unknown): Array<{ phrase: string; tags?: string[] }> => {
   if (!Array.isArray(input)) {
     return [];
   }
@@ -42,11 +42,26 @@ const sanitizeExamplePhrases = (input: unknown): Array<{ phrase: string }> => {
       }
       if (typeof entry === 'object' && typeof (entry as { phrase?: unknown }).phrase === 'string') {
         const trimmed = (entry as { phrase: string }).phrase.trim();
-        return trimmed ? { phrase: trimmed } : null;
+        if (!trimmed) {
+          return null;
+        }
+
+        // Preserve tags if they exist
+        const rawTags = (entry as { tags?: unknown }).tags;
+        if (Array.isArray(rawTags)) {
+          const sanitizedTags = rawTags
+            .filter((tag): tag is string => typeof tag === 'string')
+            .map(tag => tag.trim())
+            .filter(Boolean);
+
+          return sanitizedTags.length > 0 ? { phrase: trimmed, tags: sanitizedTags } : { phrase: trimmed };
+        }
+
+        return { phrase: trimmed };
       }
       return null;
     })
-    .filter((value): value is { phrase: string } => Boolean(value?.phrase));
+    .filter((value): value is { phrase: string; tags?: string[] } => Boolean(value?.phrase));
 };
 
 const buildSafeAgentBootstrapPayload = (agent: any, fallbackId: string) => {
@@ -65,11 +80,19 @@ const buildSafeAgentBootstrapPayload = (agent: any, fallbackId: string) => {
       ? base.provider.trim()
       : null;
 
+  const sanitizedPhrases = sanitizeExamplePhrases(exampleSource);
+  console.log('[RemoteChatUtils] Sanitized example phrases:', {
+    agentId: safeId,
+    inputCount: exampleSource.length,
+    outputCount: sanitizedPhrases.length,
+    phrases: sanitizedPhrases,
+  });
+
   return {
     id: safeId,
     name: sanitizeAgentText(base.name) ?? safeId,
     description,
-    examplePhrases: sanitizeExamplePhrases(exampleSource),
+    examplePhrases: sanitizedPhrases,
     ...(model ? { model } : {}),
     ...(provider ? { provider } : {}),
   };

@@ -704,6 +704,11 @@ export class AgentManagementService {
     }
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
+      console.log('[AgentManagement] getAgent returning default agent:', {
+        agentId,
+        examplePhrasesCount: defaultAgent.examplePhrases?.length ?? 0,
+        examplePhrasesSample: defaultAgent.examplePhrases?.slice(0, 3) ?? [],
+      });
       const agent = {
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},

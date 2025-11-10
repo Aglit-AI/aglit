@@ -349,9 +349,26 @@ export function createProviderInvocationRouter(
 
         activeSessionsStreamSubscribers.add(subscriber);
 
+        // Keep-alive mechanism to prevent Cloudflare 100-second timeout
+        // Send SSE comment every 30 seconds to keep connection alive
+        const keepAliveInterval = setInterval(() => {
+          if (!res.writableEnded) {
+            try {
+              res.write(': keep-alive\n\n');
+              verboseLog('💓 [ActiveSessionsStream] Sent keep-alive');
+            } catch (error) {
+              console.error('❌ [ActiveSessionsStream] Keep-alive write failed:', error);
+              clearInterval(keepAliveInterval);
+            }
+          } else {
+            clearInterval(keepAliveInterval);
+          }
+        }, 30000); // 30 seconds
+
         // Handle client disconnect
         req.on('close', () => {
           verboseLog('🔌 [ActiveSessionsStream] Client disconnected');
+          clearInterval(keepAliveInterval);
           activeSessionsStreamSubscribers.delete(subscriber);
         });
       },

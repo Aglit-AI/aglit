@@ -7,7 +7,7 @@ import { SessionReplayService } from '../../../live-stream/session-replay-servic
 import { DesktopService } from '../../../core/desktop-service';
 import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
-import { resolveDesktopMediaLocalPath } from './stream-controller-utils';
+import { compressFrameIfNeeded, resolveDesktopMediaLocalPath } from './stream-controller-utils';
 import { DesktopStreamState, InvocationStreamRegistry } from './stream-registry';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -31,7 +31,7 @@ interface DesktopStreamControllerDeps {
     map: Map<string, FrameThrottleState>,
     key: string,
     interval: number,
-    emit: () => void
+    emit: () => void | Promise<void>
   ) => void;
   safeWrite: (event: Record<string, unknown>) => void;
 }
@@ -271,7 +271,7 @@ export const createDesktopStreamController = (
             desktopFrameThrottle,
             throttleKey,
             DESKTOP_STREAM_FRAME_INTERVAL_MS,
-            () => {
+            async () => {
               ensureFirstFrameSent();
               if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
                 const now = Date.now();
@@ -327,6 +327,9 @@ export const createDesktopStreamController = (
                 }
               }
 
+              // Compress frame if needed to prevent SSE fragmentation
+              const { frameData, format } = await compressFrameIfNeeded(frame.data, frame.format);
+
               safeWrite({
                 type: 'desktop_stream_frame',
                 data: {
@@ -335,8 +338,8 @@ export const createDesktopStreamController = (
                   windowId,
                   windowIndex: index,
                   windowNumber: index + 1,
-                  frame: frame.data,
-                  format: frame.format,
+                  frame: frameData,
+                  format,
                   metadata,
                   streamMode: 'desktop',
                   label: streamLabel,

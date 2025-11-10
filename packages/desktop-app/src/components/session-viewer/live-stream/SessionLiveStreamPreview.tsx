@@ -533,6 +533,7 @@ export function SessionLiveStreamPreview({
 
   const [assetError, setAssetError] = useState(false);
   const [imageOverrideSrc, setImageOverrideSrc] = useState<string | null>(null);
+  const [lastGoodImageSrc, setLastGoodImageSrc] = useState<string | null>(null);
   const [assetRetryCount, setAssetRetryCount] = useState(0);
   const [videoRetryCount, setVideoRetryCount] = useState(0);
   const [videoCacheBuster, setVideoCacheBuster] = useState<number | null>(null);
@@ -578,7 +579,11 @@ export function SessionLiveStreamPreview({
   }, []);
 
   useEffect(() => {
-    if (!recordingPending || !streamFinished) {
+    // Poll for video when stream has finished and recording is pending
+    // (recordingPending means backend has set expected path in metadata)
+    const shouldPoll = streamFinished && recordingPending;
+
+    if (!shouldPoll) {
       if (recordingPollIntervalRef.current) {
         clearInterval(recordingPollIntervalRef.current);
         recordingPollIntervalRef.current = null;
@@ -586,6 +591,7 @@ export function SessionLiveStreamPreview({
       return;
     }
 
+    // Poll by updating cache buster which will add query param to video src
     const poll = () => {
       setVideoCacheBuster(Date.now());
     };
@@ -661,6 +667,12 @@ export function SessionLiveStreamPreview({
   ]);
 
   const resolvedImageSrc = imageOverrideSrc ?? (imageMedia ? imageMedia.src : null);
+
+  // Show last good image if current image fails to load
+  const imageSrcToShow = useMemo(
+    () => assetError && lastGoodImageSrc ? lastGoodImageSrc : resolvedImageSrc,
+    [assetError, lastGoodImageSrc, resolvedImageSrc]
+  );
 
   const recordingSrc = useMemo(() => {
     const src = primaryRecording?.src ?? null;
@@ -778,6 +790,12 @@ export function SessionLiveStreamPreview({
     [renderMediaShell]
   );
 
+  const handleImageLoad = useCallback((src: string) => {
+    // Store last successfully loaded image
+    setLastGoodImageSrc(src);
+    setAssetError(false);
+  }, []);
+
   const handleImageError = useCallback(() => {
     const currentSrc = resolvedImageSrc;
     if (imageOverrideSrc === null && fallbackThumbnailSrc && fallbackThumbnailSrc !== currentSrc) {
@@ -799,8 +817,11 @@ export function SessionLiveStreamPreview({
       setAssetError(false);
       return;
     }
-    setAssetError(true);
-  }, [assetRetryCount, fallbackThumbnailSrc, imageOverrideSrc, resolvedImageSrc]);
+    // Don't set assetError if we have a last good image to show
+    if (!lastGoodImageSrc) {
+      setAssetError(true);
+    }
+  }, [assetRetryCount, fallbackThumbnailSrc, imageOverrideSrc, resolvedImageSrc, lastGoodImageSrc]);
 
   const handleVideoError = useCallback(() => {
     if (recordingPending) {
@@ -1146,14 +1167,15 @@ export function SessionLiveStreamPreview({
                 );
               }
 
-              if (resolvedImageSrc && !assetError) {
+              if (imageSrcToShow) {
                 return renderMediaShell(
                   <div className="relative w-full">
                     <img
-                      src={resolvedImageSrc}
+                      src={imageSrcToShow}
                       alt={imageMedia?.label ?? 'Browser stream preview'}
                       className="max-h-full w-auto max-w-full rounded-lg object-contain transition-opacity duration-150"
                       onError={handleImageError}
+                      onLoad={() => handleImageLoad(imageSrcToShow)}
                     />
                     {renderAnnotationButton()}
                   </div>
