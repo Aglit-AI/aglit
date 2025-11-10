@@ -194,15 +194,6 @@ function SessionViewerLiveStreamWindowComponent({
   const [selectedFileHistoryId, setSelectedFileHistoryId] = useState<string | null>(null);
   const userFileHistorySelectionRef = useRef(false);
 
-  // Fullscreen support for iframe context
-  const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-
-  // Detect if running in remote chat (should use Fullscreen API instead of portal)
-  const isRemoteChat = useMemo(() => {
-    if (typeof window === 'undefined') return false;
-    return (window as any).__PUBLIC_CHAT_MODE__ === true;
-  }, []);
 
   const owningSessionId = useMemo(() => {
     if (!streamKey) {
@@ -2824,54 +2815,9 @@ function SessionViewerLiveStreamWindowComponent({
     };
   }, [api, streamKey]);
 
-  // Handle fullscreen changes when using Fullscreen API (remote chat)
-  useEffect(() => {
-    if (!isRemoteChat) return;
-
-    const handleFullscreenChange = () => {
-      const isCurrentlyFullscreen = document.fullscreenElement === fullscreenContainerRef.current;
-      setIsFullscreen(isCurrentlyFullscreen);
-      // Sync isExpanded state with fullscreen state
-      if (!isCurrentlyFullscreen && isExpanded) {
-        setIsExpanded(false);
-      }
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, [isRemoteChat, isExpanded]);
-
   const toggleExpanded = useCallback(() => {
-    if (isRemoteChat) {
-      // Use Fullscreen API in remote chat
-      if (!isExpanded && fullscreenContainerRef.current) {
-        fullscreenContainerRef.current
-          .requestFullscreen()
-          .then(() => {
-            setIsExpanded(true);
-            setIsFullscreen(true);
-          })
-          .catch(err => {
-            console.warn('[SessionViewerLiveStreamWindow] Fullscreen request failed:', err);
-            // Fall back to portal if Fullscreen API fails
-            setIsExpanded(true);
-          });
-      } else {
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(err => {
-            console.warn('[SessionViewerLiveStreamWindow] Exit fullscreen failed:', err);
-          });
-        }
-        setIsExpanded(false);
-        setIsFullscreen(false);
-      }
-    } else {
-      // Use portal in desktop app
-      setIsExpanded(previous => !previous);
-    }
-  }, [isRemoteChat, isExpanded]);
+    setIsExpanded(previous => !previous);
+  }, []);
 
 
   if (typeof document === 'undefined') {
@@ -3418,21 +3364,7 @@ function SessionViewerLiveStreamWindowComponent({
     : 'bg-slate-950/70 backdrop-blur-md';
 
   if (isExpanded) {
-    // In remote chat, render in-place with fullscreen styles (Fullscreen API handles the expansion)
-    if (isRemoteChat) {
-      return (
-        <div
-          ref={fullscreenContainerRef}
-          className="fixed inset-0 z-[100050] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 sm:p-8"
-        >
-          <div className="flex w-full justify-center px-0">
-            <div className="w-full max-w-screen-xl">{windowContent}</div>
-          </div>
-        </div>
-      );
-    }
-
-    // In desktop app, use portal to document.body as before
+    // Use portal to document.body for expanded view
     return ReactDOM.createPortal(
       <div className="fixed inset-0 z-[100050] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 sm:p-8">
         <div className="flex w-full justify-center px-0">
@@ -3457,10 +3389,7 @@ function SessionViewerLiveStreamWindowComponent({
       zIndex={100010}
     >
       <div className="flex h-full w-full min-h-0 flex-1 justify-end">
-        <div
-          ref={isRemoteChat ? fullscreenContainerRef : null}
-          className="h-full w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl"
-        >
+        <div className="h-full w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl">
           {windowContent}
         </div>
       </div>

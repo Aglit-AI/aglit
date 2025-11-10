@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom';
 
 import { Sparkles, X } from 'lucide-react';
 
+import { useDialogPortal } from '../contexts/DialogPortalContext';
+
 type DialogVariant = 'default' | 'chromeless';
 
 interface DialogProps {
@@ -36,6 +38,9 @@ export function Dialog({
   overlayPaddingClassName,
   zIndex = 100002,
 }: DialogProps) {
+  const { portalContainer } = useDialogPortal();
+  const container = portalContainer || document.body;
+
   // Handle escape key
   React.useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
@@ -134,7 +139,7 @@ export function Dialog({
   );
 
   // Render in a portal to ensure it's always on top
-  return ReactDOM.createPortal(dialogContent, document.body);
+  return ReactDOM.createPortal(dialogContent, container);
 }
 
 // Convenience components for common dialog types
