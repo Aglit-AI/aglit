@@ -3,8 +3,6 @@ import ReactDOM from 'react-dom';
 
 import { Sparkles, X } from 'lucide-react';
 
-import { useDialogPortal } from '../contexts/DialogPortalContext';
-
 type DialogVariant = 'default' | 'chromeless';
 
 interface DialogProps {
@@ -38,9 +36,6 @@ export function Dialog({
   overlayPaddingClassName,
   zIndex = 100002,
 }: DialogProps) {
-  const { portalContainer } = useDialogPortal();
-  const container = portalContainer || document.body;
-
   // Handle escape key
   React.useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
@@ -77,20 +72,18 @@ export function Dialog({
   if (!isOpen) return null;
 
   const renderHeader =
-    headerContent !== undefined
-      ? headerContent
-      : title
-        ? (
-          <div className="flex items-center px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
-            <div className="flex items-center gap-3">
-              <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-300" />
-              <h2 className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
-                {title}
-              </h2>
-            </div>
-          </div>
-        )
-        : null;
+    headerContent !== undefined ? (
+      headerContent
+    ) : title ? (
+      <div className="flex items-center px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+        <div className="flex items-center gap-3">
+          <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-300" />
+          <h2 className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+            {title}
+          </h2>
+        </div>
+      </div>
+    ) : null;
 
   const containerBaseClasses =
     variant === 'default'
@@ -98,9 +91,7 @@ export function Dialog({
       : 'bg-transparent border-none shadow-none rounded-none';
 
   const overlayBaseClasses =
-    variant === 'default'
-      ? 'bg-black/80 backdrop-blur-sm'
-      : 'bg-transparent backdrop-blur-none';
+    variant === 'default' ? 'bg-black/80 backdrop-blur-sm' : 'bg-transparent backdrop-blur-none';
 
   const overlayPadding = overlayPaddingClassName ?? 'p-2 sm:p-4';
 
@@ -121,25 +112,25 @@ export function Dialog({
         </button>
       )}
 
-        <div
-          className={`relative w-full max-h-[96vh] sm:max-h-[94vh] flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''}`.trim()}
-          onClick={e => e.stopPropagation()}
-        >
-          {/* Header */}
-          {renderHeader}
+      <div
+        className={`relative w-full max-h-[96vh] sm:max-h-[94vh] flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''}`.trim()}
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Header */}
+        {renderHeader}
 
-          {/* Content */}
-          <div
-            className={`overflow-y-auto flex-1 min-h-0 ${contentClassName ?? 'px-4 sm:px-8 py-4 sm:py-6'}`.trim()}
-          >
-            {children}
-          </div>
+        {/* Content */}
+        <div
+          className={`overflow-y-auto flex-1 min-h-0 ${contentClassName ?? 'px-4 sm:px-8 py-4 sm:py-6'}`.trim()}
+        >
+          {children}
         </div>
       </div>
+    </div>
   );
 
   // Render in a portal to ensure it's always on top
-  return ReactDOM.createPortal(dialogContent, container);
+  return ReactDOM.createPortal(dialogContent, document.body);
 }
 
 // Convenience components for common dialog types
