@@ -1,5 +1,59 @@
 import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
 
+const ENABLE_SESSION_EVENTS_DEBUG_LOGS = false;
+const ENABLE_TERMINAL_EVENT_LOGS = true;
+
+const TERMINAL_EVENT_TOKENS = ['terminal_stream', 'terminal'];
+
+const isTerminalEvent = (event: any): boolean => {
+  if (!event || typeof event !== 'object') {
+    return false;
+  }
+
+  const type = typeof event.type === 'string' ? event.type.toLowerCase() : '';
+  if (TERMINAL_EVENT_TOKENS.some((token) => type.includes(token))) {
+    return true;
+  }
+
+  const nested = event.event ?? event.data ?? null;
+  const streamType = typeof nested?.streamType === 'string' ? nested.streamType.toLowerCase() : undefined;
+  if (streamType === 'terminal') {
+    return true;
+  }
+
+  const streamIdRaw =
+    (typeof nested?.streamId === 'string' && nested.streamId) ||
+    (typeof event.streamId === 'string' && event.streamId) ||
+    undefined;
+
+  if (!streamIdRaw) {
+    return false;
+  }
+
+  const streamId = streamIdRaw.toLowerCase();
+  return streamId.startsWith('terminal') || streamId.includes(':terminal');
+};
+
+const logTerminalEventSummary = (sessionId: string, eventCount: number, event: any): void => {
+  const nested = event.event ?? event.data ?? {};
+  const frame = typeof nested.frame === 'string' ? nested.frame : typeof event.frame === 'string' ? event.frame : '';
+  const payloadLength = frame ? frame.length : 0;
+  const streamId =
+    (typeof nested.streamId === 'string' && nested.streamId) ||
+    (typeof event.streamId === 'string' && event.streamId) ||
+    undefined;
+  const status = typeof nested.status === 'string' ? nested.status : event.status;
+
+  console.log('📟 [SessionEventsManager] Terminal event', {
+    sessionId,
+    eventCount,
+    type: event.type,
+    streamId,
+    payloadLength,
+    status,
+  });
+};
+
 /**
  * SessionEvent represents any event from a running session
  * (messages, tool executions, stream events, etc.)
@@ -127,7 +181,7 @@ class SessionEventsManager {
   /**
    * Subscribe via HTTP SSE
    */
-  private subscribeHTTP(sessionId: string, _agentId: string): void {
+  private subscribeHTTP(sessionId: string, agentId: string): void {
     const controller = new AbortController();
     this.subscriptions.set(sessionId, controller);
 
@@ -142,12 +196,22 @@ class SessionEventsManager {
           ...authHeaders,
         };
 
-        if (
-          typeof window !== 'undefined' &&
-          (window as any).__PUBLIC_CHAT_MODE__ &&
-          typeof (window as any).__AGENT_ID__ === 'string'
-        ) {
-          headers['x-aglit-agent-id'] = (window as any).__AGENT_ID__ as string;
+        const resolvedAgentId = (() => {
+          const injected =
+            typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
+              ? ((window as any).__AGENT_ID__ as string).trim()
+              : '';
+          if (injected) {
+            return injected;
+          }
+          if (agentId && agentId.trim().length > 0) {
+            return agentId.trim();
+          }
+          return null;
+        })();
+
+        if (resolvedAgentId) {
+          headers['x-aglit-agent-id'] = resolvedAgentId;
         }
 
         const response = await fetch(url, {
@@ -156,13 +220,19 @@ class SessionEventsManager {
           headers,
         });
 
-        console.log(`📡 [SessionEventsManager] Response status: ${response.status}, ok: ${response.ok}, hasBody: ${!!response.body}`);
+        if (ENABLE_SESSION_EVENTS_DEBUG_LOGS || ENABLE_TERMINAL_EVENT_LOGS) {
+          console.log(
+            `📡 [SessionEventsManager] Response status: ${response.status}, ok: ${response.ok}, hasBody: ${!!response.body}`
+          );
+        }
 
         if (!response.ok || !response.body) {
           throw new Error(`Failed to connect to session events stream: ${response.status}`);
         }
 
-        console.log(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
+        if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
+          console.log(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
+        }
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -172,12 +242,25 @@ class SessionEventsManager {
         while (true) {
           const { done, value } = await reader.read();
           if (done) {
-            console.log(`✅ [SessionEventsManager] Stream ended for session: ${sessionId} (received ${eventCount} events)`);
+            if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
+              console.log(
+                `✅ [SessionEventsManager] Stream ended for session: ${sessionId} (received ${eventCount} events)`
+              );
+            }
             break;
           }
 
           const chunk = decoder.decode(value, { stream: true });
-          console.log(`📥 [SessionEventsManager] Received chunk (${chunk.length} bytes):`, chunk.substring(0, 200));
+          if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
+            console.log(
+              `📥 [SessionEventsManager] Received chunk (${chunk.length} bytes):`,
+              chunk.substring(0, 200)
+            );
+          } else if (ENABLE_TERMINAL_EVENT_LOGS) {
+            console.log(
+              `📥 [SessionEventsManager] Chunk received for ${sessionId} (${chunk.length} bytes)`
+            );
+          }
           buffer += chunk;
           const segments = buffer.split('\n\n');
           buffer = segments.pop() || '';
@@ -193,19 +276,25 @@ class SessionEventsManager {
               continue;
             }
 
-            try {
-              const event = JSON.parse(payload);
-              eventCount++;
-              console.log(`📨 [SessionEventsManager] Event ${eventCount} for ${sessionId}:`, event.type);
-              this.handleEvent(sessionId, event);
-            } catch (error) {
+              try {
+                const event = JSON.parse(payload);
+                eventCount++;
+                if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
+                  console.log(`📨 [SessionEventsManager] Event ${eventCount} for ${sessionId}:`, event.type);
+                } else if (ENABLE_TERMINAL_EVENT_LOGS && isTerminalEvent(event)) {
+                  logTerminalEventSummary(sessionId, eventCount, event);
+                }
+                this.handleEvent(sessionId, event);
+              } catch (error) {
               console.warn('⚠️ [SessionEventsManager] Failed to parse SSE event:', error);
             }
           }
         }
       } catch (error) {
         if (controller.signal.aborted) {
-          console.log(`🔌 [SessionEventsManager] Connection aborted for session: ${sessionId}`);
+          if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
+            console.log(`🔌 [SessionEventsManager] Connection aborted for session: ${sessionId}`);
+          }
         } else {
           console.error(`❌ [SessionEventsManager] Stream error for session ${sessionId}:`, error);
         }
@@ -223,7 +312,9 @@ class SessionEventsManager {
   private handleEvent(sessionId: string, event: SessionEvent): void {
     const store = this.sessions.get(sessionId);
     if (!store) {
-      console.warn(`⚠️ [SessionEventsManager] Received event for untracked session: ${sessionId}`);
+      if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
+        console.warn(`⚠️ [SessionEventsManager] Received event for untracked session: ${sessionId}`);
+      }
       return;
     }
 

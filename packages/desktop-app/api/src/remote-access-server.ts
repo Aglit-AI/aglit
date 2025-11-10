@@ -800,46 +800,96 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         }
       }
 
-      const response = await fetch(
-        `${url}${queryParams.size > 0 ? `?${queryParams.toString()}` : ''}`,
-        {
-          method: req.method,
-          headers,
-          body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
-        }
-      );
-
-      const contentType = response.headers.get('content-type');
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-
-      res.status(response.status);
-
-      if (contentType?.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else if (contentType?.includes('text/event-stream')) {
-        const reader = response.body?.getReader();
-        if (reader) {
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              res.write(value);
+      const fetchStream = async () => {
+        try {
+          console.log(
+            `🌐 [RemoteAccess] Forwarding provider invocation request to ${url}${
+              queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+            }`
+          );
+          const response = await fetch(
+            `${url}${queryParams.size > 0 ? `?${queryParams.toString()}` : ''}`,
+            {
+              method: req.method,
+              headers,
+              body:
+                req.method !== 'GET' && req.method !== 'HEAD'
+                  ? JSON.stringify(req.body)
+                  : undefined,
             }
-            res.end();
-          } catch (streamError) {
-            console.error('Stream error:', streamError);
-            res.end();
+          );
+
+          const contentType = response.headers.get('content-type');
+          console.log(
+            `📨 [RemoteAccess] Received response ${response.status} (${contentType ?? 'unknown'}) for ${fullPath}`
+          );
+          response.headers.forEach((value, key) => {
+            res.setHeader(key, value);
+          });
+
+          res.status(response.status);
+
+          if (contentType?.includes('text/event-stream')) {
+            res.setHeader('Content-Type', 'text/event-stream');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Connection', 'keep-alive');
+
+            const reader = response.body?.getReader();
+            if (!reader) {
+              res.end();
+              return;
+            }
+
+            const decoder = new TextDecoder();
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) {
+                  break;
+                }
+                if (value) {
+                  const decodedChunk = decoder.decode(value);
+                  console.log(
+                    `📡 [RemoteAccess] Forwarding provider-invocations SSE chunk (${decodedChunk.length} chars) for ${fullPath}`
+                  );
+                  console.log(
+                    `   ↳ ${decodedChunk.substring(0, 180).replace(/\n/g, '\\n')}\n`
+                  );
+                  res.write(decodedChunk);
+                }
+              }
+            } catch (streamError) {
+              console.error('Stream error (provider-invocations):', streamError);
+              throw streamError;
+            } finally {
+              res.end();
+            }
+            return;
           }
-        } else {
-          res.end();
+
+          if (contentType?.includes('application/json')) {
+            const data = await response.json();
+            res.json(data);
+            return;
+          }
+
+          if (contentType?.startsWith('text/')) {
+            const text = await response.text();
+            res.send(text);
+            return;
+          }
+
+          const buffer = await response.arrayBuffer();
+          res.end(Buffer.from(buffer));
+        } catch (error) {
+          if (!res.writableEnded) {
+            console.error(`Stream error (provider-invocations):`, error);
+            res.status(502).json({ error: 'Proxy Error', message: 'Stream terminated' });
+          }
         }
-      } else {
-        const text = await response.text();
-        res.send(text);
-      }
+      };
+
+      await fetchStream();
     } catch (error) {
       console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
       res.status(500).json({
@@ -988,28 +1038,55 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
     res.status(response.status);
 
+    if (contentType?.includes('text/event-stream')) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        res.end();
+        return;
+      }
+
+      const decoder = new TextDecoder();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          if (value) {
+            const decodedChunk = decoder.decode(value);
+            console.log(
+              `📡 [RemoteAccess] Forwarding SSE chunk (${decodedChunk.length} chars) for ${fullPath}`
+            );
+            console.log(`   ↳ ${decodedChunk.substring(0, 180).replace(/\n/g, '\\n')}\n`);
+            res.write(decodedChunk);
+          }
+        }
+      } catch (streamError) {
+        console.error('Stream aborted:', streamError);
+      } finally {
+        res.end();
+      }
+      return;
+    }
+
     if (contentType?.includes('application/json')) {
       const data = await response.json();
       res.json(data);
-    } else if (contentType?.includes('text/event-stream')) {
-      response.body?.pipeTo(
-        new WritableStream({
-          write(chunk) {
-            res.write(chunk);
-          },
-          close() {
-            res.end();
-          },
-          abort(err) {
-            console.error('Stream aborted:', err);
-            res.end();
-          },
-        })
-      );
-    } else {
+      return;
+    }
+
+    if (contentType?.startsWith('text/')) {
       const text = await response.text();
       res.send(text);
+      return;
     }
+
+    const buffer = await response.arrayBuffer();
+    res.end(Buffer.from(buffer));
   };
 
   // Proxy /sessions/* endpoints (agent ID derived from subdomain)

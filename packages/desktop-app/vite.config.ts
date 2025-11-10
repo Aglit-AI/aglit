@@ -82,11 +82,6 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: false,
       },
-      '/terminal-stream': {
-        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
-        changeOrigin: true,
-        secure: false,
-      },
       '/session-live-streams': {
         target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
         changeOrigin: true,

@@ -127,7 +127,7 @@ export const resolveTerminalStreamContext = (
     return null;
   }
 
-  const sanitizedTerminalId = sanitizeStreamId(terminalSessionId);
+  const sanitizedTerminalId = sanitizeStreamId(terminalSessionId.trim());
   const streamId = sanitizedTerminalId;
 
   const title =
@@ -178,7 +178,7 @@ export const resolveTerminalStreamContext = (
     metadata.terminalSessionId = ((metadata.terminal as Record<string, unknown>).terminalId as string).trim();
   }
   if (sanitizedTerminalId) {
-  metadata.terminalStreamId = sanitizedTerminalId;
+    metadata.terminalStreamId = sanitizedTerminalId;
   }
   metadata.isTerminalStream = true;
   if (typeof metadata.source !== 'string') {

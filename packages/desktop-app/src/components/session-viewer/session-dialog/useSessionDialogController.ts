@@ -47,6 +47,76 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 
+const ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS = true;
+
+const isTerminalLiveStreamEvent = (event: LiveStreamEvent | null | undefined): boolean => {
+  if (!event) {
+    return false;
+  }
+  const type = typeof event.type === 'string' ? event.type.toLowerCase() : '';
+  if (type.includes('terminal_stream')) {
+    return true;
+  }
+  const streamId = typeof event.streamId === 'string' ? event.streamId.toLowerCase() : '';
+  if (streamId.includes('terminal')) {
+    return true;
+  }
+  const mediaMetadata =
+    event.media && typeof event.media === 'object' && 'metadata' in event.media
+      ? ((event.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
+  if (mediaMetadata && typeof mediaMetadata === 'object') {
+    const metaStreamSubtype = (mediaMetadata as Record<string, unknown>).streamSubtype;
+    if (typeof metaStreamSubtype === 'string' && metaStreamSubtype.toLowerCase().includes('terminal')) {
+      return true;
+    }
+    if ((mediaMetadata as Record<string, unknown>).isTerminalStream === true) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const terminalControllerLog = (...args: unknown[]): void => {
+  if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS) {
+    console.log('[SessionDialogController]', ...args);
+  }
+};
+
+const sanitizeTerminalStreamId = (value: string): string =>
+  value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+const canonicalTerminalId = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const sanitized = sanitizeTerminalStreamId(trimmed);
+  return sanitized.length > 0 ? sanitized : null;
+};
+
+const extractTerminalIdFromStreamKey = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const segments = trimmed.split(':').filter(Boolean);
+  const candidate = segments.length > 0 ? segments[segments.length - 1] : trimmed;
+  const stripped = candidate.replace(/^terminal[-_:]?/i, '');
+  const resolved = stripped && stripped.length > 0 ? stripped : candidate;
+  const normalized = sanitizeTerminalStreamId(resolved);
+  if (!normalized || normalized.toLowerCase() === 'terminal') {
+    return null;
+  }
+  return normalized;
+};
+
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
 type StreamMedia =
@@ -1019,7 +1089,7 @@ const snapshotToLiveStreamEntry = (
     normalizedToolName.includes('terminal') ||
     streamIdIndicatesTerminal ||
     metadataIndicatesTerminal;
-  const normalizedStreamId = looksTerminal ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
+  let normalizedStreamId = rawStreamId;
 
   let terminalMetadata: Record<string, unknown> | null = null;
   let hasInteractiveTerminal = false;
@@ -1038,16 +1108,9 @@ const snapshotToLiveStreamEntry = (
 
     hasInteractiveTerminal = explicitTerminalId.length > 0;
 
-    derivedTerminalId = explicitTerminalId
-      ? normalizeTerminalStreamId(explicitTerminalId)
-      : explicitTerminalId;
+    derivedTerminalId = explicitTerminalId ? canonicalTerminalId(explicitTerminalId) : null;
     if (!derivedTerminalId && rawStreamId) {
-      const suffix = rawStreamId.split(':').pop() ?? '';
-      if (suffix.startsWith('terminal_')) {
-        derivedTerminalId = suffix.slice('terminal_'.length);
-      } else if (suffix === 'terminal') {
-        derivedTerminalId = rawStreamId;
-      }
+      derivedTerminalId = extractTerminalIdFromStreamKey(rawStreamId);
     }
 
     if (derivedTerminalId && !baseMetadata.terminalSessionId) {
@@ -1061,6 +1124,10 @@ const snapshotToLiveStreamEntry = (
     baseMetadata.isTerminalStream = true;
 
     terminalMetadata = Object.keys(baseMetadata).length > 0 ? baseMetadata : null;
+
+    const terminalStreamIdSource =
+      derivedTerminalId || extractTerminalIdFromStreamKey(rawStreamId) || rawStreamId;
+    normalizedStreamId = normalizeTerminalStreamId(terminalStreamIdSource);
   }
 
   const rawStreamType = (snapshot.streamType ?? 'other') as SessionStreamType;
@@ -1280,7 +1347,7 @@ const snapshotToLiveStreamEntry = (
     looksTerminal && derivedTerminalId
       ? derivedTerminalId
       : looksTerminal
-        ? normalizeTerminalStreamId(rawStreamId)
+        ? extractTerminalIdFromStreamKey(rawStreamId) ?? normalizeTerminalStreamId(rawStreamId)
         : normalizedStreamId || snapshot.streamId || '';
   if (!resolvedStreamId) {
     return null;
@@ -1822,6 +1889,29 @@ const appendToolStreamUpdate = ({
         : undefined
     ) ?? null;
 
+  const metadataTerminalIdRaw = (() => {
+    const direct = metadata?.terminalSessionId ?? metadata?.terminalId ?? metadata?.terminal_id;
+    if (typeof direct === 'string' && direct.trim().length > 0) {
+      return direct.trim();
+    }
+    const argTerminalId =
+      typeof (payload as any)?.arguments?.terminalSessionId === 'string'
+        ? (payload as any).arguments.terminalSessionId.trim()
+        : typeof (payload as any)?.arguments?.terminal_id === 'string'
+          ? (payload as any).arguments.terminal_id.trim()
+          : typeof (payload as any)?.arguments?.terminalId === 'string'
+            ? (payload as any).arguments.terminalId.trim()
+            : null;
+    return argTerminalId && argTerminalId.length > 0 ? argTerminalId : null;
+  })();
+
+  if (
+    metadataTerminalIdRaw &&
+    (!terminalSessionIdCandidate || terminalSessionIdCandidate === sessionId)
+  ) {
+    terminalSessionIdCandidate = metadataTerminalIdRaw;
+  }
+
   if (terminalSessionIdCandidate) {
     if (typeof metadata.terminalSessionId !== 'string') {
       metadata.terminalSessionId = terminalSessionIdCandidate;
@@ -1830,7 +1920,7 @@ const appendToolStreamUpdate = ({
       typeof metadata.terminalStreamId !== 'string' ||
       !(metadata.terminalStreamId as string).trim()
     ) {
-      metadata.terminalStreamId = sanitizeStreamKey(terminalSessionIdCandidate);
+      metadata.terminalStreamId = normalizeTerminalStreamId(terminalSessionIdCandidate);
     }
     metadata.isTerminalStream = true;
     payload.metadata = metadata as Record<string, unknown>;
@@ -1890,9 +1980,9 @@ const appendToolStreamUpdate = ({
     }
   }
 
-  const baseTerminalStreamId = buildStreamId(sessionId, 'terminal');
-  let streamId =
-    resolvedStreamId ?? (canStream ? baseTerminalStreamId : buildToolStreamId(sessionId, payload));
+  const terminalIdFromPayload = normalizeTerminalStreamId(terminalSessionIdCandidate);
+
+  let streamId = resolvedStreamId ?? buildToolStreamId(sessionId, payload);
 
   const storeState = useSessionStreamingStore.getState();
   let existing = storeState.liveStreams[sessionId]?.[streamId];
@@ -2014,10 +2104,21 @@ const appendToolStreamUpdate = ({
       ? (payloadMeta.terminal as Record<string, unknown> | undefined)
       : undefined;
 
+  const metaTerminalSessionId =
+    typeof metaTerminal?.terminalSessionId === 'string' && metaTerminal.terminalSessionId.trim().length > 0
+      ? metaTerminal.terminalSessionId.trim()
+      : typeof metaTerminal?.sessionId === 'string' && metaTerminal.sessionId.trim().length > 0
+        ? metaTerminal.sessionId.trim()
+        : null;
+
+  const metaTerminalId =
+    typeof metaTerminal?.terminalId === 'string' && metaTerminal.terminalId.trim().length > 0
+      ? metaTerminal.terminalId.trim()
+      : null;
+
   const fallbackTerminalSessionId =
-    (typeof metaTerminal?.sessionId === 'string' && metaTerminal.sessionId.trim().length > 0
-      ? metaTerminal.sessionId.trim()
-      : null) ||
+    metaTerminalId ||
+    metaTerminalSessionId ||
     (typeof metadata?.sessionId === 'string' && metadata.sessionId.trim().length > 0
       ? metadata.sessionId.trim()
       : null) ||
@@ -2031,23 +2132,156 @@ const appendToolStreamUpdate = ({
       ? terminalSessionIdCandidate.trim()
       : fallbackTerminalSessionId;
 
+  const terminalStreamIdCandidateRaw =
+    (typeof metaTerminal?.streamId === 'string' && metaTerminal.streamId.trim().length > 0
+      ? metaTerminal.streamId.trim()
+      : null) ||
+    metaTerminalId ||
+    metaTerminalSessionId ||
+    (typeof metadata?.terminalStreamId === 'string' && metadata.terminalStreamId.trim().length > 0
+      ? (metadata.terminalStreamId as string).trim()
+      : null) ||
+    (existingTerminalStreamId && existingTerminalStreamId.trim().length > 0
+      ? existingTerminalStreamId
+      : null) ||
+    (terminalIdFromPayload && terminalIdFromPayload.startsWith('terminal-')
+      ? terminalIdFromPayload
+      : null);
+
+  const terminalStreamIdCandidate = terminalStreamIdCandidateRaw
+    ? normalizeTerminalStreamId(terminalStreamIdCandidateRaw)
+    : null;
+
+  const resolvedTerminalStreamId = terminalStreamIdCandidate || null;
+
   const hasInteractiveTerminalSession = canStream && !!resolvedTerminalSessionId;
+  const placeholderStreamId = streamId;
+
+  if (hasInteractiveTerminalSession && allowTerminalStreaming === false) {
+    terminalControllerLog('Terminal stream suppressed by preferences', {
+      sessionId,
+      resolvedTerminalSessionId,
+      terminalStreamIdCandidate,
+    });
+  }
 
   const streamTitle =
     (typeof toolName === 'string' && toolName.trim().length > 0 ? toolName.trim() : null) ||
     existing?.title ||
     (hasInteractiveTerminalSession ? TERMINAL_STREAM_DEFAULT_LABEL : 'Live Stream');
 
-  if (hasInteractiveTerminalSession) {
-    const interactiveStreamId = `${sessionId}:terminal_${sanitizeStreamKey(resolvedTerminalSessionId)}`;
-    if (streamId !== interactiveStreamId) {
-      streamId = interactiveStreamId;
-      existing = storeState.liveStreams[sessionId]?.[streamId];
+  if (hasInteractiveTerminalSession && allowTerminalStreaming !== false) {
+    const interactiveStreamId =
+      resolvedTerminalStreamId || normalizeTerminalStreamId(resolvedTerminalSessionId);
+    if (!interactiveStreamId) {
+      terminalControllerLog('Unable to normalize terminal stream id', {
+        sessionId,
+        resolvedTerminalSessionId,
+        terminalStreamIdCandidate,
+        fallbackTerminalSessionId,
+      });
+      return null;
+    }
+    streamId = interactiveStreamId;
+    const sessionStreams = storeState.liveStreams[sessionId] ?? {};
+    existing = sessionStreams[interactiveStreamId];
+
+    const sessionStreamKeys = Object.keys(sessionStreams);
+    if (!existing) {
+      const metadataMatchedStream = Object.values(sessionStreams).find((entry) => {
+        if (!entry) {
+          return false;
+        }
+        const mediaMetadata =
+          entry.media?.kind === 'text' && entry.media.metadata
+            ? (entry.media.metadata as Record<string, unknown>)
+            : null;
+        if (!mediaMetadata) {
+          return false;
+        }
+        const entryTerminalSessionId =
+          typeof mediaMetadata.terminalSessionId === 'string'
+            ? (mediaMetadata.terminalSessionId as string).trim()
+            : null;
+        const entryTerminalStreamId =
+          typeof mediaMetadata.terminalStreamId === 'string'
+            ? (mediaMetadata.terminalStreamId as string).trim()
+            : null;
+        return (
+          (resolvedTerminalStreamId && entryTerminalStreamId === resolvedTerminalStreamId) ||
+          (resolvedTerminalSessionId && entryTerminalSessionId === resolvedTerminalSessionId)
+        );
+      });
+
+      if (metadataMatchedStream) {
+        streamId = metadataMatchedStream.streamId;
+        existing = metadataMatchedStream;
+        terminalControllerLog('Mapped terminal stream via metadata lookup', {
+          sessionId,
+          resolvedTerminalSessionId,
+          resolvedTerminalStreamId,
+          streamId,
+          sessionStreamKeys,
+        });
+      } else {
+        const firstTerminalStream = Object.values(sessionStreams).find(
+          (entry) => entry?.streamType === 'terminal'
+        );
+        if (firstTerminalStream) {
+          streamId = firstTerminalStream.streamId;
+          existing = firstTerminalStream;
+          terminalControllerLog('Adopted terminal stream from store snapshot', {
+            sessionId,
+            resolvedTerminalSessionId,
+            resolvedTerminalStreamId,
+            streamId,
+            sessionStreamKeys,
+          });
+        } else {
+          terminalControllerLog('Terminal stream not yet hydrated in store', {
+            sessionId,
+            streamId,
+            resolvedTerminalSessionId,
+            resolvedTerminalStreamId,
+            sessionStreamKeys,
+          });
+        }
+      }
+    } else if (existing.media?.kind !== 'text' || !existing.media.text) {
+      terminalControllerLog('Terminal stream lacks text media, waiting for SSE', {
+        sessionId,
+        streamId,
+        mediaKind: existing.media?.kind,
+        hasText: Boolean(existing.media?.kind === 'text' && existing.media.text?.length),
+      });
+    } else {
+      terminalControllerLog('Terminal stream entry ready with text', {
+        sessionId,
+        streamId,
+        textLength: existing.media?.kind === 'text' ? existing.media.text?.length ?? 0 : 0,
+      });
     }
 
-    // Don't clear other terminal streams - allow multiple terminals to be visible
-    // Each terminal should appear as a separate card in the LiveStreamDock
-    // Removed clearLiveStream call to fix issue where first terminal disappears
+    if (placeholderStreamId !== streamId && placeholderStreamId) {
+      setTimeout(() => {
+        const { clearLiveStream } = useSessionStreamingStore.getState();
+        try {
+          clearLiveStream(sessionId, placeholderStreamId);
+          terminalControllerLog('Removed placeholder terminal stream', {
+            sessionId,
+            placeholderStreamId,
+            resolvedTerminalSessionId,
+            resolvedTerminalStreamId,
+          });
+        } catch (error) {
+          console.warn('[SessionDialogController] Failed to clear placeholder stream', {
+            sessionId,
+            placeholderStreamId,
+            error,
+          });
+        }
+      }, 0);
+    }
 
     const interactiveMetadata: Record<string, unknown> = {
       ...(existingMetadataEntry ?? {}),
@@ -2060,7 +2294,9 @@ const appendToolStreamUpdate = ({
       !(interactiveMetadata.terminalStreamId as string).trim()
     ) {
       interactiveMetadata.terminalStreamId =
-        existingTerminalStreamId ?? sanitizeStreamKey(resolvedTerminalSessionId);
+        existingTerminalStreamId && typeof existingTerminalStreamId === 'string'
+          ? existingTerminalStreamId
+          : interactiveStreamId;
     }
     interactiveMetadata.isTerminalStream = true;
     interactiveMetadata.streamSubtype =
@@ -2080,45 +2316,37 @@ const appendToolStreamUpdate = ({
 
     payload.metadata = metadata as Record<string, unknown>;
 
-    const existingTextContent = '';
-    const entry: LiveStreamEntry = {
-      streamId,
-      title: streamTitle,
-      media: {
-        kind: 'text',
-        text: existingTextContent ? existingTextContent : '',
-        label: streamTitle,
-        format: 'ansi',
-        metadata: Object.keys(interactiveMetadata).length > 0 ? interactiveMetadata : null,
-      },
-      streamType: 'terminal',
-      createdAt: existing?.createdAt ?? Date.now(),
-      updatedAt: Date.now(),
-      status: 'running',
-      interaction: {
-        actions: ['type'],
-        target: 'terminal',
-        requiresFocus: true,
-      },
-    };
-
-    if (ENABLE_SESSION_DEBUG_LOGS) {
-      sessionDebugLog(() => [
-        '[useSessionDialogController] Creating terminal stream entry:',
-        {
-          sessionId,
-          streamId,
-          title: streamTitle,
-          phase,
-          toolName,
-          hasInteractiveTerminalSession,
-          terminalSessionId: interactiveMetadata.terminalSessionId,
-          terminalStreamId: interactiveMetadata.terminalStreamId,
-        },
-      ]);
+    if (!existing || existing.media?.kind !== 'text' || !existing.media.text) {
+      terminalControllerLog('Skipping terminal entry render due to missing media', {
+        sessionId,
+        streamId,
+        hasExisting: Boolean(existing),
+        mediaKind: existing?.media?.kind,
+      });
+      return null;
     }
 
-    updateLiveStream(sessionId, entry);
+    const entry: LiveStreamEntry = {
+      streamId,
+      title: existing.title ?? streamTitle,
+      media: existing.media,
+      streamType: 'terminal',
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+      status: existing.status ?? 'running',
+      interaction:
+        existing.interaction ?? {
+          actions: ['type'],
+          target: 'terminal',
+          requiresFocus: true,
+        },
+    };
+
+    terminalControllerLog('Returning interactive terminal entry', {
+      sessionId,
+      streamId,
+      textLength: existing.media?.kind === 'text' ? existing.media.text?.length ?? 0 : 0,
+    });
 
     return { streamId, entry };
   }
@@ -2214,7 +2442,7 @@ const appendToolStreamUpdate = ({
       typeof mediaMetadata.terminalStreamId !== 'string' ||
       !(mediaMetadata.terminalStreamId as string).trim()
     ) {
-      mediaMetadata.terminalStreamId = sanitizeStreamKey(resolvedTerminalSessionId);
+      mediaMetadata.terminalStreamId = normalizeTerminalStreamId(resolvedTerminalSessionId);
     }
     mediaMetadata.isTerminalStream = true;
   }
@@ -2749,6 +2977,11 @@ export function useSessionDialogController({
 
       const streamingStore = useSessionStreamingStore.getState();
       snapshotEntries.forEach(entry => {
+        if (entry.streamType === 'terminal') {
+          const normalizedId = normalizeTerminalStreamId(entry.streamId);
+          const targetStreamId = normalizedId || entry.streamId;
+          streamingStore.clearLiveStream(targetSessionId, targetStreamId);
+        }
         streamingStore.updateLiveStream(targetSessionId, entry);
       });
     },
@@ -3226,6 +3459,11 @@ export function useSessionDialogController({
 
         if (snapshotEntries.length > 0) {
           snapshotEntries.forEach(entry => {
+            if (entry.streamType === 'terminal') {
+              const normalizedId = normalizeTerminalStreamId(entry.streamId);
+              const targetStreamId = normalizedId || entry.streamId;
+              storeState.clearLiveStream(targetSessionId, targetStreamId);
+            }
             storeState.updateLiveStream(targetSessionId, entry);
             markSessionEnded(targetSessionId);
           });
@@ -3428,9 +3666,12 @@ export function useSessionDialogController({
       }
 
       if (terminalSessionId) {
-        const streamId = buildStreamId(sourceSessionId, 'terminal');
+        const normalizedTerminalId = normalizeTerminalStreamId(terminalSessionId);
+        if (!normalizedTerminalId) {
+          return;
+        }
         const storeState = useSessionStreamingStore.getState();
-        const terminalStream = storeState.liveStreams[sourceSessionId]?.[streamId];
+        const terminalStream = storeState.liveStreams[sourceSessionId]?.[normalizedTerminalId];
       }
     },
     [agentId]
@@ -3938,23 +4179,51 @@ export function useSessionDialogController({
           sessionId?: string | null;
         };
         const liveEvent = envelope?.event;
-        if (!liveEvent) {
-          return;
-        }
-
-        const targetSessionId =
-          typeof envelope?.sessionId === 'string' && envelope.sessionId.trim().length > 0
-            ? envelope.sessionId.trim()
-            : trackedSessionId;
-        if (!targetSessionId || targetSessionId !== trackedSessionId) {
-          return;
-        }
-
-        useSessionStreamingStore
-          .getState()
-          .ingestLiveStreamEvent(targetSessionId, liveEvent);
+      if (!liveEvent) {
         return;
       }
+
+      const targetSessionId =
+        typeof envelope?.sessionId === 'string' && envelope.sessionId.trim().length > 0
+          ? envelope.sessionId.trim()
+          : trackedSessionId;
+      if (!targetSessionId || targetSessionId !== trackedSessionId) {
+        return;
+      }
+
+      if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
+        terminalControllerLog('Live terminal event received', {
+          sessionId: targetSessionId,
+          streamId: liveEvent.streamId,
+          eventType: liveEvent.type,
+          frameLength: typeof liveEvent.frame === 'string' ? liveEvent.frame.length : 0,
+          status: liveEvent.status,
+        });
+      }
+
+      useSessionStreamingStore
+        .getState()
+        .ingestLiveStreamEvent(targetSessionId, liveEvent);
+
+      if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
+        const sessionStreams = useSessionStreamingStore.getState().liveStreams[targetSessionId] ?? {};
+        const normalizedId = normalizeTerminalStreamId(liveEvent.streamId ?? '');
+        const storedEntry =
+          sessionStreams[normalizedId] ?? sessionStreams[liveEvent.streamId ?? ''] ?? undefined;
+        terminalControllerLog('Live terminal event stored', {
+          sessionId: targetSessionId,
+          streamId: liveEvent.streamId,
+          normalizedStreamId: normalizedId,
+          hasEntry: Boolean(storedEntry),
+          mediaKind: storedEntry?.media?.kind,
+          textLength:
+            storedEntry?.media?.kind === 'text' ? storedEntry.media.text?.length ?? 0 : undefined,
+          status: storedEntry?.status,
+          knownStreamIds: Object.keys(sessionStreams),
+        });
+      }
+      return;
+    }
 
       // Browser and desktop stream events are handled via live_stream_event envelopes.
 
@@ -4899,6 +5168,37 @@ export function useSessionDialogController({
       delete liveProcessedEventBufferRef.current[sessionId];
     }
   }, [isOpen, sessionId]);
+
+  useEffect(() => {
+    const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    if (sessionEventsManager.isTracking(targetSessionId)) {
+      return;
+    }
+
+    let subscribed = true;
+    sessionEventsManager
+      .subscribeToSession(targetSessionId, targetAgentId)
+      .catch(error => console.warn('[SessionDialogController] Failed to subscribe to session events', { targetSessionId, targetAgentId, error }))
+      .finally(() => {
+        if (!subscribed && sessionEventsManager.isTracking(targetSessionId)) {
+          sessionEventsManager.unsubscribeFromSession(targetSessionId);
+        }
+      });
+
+    return () => {
+      if (subscribed) {
+        subscribed = false;
+        if (sessionEventsManager.isTracking(targetSessionId)) {
+          sessionEventsManager.unsubscribeFromSession(targetSessionId);
+        }
+      }
+    };
+  }, [sessionId, currentSession?.id, currentSession?.agentId, agentId, resolvedAgent?.id, storeSessionKey]);
 
   // Subscribe to session events from sessionEventsManager
   // This ensures we receive events even when dialog is closed

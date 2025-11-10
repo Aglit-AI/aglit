@@ -1341,16 +1341,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   const label =
                     typeof requestData?.toolName === 'string' ? requestData.toolName : null;
                   void startBrowserStream(requestData, { force, label: label ?? undefined });
-                } else if (normalizedEventType === 'terminal_stream_enable') {
-                  const requestData =
-                    eventPayload?.data && typeof eventPayload.data === 'object'
-                      ? eventPayload.data
-                      : eventPayload;
-                  const streamId = requestData?.streamId;
-                  if (streamId && typeof streamId === 'string') {
-                    streamRegistry.markTerminalStreamEnabled(actualSessionId, streamId);
-                    console.log(`✅ [Terminal] Enabled terminal stream: ${streamId} for session: ${actualSessionId}`);
-                  }
                 } else if (normalizedEventType === 'browser_stream_disable') {
                   const reason =
                     typeof eventPayload?.data?.reason === 'string'

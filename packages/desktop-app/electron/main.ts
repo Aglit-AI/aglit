@@ -184,7 +184,6 @@ import {
   createTaskRouter,
   createTerminalProfileRouter,
   createTerminalSessionsRouter,
-  createTerminalStreamRouter,
   createToolProvidersRouter,
   createUserOAuthRouter,
   createUserRouter,
@@ -1869,16 +1868,6 @@ async function initializeServices() {
         terminalService,
       });
 
-      const terminalStreamRouter = createTerminalStreamRouter(
-        {
-          terminalService,
-        },
-        {
-          prefix: 'terminal-stream',
-          enableAutoRecovery: true,
-        }
-      );
-
       const liveStreamInteractionRouter = createLiveStreamInteractionRouter({
         browserService,
         desktopService,
@@ -2283,7 +2272,6 @@ async function initializeServices() {
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
-      validateAndMountRouter('/terminal-stream', terminalStreamRouter, 'Terminal');
       validateAndMountRouter('/sessions', sessionHistoryRouter, 'Session History');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter(

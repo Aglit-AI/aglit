@@ -195,6 +195,12 @@ export async function streamProviderInvocation(
 
         try {
           const event = JSON.parse(payload);
+          if (typeof event?.type === 'string') {
+            console.log('[ProviderInvocationStream] Received SSE event', {
+              eventType: event.type,
+              sessionId: event?.sessionId ?? body.sessionId,
+            });
+          }
           onEvent(event);
         } catch (error) {
           console.warn('⚠️ [ProviderInvocationStream] SSE event parse failed:', error, segment);
@@ -209,6 +215,12 @@ export async function streamProviderInvocation(
       if (payload) {
         try {
           const event = JSON.parse(payload);
+          if (typeof event?.type === 'string') {
+            console.log('[ProviderInvocationStream] Received trailing SSE event', {
+              eventType: event.type,
+              sessionId: event?.sessionId ?? body.sessionId,
+            });
+          }
           onEvent(event);
         } catch (error) {
           console.warn(
