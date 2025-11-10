@@ -248,7 +248,7 @@ class SSESubscriptionManager {
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
     console.log(`📊 [SSEManager] Received session snapshot with ${snapshots.length} sessions:`,
-      snapshots.map(s => ({ id: s.sessionId, status: s.status })));
+      snapshots.map(s => ({ id: s.sessionId, status: s.status, agentId: s.agentId })));
 
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);
@@ -283,6 +283,12 @@ class SSESubscriptionManager {
 
       // Handle new sessions - subscribe to events
       if (!previousSession && snapshot.agentId) {
+        console.log(`🆕 [SSEManager] New session detected, subscribing to events:`, {
+          sessionId,
+          agentId: snapshot.agentId,
+          streamId: snapshot.streamId,
+          status: snapshot.status
+        });
         void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
       }
       // Handle status transitions - unsubscribe when session completes/stops

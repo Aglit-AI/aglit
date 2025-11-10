@@ -998,9 +998,7 @@ export class SessionReplayService {
     });
 
     if (entries.length === 0) {
-      const fallbackStreamId = sanitizedTerminalId
-        ? `${sessionId}:terminal_${sanitizedTerminalId}`
-        : `${sessionId}:terminal`;
+      const fallbackStreamId = sanitizedTerminalId || trimmedTerminalId || 'terminal';
 
       const terminalMetadata: Record<string, unknown> = {
         isTerminalStream: true,

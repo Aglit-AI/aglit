@@ -381,6 +381,7 @@ export function createProviderInvocationRouter(
         }
 
         // Note: BaseRouter already sets SSE headers for streaming: true endpoints
+        console.log(`✅ [SessionEventsStream] Client connected to session: ${sessionId}, streamId: ${session.streamId}`);
         verboseLog(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
 
         // Create event writer
@@ -403,6 +404,7 @@ export function createProviderInvocationRouter(
           return;
         }
 
+        console.log(`✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`);
         verboseLog(
           `✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`
         );

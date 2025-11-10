@@ -129,6 +129,59 @@ export function createRemoteUserAccessRouter(
     }
   };
 
+  const ensureAnywhereAccessEnabled = async (
+    targetEmail: string | undefined,
+    res: Response
+  ): Promise<boolean> => {
+    if (!targetEmail) {
+      res.status(401).json({
+        success: false,
+        error: 'Unauthorized: missing authenticated email',
+      });
+      return false;
+    }
+
+    try {
+      const lookup = await userService.getUserByEmailWithAnywhereAccess(targetEmail);
+      const user = lookup?.user ?? null;
+      const hasAnywhereAccess = lookup?.hasAnywhereAccess === true;
+
+      if (!user) {
+        console.error(
+          `❌ [RemoteUserAccess] No matching user record for authenticated email ${targetEmail}`
+        );
+        res.status(403).json({
+          success: false,
+          error: 'Forbidden: authenticated user not recognized by desktop app',
+        });
+        return false;
+      }
+
+      if (!hasAnywhereAccess) {
+        console.warn(
+          `🚫 [RemoteUserAccess] Anywhere Access disabled for ${targetEmail}; blocking request`
+        );
+        res.status(403).json({
+          success: false,
+          error: 'Anywhere Access is disabled for this account. Enable it from the desktop app.',
+        });
+        return false;
+      }
+
+      return true;
+    } catch (error: any) {
+      console.error(
+        `❌ [RemoteUserAccess] Failed to verify anywhere access for ${targetEmail}:`,
+        error
+      );
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to verify Anywhere Access setting',
+      });
+      return false;
+    }
+  };
+
   /**
    * GET /remote-user-access/agents
    * List all agents for the authenticated user
@@ -155,6 +208,9 @@ export function createRemoteUserAccessRouter(
       }
 
       console.log(`✅ [Security] OAuth email validated: ${cloudflareReq.userEmail}`);
+      if (!(await ensureAnywhereAccessEnabled(cloudflareReq.userEmail, res))) {
+        return;
+      }
 
       // Get all agents - with user-level anywhere access, all agents are available
       const agents = await agentManagementService.getAllAgents();
@@ -214,6 +270,9 @@ export function createRemoteUserAccessRouter(
       }
 
       console.log(`✅ [Security] OAuth email validated: ${cloudflareReq.userEmail}`);
+      if (!(await ensureAnywhereAccessEnabled(cloudflareReq.userEmail, res))) {
+        return;
+      }
 
       const query: SessionHistoryQuery = {
         agentId: req.query.agentId as string | undefined,
@@ -288,6 +347,9 @@ export function createRemoteUserAccessRouter(
       }
 
       console.log(`✅ [Security] OAuth email validated: ${cloudflareReq.userEmail}`);
+      if (!(await ensureAnywhereAccessEnabled(cloudflareReq.userEmail, res))) {
+        return;
+      }
 
       const conversation = await sessionsService.getConversationById(sessionId, agentId);
 

@@ -177,6 +177,12 @@ export interface LiveStreamEntry {
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;
 
+type TerminalChunkSnapshot = {
+  chunk: string;
+  revision: number;
+  timestamp: number;
+};
+
 interface SessionStreamingState {
   // Read-only getters that proxy to SSESubscriptionManager
   activeSessions: Record<string, ActiveSessionEntry>;
@@ -186,6 +192,7 @@ interface SessionStreamingState {
   liveStreams: Record<string, SessionLiveStreamMap>;
   endedSessions: Record<string, boolean>;
   assetStreamAliases: Record<string, Record<string, string>>;
+  terminalChunks: Record<string, Record<string, TerminalChunkSnapshot>>;
 
   // Deprecated mutation methods (no-ops for backward compatibility)
   markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
@@ -205,6 +212,9 @@ interface SessionStreamingState {
 
   // Backend sync (called by SSE stream)
   syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => void;
+
+  recordTerminalChunk: (sessionId: string, streamId: string, chunk: string) => void;
+  clearTerminalChunks: (sessionId: string, streamId?: string) => void;
 }
 
 // Increased from 20KB to 10MB to match backend limit and preserve complete terminal history
@@ -212,18 +222,10 @@ const MAX_TERMINAL_TEXT_LENGTH = 10000000; // 10MB
 const DATA_URL_REGEX = /^data:([^;]+);base64,/i;
 
 export const normalizeTerminalStreamId = (value: string | null | undefined): string => {
-  if (!value) {
+  if (!value || typeof value !== 'string') {
     return '';
   }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return '';
-  }
-  const markerIndex = trimmed.lastIndexOf(':terminal_');
-  if (markerIndex !== -1) {
-    return trimmed.slice(markerIndex + 1);
-  }
-  return trimmed;
+  return value.trim().replace(/[^a-zA-Z0-9_-]+/g, '_');
 };
 
 const defaultTitleForType = (type: SessionStreamType): string => {
@@ -330,8 +332,8 @@ const deriveStreamStatus = (
     return lowerFrame.includes('error') ? 'error' : 'ended';
   }
 
-  if ((existing?.status === 'ended' || existing?.status === 'error') && eventType === 'terminal_stream_data') {
-    return existing.status;
+  if (eventType === 'terminal_stream_data') {
+    return 'running';
   }
 
   return 'running';
@@ -802,6 +804,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
   liveStreams: {},
   endedSessions: {},
   assetStreamAliases: {},
+  terminalChunks: {},
 
   // DEPRECATED: markActive is now a no-op
   // Backend manages session state via SSE
@@ -835,8 +838,23 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       delete nextStreams[sessionId];
     } else {
       const rawStreamId = entry.streamId ?? '';
-      const normalizedStreamId =
+      let normalizedStreamId =
         entry.streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
+
+      if (entry.streamType === 'terminal') {
+        const mediaMetadata =
+          entry.media && entry.media.kind === 'text' && entry.media.metadata &&
+          typeof entry.media.metadata === 'object'
+            ? (entry.media.metadata as Record<string, unknown>)
+            : null;
+        const metadataTerminalStreamId =
+          typeof mediaMetadata?.terminalStreamId === 'string'
+            ? mediaMetadata.terminalStreamId.trim()
+            : null;
+        if (metadataTerminalStreamId) {
+          normalizedStreamId = metadataTerminalStreamId;
+        }
+      }
 
       // Create immutable copy of session streams
       const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
@@ -933,6 +951,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     if (shouldBroadcast) {
       set({ liveStreams: nextStreams });
     }
+
+    get().clearTerminalChunks(sessionId, streamId);
   },
 
   ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => {
@@ -992,24 +1012,32 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     const title =
       event.streamName?.trim() || existingEntry?.title || defaultTitleForType(resolvedStreamType);
 
-    console.log('[SessionStreamingStore] ingestLiveStreamEvent:', {
-      sessionId,
-      streamId,
-      eventType: event.type,
-      streamType,
-      title,
-      hasExistingEntry: !!existingEntry,
-      frameLength: event.frame?.length ?? 0,
-      timestamp: event.timestamp,
-    });
+    if (resolvedStreamType === 'terminal') {
+      console.log('[SessionStreamingStore] ingestLiveStreamEvent:', {
+        sessionId,
+        streamId,
+        eventType: event.type,
+        streamType,
+        title,
+        hasExistingEntry: !!existingEntry,
+        frameLength: event.frame?.length ?? 0,
+        timestamp: event.timestamp,
+      });
+    }
+
+    if (resolvedStreamType === 'terminal' && typeof event.frame === 'string' && event.frame.length > 0) {
+      get().recordTerminalChunk(sessionId, streamId, event.frame);
+    }
 
     const media = buildMediaFromEvent(resolvedStreamType, title, event, existingEntry, streamId, rawStreamId);
     if (!media) {
-      console.log('[SessionStreamingStore] No media built from event, skipping');
+      if (resolvedStreamType === 'terminal') {
+        console.log('[SessionStreamingStore] No media built from terminal event, skipping');
+      }
       return;
     }
 
-    if (media.kind === 'text') {
+    if (resolvedStreamType === 'terminal' && media.kind === 'text') {
       console.log('[SessionStreamingStore] Terminal text event:', {
         streamId,
         textLength: media.text?.length ?? 0,
@@ -1154,7 +1182,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
   clearAll: () => {
     // Clear local state only (backend state managed via SSE)
-    set({ liveStreams: {}, endedSessions: {} });
+    set({ liveStreams: {}, endedSessions: {}, terminalChunks: {} });
   },
 
   cleanupOldSessions: (_maxAgeMs?: number) => {
@@ -1166,6 +1194,74 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
   syncActiveSessions: (_snapshots: ActiveSessionSnapshot[]) => {
     // No-op: The SSE manager handles updates automatically
     // This method is deprecated but kept for compatibility
+  },
+
+  recordTerminalChunk: (sessionId: string, streamId: string, chunk: string) => {
+    if (!sessionId || !streamId || typeof chunk !== 'string' || chunk.length === 0) {
+      return;
+    }
+
+    set(state => {
+      const normalizedId = normalizeTerminalStreamId(streamId);
+      if (!normalizedId) {
+        return {};
+      }
+      const existingSession = state.terminalChunks[sessionId] ?? {};
+      const sessionChunks = Object.keys(existingSession).length > 0 ? { ...existingSession } : {};
+      const previous = sessionChunks[normalizedId];
+      sessionChunks[normalizedId] = {
+        chunk,
+        revision: (previous?.revision ?? 0) + 1,
+        timestamp: Date.now(),
+      };
+
+      return {
+        terminalChunks: {
+          ...state.terminalChunks,
+          [sessionId]: sessionChunks,
+        },
+      };
+    });
+  },
+
+  clearTerminalChunks: (sessionId: string, streamId?: string) => {
+    if (!sessionId) {
+      return;
+    }
+
+    set(state => {
+      const currentSession = state.terminalChunks[sessionId];
+      if (!currentSession) {
+        return {};
+      }
+
+      // Clear entire session map
+      if (!streamId) {
+        const next = { ...state.terminalChunks };
+        delete next[sessionId];
+        return { terminalChunks: next };
+      }
+
+      const normalizedId = normalizeTerminalStreamId(streamId);
+      const sessionChunks = { ...currentSession };
+      delete sessionChunks[streamId];
+      if (normalizedId && normalizedId !== streamId) {
+        delete sessionChunks[normalizedId];
+      }
+
+      if (Object.keys(sessionChunks).length === 0) {
+        const next = { ...state.terminalChunks };
+        delete next[sessionId];
+        return { terminalChunks: next };
+      }
+
+      return {
+        terminalChunks: {
+          ...state.terminalChunks,
+          [sessionId]: sessionChunks,
+        },
+      };
+    });
   },
   };
 });
