@@ -802,11 +802,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
       const fetchStream = async () => {
         try {
-          console.log(
-            `🌐 [RemoteAccess] Forwarding provider invocation request to ${url}${
-              queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-            }`
-          );
           const response = await fetch(
             `${url}${queryParams.size > 0 ? `?${queryParams.toString()}` : ''}`,
             {
@@ -820,9 +815,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
           );
 
           const contentType = response.headers.get('content-type');
-          console.log(
-            `📨 [RemoteAccess] Received response ${response.status} (${contentType ?? 'unknown'}) for ${fullPath}`
-          );
           response.headers.forEach((value, key) => {
             res.setHeader(key, value);
           });
@@ -848,14 +840,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
                   break;
                 }
                 if (value) {
-                  const decodedChunk = decoder.decode(value);
-                  console.log(
-                    `📡 [RemoteAccess] Forwarding provider-invocations SSE chunk (${decodedChunk.length} chars) for ${fullPath}`
-                  );
-                  console.log(
-                    `   ↳ ${decodedChunk.substring(0, 180).replace(/\n/g, '\\n')}\n`
-                  );
-                  res.write(decodedChunk);
+                  res.write(decoder.decode(value));
                 }
               }
             } catch (streamError) {
@@ -1057,12 +1042,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
             break;
           }
           if (value) {
-            const decodedChunk = decoder.decode(value);
-            console.log(
-              `📡 [RemoteAccess] Forwarding SSE chunk (${decodedChunk.length} chars) for ${fullPath}`
-            );
-            console.log(`   ↳ ${decodedChunk.substring(0, 180).replace(/\n/g, '\\n')}\n`);
-            res.write(decodedChunk);
+            res.write(decoder.decode(value));
           }
         }
       } catch (streamError) {
