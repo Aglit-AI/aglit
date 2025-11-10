@@ -445,6 +445,149 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   });
 
+  // Proxy root-level /session-assets requests (requires API key)
+  app.use('/session-assets', requireApiKey, async (req: any, res: any) => {
+    try {
+      const agentId = req.resolvedAgent?.agentId;
+      const rawPath = req.path || '/';
+      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+      // Security: Block path traversal attempts
+      if (normalizedPath.includes('..')) {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'Path traversal is not allowed',
+        });
+      }
+
+      const segments = normalizedPath.split('/').filter(Boolean);
+      if (!agentId || segments.length < 2 || segments[0] !== agentId) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Agent ID mismatch for session asset request',
+        });
+      }
+
+      let requestedSessionId: string | null = null;
+      try {
+        requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
+      } catch {
+        requestedSessionId = (segments[1] ?? '').trim() || null;
+      }
+
+      if (!requestedSessionId) {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'Session ID is required for session asset requests',
+        });
+      }
+
+      const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+      const allowedSessionIds = new Set<string>();
+
+      const addAllowedSessionId = (value: string | null) => {
+        if (typeof value === 'string' && value.trim().length > 0) {
+          allowedSessionIds.add(value.trim());
+        }
+      };
+
+      const collectSnapshotSessionIds = (snapshot: any) => {
+        if (!snapshot) {
+          return;
+        }
+
+        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.sessionId));
+        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.src));
+
+        const metadata = snapshot.metadata;
+        if (metadata && typeof metadata === 'object') {
+          addAllowedSessionId(
+            extractSessionIdFromCandidate(
+              metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
+            )
+          );
+
+          const metadataCandidates: Array<unknown> = [
+            metadata.sessionAssetUri,
+            metadata.sessionAssetURL,
+            metadata.screenshotPath,
+            metadata.hostScreenshotPath,
+            metadata.fileUri,
+            metadata.capturePath,
+          ];
+
+          metadataCandidates.forEach(candidate => {
+            const sessionId = extractSessionIdFromCandidate(candidate);
+            if (sessionId) {
+              addAllowedSessionId(sessionId);
+            }
+          });
+        }
+      };
+
+      const collectFromCollection = (collection: unknown) => {
+        if (!collection) {
+          return;
+        }
+        if (Array.isArray(collection)) {
+          collection.forEach(collectSnapshotSessionIds);
+          return;
+        }
+        if (typeof collection === 'object') {
+          Object.values(collection as Record<string, unknown>).forEach(entry => {
+            collectFromCollection(entry);
+          });
+        }
+      };
+
+      collectFromCollection(mapping?.browserSnapshotsBySession);
+      collectFromCollection(mapping?.terminalSnapshotsBySession);
+
+      if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Requested session asset is not available for this remote chat session',
+        });
+      }
+
+      const queryParams = new URLSearchParams();
+      for (const [key, value] of Object.entries(req.query || {})) {
+        if (Array.isArray(value)) {
+          value.forEach(entry => queryParams.append(key, String(entry)));
+        } else if (value !== undefined && value !== null) {
+          queryParams.append(key, String(value));
+        }
+      }
+
+      const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}${
+        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+      }`;
+      const response = await fetch(targetUrl, {
+        method: 'GET',
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text();
+        res.send(errorBody);
+        return;
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      res.end(Buffer.from(arrayBuffer));
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
+      });
+    }
+  });
+
   // Proxy /session-assets requests to the main server (requires API key)
   withChatApiPrefixes(prefix =>
     app.use(`${prefix}/session-assets`, requireApiKey, async (req: any, res: any) => {
@@ -452,6 +595,14 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         const agentId = req.resolvedAgent?.agentId;
         const rawPath = req.path || '/';
         const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+        // Security: Block path traversal attempts
+        if (normalizedPath.includes('..')) {
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Path traversal is not allowed',
+          });
+        }
 
       const segments = normalizedPath.split('/').filter(Boolean);
       if (!agentId || segments.length < 2 || segments[0] !== agentId) {
@@ -1344,11 +1495,33 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         }
         if (typeof entry === 'object' && typeof entry.phrase === 'string') {
           const trimmed = entry.phrase.trim();
-          return trimmed ? { phrase: trimmed } : null;
+          if (!trimmed) {
+            return null;
+          }
+
+          // Preserve tags if they exist
+          const rawTags = entry.tags;
+          if (Array.isArray(rawTags)) {
+            const sanitizedTags = rawTags
+              .filter((tag: any): tag is string => typeof tag === 'string')
+              .map((tag: string) => tag.trim())
+              .filter(Boolean);
+
+            return sanitizedTags.length > 0 ? { phrase: trimmed, tags: sanitizedTags } : { phrase: trimmed };
+          }
+
+          return { phrase: trimmed };
         }
         return null;
       })
-      .filter((value: any): value is { phrase: string } => Boolean(value?.phrase));
+      .filter((value: any): value is { phrase: string; tags?: string[] } => Boolean(value?.phrase));
+
+    console.log('[RemoteAccessServer] sanitizeAgentForRemote example phrases:', {
+      agentId: fallbackId,
+      inputCount: exampleSource.length,
+      outputCount: examplePhrases.length,
+      phrases: examplePhrases,
+    });
 
     const model =
       typeof base.model === 'string' && base.model.trim().length > 0 ? base.model.trim() : null;
@@ -1596,6 +1769,12 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
 
   return new Promise<any>((resolve, reject) => {
     const server = app.listen(port, host, () => {
+      // Disable timeouts for SSE connections
+      // Node.js default headersTimeout is 60 seconds, which kills SSE streams
+      server.timeout = 0; // Disable request timeout
+      server.headersTimeout = 0; // Disable headers timeout
+      server.keepAliveTimeout = 0; // Disable keep-alive timeout
+
       console.log(`🌐 Remote Access Server running on http://${host}:${port}`);
       console.log(`📊 Health check: http://${host}:${port}/health`);
       console.log(`💬 Chat endpoint: http://${host}:${port}/chat`);
@@ -1603,6 +1782,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       console.log(`💬 Remote Chats: http://${host}:${port}/public-chats`);
       console.log(`🔒 MCP endpoints: http://${host}:${port}/ (via subdomain routing)`);
       console.log('⚠️  This server is exposed to the internet via Cloudflare tunnel');
+      console.log('⏱️  Server timeouts disabled for SSE streaming support');
       resolve(server);
     });
 

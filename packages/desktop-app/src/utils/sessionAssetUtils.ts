@@ -5,6 +5,11 @@ const SHARED_ASSET_PREFIX = '~/.aglit-ai/';
 
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
 
+const isRemoteChatMode = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return (window as any).__PUBLIC_CHAT_MODE__ === true;
+};
+
 const buildFromSegments = (segments: string[]): string | undefined => {
   if (segments.length < 4) {
     return undefined;
@@ -19,17 +24,29 @@ const buildFromSegments = (segments: string[]): string | undefined => {
   const encodedSession = encodeURIComponent(sessionId);
   const encodedRest = rest.map(part => encodeURIComponent(part)).join('/');
 
-  return encodedRest
-    ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
-    : `/session-assets/${encodedAgent}/${encodedSession}`;
+  // In remote chat mode, prepend the API prefix
+  const prefix = isRemoteChatMode() ? '/remote-access/user/api' : '';
+  const basePath = `${prefix}/session-assets/${encodedAgent}/${encodedSession}`;
+
+  return encodedRest ? `${basePath}/${encodedRest}` : basePath;
 };
 
 const normalizeCandidate = (candidate: string): string => {
+  // Handle already-prefixed remote access paths
+  if (candidate.startsWith('/remote-access/public/api/session-assets/') ||
+      candidate.startsWith('/remote-access/user/api/session-assets/')) {
+    return candidate;
+  }
+
   if (candidate.startsWith('/api/session-assets/')) {
     return candidate;
   }
 
+  // Add remote chat prefix if needed
   if (candidate.startsWith('/session-assets/')) {
+    if (isRemoteChatMode()) {
+      return `/remote-access/user/api${candidate}`;
+    }
     return candidate;
   }
 
@@ -68,7 +85,10 @@ export function buildSessionAssetUrl(
   }
 
   const normalized = normalizeCandidate(candidate.trim());
-  if (normalized.startsWith('/session-assets/') || normalized.startsWith('/api/session-assets/')) {
+  if (normalized.startsWith('/session-assets/') ||
+      normalized.startsWith('/api/session-assets/') ||
+      normalized.startsWith('/remote-access/public/api/session-assets/') ||
+      normalized.startsWith('/remote-access/user/api/session-assets/')) {
     return normalized;
   }
 
@@ -124,7 +144,10 @@ const isSameOriginAsApi = (): boolean => {
 
 const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
   const startsWithSessionAsset =
-    path.startsWith('/session-assets/') || path.startsWith('/api/session-assets/');
+    path.startsWith('/session-assets/') ||
+    path.startsWith('/api/session-assets/') ||
+    path.startsWith('/remote-access/public/api/session-assets/') ||
+    path.startsWith('/remote-access/user/api/session-assets/');
   if (!startsWithSessionAsset) {
     return false;
   }

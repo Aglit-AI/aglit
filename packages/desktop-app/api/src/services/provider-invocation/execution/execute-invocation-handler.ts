@@ -862,7 +862,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             map: Map<string, FrameThrottleState>,
             sessionKey: string,
             interval: number,
-            emit: () => void
+            emit: () => void | Promise<void>
           ) => {
             const now = Date.now();
             let existingState = map.get(sessionKey);
@@ -872,9 +872,23 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             }
             const state = existingState;
 
+            const safeEmit = () => {
+              try {
+                const result = emit();
+                // Handle both sync and async callbacks
+                if (result && typeof result.then === 'function') {
+                  result.catch((error: Error) => {
+                    console.error('❌ [FrameEmission] Error in async frame emission:', error);
+                  });
+                }
+              } catch (error) {
+                console.error('❌ [FrameEmission] Error in frame emission:', error);
+              }
+            };
+
             if (now - state.lastSent >= interval) {
               state.lastSent = now;
-              emit();
+              safeEmit();
               return;
             }
 
@@ -887,7 +901,16 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 state.pending = null;
                 if (pendingEmit) {
                   state.lastSent = Date.now();
-                  pendingEmit();
+                  try {
+                    const result = pendingEmit();
+                    if (result && typeof result.then === 'function') {
+                      result.catch((error: Error) => {
+                        console.error('❌ [FrameEmission] Error in async frame emission:', error);
+                      });
+                    }
+                  } catch (error) {
+                    console.error('❌ [FrameEmission] Error in frame emission:', error);
+                  }
                 }
               }, delay);
             }

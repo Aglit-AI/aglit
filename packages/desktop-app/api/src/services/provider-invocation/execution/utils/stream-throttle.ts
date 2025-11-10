@@ -1,6 +1,6 @@
 export type FrameThrottleState = {
   lastSent: number;
-  pending: (() => void) | null;
+  pending: (() => void | Promise<void>) | null;
   timeout: NodeJS.Timeout | null;
 };
 

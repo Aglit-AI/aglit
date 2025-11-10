@@ -129,11 +129,26 @@ const normalizeExamplePhrases = (input: unknown): AgentConfig['examplePhrases'] 
         typeof (entry as { phrase?: unknown }).phrase === 'string' &&
         (entry as { phrase: string }).phrase.trim()
       ) {
-        return { phrase: (entry as { phrase: string }).phrase.trim() };
+        const trimmedPhrase = (entry as { phrase: string }).phrase.trim();
+
+        // Preserve tags if they exist
+        const rawTags = (entry as { tags?: unknown }).tags;
+        if (Array.isArray(rawTags)) {
+          const sanitizedTags = rawTags
+            .filter((tag): tag is string => typeof tag === 'string')
+            .map(tag => tag.trim())
+            .filter(Boolean);
+
+          return sanitizedTags.length > 0
+            ? { phrase: trimmedPhrase, tags: sanitizedTags }
+            : { phrase: trimmedPhrase };
+        }
+
+        return { phrase: trimmedPhrase };
       }
       return null;
     })
-    .filter((item): item is { phrase: string } => Boolean(item?.phrase));
+    .filter((item): item is { phrase: string; tags?: string[] } => Boolean(item?.phrase));
 };
 
 const normalizeAgentForRemoteChat = (agent: AgentConfig | null | undefined): AgentConfig | null => {
@@ -564,9 +579,22 @@ export function RemoteChatPage() {
     const injectedAgentConfig = (window as any).__AGENT_CONFIG__;
 
     if (injectedAgentId && injectedAgentConfig) {
-      console.log('Using injected agent config for remote chat:', injectedAgentId);
+      console.log('[RemoteChatPage] Using injected agent config:', {
+        agentId: injectedAgentId,
+        examplePhrasesCount: Array.isArray(injectedAgentConfig.examplePhrases)
+          ? injectedAgentConfig.examplePhrases.length
+          : 0,
+        examplePhrases: Array.isArray(injectedAgentConfig.examplePhrases)
+          ? injectedAgentConfig.examplePhrases
+          : [],
+      });
       setAgentId(injectedAgentId);
-      setAgent(normalizeAgentForRemoteChat(injectedAgentConfig as AgentConfig));
+      const normalized = normalizeAgentForRemoteChat(injectedAgentConfig as AgentConfig);
+      console.log('[RemoteChatPage] Normalized agent config:', {
+        examplePhrasesCount: normalized?.examplePhrases?.length ?? 0,
+        examplePhrases: normalized?.examplePhrases ?? [],
+      });
+      setAgent(normalized);
       setHasInjectedAgent(true);
     }
   }, []);
@@ -672,8 +700,14 @@ export function RemoteChatPage() {
       contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
     );
     const exampleFilters = params.getAll('examplePhraseFilter');
+    console.log('[RemoteChatPage] Parsing URL params:', {
+      url: window.location.href,
+      exampleFilters,
+      allParams: Object.fromEntries(params.entries()),
+    });
     if (exampleFilters.length === 0) {
       setSessionExampleFilterParam(null);
+      console.log('[RemoteChatPage] No example phrase filter in URL');
     } else if (exampleFilters.length === 1) {
       const raw = exampleFilters[0];
       const parts = raw
@@ -682,14 +716,18 @@ export function RemoteChatPage() {
         .filter(Boolean);
       if (parts.length === 0) {
         setSessionExampleFilterParam(null);
+        console.log('[RemoteChatPage] Empty example phrase filter');
       } else if (parts.length === 1) {
         setSessionExampleFilterParam(parts[0]);
+        console.log('[RemoteChatPage] Single example phrase filter:', parts[0]);
       } else {
         setSessionExampleFilterParam(parts);
+        console.log('[RemoteChatPage] Multiple example phrase filters:', parts);
       }
     } else {
       const normalized = exampleFilters.map(value => value.trim()).filter(Boolean);
       setSessionExampleFilterParam(normalized.length > 0 ? normalized : null);
+      console.log('[RemoteChatPage] Normalized example phrase filters:', normalized);
     }
   }, []);
 

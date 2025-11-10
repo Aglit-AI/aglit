@@ -197,7 +197,23 @@ class UnifiedAPIService {
         } else {
           try {
             const textBody = await response.text();
-            errorBody = textBody || null;
+            // Check if this is an HTML error page (tunnel/proxy error)
+            const isHtmlError = textBody &&
+              (textBody.trim().toLowerCase().startsWith('<!doctype') ||
+               textBody.trim().startsWith('<html') ||
+               textBody.includes('502 Bad Gateway') ||
+               textBody.includes('504 Gateway Timeout') ||
+               textBody.includes('Connecting to desktop agent'));
+
+            // Only capture non-HTML responses as error context
+            if (!isHtmlError && textBody) {
+              errorBody = textBody;
+            } else if (isHtmlError) {
+              // For HTML errors, use a generic message instead of full HTML
+              errorBody = `Tunnel Error (HTTP ${response.status})`;
+            } else {
+              errorBody = null;
+            }
           } catch {
             // Ignore text read errors
           }

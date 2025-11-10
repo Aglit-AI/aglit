@@ -249,7 +249,7 @@ Usage:
 
       if (isBinary) {
         const buffer = fs.readFileSync(filePath);
-        content.push(this.buildBinaryContent(buffer, filePath));
+        content.push(await this.buildBinaryContent(buffer, filePath));
       } else {
         // Read as text - return full content to the agent
         // (terminal output is truncated but tool result is complete)
@@ -394,11 +394,33 @@ Usage:
     return arg;
   }
 
-  private buildBinaryContent(buffer: Buffer, filePath: string): CallToolResult['content'][number] {
-    const mimeType = inferMimeTypeFromPath(filePath);
+  private async convertToWebP(buffer: Buffer): Promise<Buffer> {
+    const sharp = require('sharp');
+    return await sharp(buffer).webp({ quality: 100 }).toBuffer();
+  }
+
+  private async buildBinaryContent(buffer: Buffer, filePath: string): Promise<CallToolResult['content'][number]> {
+    let mimeType = inferMimeTypeFromPath(filePath);
+    let finalBuffer = buffer;
+
+    // For images >4MB, convert to WebP (full quality)
+    const SIZE_THRESHOLD = 4 * 1024 * 1024; // 4MB
+    const isImage = mimeType?.startsWith('image/');
+
+    if (isImage && buffer.length > SIZE_THRESHOLD) {
+      try {
+        console.log(`🔄 [ReadTool] Converting large image (${(buffer.length / 1024 / 1024).toFixed(2)}MB) to WebP`);
+        finalBuffer = await this.convertToWebP(buffer);
+        mimeType = 'image/webp';
+        console.log(`✅ [ReadTool] Compressed to ${(finalBuffer.length / 1024 / 1024).toFixed(2)}MB`);
+      } catch (error) {
+        console.warn('⚠️ [ReadTool] WebP conversion failed, using original:', error);
+      }
+    }
+
     return {
       type: 'image',
-      data: buffer.toString('base64'),
+      data: finalBuffer.toString('base64'),
       mimeType,
     };
   }
