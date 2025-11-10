@@ -1,43 +1,45 @@
 import {
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
   memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Keyboard, Loader2 } from 'lucide-react';
-
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
+import { Keyboard, Loader2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { usePageStore } from '../../../stores/pageStore';
-import { useSessionStreamingStore, type LiveStreamEntry } from '../../../stores/sessionStreamingStore';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import {
+  type LiveStreamEntry,
+  useSessionStreamingStore,
+} from '../../../stores/sessionStreamingStore';
 import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
 } from '../../../utils/annotationMetadata';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { CodePreview } from './CodePreview';
 import { SplitDiffPreview } from './SplitDiffPreview';
+import { TerminalStreamView } from './TerminalStreamView';
 import {
+  type RecordingCandidateBase,
   buildRecordingMetadata,
   formatRecordingLabels,
   isRecordingCandidateRelevant,
   normalizeStreamKind,
   sanitizeIdentifier,
   toNonEmptyString,
-  type RecordingCandidateBase
 } from './recordingMetadataUtils';
-import { TerminalStreamView } from './TerminalStreamView';
 import { resolveTerminalSessionIdentifier, useTerminalStream } from './useTerminalStream';
 
 const TRUNCATION_MARKER = '... [Output truncated';
@@ -194,6 +196,15 @@ function SessionViewerLiveStreamWindowComponent({
   const [selectedFileHistoryId, setSelectedFileHistoryId] = useState<string | null>(null);
   const userFileHistorySelectionRef = useRef(false);
 
+  // Fullscreen support for iframe context
+  const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Detect if running in remote chat (should use Fullscreen API instead of portal)
+  const isRemoteChat = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return (window as any).__PUBLIC_CHAT_MODE__ === true;
+  }, []);
 
   const owningSessionId = useMemo(() => {
     if (!streamKey) {
@@ -804,16 +815,12 @@ function SessionViewerLiveStreamWindowComponent({
     return extractMetadataFileHistory(combinedMetadata);
   }, [combinedMetadata]);
 
-  const streamLabel =
-    stream.title && stream.title.trim().length > 0 ? stream.title : 'Live Stream';
+  const streamLabel = stream.title && stream.title.trim().length > 0 ? stream.title : 'Live Stream';
   const headerDisplayTitle =
-    stream.kind === 'file'
-      ? shortenFileDisplayPath(assetFilePath ?? streamLabel)
-      : streamLabel;
-  const headerTitleTooltip =
-    stream.kind === 'file' ? assetFilePath ?? streamLabel : streamLabel;
+    stream.kind === 'file' ? shortenFileDisplayPath(assetFilePath ?? streamLabel) : streamLabel;
+  const headerTitleTooltip = stream.kind === 'file' ? (assetFilePath ?? streamLabel) : streamLabel;
 
-  const streamMediaText = streamMedia?.kind === 'text' ? streamMedia.text ?? '' : '';
+  const streamMediaText = streamMedia?.kind === 'text' ? (streamMedia.text ?? '') : '';
 
   const fileHistoryEntries = useMemo(() => {
     const sources: FileStreamHistoryEntry[] = [];
@@ -840,13 +847,13 @@ function SessionViewerLiveStreamWindowComponent({
       streamFileHistoryEntries: stream.fileHistory?.map(e => ({
         summary: e.summary,
         hasDiff: !!e.diffText,
-        diffLen: e.diffText?.length ?? 0
+        diffLen: e.diffText?.length ?? 0,
       })),
       allSourceEntries: sources.map(e => ({
         summary: e.summary,
         hasDiff: !!e.diffText,
-        diffLen: e.diffText?.length ?? 0
-      }))
+        diffLen: e.diffText?.length ?? 0,
+      })),
     });
 
     if (sources.length === 0 && streamMedia?.kind === 'text') {
@@ -879,7 +886,7 @@ function SessionViewerLiveStreamWindowComponent({
         diffLen: s.diffText?.length ?? 0,
         diffTextType: typeof s.diffText,
         diffTextValue: s.diffText?.substring(0, 50) ?? null,
-      }))
+      })),
     });
 
     const normalized = normalizeFileHistoryEntriesForView(sources, streamId);
@@ -897,7 +904,7 @@ function SessionViewerLiveStreamWindowComponent({
         diffLen: e.diffText?.length ?? 0,
         diffTextType: typeof e.diffText,
         updatedAt: e.updatedAt,
-      }))
+      })),
     });
 
     return sorted;
@@ -975,9 +982,7 @@ function SessionViewerLiveStreamWindowComponent({
   }, [fileHistoryEntries, selectedHistoryIndex]);
 
   const historyFilePath = extractHistoryFilePath(activeFileHistoryEntry);
-  const filePreviewText =
-    activeFileHistoryEntry?.snapshotText ??
-    streamMediaText;
+  const filePreviewText = activeFileHistoryEntry?.snapshotText ?? streamMediaText;
   const filePreviewFormat = activeFileHistoryEntry?.snapshotFormat ?? assetFormat;
   const filePreviewStatusMessage = activeFileHistoryEntry
     ? buildHistoryStatusMessage(activeFileHistoryEntry, formatRelativeTime)
@@ -1014,19 +1019,20 @@ function SessionViewerLiveStreamWindowComponent({
     totalEntries: fileHistoryEntries.length,
     hasDiffText: !!fileHistoryDiffText,
     diffLength: fileHistoryDiffText?.length ?? 0,
-    diffSource: activeFileHistoryEntry?.diffText ? 'stored' : activeFileHistoryEntry?.beforeSnapshot ? 'generated' : 'none',
+    diffSource: activeFileHistoryEntry?.diffText
+      ? 'stored'
+      : activeFileHistoryEntry?.beforeSnapshot
+        ? 'generated'
+        : 'none',
     hasBeforeSnapshot: !!activeFileHistoryEntry?.beforeSnapshot,
     beforeSnapshotLength: activeFileHistoryEntry?.beforeSnapshot?.length ?? 0,
     entrySummary: activeFileHistoryEntry?.summary,
   });
   const isFileHistoryViewActive = Boolean(activeFileHistoryEntry);
   const hasComparisonView = Boolean(isFileHistoryViewActive && previousFileHistoryEntry);
-  const previousFilePreviewText =
-    previousFileHistoryEntry?.snapshotText ?? streamMediaText;
-  const previousFilePreviewFormat =
-    previousFileHistoryEntry?.snapshotFormat ?? assetFormat;
-  const previousFilePreviewPath =
-    extractHistoryFilePath(previousFileHistoryEntry) ?? assetFilePath;
+  const previousFilePreviewText = previousFileHistoryEntry?.snapshotText ?? streamMediaText;
+  const previousFilePreviewFormat = previousFileHistoryEntry?.snapshotFormat ?? assetFormat;
+  const previousFilePreviewPath = extractHistoryFilePath(previousFileHistoryEntry) ?? assetFilePath;
   const previousFilePreviewStatusMessage = previousFileHistoryEntry
     ? buildHistoryStatusMessage(previousFileHistoryEntry, formatRelativeTime)
     : null;
@@ -1295,7 +1301,7 @@ function SessionViewerLiveStreamWindowComponent({
 
       if (typeof option.turnIndex === 'number') {
         const existing = turnSelections.get(option.turnIndex);
-        const existingScore = existing ? existing.updatedAt ?? 0 : -Infinity;
+        const existingScore = existing ? (existing.updatedAt ?? 0) : -Infinity;
         const candidateScore = option.updatedAt ?? 0;
         const preferCandidate =
           candidateScore > existingScore ||
@@ -1396,7 +1402,9 @@ function SessionViewerLiveStreamWindowComponent({
     }
 
     const defaultRecordingId =
-      recordingOptions.length > 0 ? recordingOptions[recordingOptions.length - 1]?.id ?? null : null;
+      recordingOptions.length > 0
+        ? (recordingOptions[recordingOptions.length - 1]?.id ?? null)
+        : null;
     const selectedOptionExists = selectedRecordingId
       ? recordingOptions.some(option => option.id === selectedRecordingId)
       : false;
@@ -1428,7 +1436,10 @@ function SessionViewerLiveStreamWindowComponent({
     }
 
     const shouldFallbackToLive =
-      liveModeAvailable && !streamFinished && !isSessionPaused && !userRecordingSelectionRef.current;
+      liveModeAvailable &&
+      !streamFinished &&
+      !isSessionPaused &&
+      !userRecordingSelectionRef.current;
 
     if (shouldFallbackToLive && selectedRecordingId !== null) {
       setSelectedRecordingId(null);
@@ -1535,7 +1546,7 @@ function SessionViewerLiveStreamWindowComponent({
     : isRecordingViewActive
       ? 'Interaction disabled for recordings'
       : !liveModeAvailable
-        ? liveModeDisabledReason ?? 'Live stream is no longer available.'
+        ? (liveModeDisabledReason ?? 'Live stream is no longer available.')
         : !interactionModeEnabled
           ? 'Enable interaction mode first'
           : !supportsTyping
@@ -1547,7 +1558,10 @@ function SessionViewerLiveStreamWindowComponent({
                 : 'Send keyboard input to the browser';
 
   const showBrowserNavigationBar =
-    isBrowserVideoStream && interactionModeEnabled && !isRecordingViewActive && !interactionDisabledReason;
+    isBrowserVideoStream &&
+    interactionModeEnabled &&
+    !isRecordingViewActive &&
+    !interactionDisabledReason;
 
   const isNavigateActionDisabled =
     !showBrowserNavigationBar ||
@@ -2702,8 +2716,7 @@ function SessionViewerLiveStreamWindowComponent({
 
     const shouldEnableBrowserHighFps =
       isBrowserVideoStream && isStreamActive && !isRecordingViewActive;
-    const shouldEnableDesktopHighFps =
-      isDesktopStream && isStreamActive && !isRecordingViewActive;
+    const shouldEnableDesktopHighFps = isDesktopStream && isStreamActive && !isRecordingViewActive;
 
     const applyHighFpsChanges = async () => {
       if (highFpsStateRef.current.browser !== shouldEnableBrowserHighFps) {
@@ -2815,10 +2828,54 @@ function SessionViewerLiveStreamWindowComponent({
     };
   }, [api, streamKey]);
 
-  const toggleExpanded = useCallback(() => {
-    setIsExpanded(previous => !previous);
-  }, []);
+  // Handle fullscreen changes when using Fullscreen API (remote chat)
+  useEffect(() => {
+    if (!isRemoteChat) return;
 
+    const handleFullscreenChange = () => {
+      const isCurrentlyFullscreen = document.fullscreenElement === fullscreenContainerRef.current;
+      setIsFullscreen(isCurrentlyFullscreen);
+      // Sync isExpanded state with fullscreen state
+      if (!isCurrentlyFullscreen && isExpanded) {
+        setIsExpanded(false);
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, [isRemoteChat, isExpanded]);
+
+  const toggleExpanded = useCallback(() => {
+    if (isRemoteChat) {
+      // Use Fullscreen API in remote chat
+      if (!isExpanded && fullscreenContainerRef.current) {
+        fullscreenContainerRef.current
+          .requestFullscreen()
+          .then(() => {
+            setIsExpanded(true);
+            setIsFullscreen(true);
+          })
+          .catch(err => {
+            console.warn('[SessionViewerLiveStreamWindow] Fullscreen request failed:', err);
+            // Fall back to portal if Fullscreen API fails
+            setIsExpanded(true);
+          });
+      } else {
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(err => {
+            console.warn('[SessionViewerLiveStreamWindow] Exit fullscreen failed:', err);
+          });
+        }
+        setIsExpanded(false);
+        setIsFullscreen(false);
+      }
+    } else {
+      // Use portal in desktop app
+      setIsExpanded(previous => !previous);
+    }
+  }, [isRemoteChat, isExpanded]);
 
   if (typeof document === 'undefined') {
     return null;
@@ -3140,7 +3197,7 @@ function SessionViewerLiveStreamWindowComponent({
             <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm font-semibold text-slate-200">
               {liveModeAvailable
                 ? 'Stream preview is not available.'
-                : liveModeDisabledReason ?? 'Live stream is unavailable.'}
+                : (liveModeDisabledReason ?? 'Live stream is unavailable.')}
             </div>
           )}
 
@@ -3173,7 +3230,8 @@ function SessionViewerLiveStreamWindowComponent({
             </div>
             <div className="flex gap-3 overflow-x-auto pb-1 pr-1">
               {fileHistoryEntries.map(entry => {
-                const isSelected = isFileHistoryViewActive && activeFileHistoryEntry?.id === entry.id;
+                const isSelected =
+                  isFileHistoryViewActive && activeFileHistoryEntry?.id === entry.id;
                 const operationLabel = formatHistoryOperationLabel(entry.operation);
                 const snippet = buildHistorySnippet(entry);
 
@@ -3256,9 +3314,7 @@ function SessionViewerLiveStreamWindowComponent({
                   : 'Captured recently';
                 const durationLabel = formatRecordingDuration(option.durationMs);
                 const turnLabel =
-                  typeof option.turnIndex === 'number'
-                    ? `Turn ${option.turnIndex + 1}`
-                    : 'Replay';
+                  typeof option.turnIndex === 'number' ? `Turn ${option.turnIndex + 1}` : 'Replay';
 
                 return (
                   <button
@@ -3331,7 +3387,7 @@ function SessionViewerLiveStreamWindowComponent({
                 <p className="mt-2 text-[12px] text-slate-400">
                   {liveModeAvailable
                     ? 'Watch the current live stream.'
-                    : liveModeDisabledReason ?? 'Live stream is no longer available.'}
+                    : (liveModeDisabledReason ?? 'Live stream is no longer available.')}
                 </p>
               </button>
             </div>
@@ -3364,7 +3420,21 @@ function SessionViewerLiveStreamWindowComponent({
     : 'bg-slate-950/70 backdrop-blur-md';
 
   if (isExpanded) {
-    // Use portal to document.body for expanded view
+    // In remote chat, render in-place with fullscreen styles (Fullscreen API handles the expansion)
+    if (isRemoteChat) {
+      return (
+        <div
+          ref={fullscreenContainerRef}
+          className="fixed inset-0 z-[100050] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 sm:p-8"
+        >
+          <div className="flex w-full justify-center px-0">
+            <div className="w-full max-w-screen-xl">{windowContent}</div>
+          </div>
+        </div>
+      );
+    }
+
+    // In desktop app, use portal to document.body as before
     return ReactDOM.createPortal(
       <div className="fixed inset-0 z-[100050] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 sm:p-8">
         <div className="flex w-full justify-center px-0">
@@ -3389,7 +3459,10 @@ function SessionViewerLiveStreamWindowComponent({
       zIndex={100010}
     >
       <div className="flex h-full w-full min-h-0 flex-1 justify-end">
-        <div className="h-full w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl">
+        <div
+          ref={isRemoteChat ? fullscreenContainerRef : null}
+          className="h-full w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl"
+        >
           {windowContent}
         </div>
       </div>
@@ -3488,8 +3561,7 @@ const FileTextPreview = ({
   fallbackLabel,
 }: FileTextPreviewProps) => {
   const sanitizedText = stripTruncationNotice(text);
-  const resolvedFormat =
-    format && format !== 'plain' ? format : inferFormatFromPath(filePath);
+  const resolvedFormat = format && format !== 'plain' ? format : inferFormatFromPath(filePath);
   const languageLabel = formatLanguageLabel(resolvedFormat);
   const displayLabel = shortenFileDisplayPath(filePath ?? fallbackLabel ?? 'File');
 
@@ -3570,10 +3642,8 @@ const normalizeFileHistoryEntriesForView = (
       typeof entry.summary === 'string' && entry.summary.trim().length > 0
         ? entry.summary
         : 'File updated';
-    const normalizedSnapshotText =
-      typeof entry.snapshotText === 'string' ? entry.snapshotText : '';
-    const normalizedUpdatedAt =
-      typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now();
+    const normalizedSnapshotText = typeof entry.snapshotText === 'string' ? entry.snapshotText : '';
+    const normalizedUpdatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now();
     const normalizedOperation =
       typeof entry.operation === 'string' && entry.operation.trim().length > 0
         ? entry.operation
@@ -3586,8 +3656,7 @@ const normalizeFileHistoryEntriesForView = (
       snapshotText: normalizedSnapshotText,
       updatedAt: normalizedUpdatedAt,
       operation: normalizedOperation,
-      snapshotFormat:
-        typeof entry.snapshotFormat === 'string' ? entry.snapshotFormat : null,
+      snapshotFormat: typeof entry.snapshotFormat === 'string' ? entry.snapshotFormat : null,
       beforeSnapshot: typeof entry.beforeSnapshot === 'string' ? entry.beforeSnapshot : null,
       diffText: typeof entry.diffText === 'string' ? entry.diffText : null,
       diffFormat: typeof entry.diffFormat === 'string' ? entry.diffFormat : null,
@@ -3628,7 +3697,7 @@ const buildHistorySnippet = (entry: FileStreamHistoryEntry): string => {
   const source =
     typeof entry.diffText === 'string' && entry.diffText.trim().length > 0
       ? entry.diffText
-      : entry.snapshotText ?? '';
+      : (entry.snapshotText ?? '');
   return source
     .split('\n')
     .slice(0, 4)
@@ -3637,9 +3706,7 @@ const buildHistorySnippet = (entry: FileStreamHistoryEntry): string => {
     .trim();
 };
 
-const extractHistoryFilePath = (
-  entry: FileStreamHistoryEntry | null
-): string | undefined => {
+const extractHistoryFilePath = (entry: FileStreamHistoryEntry | null): string | undefined => {
   if (!entry || !entry.metadata || typeof entry.metadata !== 'object') {
     return undefined;
   }
@@ -3686,7 +3753,7 @@ const generateUnifiedDiff = (
 
   while (beforeIndex < beforeLines.length || afterIndex < afterLines.length) {
     // Find next difference
-    let contextStart = beforeIndex;
+    const contextStart = beforeIndex;
     while (
       beforeIndex < beforeLines.length &&
       afterIndex < afterLines.length &&
@@ -3703,9 +3770,15 @@ const generateUnifiedDiff = (
 
       // Calculate the range
       const beforeStart = contextBefore + 1;
-      const beforeCount = Math.min(beforeLines.length - contextBefore, beforeIndex - contextBefore + 10);
+      const beforeCount = Math.min(
+        beforeLines.length - contextBefore,
+        beforeIndex - contextBefore + 10
+      );
       const afterStart = contextBefore + 1;
-      const afterCount = Math.min(afterLines.length - contextBefore, afterIndex - contextBefore + 10);
+      const afterCount = Math.min(
+        afterLines.length - contextBefore,
+        afterIndex - contextBefore + 10
+      );
 
       diffLines.push(`@@ -${beforeStart},${beforeCount} +${afterStart},${afterCount} @@`);
 
@@ -3730,7 +3803,8 @@ const generateUnifiedDiff = (
       let addedCount = 0;
       while (
         afterIndex < afterLines.length &&
-        (beforeIndex >= beforeLines.length || beforeLines[beforeIndex] !== afterLines[afterIndex]) &&
+        (beforeIndex >= beforeLines.length ||
+          beforeLines[beforeIndex] !== afterLines[afterIndex]) &&
         addedCount < 100
       ) {
         diffLines.push(`+${afterLines[afterIndex]}`);
