@@ -1,7 +1,7 @@
 import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
 
 const ENABLE_SESSION_EVENTS_DEBUG_LOGS = false;
-const ENABLE_TERMINAL_EVENT_LOGS = true;
+const ENABLE_TERMINAL_EVENT_LOGS = false;
 
 const TERMINAL_EVENT_TOKENS = ['terminal_stream', 'terminal'];
 
@@ -255,10 +255,6 @@ class SessionEventsManager {
             console.log(
               `📥 [SessionEventsManager] Received chunk (${chunk.length} bytes):`,
               chunk.substring(0, 200)
-            );
-          } else if (ENABLE_TERMINAL_EVENT_LOGS) {
-            console.log(
-              `📥 [SessionEventsManager] Chunk received for ${sessionId} (${chunk.length} bytes)`
             );
           }
           buffer += chunk;
