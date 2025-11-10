@@ -610,6 +610,21 @@ export class DesktopService {
   }
 
   /**
+   * Generate expected recording path for a stream (to be used for frontend polling before synthesis completes)
+   */
+  generateExpectedRecordingPath(
+    sessionId: string,
+    agentId: string,
+    streamId: string,
+    category: 'desktop' | 'app' = 'desktop'
+  ): string {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const baseName = this.sanitizeFilenameSegment(streamId, 'app');
+    const videoFilename = `${baseName}-${timestamp}.mp4`;
+    return this.generateSessionAssetUri(sessionId, agentId, videoFilename, category);
+  }
+
+  /**
    * Generate thumbnail from video using ffmpeg
    */
   async generateThumbnail(videoPath: string, outputPath: string): Promise<boolean> {
@@ -823,6 +838,15 @@ export class DesktopService {
           : `${baseName}-${timestamp}.png`;
       const videoHostPath = path.join(sessionPath, videoFilename);
       const thumbnailHostPath = path.join(sessionPath, thumbnailFilename);
+
+      // Generate expected recording path BEFORE synthesis starts so frontend can poll it
+      const expectedRecordingPath = this.generateSessionAssetUri(
+        sessionId,
+        agentId,
+        videoFilename,
+        targetCategory
+      );
+      recordingPath = expectedRecordingPath;
 
       const synthesizedVideo = await this.synthesizeVideoFromFrames(
         frameAssetsDir,

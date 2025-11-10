@@ -3914,7 +3914,7 @@ export class RemoteAccessService extends EventEmitter {
     // Listen for tunnel URL in stdout
     tunnelProcess.stdout?.on('data', (data: Buffer) => {
       const output = data.toString();
-      this.debug(`[${agentId}] stdout: ${output}`);
+      this.log(`[${agentId}] cloudflared stdout: ${output.trim()}`);
 
       const matchedUrl = this.extractTunnelUrlFromOutput(output, provider);
       if (matchedUrl) {
@@ -3925,7 +3925,7 @@ export class RemoteAccessService extends EventEmitter {
     // Listen for tunnel URL in stderr (cloudflared outputs to stderr)
     tunnelProcess.stderr?.on('data', (data: Buffer) => {
       const output = data.toString();
-      this.debug(`[${agentId}] stderr: ${output}`);
+      this.log(`[${agentId}] cloudflared stderr: ${output.trim()}`);
 
       const tunnelUrl = this.extractTunnelUrlFromOutput(output, provider);
 

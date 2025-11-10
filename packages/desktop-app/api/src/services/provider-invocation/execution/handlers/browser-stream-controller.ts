@@ -11,6 +11,7 @@ import {
   BrowserStreamState,
   InvocationStreamRegistry,
 } from './stream-registry';
+import { compressFrameIfNeeded } from './stream-controller-utils';
 
 const SESSION_READY_TIMEOUT_MS = 15_000;
 const SESSION_READY_POLL_INTERVAL_MS = 100;
@@ -25,7 +26,7 @@ export interface BrowserStreamControllerDeps {
     map: Map<string, FrameThrottleState>,
     key: string,
     interval: number,
-    emit: () => void
+    emit: () => void | Promise<void>
   ) => void;
   safeWrite: (event: Record<string, unknown>) => void;
 }
@@ -330,7 +331,7 @@ export const createBrowserStreamController = (
             receivedAt,
           };
 
-          const emit = () => {
+          const emit = async () => {
             const sentAt = Date.now();
             const payloadMetadata = {
               ...metadata,
@@ -338,13 +339,16 @@ export const createBrowserStreamController = (
               delayMs: Math.max(0, sentAt - receivedAt),
             };
 
+            // Compress frame if needed to prevent SSE fragmentation
+            const { frameData, format } = await compressFrameIfNeeded(frame.data, frame.format);
+
             safeWrite({
               type: 'browser_stream_frame',
               data: {
                 sessionId,
                 toolName: toolLabel,
-                format: frame.format,
-                frame: frame.data,
+                format,
+                frame: frameData,
                 metadata: payloadMetadata,
                 ...(focusRequested ? { focus: true } : {}),
               },

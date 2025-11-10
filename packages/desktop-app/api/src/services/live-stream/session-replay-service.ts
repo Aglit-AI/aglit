@@ -497,6 +497,18 @@ export class SessionReplayService {
         : {};
     metadata.recordingPending = true;
     metadata.streamKind = (metadata.streamKind as string | undefined) ?? streamType;
+
+    // Generate expected recording path so frontend can start polling it immediately
+    const desktopService = container.resolve(DesktopService);
+    const targetCategory = streamType === 'app' ? 'app' : 'desktop';
+    const expectedRecordingPath = desktopService.generateExpectedRecordingPath(
+      sessionId,
+      agentId,
+      streamId,
+      targetCategory
+    );
+    metadata.recordingPath = expectedRecordingPath;
+
     (existingMedia as any).metadata = metadata;
 
     this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
@@ -763,6 +775,23 @@ export class SessionReplayService {
               console.log(
                 `🎥 [SessionReplayService] Generating video recording for ${streamId} from frame: ${lastFramePath}`
               );
+
+              // Extract expected filename from metadata if it was pre-generated
+              const expectedRecordingPath =
+                existingMedia?.metadata &&
+                typeof (existingMedia.metadata as Record<string, unknown>).recordingPath === 'string'
+                  ? ((existingMedia.metadata as Record<string, unknown>).recordingPath as string)
+                  : null;
+              let expectedFilename = expectedRecordingPath
+                ? decodeURIComponent(expectedRecordingPath.split('/').pop() ?? '')
+                : undefined;
+
+              // Ensure video filename has .mp4 extension when synthesizing from frames
+              // If the existing filename has an image extension (.jpg, .png, etc.), replace it with .mp4
+              if (expectedFilename && /\.(jpg|jpeg|png|webp)$/i.test(expectedFilename)) {
+                expectedFilename = expectedFilename.replace(/\.(jpg|jpeg|png|webp)$/i, '.mp4');
+              }
+
               recordingInfo = await desktopService.ensureDesktopRecordingAssetsFromImage(
                 sessionId,
                 agentId,
@@ -773,6 +802,7 @@ export class SessionReplayService {
                   fps: entryStreamType === 'app' ? 10 : 6,
                   preset: entryStreamType === 'app' ? 'faster' : 'veryfast',
                   targetCategory: entryStreamType === 'app' ? 'app' : 'desktop',
+                  videoFilename: expectedFilename,
                 }
               );
               if (recordingInfo?.recordingPath) {
