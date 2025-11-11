@@ -33,6 +33,7 @@ import { UserInformationService } from '../services/user/user-information-servic
 import { VMProfileService } from '../services/vm-profile-service';
 import { VMService } from '../services/vm-service';
 import { SessionReplayService } from '../services/live-stream/session-replay-service';
+import { LiveStreamStateService } from '../services/live-stream/live-stream-state-service';
 
 class RemoteAccessServiceStub {
   async getRemoteAccessMapping(): Promise<null> {
@@ -176,6 +177,16 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         if (!container.isRegistered(DesktopService)) {
           container.registerInstance(DesktopService, desktopService);
         }
+      }
+
+      const liveStreamStateService = container.isRegistered(LiveStreamStateService)
+        ? container.resolve(LiveStreamStateService)
+        : container.resolve(LiveStreamStateService);
+      if (!container.isRegistered(LiveStreamStateService)) {
+        container.registerInstance(LiveStreamStateService, liveStreamStateService);
+      }
+      if (!container.isRegistered('LiveStreamStateService')) {
+        container.registerInstance('LiveStreamStateService', liveStreamStateService);
       }
 
       const sessionReplayService = container.isRegistered(SessionReplayService)

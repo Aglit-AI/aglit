@@ -381,7 +381,9 @@ export function createProviderInvocationRouter(
         const { sessionId } = req.params;
 
         if (!sessionId) {
-          res.status(400).json({ success: false, error: 'Session ID is required' });
+          // SSE headers are already set by BaseRouter, so use SSE format for errors
+          res.write(`data: ${JSON.stringify({ type: 'error', error: 'Session ID is required' })}\n\n`);
+          res.end();
           return;
         }
 
@@ -390,10 +392,9 @@ export function createProviderInvocationRouter(
         const session = activeSessions.find(s => s.sessionId === sessionId);
 
         if (!session) {
-          res.status(404).json({
-            success: false,
-            error: `No active session found with ID: ${sessionId}`,
-          });
+          // SSE headers are already set by BaseRouter, so use SSE format for errors
+          res.write(`data: ${JSON.stringify({ type: 'error', error: `No active session found with ID: ${sessionId}` })}\n\n`);
+          res.end();
           return;
         }
 
