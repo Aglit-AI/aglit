@@ -402,6 +402,109 @@ function SessionViewerLiveStreamWindowComponent({
     (streamMedia?.kind === 'text' && streamMedia.format === 'ansi') ||
     stream.id.includes(':terminal');
 
+  // Frame-based playback for desktop/app/browser streams
+  const isDesktopOrAppStream =
+    stream.kind === 'desktop' || stream.kind === 'app' || stream.kind === 'browser';
+  const isFramePlayback = isDesktopOrAppStream;
+
+  let frames: Array<{ path: string; index: number; timestamp: number }> = [];
+
+  // Generate frames from metadata
+  if (isFramePlayback && owningSessionId && streamId) {
+    const sanitizedStreamId = streamId.replace(/:/g, '_');
+    const previewFramePath =
+      mediaMetadata && typeof mediaMetadata === 'object'
+        ? (mediaMetadata as Record<string, unknown>).previewFramePath ||
+          (mediaMetadata as Record<string, unknown>).previewFrameLocalPath
+        : null;
+
+    if (typeof previewFramePath === 'string' && previewFramePath.includes('/frames/')) {
+      // Extract agentId from previewFramePath
+      let agentIdForFrames: string | null = null;
+      if (previewFramePath.includes('aglit-session://agents/')) {
+        const agentMatch = previewFramePath.match(/aglit-session:\/\/agents\/([^/]+)\//);
+        if (agentMatch) {
+          agentIdForFrames = agentMatch[1];
+        }
+      }
+
+      if (agentIdForFrames) {
+        const match = previewFramePath.match(/frame-(\d+)\./);
+        if (match) {
+          const lastFrameNum = parseInt(match[1], 10);
+          frames = Array.from({ length: lastFrameNum + 1 }, (_, i) => ({
+            path: `aglit-session://agents/${agentIdForFrames}/sessions/${owningSessionId}/live-streams/${sanitizedStreamId}/frames/frame-${String(i).padStart(6, '0')}.jpg`,
+            index: i,
+            timestamp: Date.now() + i * 1000,
+          }));
+        }
+      }
+    }
+  }
+
+  const actionHistory =
+    mediaMetadata && typeof mediaMetadata === 'object'
+      ? (mediaMetadata as Record<string, unknown>).actionHistory
+      : null;
+  const actions = Array.isArray(actionHistory) ? actionHistory : [];
+
+  const [currentFrameIndex, setCurrentFrameIndex] = useState(() => Math.max(0, frames.length - 1));
+
+  useEffect(() => {
+    if (frames.length > 0) {
+      setCurrentFrameIndex(frames.length - 1);
+    }
+  }, [frames.length]);
+
+  const currentFrame = useMemo(() => {
+    if (!isFramePlayback || frames.length === 0) {
+      return null;
+    }
+    const index = Math.min(currentFrameIndex, frames.length - 1);
+    const frame = frames[index];
+    if (!frame || typeof frame !== 'object') {
+      return null;
+    }
+    return {
+      path: frame.path,
+      index: frame.index,
+      timestamp: frame.timestamp,
+    };
+  }, [isFramePlayback, frames, currentFrameIndex]);
+
+  const currentFrameSrc = useMemo(() => {
+    if (!currentFrame) {
+      return null;
+    }
+    return resolveSessionAssetSrc([currentFrame.path]);
+  }, [currentFrame]);
+
+  const currentAction = useMemo(() => {
+    if (!currentFrame || actions.length === 0) {
+      return null;
+    }
+    let closestAction = null;
+    let minTimeDiff = Infinity;
+    for (const action of actions) {
+      if (!action || typeof action !== 'object') continue;
+      const actionObj = action as Record<string, unknown>;
+      const actionTimestamp = actionObj.timestamp as number;
+      const timeDiff = Math.abs(actionTimestamp - currentFrame.timestamp);
+      if (timeDiff < minTimeDiff) {
+        minTimeDiff = timeDiff;
+        closestAction = actionObj;
+      }
+    }
+    if (closestAction && minTimeDiff < 2000) {
+      return {
+        type: closestAction.type as string,
+        description: closestAction.description as string,
+        coordinates: closestAction.coordinates as any,
+      };
+    }
+    return null;
+  }, [currentFrame, actions]);
+
   useEffect(() => {
     if (!isInteractiveStream) {
       if (interactionModeEnabled) {
@@ -2985,6 +3088,88 @@ function SessionViewerLiveStreamWindowComponent({
                 </div>
               ) : null}
             </div>
+          ) : isFramePlayback && frames.length > 0 ? (
+            <div className="flex h-full w-full flex-col bg-black overflow-hidden">
+              {/* Current frame display - full screen fit */}
+              <div className="relative flex flex-1 items-center justify-center min-h-0">
+                <img
+                  src={currentFrameSrc ?? ''}
+                  alt={`Frame ${currentFrame?.index ?? 0}`}
+                  className="h-full w-full select-none object-contain"
+                  draggable={false}
+                />
+                {currentAction?.coordinates && (
+                  <div
+                    className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse"
+                    style={{
+                      left: `${currentAction.coordinates.x}px`,
+                      top: `${currentAction.coordinates.y}px`,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                  />
+                )}
+                {currentAction?.description && (
+                  <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60">
+                    {currentAction.description}
+                  </div>
+                )}
+              </div>
+
+              {/* Horizontal scrollable frame thumbnails */}
+              <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900">
+                <div
+                  ref={el => {
+                    if (el && frames.length > 0) {
+                      // Scroll to the right (last frame) when mounted
+                      requestAnimationFrame(() => {
+                        el.scrollLeft = el.scrollWidth;
+                      });
+                    }
+                  }}
+                  className="flex gap-2 overflow-x-auto p-3 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
+                >
+                  {frames.map((frame, idx) => {
+                    const frameSrc = resolveSessionAssetSrc([frame.path]);
+                    const isActive = idx === currentFrameIndex;
+
+                    // Find action for this frame
+                    const frameAction = actions.find((action: any) => {
+                      if (!action || typeof action !== 'object') return false;
+                      const actionTimestamp = action.timestamp as number;
+                      const timeDiff = Math.abs(actionTimestamp - frame.timestamp);
+                      return timeDiff < 2000;
+                    });
+
+                    return (
+                      <div
+                        key={idx}
+                        onClick={() => setCurrentFrameIndex(idx)}
+                        className={`flex-shrink-0 cursor-pointer transition-all ${
+                          isActive
+                            ? 'ring-2 ring-sky-500 scale-105'
+                            : 'opacity-60 hover:opacity-100 hover:scale-105'
+                        }`}
+                      >
+                        <div className="relative">
+                          <img
+                            src={frameSrc}
+                            alt={`Frame ${idx + 1}`}
+                            className="h-20 w-32 object-cover rounded border border-slate-700"
+                            draggable={false}
+                          />
+                          {frameAction && (
+                            <div className="absolute bottom-1 left-1 right-1 bg-slate-900/90 px-1 py-0.5 text-[10px] text-slate-200 truncate rounded">
+                              {(frameAction as any).description}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-center text-[10px] text-slate-400 mt-1">{idx + 1}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           ) : streamMedia?.kind === 'video' ? (
             <div className="relative h-full w-full flex items-center justify-center bg-black">
               <video
@@ -3245,104 +3430,6 @@ function SessionViewerLiveStreamWindowComponent({
               </button>
             </div>
           </div>
-        ) : recordingOptions.length > 0 || stream.status === 'running' ? (
-          <div className="border-t border-slate-800/70 bg-slate-900/80 px-4 py-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">
-                {recordingOptions.length > 0 ? 'Available Replays' : 'Live Stream'}
-              </span>
-              {isRecordingViewActive && activeRecording?.updatedAt ? (
-                <span className="text-[11px] text-slate-500">
-                  Recorded {formatRelativeTime(activeRecording.updatedAt)}
-                </span>
-              ) : null}
-            </div>
-            <div className="flex gap-3 overflow-x-auto pb-1 pr-1">
-              {recordingOptions.map(option => {
-                const isSelected = isRecordingViewActive && activeRecording?.id === option.id;
-                const captureLabel = option.updatedAt
-                  ? formatRelativeTime(option.updatedAt)
-                  : 'Captured recently';
-                const durationLabel = formatRecordingDuration(option.durationMs);
-                const turnLabel =
-                  typeof option.turnIndex === 'number' ? `Turn ${option.turnIndex + 1}` : 'Replay';
-
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onClick={() => {
-                      userRecordingSelectionRef.current = true;
-                      setSelectedRecordingId(option.id);
-                    }}
-                    className={`group relative flex min-w-[160px] flex-col overflow-hidden rounded-xl border text-left shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                      isSelected
-                        ? 'border-sky-400/70 bg-sky-400/10'
-                        : 'border-slate-700/60 bg-slate-950/60 hover:border-slate-500/70'
-                    }`}
-                  >
-                    <div className="relative h-28 w-full overflow-hidden bg-slate-950">
-                      {option.thumbnail ? (
-                        <img
-                          src={option.thumbnail}
-                          alt="Replay thumbnail"
-                          className="h-full w-full object-cover transition group-hover:scale-105"
-                        />
-                      ) : (
-                        <video
-                          key={`${option.id}-thumb`}
-                          src={option.src}
-                          className="h-full w-full object-cover opacity-90 transition group-hover:scale-105"
-                          muted
-                          preload="metadata"
-                        />
-                      )}
-                      <div className="absolute top-2 right-2 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-200 shadow">
-                        {turnLabel}
-                      </div>
-                      <div className="absolute left-2 bottom-2 rounded-md bg-slate-950/80 px-2 py-0.5 text-[10px] font-medium text-slate-100">
-                        {durationLabel ?? captureLabel}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!liveModeAvailable) {
-                    return;
-                  }
-                  userRecordingSelectionRef.current = true;
-                  setSelectedRecordingId(null);
-                }}
-                disabled={!liveModeAvailable}
-                className={`flex min-w-[180px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                  liveModeAvailable
-                    ? !isRecordingViewActive
-                      ? 'border-emerald-400/70 bg-emerald-400/15 text-emerald-50'
-                      : 'border-slate-700/60 bg-slate-950/60 text-slate-300 hover:border-slate-500/70'
-                    : 'border-slate-800/60 bg-slate-950/60 text-slate-500 opacity-70 cursor-not-allowed'
-                }`}
-                title={liveModeDisabledReason ?? undefined}
-              >
-                <div
-                  className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] ${
-                    liveModeAvailable
-                      ? 'border border-emerald-500/60 bg-emerald-500/15 text-emerald-100'
-                      : 'border border-slate-800/60 bg-slate-900/70 text-slate-400'
-                  }`}
-                >
-                  {liveModeAvailable ? 'View Live' : 'Live Unavailable'}
-                </div>
-                <p className="mt-2 text-[12px] text-slate-400">
-                  {liveModeAvailable
-                    ? 'Watch the current live stream.'
-                    : (liveModeDisabledReason ?? 'Live stream is no longer available.')}
-                </p>
-              </button>
-            </div>
-          </div>
         ) : null}
 
         {isAnnotationStream && annotationText ? (
@@ -3373,13 +3460,15 @@ function SessionViewerLiveStreamWindowComponent({
   // Always use Dialog in remote chat
   // Also use Dialog in desktop when not expanded
   // When expanded in remote chat, center and make fullscreen-style with CSS
-  const dialogOverlayPadding = isRemoteChat && isExpanded
-    ? 'p-4 sm:p-8 items-center justify-center'
-    : 'p-3 sm:p-6 items-start justify-end';
+  const dialogOverlayPadding =
+    isRemoteChat && isExpanded
+      ? 'p-4 sm:p-8 items-center justify-center'
+      : 'p-3 sm:p-6 items-start justify-end';
 
-  const dialogContentClass = isRemoteChat && isExpanded
-    ? 'p-0 flex flex-1 h-full items-center justify-center'
-    : 'p-0 flex flex-1 h-full justify-end';
+  const dialogContentClass =
+    isRemoteChat && isExpanded
+      ? 'p-0 flex flex-1 h-full items-center justify-center'
+      : 'p-0 flex flex-1 h-full justify-end';
 
   // In desktop app when expanded, use portal to document.body
   if (isExpanded && !isRemoteChat) {
@@ -3406,8 +3495,20 @@ function SessionViewerLiveStreamWindowComponent({
       className={dialogClassName}
       zIndex={100010}
     >
-      <div className={isRemoteChat && isExpanded ? 'flex w-full justify-center' : 'flex h-full w-full min-h-0 flex-1 justify-end'}>
-        <div className={isRemoteChat && isExpanded ? 'w-full max-w-screen-xl' : 'h-full w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl'}>
+      <div
+        className={
+          isRemoteChat && isExpanded
+            ? 'flex w-full justify-center'
+            : 'flex h-full w-full min-h-0 flex-1 justify-end'
+        }
+      >
+        <div
+          className={
+            isRemoteChat && isExpanded
+              ? 'w-full max-w-screen-xl'
+              : 'h-full w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl'
+          }
+        >
           {windowContent}
         </div>
       </div>

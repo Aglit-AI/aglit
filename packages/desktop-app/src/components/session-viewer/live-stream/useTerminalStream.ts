@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import api from '../../../hooks/api';
-import { normalizeTerminalStreamId, useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import {
+  normalizeTerminalStreamId,
+  useSessionStreamingStore,
+} from '../../../stores/sessionStreamingStore';
 
 type TerminalStreamStatus = 'running' | 'ended' | 'error';
 
@@ -64,7 +67,10 @@ export const resolveTerminalSessionIdentifier = ({
   explicitTerminalSessionId?: string | null;
   metadata?: Record<string, unknown> | null;
 }): string | null => {
-  if (typeof explicitTerminalSessionId === 'string' && explicitTerminalSessionId.trim().length > 0) {
+  if (
+    typeof explicitTerminalSessionId === 'string' &&
+    explicitTerminalSessionId.trim().length > 0
+  ) {
     return explicitTerminalSessionId.trim();
   }
 
@@ -242,11 +248,6 @@ export function useTerminalStream({
 
   useEffect(() => {
     if (!enabled) {
-      console.log('[TerminalStream] Disabled, resetting content', {
-        sessionId,
-        streamId,
-        terminalSessionId,
-      });
       setContent(initialContent ?? '');
       setStatus('running');
       return;
@@ -254,23 +255,12 @@ export function useTerminalStream({
 
     const nextText =
       liveStreamEntry && liveStreamEntry.media?.kind === 'text'
-        ? liveStreamEntry.media.text ?? ''
+        ? (liveStreamEntry.media.text ?? '')
         : null;
 
     if (typeof nextText === 'string') {
-      console.log('[TerminalStream] Applying live text update', {
-        sessionId,
-        streamId,
-        textLength: nextText.length,
-        status: liveStreamEntry?.status,
-      });
       setContent(prev => (prev === nextText ? prev : nextText));
     } else if (!liveStreamEntry && typeof initialContent === 'string') {
-      console.log('[TerminalStream] Using initial content fallback', {
-        sessionId,
-        streamId,
-        initialLength: initialContent.length,
-      });
       setContent(prev => (prev === initialContent ? prev : initialContent));
     }
 
@@ -281,12 +271,6 @@ export function useTerminalStream({
           : liveStreamEntry.status === 'ended'
             ? 'ended'
             : 'running';
-      console.log('[TerminalStream] Updating status from entry', {
-        sessionId,
-        streamId,
-        entryStatus: liveStreamEntry.status,
-        nextStatus,
-      });
       setStatus(prev => (prev === nextStatus ? prev : nextStatus));
     }
   }, [enabled, liveStreamEntry, initialContent]);

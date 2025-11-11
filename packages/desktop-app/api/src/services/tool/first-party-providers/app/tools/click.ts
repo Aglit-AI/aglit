@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { container } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
@@ -9,6 +10,7 @@ import {
   ClickAnnotationInput,
   ClickPhase,
 } from '../../../../../utils/click-annotation';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 
 /**
  * Click tool - clicks at specific coordinates on the desktop
@@ -178,10 +180,7 @@ export class AppClickTool extends BaseDesktopTool {
       if (targetWindow && coordinateSystem === 'window') {
         windowBounds = targetWindow.bounds;
         const withinBounds =
-          inputX >= 0 &&
-          inputY >= 0 &&
-          inputX < windowBounds.width &&
-          inputY < windowBounds.height;
+          inputX >= 0 && inputY >= 0 && inputX < windowBounds.width && inputY < windowBounds.height;
 
         if (withinBounds) {
           screenX = windowBounds.x + inputX;
@@ -292,11 +291,7 @@ export class AppClickTool extends BaseDesktopTool {
         }
       }
 
-      const preDisplayCapture = await this.captureDisplayContainingPoint(
-        context,
-        screenX,
-        screenY
-      );
+      const preDisplayCapture = await this.captureDisplayContainingPoint(context, screenX, screenY);
 
       // Use executeWithFocusPreservation to minimize user disruption
       let windowFocused = false;
@@ -363,7 +358,10 @@ export class AppClickTool extends BaseDesktopTool {
             await this.executeAppleScript(activateScript);
             await new Promise(resolve => setTimeout(resolve, 100));
           } catch (error: any) {
-            console.warn(`⚠️  [AppClick] Failed to activate app ${bundleId}:`, error?.message || error);
+            console.warn(
+              `⚠️  [AppClick] Failed to activate app ${bundleId}:`,
+              error?.message || error
+            );
           }
         }
 
@@ -520,11 +518,36 @@ export class AppClickTool extends BaseDesktopTool {
           }
         : result._meta;
 
-      return {
+      const finalResult = {
         ...result,
         content: mergedContent,
         _meta: mergedMeta,
       };
+
+      // Annotate the app live stream with the click action
+      if (context?.agentId && context?.sessionId && bundleId) {
+        try {
+          const { deriveDesktopStreamId } = await import(
+            '../../../../provider-invocation/execution/utils/tool-event-utils'
+          );
+          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamId = deriveDesktopStreamId(context.sessionId, {
+            bundleId,
+            windowId: originalWindowId ?? windowId,
+            metadata: finalResult._meta,
+          });
+          await liveStreamActionService.annotateLiveStreamWithAction(
+            context.agentId,
+            context.sessionId,
+            streamId,
+            finalResult
+          );
+        } catch (error) {
+          console.warn('⚠️  [AppClick] Failed to annotate live stream:', error);
+        }
+      }
+
+      return finalResult;
     } catch (error: any) {
       console.error(`❌ [AppClick] Error:`, error);
 
@@ -601,7 +624,8 @@ export class AppClickTool extends BaseDesktopTool {
         .filter(Boolean)
         .join(':');
 
-      const sessionAssetUri = this.toSessionAssetUri(capture.screenshotPath) ?? capture.screenshotPath;
+      const sessionAssetUri =
+        this.toSessionAssetUri(capture.screenshotPath) ?? capture.screenshotPath;
       return buildClickResourceLink({
         name: `${phase === 'before' ? 'Before' : 'After'} ${kind === 'desktop' ? 'desktop' : 'window'} click — ${options.appName}`,
         description: `${phase === 'before' ? 'Captured before' : 'Captured after'} clicking at ${options.coordinateSummary}`,
@@ -669,7 +693,9 @@ export class AppClickTool extends BaseDesktopTool {
 
     const isDisplay = (capture as any)?.displayId !== undefined;
 
-    const relativeCoordinates = options.windowCoordinates ?? this.computeRelativeCoordinates(screenCoordinates, capture.bounds);
+    const relativeCoordinates =
+      options.windowCoordinates ??
+      this.computeRelativeCoordinates(screenCoordinates, capture.bounds);
 
     if (!relativeCoordinates) {
       return {
@@ -715,12 +741,7 @@ export class AppClickTool extends BaseDesktopTool {
     const relativeX = screenCoordinates.x - bounds.x;
     const relativeY = screenCoordinates.y - bounds.y;
 
-    if (
-      relativeX < 0 ||
-      relativeY < 0 ||
-      relativeX > bounds.width ||
-      relativeY > bounds.height
-    ) {
+    if (relativeX < 0 || relativeY < 0 || relativeX > bounds.width || relativeY > bounds.height) {
       return null;
     }
 

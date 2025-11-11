@@ -9,9 +9,7 @@ import { BrowserService } from '../../../../core/browser-service';
  */
 @injectable()
 export class OpenElectronTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -46,32 +44,33 @@ export class OpenElectronTool extends BaseBrowserTool {
         agentId: {
           type: 'string',
           description:
-            'Agent identifier used for session ownership. When omitted, the current session context must provide one.'
+            'Agent identifier used for session ownership. When omitted, the current session context must provide one.',
         },
         browserId: {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple Electron sessions concurrently.',
-          default: 'default'
+          default: 'default',
         },
         mainEntryPath: {
           type: 'string',
           description:
-            'Absolute or workspace-relative path to the Electron main bundle (e.g. packages/desktop-app/dist-electron/desktop-app/electron/main.js). This file must exist on disk.'
+            'Absolute or workspace-relative path to the Electron main bundle (e.g. packages/desktop-app/dist-electron/desktop-app/electron/main.js). This file must exist on disk.',
         },
         enableStream: {
           type: 'boolean',
-          description: 'Automatically start a live browser stream for this Electron session so users can watch the desktop app in real time.',
-          default: false
+          description:
+            'Automatically start a live browser stream for this Electron session so users can watch the desktop app in real time.',
+          default: false,
         },
         showDebugger: {
           type: 'boolean',
           description:
             'Open the Electron developer tools and stream console output for this session. Defaults to false.',
-          default: false
-        }
+          default: false,
+        },
       },
-      required: ['mainEntryPath']
+      required: ['mainEntryPath'],
     };
   }
 
@@ -89,21 +88,25 @@ export class OpenElectronTool extends BaseBrowserTool {
     }
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     const sessionId = context?.sessionId || this.browserService.generateSessionId();
     const enableStream = args.enableStream === true;
     const showDebugger = args.showDebugger === true;
 
     let streamRequested = false;
-    let consoleStreamRequested = false;
 
     try {
       const agentId = this.resolveAgentId(args, context);
 
       const existingSession = this.browserService.getSession(sessionId);
       if (existingSession) {
-        console.log(`🧹 [OpenElectron] Session ${sessionId} already exists, clearing stored data before relaunch.`);
+        console.log(
+          `🧹 [OpenElectron] Session ${sessionId} already exists, clearing stored data before relaunch.`
+        );
         await this.browserService.clearSessionData(sessionId, agentId, browserId).catch(error => {
           console.warn(`⚠️ [OpenElectron] Failed to clear session data, continuing:`, error);
         });
@@ -114,41 +117,11 @@ export class OpenElectronTool extends BaseBrowserTool {
         {
           runtime: 'electron',
           timeoutMs: 15000,
-          electronMainPath: args.mainEntryPath
+          electronMainPath: args.mainEntryPath,
         },
         agentId,
         browserId
       );
-
-      const requestConsoleStream = (metadata?: Record<string, unknown>) => {
-        if (!context?.streamUpdate || consoleStreamRequested) {
-          return;
-        }
-        try {
-          context.streamUpdate('browser_console_stream_enable', {
-            sessionId,
-            streamId: `${sessionId}:browser_console`,
-            toolName: 'Browser Console',
-            includeHistory: true,
-            metadata: {
-              requestedBy: this.id,
-              requestedAt: new Date().toISOString(),
-              runtime: 'electron',
-              browserId,
-              ...(metadata ?? {}),
-            },
-          });
-          consoleStreamRequested = true;
-          console.log(
-            `📡 [OpenElectron] Requested console stream for Electron session ${sessionId} (agent: ${agentId})`
-          );
-        } catch (error) {
-          console.warn(
-            `⚠️ [OpenElectron] Failed to request console stream for session ${sessionId}:`,
-            error
-          );
-        }
-      };
 
       if (showDebugger) {
         try {
@@ -163,8 +136,6 @@ export class OpenElectronTool extends BaseBrowserTool {
             error
           );
         }
-
-        requestConsoleStream();
       }
 
       if (enableStream && context?.streamUpdate) {
@@ -198,43 +169,38 @@ export class OpenElectronTool extends BaseBrowserTool {
         }
       }
 
-      // Always request console stream so renderer logs are visible even when DevTools stay hidden.
-      requestConsoleStream({ autoRequested: showDebugger ? 'with_devtools' : 'headless_console' });
-
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: [
-            '🎯 Electron session opened successfully!',
-            '',
-            `**Session ID**: ${sessionId}`,
-            `**Browser ID**: ${browserId}`,
-            args.mainEntryPath ? `**Main Entry**: ${args.mainEntryPath}` : null,
-            consoleStreamRequested
-              ? '**Console Stream**: requested'
-              : '**Console Stream**: failed to enable (see logs)',
-            enableStream
-              ? streamRequested
-                ? '**Live Stream**: requested'
-                : '**Live Stream**: failed to enable (see logs)'
-              : '**Live Stream**: skipped (enableStream=false)',
-          ]
-            .filter(Boolean)
-            .join('\n'),
-        }],
+        content: [
+          {
+            type: 'text',
+            text: [
+              '🎯 Electron session opened successfully!',
+              '',
+              `**Session ID**: ${sessionId}`,
+              `**Browser ID**: ${browserId}`,
+              args.mainEntryPath ? `**Main Entry**: ${args.mainEntryPath}` : null,
+              enableStream
+                ? streamRequested
+                  ? '**Live Stream**: requested'
+                  : '**Live Stream**: failed to enable (see logs)'
+                : '**Live Stream**: skipped (enableStream=false)',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
           agentId: session.agentId,
           runtime: 'electron',
-           browserId,
+          browserId,
           mainEntryPath: args.mainEntryPath,
           wasExistingSession: !!existingSession,
           streamRequested,
           enableStream,
-          consoleStreamRequested,
           showDebugger,
-        }
+        },
       };
       return {
         result,
@@ -245,15 +211,17 @@ export class OpenElectronTool extends BaseBrowserTool {
           } catch {
             return undefined;
           }
-        })()
+        })(),
       };
     } catch (error) {
       console.error(`❌ [OpenElectron] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error opening Electron session: ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error opening Electron session: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           sessionId,
@@ -261,14 +229,13 @@ export class OpenElectronTool extends BaseBrowserTool {
           agentId: args.agentId || context?.agentId,
           enableStream,
           streamRequested,
-          consoleStreamRequested,
           showDebugger,
         },
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

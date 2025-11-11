@@ -928,12 +928,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
           const {
             streamRegistry,
-            browser: {
-              startBrowserStream,
-              stopBrowserStream,
-              startBrowserConsoleStream,
-              stopBrowserConsoleStream,
-            },
+            browser: { startBrowserStream, stopBrowserStream },
             desktop: {
               resolveStreamKeyFromPayload: resolveDesktopStreamKey,
               startDesktopStream,
@@ -1009,7 +1004,10 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
               try {
-                await Promise.all([stopDesktopStream('session_complete'), stopAppStream('session_complete')]);
+                await Promise.all([
+                  stopDesktopStream('session_complete'),
+                  stopAppStream('session_complete'),
+                ]);
               } catch (streamStopError) {
                 console.warn(
                   `⚠️ [ProviderInvocationRouter] Failed to stop streams during session completion for ${actualSessionId}:`,
@@ -1111,11 +1109,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               return;
             }
             const isDesktop = isDesktopStreamPayload(payload);
+            const isAppTool = payload.toolName?.startsWith('1p_app_');
             verboseLog(
               `🖥️ [ProviderInvocationRouter] Starting ${isDesktop ? 'desktop' : 'app'} stream`,
               {
                 toolName: payload.toolName,
                 isDesktop,
+                isAppTool,
                 sessionId: actualSessionId,
                 startDesktopStreamType: typeof startDesktopStream,
                 startAppStreamType: typeof startAppStream,
@@ -1130,6 +1130,17 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 verboseLog('🔍 [ProviderInvocationRouter] About to call startAppStream');
                 void startAppStream(payload);
                 verboseLog('✅ [ProviderInvocationRouter] startAppStream call completed');
+
+                // Also start desktop stream when app tools are used
+                if (isAppTool) {
+                  verboseLog(
+                    '🖥️ [ProviderInvocationRouter] Also starting desktop stream for app tool'
+                  );
+                  void startDesktopStream(payload);
+                  verboseLog(
+                    '✅ [ProviderInvocationRouter] Desktop stream started alongside app stream'
+                  );
+                }
               }
             } catch (error) {
               console.error('❌ [ProviderInvocationRouter] Error calling stream start:', error);
@@ -1275,16 +1286,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   )
                   .then(async producedEvents => {
                     if (normalizedEventType === 'browser_stream_end') {
-                      const reason =
-                        typeof (payload as any)?.reason === 'string' &&
-                        (payload as any).reason.trim().length > 0
-                          ? (payload as any).reason.trim()
-                          : null;
-                      const statusMessage =
-                        reason === 'error'
-                          ? 'Browser stream ended due to an error.'
-                          : 'Browser stream ended.';
-                      void stopBrowserConsoleStream('browser_stream_end', statusMessage);
+                      // Browser stream ended - no additional action needed
                     }
 
                     for (const liveEvent of producedEvents) {
@@ -1370,31 +1372,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                       ? eventPayload.data.reason
                       : undefined;
                   void stopBrowserStream(reason ?? 'disabled');
-                } else if (normalizedEventType === 'browser_console_stream_enable') {
-                  const requestData =
-                    eventPayload?.data && typeof eventPayload.data === 'object'
-                      ? eventPayload.data
-                      : eventPayload;
-                  void startBrowserConsoleStream(requestData);
-                } else if (normalizedEventType === 'browser_console_stream_disable') {
-                  const disableData =
-                    eventPayload?.data && typeof eventPayload.data === 'object'
-                      ? eventPayload.data
-                      : eventPayload;
-                  const reason =
-                    typeof disableData?.reason === 'string' ? disableData.reason : 'disabled';
-                  const message =
-                    typeof disableData?.message === 'string' ? disableData.message : undefined;
-                  void stopBrowserConsoleStream(reason, message);
                 } else if (
                   normalizedEventType === 'tool_error' &&
                   isBrowserToolEvent(eventPayload?.data)
                 ) {
                   void stopBrowserStream(normalizedEventType);
-                  void stopBrowserConsoleStream('tool_error');
                 } else if (normalizedEventType === 'error') {
                   void stopBrowserStream('error');
-                  void stopBrowserConsoleStream('error');
                 } else if (normalizedEventType === 'session_stop') {
                   if (!autoStartBrowserStream) {
                     const stopReason =
@@ -1549,7 +1533,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   void stopAppStream(stopReason);
                 }
               }
-
             } catch (writeError) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to send SSE event:', writeError);
             }
@@ -1855,10 +1838,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           const pendingToolFileTimers = new Map<string, NodeJS.Timeout>();
           let watcher: fs.FSWatcher | null = null;
 
-          verboseLog(
-            '🔍 [ProviderInvocationRouter] About to set up file watcher for:',
-            toolUseDir
-          );
+          verboseLog('🔍 [ProviderInvocationRouter] About to set up file watcher for:', toolUseDir);
 
           // Ensure tool-use directory exists
           if (!fs.existsSync(toolUseDir)) {
@@ -1883,9 +1863,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             const previous = processedToolFiles.get(filename);
             if (previous !== undefined && stat.mtimeMs <= previous) {
-              verboseLog(
-                `⏭️ [ProviderInvocationRouter] Skipping unchanged tool file: ${filename}`
-              );
+              verboseLog(`⏭️ [ProviderInvocationRouter] Skipping unchanged tool file: ${filename}`);
               return;
             }
 
@@ -3478,9 +3456,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   if (config.projects?.[sessionPath]?.bypassPermissionsModeAccepted) {
                     delete config.projects[sessionPath].bypassPermissionsModeAccepted;
                     fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
-                    verboseLog(
-                      '📄 Removed bypassPermissionsModeAccepted flag from ~/.claude.json'
-                    );
+                    verboseLog('📄 Removed bypassPermissionsModeAccepted flag from ~/.claude.json');
                   }
                 }
               } catch (error) {
@@ -3709,11 +3685,10 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             startSessionReplayFinalization();
 
-            completionDetails =
-              completionDetails ?? {
-                exitCode: -1,
-                duration: Date.now() - startTime,
-              };
+            completionDetails = completionDetails ?? {
+              exitCode: -1,
+              duration: Date.now() - startTime,
+            };
             try {
               await checkAndSendSessionStop();
             } catch (stopError) {

@@ -620,7 +620,7 @@ export class DesktopService {
   ): string {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const baseName = this.sanitizeFilenameSegment(streamId, 'app');
-    const videoFilename = `${baseName}-${timestamp}.mp4`;
+    const videoFilename = `${baseName}-${timestamp}.webm`;
     return this.generateSessionAssetUri(sessionId, agentId, videoFilename, category);
   }
 
@@ -691,19 +691,21 @@ export class DesktopService {
         '-vf',
         `scale='min(${maxWidth},iw)':-2,setsar=1,pad=ceil(iw/2)*2:ceil(ih/2)*2`,
         '-c:v',
-        'libx264',
-        '-preset',
-        preset,
+        'libvpx-vp9',
+        '-deadline',
+        'realtime',
+        '-cpu-used',
+        '8',
         '-crf',
         String(crf),
+        '-b:v',
+        '0',
         '-r',
         String(fps),
         '-t',
         String(durationSeconds),
         '-pix_fmt',
         'yuv420p',
-        '-movflags',
-        '+faststart',
         outputPath,
       ]);
 
@@ -748,13 +750,13 @@ export class DesktopService {
           continue;
         }
         const extension = path.extname(entry).toLowerCase();
-        if (['.mp4', '.mov', '.webm', '.m4v', '.mpg', '.mpeg'].includes(extension)) {
+        if (['.webm', '.mp4', '.mov', '.m4v', '.mpg', '.mpeg'].includes(extension)) {
           if (!latestVideo || stats.mtimeMs > latestVideo.mtime) {
             latestVideo = { path: absolutePath, mtime: stats.mtimeMs };
           }
           continue;
         }
-        if (['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) {
+        if (['.webp', '.png', '.jpg', '.jpeg'].includes(extension)) {
           if (!latestThumbnail || stats.mtimeMs > latestThumbnail.mtime) {
             latestThumbnail = { path: absolutePath, mtime: stats.mtimeMs };
           }
@@ -831,11 +833,12 @@ export class DesktopService {
       const videoFilename =
         typeof options?.videoFilename === 'string' && options.videoFilename.trim().length > 0
           ? options.videoFilename.trim()
-          : `${baseName}-${timestamp}.mp4`;
+          : `${baseName}-${timestamp}.webm`;
       const thumbnailFilename =
-        typeof options?.thumbnailFilename === 'string' && options.thumbnailFilename.trim().length > 0
+        typeof options?.thumbnailFilename === 'string' &&
+        options.thumbnailFilename.trim().length > 0
           ? options.thumbnailFilename.trim()
-          : `${baseName}-${timestamp}.png`;
+          : `${baseName}-${timestamp}.webp`;
       const videoHostPath = path.join(sessionPath, videoFilename);
       const thumbnailHostPath = path.join(sessionPath, thumbnailFilename);
 
@@ -861,10 +864,18 @@ export class DesktopService {
       );
 
       if (synthesizedVideo) {
-        recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename, targetCategory);
+        recordingPath = this.generateSessionAssetUri(
+          sessionId,
+          agentId,
+          videoFilename,
+          targetCategory
+        );
         recordingDurationMs = Math.round((frameFiles.length / Math.max(fps, 1)) * 1000);
         const firstFramePath = path.join(frameAssetsDir, frameFiles[0]);
-        const synthesizedThumbnail = await this.copyThumbnailFromImage(firstFramePath, thumbnailHostPath);
+        const synthesizedThumbnail = await this.copyThumbnailFromImage(
+          firstFramePath,
+          thumbnailHostPath
+        );
         if (synthesizedThumbnail) {
           thumbnailPath = this.generateSessionAssetUri(
             sessionId,
@@ -922,8 +933,17 @@ export class DesktopService {
       await fs.promises.mkdir(path.dirname(hostVideoPath), { recursive: true });
       await fs.promises.copyFile(imagePath!, hostVideoPath);
 
-      recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename, targetCategory);
-      if (!thumbnailPath && existing.thumbnailHostPath && fs.existsSync(existing.thumbnailHostPath)) {
+      recordingPath = this.generateSessionAssetUri(
+        sessionId,
+        agentId,
+        videoFilename,
+        targetCategory
+      );
+      if (
+        !thumbnailPath &&
+        existing.thumbnailHostPath &&
+        fs.existsSync(existing.thumbnailHostPath)
+      ) {
         thumbnailPath = this.generateSessionAssetUri(
           sessionId,
           agentId,
@@ -979,10 +999,20 @@ export class DesktopService {
     }
 
     if (synthesizedVideo) {
-      recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename, targetCategory);
+      recordingPath = this.generateSessionAssetUri(
+        sessionId,
+        agentId,
+        videoFilename,
+        targetCategory
+      );
     }
     if (synthesizedThumbnail) {
-      thumbnailPath = this.generateSessionAssetUri(sessionId, agentId, thumbnailFilename, targetCategory);
+      thumbnailPath = this.generateSessionAssetUri(
+        sessionId,
+        agentId,
+        thumbnailFilename,
+        targetCategory
+      );
     }
 
     if (!recordingPath && thumbnailPath) {
@@ -1068,7 +1098,11 @@ export class DesktopService {
     return 0;
   }
 
-  private inferFrameRate(frameCount: number, durationSeconds?: number, requestedFps?: number): number {
+  private inferFrameRate(
+    frameCount: number,
+    durationSeconds?: number,
+    requestedFps?: number
+  ): number {
     const fallback = requestedFps && Number.isFinite(requestedFps) ? requestedFps : 6;
     if (frameCount <= 1) {
       return Math.max(1, Math.min(Math.round(fallback), 30));
@@ -1109,15 +1143,17 @@ export class DesktopService {
         '-vf',
         `scale='min(${maxWidth},iw)':-2,setsar=1,pad=ceil(iw/2)*2:ceil(ih/2)*2`,
         '-c:v',
-        'libx264',
-        '-preset',
-        preset,
+        'libvpx-vp9',
+        '-deadline',
+        'realtime',
+        '-cpu-used',
+        '8',
         '-crf',
         String(crf),
+        '-b:v',
+        '0',
         '-pix_fmt',
         'yuv420p',
-        '-movflags',
-        '+faststart',
         '-r',
         String(fps),
         outputPath,
@@ -1125,7 +1161,10 @@ export class DesktopService {
 
       return fs.existsSync(outputPath);
     } catch (error) {
-      console.warn('⚠️ [DesktopService] Failed to synthesize desktop recording from frames via ffmpeg:', error);
+      console.warn(
+        '⚠️ [DesktopService] Failed to synthesize desktop recording from frames via ffmpeg:',
+        error
+      );
       return false;
     }
   }
