@@ -67,10 +67,7 @@ export class SessionReplayService {
     private readonly storageManager: FileStorageManager
   ) {}
 
-  private readonly turnCache = new Map<
-    string,
-    { mtime: number; turns: Array<{ timestamp: number }> }
-  >();
+  private readonly turnCache = new Map<string, { mtime: number; turns: Array<{ timestamp: number }> }>();
   private readonly finalizedSessions = new Set<string>();
   private readonly placeholderPreparedSessions = new Set<string>();
   private readonly placeholderPreparationPromises = new Map<string, Promise<void>>();
@@ -291,8 +288,7 @@ export class SessionReplayService {
             : media.kind === 'video'
               ? 'video/mp4'
               : 'image/png',
-        label:
-          typeof media.label === 'string' && media.label.trim().length > 0 ? media.label : title,
+        label: typeof media.label === 'string' && media.label.trim().length > 0 ? media.label : title,
         metadata:
           media.metadata && typeof media.metadata === 'object'
             ? (media.metadata as Record<string, unknown>)
@@ -431,10 +427,11 @@ export class SessionReplayService {
           error
         );
       }
-    })().finally(() => {
-      this.placeholderPreparationPromises.delete(cacheKey);
-      this.placeholderPreparedSessions.add(cacheKey);
-    });
+    })()
+      .finally(() => {
+        this.placeholderPreparationPromises.delete(cacheKey);
+        this.placeholderPreparedSessions.add(cacheKey);
+      });
 
     this.placeholderPreparationPromises.set(cacheKey, preparation);
     await preparation;
@@ -463,7 +460,11 @@ export class SessionReplayService {
         ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
         : null;
 
-    return !hasRecording;
+    const alreadyPending =
+      recordingInfo?.pending === true ||
+      (metadata && (metadata as Record<string, unknown>).recordingPending === true);
+
+    return !hasRecording && !alreadyPending;
   }
 
   private markStreamRecordingPending(
@@ -494,6 +495,7 @@ export class SessionReplayService {
       existingMedia && typeof (existingMedia as any).metadata === 'object'
         ? { ...((existingMedia as any).metadata as Record<string, unknown>) }
         : {};
+    metadata.recordingPending = true;
     metadata.streamKind = (metadata.streamKind as string | undefined) ?? streamType;
 
     // Generate expected recording path so frontend can start polling it immediately
@@ -518,6 +520,7 @@ export class SessionReplayService {
       recording: {
         current: entry.recording?.current ?? null,
         history: entry.recording?.history ?? undefined,
+        pending: true,
       },
     });
   }
@@ -572,9 +575,7 @@ export class SessionReplayService {
       storageManager,
     } = options;
 
-    console.log(
-      `🎬 [SessionReplayService] Starting deferred finalization for session: ${sessionId}`
-    );
+    console.log(`🎬 [SessionReplayService] Starting deferred finalization for session: ${sessionId}`);
 
     if (browserService) {
       try {
@@ -672,9 +673,7 @@ export class SessionReplayService {
         (typeof entry?.title === 'string' && entry.title.trim().length > 0
           ? entry.title.trim()
           : undefined) ??
-        (entry?.media &&
-        typeof entry.media?.label === 'string' &&
-        entry.media.label.trim().length > 0
+        (entry?.media && typeof entry.media?.label === 'string' && entry.media.label.trim().length > 0
           ? entry.media.label.trim()
           : undefined) ??
         'Browser';
@@ -730,50 +729,176 @@ export class SessionReplayService {
       const statusMessage = 'Desktop stream ended.';
       const existingMedia = entry.media as Record<string, unknown> | null | undefined;
 
-      // Frame-based playback only - no video generation
-      // Desktop and app streams use frame scrubbing for playback
-      console.log(
-        `🎞️ [SessionReplayService] Finalizing ${entryStreamType} stream ${streamId} with frame-based playback`
-      );
+      // Generate video from saved frames using desktopService
+      let recordingInfo: RecordingAssetInfo | null = null;
+      if (desktopService) {
+        // Idempotency check: skip if recording already exists
+        const existingRecording = entry.recording?.current;
+        const existingRecordingSrc =
+          existingRecording && typeof existingRecording === 'object'
+            ? (existingRecording as { src?: string | null }).src
+            : undefined;
+        const hasVideoRecording =
+          typeof existingRecordingSrc === 'string' &&
+          existingRecordingSrc.trim().length > 0 &&
+          this.isVideoRecordingAsset(existingRecordingSrc);
 
-      // If app stream has no frames but has tool screenshots, use the latest screenshot
-      if (entryStreamType === 'app' && existingMedia?.kind === 'text') {
-        try {
-          const baseKey = `agents/${agentId}/sessions/${sessionId}/apps`;
-          const latestScreenshot = await storageManager.get<{
-            screenshotPath?: string;
-            windowTitle?: string;
-          }>(baseKey, 'latest-screenshot');
-
-          if (latestScreenshot?.screenshotPath) {
-            console.log(
-              `📸 [SessionReplayService] Using tool screenshot for app stream ${streamId}: ${latestScreenshot.screenshotPath}`
-            );
-            this.persistReplaySnapshot({
-              agentId,
-              sessionId,
-              streamId,
-              streamType: 'app',
-              title: entry.title ?? latestScreenshot.windowTitle ?? defaultLabel,
-              status: 'ended',
-              statusMessage,
-              existingMedia: {
-                kind: 'image',
-                src: latestScreenshot.screenshotPath,
-                mimeType: 'image/webp',
-                label: entry.title ?? latestScreenshot.windowTitle ?? defaultLabel,
-                metadata: existingMedia?.metadata ?? {},
-              },
-              timestampMs: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
-            });
-          }
-        } catch (error) {
-          console.warn(
-            `⚠️ [SessionReplayService] Failed to load tool screenshot for ${streamId}:`,
-            error
+        if (hasVideoRecording) {
+          console.log(
+            `⏭️  [SessionReplayService] Skipping video generation for ${streamId} - recording already exists: ${existingRecording.src}`
           );
+          recordingInfo = {
+            recordingPath: existingRecording.src,
+            thumbnailPath:
+              'thumbnail' in existingRecording && typeof existingRecording.thumbnail === 'string'
+                ? existingRecording.thumbnail
+                : undefined,
+            durationMs:
+              'durationMs' in existingRecording && typeof existingRecording.durationMs === 'number'
+                ? existingRecording.durationMs
+                : undefined,
+          };
+        } else {
+          const lastFramePath = this.resolveDesktopMediaLocalPath(
+            storageManager,
+            agentId,
+            sessionId,
+            existingMedia,
+            streamId
+          );
+          if (!lastFramePath || !fs.existsSync(lastFramePath)) {
+            console.warn(
+              `⚠️ [SessionReplayService] No local frame available for ${streamId}; skipping replay synthesis`
+            );
+          } else {
+            try {
+              console.log(
+                `🎥 [SessionReplayService] Generating video recording for ${streamId} from frame: ${lastFramePath}`
+              );
+
+              // Extract expected filename from metadata if it was pre-generated
+              const expectedRecordingPath =
+                existingMedia?.metadata &&
+                typeof (existingMedia.metadata as Record<string, unknown>).recordingPath === 'string'
+                  ? ((existingMedia.metadata as Record<string, unknown>).recordingPath as string)
+                  : null;
+              let expectedFilename = expectedRecordingPath
+                ? decodeURIComponent(expectedRecordingPath.split('/').pop() ?? '')
+                : undefined;
+
+              // Ensure video filename has .mp4 extension when synthesizing from frames
+              // If the existing filename has an image extension (.jpg, .png, etc.), replace it with .mp4
+              if (expectedFilename && /\.(jpg|jpeg|png|webp)$/i.test(expectedFilename)) {
+                expectedFilename = expectedFilename.replace(/\.(jpg|jpeg|png|webp)$/i, '.mp4');
+              }
+
+              recordingInfo = await desktopService.ensureDesktopRecordingAssetsFromImage(
+                sessionId,
+                agentId,
+                streamId,
+                lastFramePath,
+                {
+                  maxWidth: entryStreamType === 'app' ? 2048 : 1920,
+                  fps: entryStreamType === 'app' ? 10 : 6,
+                  preset: entryStreamType === 'app' ? 'faster' : 'veryfast',
+                  targetCategory: entryStreamType === 'app' ? 'app' : 'desktop',
+                  videoFilename: expectedFilename,
+                }
+              );
+              if (recordingInfo?.recordingPath) {
+                console.log(
+                  `✅ [SessionReplayService] Video generated successfully for ${streamId}: ${recordingInfo.recordingPath} (${recordingInfo.durationMs}ms)`
+                );
+              } else {
+                console.warn(
+                  `⚠️ [SessionReplayService] Video generation returned no recording path for ${streamId}`
+                );
+              }
+            } catch (error) {
+              console.warn(
+                `⚠️ [SessionReplayService] Failed to finalize desktop recording for ${streamId}:`,
+                error
+              );
+            }
+          }
         }
       }
+
+      const hasRecordingAsset =
+        Boolean(recordingInfo?.recordingPath && recordingInfo.recordingPath.trim().length > 0) ||
+        Boolean(recordingInfo?.thumbnailPath && recordingInfo.thumbnailPath.trim().length > 0);
+
+      const hasExistingMedia =
+        existingMedia && typeof existingMedia === 'object' && existingMedia !== null;
+
+      let sanitizedExistingMedia: Record<string, unknown> | undefined;
+      if (existingMedia && typeof existingMedia === 'object') {
+        sanitizedExistingMedia = { ...existingMedia };
+        if (
+          sanitizedExistingMedia.metadata &&
+          typeof sanitizedExistingMedia.metadata === 'object' &&
+          sanitizedExistingMedia.metadata !== null
+        ) {
+          const metadata = {
+            ...(sanitizedExistingMedia.metadata as Record<string, unknown>),
+          };
+          delete metadata.recordingPending;
+          sanitizedExistingMedia.metadata = metadata;
+        }
+      }
+
+      if (!hasRecordingAsset && !hasExistingMedia) {
+        sanitizedExistingMedia = {
+          kind: 'text',
+          text: statusMessage ?? 'Desktop recording unavailable for this stream.',
+          label: entry.title ?? defaultLabel,
+          format: 'plain',
+          metadata: {
+            streamLabel: entry.title ?? defaultLabel,
+          },
+        };
+      }
+
+      if (
+        sanitizedExistingMedia &&
+        typeof (sanitizedExistingMedia as any).metadata === 'object' &&
+        (sanitizedExistingMedia as any).metadata !== null
+      ) {
+        delete (sanitizedExistingMedia as any).metadata.recordingPending;
+      }
+
+      const timestampMs =
+        recordingInfo && recordingInfo.recordingPath
+          ? Date.now()
+          : typeof entry.updatedAt === 'number'
+            ? entry.updatedAt
+            : Date.now(); // When no recording is synthesized we preserve the stream's last update time.
+
+      if (recordingInfo?.recordingPath) {
+        console.log(
+          `📤 [SessionReplayService] Promoting video recording for ${streamId} with kind=video`
+        );
+        this.liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
+          recordingPath: recordingInfo.recordingPath,
+          thumbnailPath: recordingInfo.thumbnailPath ?? undefined,
+          durationMs: recordingInfo.durationMs,
+        });
+      }
+
+      this.persistReplaySnapshot({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: entryStreamType,
+        title: entry.title ?? defaultLabel,
+        status: 'ended',
+        statusMessage,
+        recordingPath: recordingInfo?.recordingPath ?? null,
+        thumbnailPath: recordingInfo?.thumbnailPath ?? null,
+        existingMedia: sanitizedExistingMedia,
+        timestampMs,
+        recordingDurationMs: recordingInfo?.durationMs,
+      });
     }
   }
 
@@ -889,13 +1014,21 @@ export class SessionReplayService {
         return true;
       }
 
-      // Match by sanitized terminal ID (old format)
-      return streamKey === sanitizedTerminalId || streamKey === terminalId;
+      const metadata = (entry.metadata as Record<string, unknown>) ?? {};
+      const metaTerminalId =
+        (metadata.terminalSessionId as string) ||
+        ((metadata.terminal as Record<string, unknown>)?.['terminalSessionId'] as string) ||
+        metadata.terminalStreamId;
+
+      if (typeof metaTerminalId === 'string' && metaTerminalId.trim().length > 0) {
+        return metaTerminalId.trim() === terminalId;
+      }
+
+      return streamKey.split(':').pop() === terminalId;
     });
 
     if (entries.length === 0) {
-      const fallbackTerminalKey = sanitizedTerminalId || trimmedTerminalId || 'terminal';
-      const fallbackStreamId = sanitizeStreamId(fallbackTerminalKey);
+      const fallbackStreamId = sanitizedTerminalId || trimmedTerminalId || 'terminal';
 
       const terminalMetadata: Record<string, unknown> = {
         isTerminalStream: true,
@@ -992,7 +1125,9 @@ export class SessionReplayService {
         };
       } else if (existingMediaRecord && existingMediaRecord.kind === 'text') {
         const existingText =
-          typeof existingMediaRecord.text === 'string' ? (existingMediaRecord.text as string) : '';
+          typeof existingMediaRecord.text === 'string'
+            ? (existingMediaRecord.text as string)
+            : '';
         combinedMedia = {
           kind: 'text',
           text: existingText || statusMessage,
@@ -1076,7 +1211,10 @@ export class SessionReplayService {
       await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
       await fs.promises.writeFile(filePath, backlog, 'utf-8');
 
-      const assetUri = this.buildSessionAssetUri(agentId, sessionId, ['terminal-assets', fileName]);
+      const assetUri = this.buildSessionAssetUri(agentId, sessionId, [
+        'terminal-assets',
+        fileName,
+      ]);
       return { assetUri };
     } catch (error) {
       console.warn(
@@ -1121,11 +1259,7 @@ export class SessionReplayService {
         return null;
       }
 
-      const normalizeSessionAsset = (
-        agentSegment: string,
-        sessionSegment: string,
-        rest: string[]
-      ): string => {
+      const normalizeSessionAsset = (agentSegment: string, sessionSegment: string, rest: string[]): string => {
         const decodedAgent = decodeURIComponent(agentSegment);
         const decodedSession = decodeURIComponent(sessionSegment);
         const decodedRest = rest.map(segment => decodeURIComponent(segment));
@@ -1146,10 +1280,7 @@ export class SessionReplayService {
 
       if (raw.startsWith('aglit-session://')) {
         const relative = raw.replace('aglit-session://', '');
-        const segments = relative
-          .split('/')
-          .filter(Boolean)
-          .map(segment => decodeURIComponent(segment));
+        const segments = relative.split('/').filter(Boolean).map(segment => decodeURIComponent(segment));
         return storageManager.getFullFilePath(segments, { ensureParent: false });
       }
 
@@ -1186,9 +1317,7 @@ export class SessionReplayService {
       typeof metadata?.hostPath === 'string' ? (metadata.hostPath as string) : undefined,
       typeof metadata?.assetPath === 'string' ? (metadata.assetPath as string) : undefined,
       typeof metadata?.sharedPath === 'string' ? (metadata.sharedPath as string) : undefined,
-      typeof metadata?.frameLocalPath === 'string'
-        ? (metadata.frameLocalPath as string)
-        : undefined,
+      typeof metadata?.frameLocalPath === 'string' ? (metadata.frameLocalPath as string) : undefined,
       typeof metadata?.recordingLocalPath === 'string'
         ? (metadata.recordingLocalPath as string)
         : undefined,
@@ -1203,12 +1332,8 @@ export class SessionReplayService {
 
     const assetCandidates: Array<string | undefined> = [
       typeof media.path === 'string' ? (media.path as string) : undefined,
-      typeof metadata?.sessionAssetUri === 'string'
-        ? (metadata.sessionAssetUri as string)
-        : undefined,
-      typeof metadata?.previewFramePath === 'string'
-        ? (metadata.previewFramePath as string)
-        : undefined,
+      typeof metadata?.sessionAssetUri === 'string' ? (metadata.sessionAssetUri as string) : undefined,
+      typeof metadata?.previewFramePath === 'string' ? (metadata.previewFramePath as string) : undefined,
       typeof metadata?.recordingPath === 'string' ? (metadata.recordingPath as string) : undefined,
       typeof metadata?.previewFrameSharedPath === 'string'
         ? (metadata.previewFrameSharedPath as string)
@@ -1233,8 +1358,7 @@ export class SessionReplayService {
         ? metadata.streamId.trim()
         : null;
     const sanitizedStreamId =
-      (typeof metadata?.streamSanitizedId === 'string' &&
-      metadata.streamSanitizedId.trim().length > 0
+      (typeof metadata?.streamSanitizedId === 'string' && metadata.streamSanitizedId.trim().length > 0
         ? metadata.streamSanitizedId.trim()
         : null) ||
       (metadataStreamId ? sanitizeStreamId(metadataStreamId) : null) ||
@@ -1312,4 +1436,5 @@ export class SessionReplayService {
 
     return null;
   }
+
 }
