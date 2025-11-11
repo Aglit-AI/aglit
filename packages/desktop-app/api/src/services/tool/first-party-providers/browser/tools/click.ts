@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as path from 'path';
-import { inject, injectable } from 'tsyringe';
+import { container, inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
@@ -9,6 +9,7 @@ import {
   ClickAnnotationInput,
   ClickPhase,
 } from '../../../../../utils/click-annotation';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 
 /**
  * Click tool - clicks on elements and provides page overview
@@ -226,9 +227,7 @@ Session: ${metadata.sessionId}`;
       const viewportSize = this.resolveViewportSize(session, metadata);
       const screenshotEntries = this.buildBrowserScreenshotEntries({
         captures: [
-          ...(beforeCapture
-            ? [{ ...beforeCapture, phase: 'before' as ClickPhase }]
-            : []),
+          ...(beforeCapture ? [{ ...beforeCapture, phase: 'before' as ClickPhase }] : []),
           ...(afterCapture ? [{ ...afterCapture, phase: 'after' as ClickPhase }] : []),
         ],
         frameSize: viewportSize,
@@ -255,6 +254,22 @@ Session: ${metadata.sessionId}`;
           content: [...result.content, ...screenshotEntries],
           _meta: mergedMeta,
         };
+      }
+
+      // Annotate the browser live stream with the click action
+      if (context?.agentId && context?.sessionId && browserId) {
+        try {
+          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamId = `${context.sessionId}:browser:${browserId}`;
+          await liveStreamActionService.annotateLiveStreamWithAction(
+            context.agentId,
+            context.sessionId,
+            streamId,
+            finalResult
+          );
+        } catch (error) {
+          console.warn('⚠️  [BrowserClick] Failed to annotate live stream:', error);
+        }
       }
 
       return {
@@ -294,7 +309,8 @@ Session: ${metadata.sessionId}`;
       if (!screenshotPath) {
         return null;
       }
-      const sessionAssetUri = this.browserService.toSessionAssetUri(screenshotPath) ?? screenshotPath;
+      const sessionAssetUri =
+        this.browserService.toSessionAssetUri(screenshotPath) ?? screenshotPath;
       return {
         uri: sessionAssetUri,
         hostPath: screenshotPath,
@@ -321,7 +337,8 @@ Session: ${metadata.sessionId}`;
       };
     }
 
-    const pageViewport = typeof session.page.viewport === 'function' ? session.page.viewport() : null;
+    const pageViewport =
+      typeof session.page.viewport === 'function' ? session.page.viewport() : null;
     if (
       pageViewport &&
       Number.isFinite(pageViewport.width) &&
@@ -354,7 +371,10 @@ Session: ${metadata.sessionId}`;
       return [];
     }
 
-    const annotationInput = this.deriveBrowserAnnotationInput(options.frameSize, options.coordinates);
+    const annotationInput = this.deriveBrowserAnnotationInput(
+      options.frameSize,
+      options.coordinates
+    );
 
     return options.captures.map(capture =>
       buildClickResourceLink({

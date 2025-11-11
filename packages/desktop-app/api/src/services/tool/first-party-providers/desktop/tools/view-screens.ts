@@ -42,9 +42,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       properties: {
         format: {
           type: 'string',
-          enum: ['png', 'jpg'],
-          description: 'Screenshot format for each display capture (default: png).',
-          default: 'png',
+          enum: ['webp', 'png', 'jpg'],
+          description: 'Screenshot format for each display capture (default: webp).',
+          default: 'webp',
         },
       },
     };
@@ -122,7 +122,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       return baseResult;
     }
 
-    const format: 'png' | 'jpg' = args?.format === 'png' ? 'png' : 'jpg';
+    const format: 'webp' | 'png' | 'jpg' = args?.format || 'webp';
     const displays = await this.desktopService.getDisplays();
 
     if (!Array.isArray(displays) || displays.length === 0) {
@@ -135,7 +135,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       bounds: { x: number; y: number; width: number; height: number };
       screenshot: {
         filename: string;
-        format: 'png' | 'jpg';
+        format: 'webp' | 'png' | 'jpg';
         screenshotPath: string;
       };
     }>;
@@ -198,7 +198,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       timestamp: new Date().toISOString(),
     };
 
-    return this.formatSuccessResult(lines.join('\n'), metadata, {
+    const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
       action: 'view_desktop_screens',
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
       streamKind: 'desktop',
@@ -206,11 +206,65 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       desktopStreamDisplayIds: displayIds,
       desktopStreamLabel: 'Desktop Screen',
     });
+
+    // Add base64 encoded images for each capture
+    baseResult.content = baseResult.content ?? [];
+    for (const capture of captures) {
+      const screenshotPath = capture.screenshot.screenshotPath;
+      if (!screenshotPath) {
+        continue;
+      }
+
+      try {
+        const buffer = await fs.readFile(screenshotPath);
+        const base64 = buffer.toString('base64');
+
+        const mimeType =
+          format === 'webp' ? 'image/webp' : format === 'jpg' ? 'image/jpeg' : 'image/png';
+
+        // Add image content with base64 data (for Claude to see)
+        baseResult.content.push({
+          type: 'image',
+          mimeType,
+          data: base64,
+          description: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
+          _meta: {
+            source: 'desktop_view',
+            displayId: capture.displayId,
+            primary: capture.primary,
+            bounds: capture.bounds,
+            screenshotPath,
+          },
+        } as any);
+
+        // Add resource_link with data URI (for UI to render in tool dialog)
+        const dataUri = `data:${mimeType};base64,${base64}`;
+        baseResult.content.push({
+          type: 'resource_link',
+          name: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
+          description: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
+          uri: dataUri,
+          _meta: {
+            'x-type-subtype': 'image',
+            source: 'desktop_view',
+            displayId: capture.displayId,
+            primary: capture.primary,
+            bounds: capture.bounds,
+            screenshotPath,
+          },
+        });
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopViewScreensTool] Failed to read screenshot for base64 encoding: ${screenshotPath}`,
+          error
+        );
+      }
+    }
+
+    return baseResult;
   }
 
-  private async collectLiveStreamFrames(
-    context?: ToolExecutionContext
-  ): Promise<
+  private async collectLiveStreamFrames(context?: ToolExecutionContext): Promise<
     Array<{
       streamId: string;
       displayId: number | null;
@@ -326,10 +380,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
 
       return frames;
     } catch (error) {
-      console.warn(
-        '⚠️ [DesktopViewScreensTool] Failed to reuse live stream frames:',
-        error
-      );
+      console.warn('⚠️ [DesktopViewScreensTool] Failed to reuse live stream frames:', error);
       return [];
     }
   }

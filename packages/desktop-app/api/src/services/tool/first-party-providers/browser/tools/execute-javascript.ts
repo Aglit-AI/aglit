@@ -1,9 +1,10 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { container, inject, injectable } from 'tsyringe';
 
 import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 
 const EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS = 10000;
 
@@ -123,10 +124,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       }
 
       // Validate timeout
-      const executionTimeout = Math.min(
-        Math.max(timeout, 1000),
-        EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS
-      );
+      const executionTimeout = Math.min(Math.max(timeout, 1000), EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS);
       const startTime = Date.now();
       let result: any = null;
       let success = false;
@@ -402,12 +400,11 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       };
 
       const resultPreviewBlock = formatResultPreview(resultPreview);
-      const consoleHint =
-        timedOut
-          ? 'Execution hit the timeout window. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
-          : executionTime >= EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS * 0.8
-            ? 'Execution neared the timeout. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
-            : 'Tip: Use `1p_browser_view_logs` to inspect the full console output when you need additional context.';
+      const consoleHint = timedOut
+        ? 'Execution hit the timeout window. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
+        : executionTime >= EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS * 0.8
+          ? 'Execution neared the timeout. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
+          : 'Tip: Use `1p_browser_view_logs` to inspect the full console output when you need additional context.';
 
       const responseText = [
         summary.message,
@@ -429,6 +426,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         ],
         isError: !success,
         _meta: {
+          action: 'execute_javascript',
+          script: code,
           browserId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,
@@ -456,6 +455,22 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
             return undefined;
           }
         })();
+
+      // Annotate the browser live stream with the execute_javascript action
+      if (context?.agentId && context?.sessionId && browserId) {
+        try {
+          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamId = `${context.sessionId}:browser:${browserId}`;
+          await liveStreamActionService.annotateLiveStreamWithAction(
+            context.agentId,
+            context.sessionId,
+            streamId,
+            toolResult
+          );
+        } catch (error) {
+          console.warn('⚠️  [ExecuteJavaScript] Failed to annotate live stream:', error);
+        }
+      }
 
       return {
         result: toolResult,

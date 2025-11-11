@@ -66,7 +66,10 @@ const isTerminalLiveStreamEvent = (event: LiveStreamEvent | null | undefined): b
       : null;
   if (mediaMetadata && typeof mediaMetadata === 'object') {
     const metaStreamSubtype = (mediaMetadata as Record<string, unknown>).streamSubtype;
-    if (typeof metaStreamSubtype === 'string' && metaStreamSubtype.toLowerCase().includes('terminal')) {
+    if (
+      typeof metaStreamSubtype === 'string' &&
+      metaStreamSubtype.toLowerCase().includes('terminal')
+    ) {
       return true;
     }
     if ((mediaMetadata as Record<string, unknown>).isTerminalStream === true) {
@@ -82,8 +85,7 @@ const terminalControllerLog = (...args: unknown[]): void => {
   }
 };
 
-const sanitizeTerminalStreamId = (value: string): string =>
-  value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+const sanitizeTerminalStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
 const canonicalTerminalId = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
@@ -183,11 +185,7 @@ type LiveStreamEntryWithRecording = LiveStreamEntry & {
   recording?: LiveStreamRecordingInfo | null;
 };
 
-const STREAM_TYPES_REQUIRING_RECORDINGS = new Set<SessionStreamType>([
-  'browser',
-  'desktop',
-  'app',
-]);
+const STREAM_TYPES_REQUIRING_RECORDINGS = new Set<SessionStreamType>(['browser', 'desktop', 'app']);
 
 const streamNeedsRecordingHydration = (entry?: LiveStreamEntry | null): boolean => {
   if (!entry) {
@@ -199,16 +197,11 @@ const streamNeedsRecordingHydration = (entry?: LiveStreamEntry | null): boolean 
   if (entry.status === 'error') {
     return false;
   }
-  if (entry.media.kind === 'text') {
-    return true;
-  }
-  const withRecording = entry as LiveStreamEntryWithRecording;
-  return withRecording.recording?.pending === true;
+  // Stream needs recording if it only has text media (no video yet)
+  return entry.media.kind === 'text';
 };
 
-const sessionHasPendingRecordings = (
-  streams?: SessionLiveStreamMap | null
-): boolean => {
+const sessionHasPendingRecordings = (streams?: SessionLiveStreamMap | null): boolean => {
   if (!streams) {
     return false;
   }
@@ -573,8 +566,7 @@ const buildConversationFromEvents = (
             if (toolName) {
               const nameMatch = Array.from(toolStarts.entries()).find(
                 ([, payload]) =>
-                  ((payload.toolName as string) === toolName ||
-                    (payload.name as string) === toolName)
+                  (payload.toolName as string) === toolName || (payload.name as string) === toolName
               );
               if (nameMatch) {
                 startKey = nameMatch[0];
@@ -622,8 +614,8 @@ const buildConversationFromEvents = (
           approvalStatus:
             event.payload?.requiresApproval === true
               ? event.phase === 'error'
-              ? 'rejected'
-              : 'approved'
+                ? 'rejected'
+                : 'approved'
               : undefined,
         };
         if (event.errorText) {
@@ -1017,7 +1009,7 @@ const snapshotRecordingToLiveRecording = (
     return null;
   }
   const current = normalizeSnapshotRecordingAsset(
-    'current' in recording ? recording.current ?? null : recording
+    'current' in recording ? (recording.current ?? null) : recording
   );
   const historySource =
     'history' in recording && Array.isArray(recording.history) ? recording.history : [];
@@ -1126,9 +1118,10 @@ const snapshotToLiveStreamEntry = (
 
     const terminalStreamIdSource =
       derivedTerminalId || extractTerminalIdFromStreamKey(rawStreamId) || rawStreamId;
-    normalizedStreamId = terminalStreamIdSource && terminalStreamIdSource.trim().length > 0
-      ? terminalStreamIdSource.trim()
-      : rawStreamId;
+    normalizedStreamId =
+      terminalStreamIdSource && terminalStreamIdSource.trim().length > 0
+        ? terminalStreamIdSource.trim()
+        : rawStreamId;
   }
 
   const rawStreamType = (snapshot.streamType ?? 'other') as SessionStreamType;
@@ -1150,11 +1143,13 @@ const snapshotToLiveStreamEntry = (
 
   const terminalTitle =
     (derivedTerminalId && derivedTerminalId.trim()) ||
-    (typeof terminalMetadata?.terminalStreamId === 'string' && terminalMetadata.terminalStreamId.trim().length > 0
+    (typeof terminalMetadata?.terminalStreamId === 'string' &&
+    terminalMetadata.terminalStreamId.trim().length > 0
       ? (terminalMetadata.terminalStreamId as string).trim()
       : null) ||
     'Terminal';
-  const title = looksTerminal || streamType === 'terminal' ? terminalTitle : snapshot.title || 'Live Stream';
+  const title =
+    looksTerminal || streamType === 'terminal' ? terminalTitle : snapshot.title || 'Live Stream';
 
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
   let normalizedStatus: LiveStreamEntry['status'] =
@@ -1171,7 +1166,7 @@ const snapshotToLiveStreamEntry = (
 
   const hideTerminalText = hasInteractiveTerminal && normalizedStatus === 'running';
 
-  let normalizedMedia =
+  const normalizedMedia =
     looksTerminal && media.kind === 'text'
       ? {
           ...media,
@@ -1206,7 +1201,9 @@ const snapshotToLiveStreamEntry = (
           format: 'plain',
           metadata: normalizedMedia.metadata ?? null,
         }
-      : (streamType === 'app' || streamType === 'desktop') && normalizedMedia.kind === 'image' && isIncomplete
+      : (streamType === 'app' || streamType === 'desktop') &&
+          normalizedMedia.kind === 'image' &&
+          isIncomplete
         ? {
             kind: 'text',
             text: 'Connecting to app stream…',
@@ -1289,16 +1286,15 @@ const snapshotToLiveStreamEntry = (
 
   const resolvedRecordingSrc =
     recordingCandidates.length > 0
-      ? resolveSessionAssetSrc(recordingCandidates) ?? recordingCandidates[0]
+      ? (resolveSessionAssetSrc(recordingCandidates) ?? recordingCandidates[0])
       : null;
   const resolvedThumbnailSrc =
     thumbnailCandidates.length > 0
-      ? resolveSessionAssetSrc(thumbnailCandidates) ?? thumbnailCandidates[0]
+      ? (resolveSessionAssetSrc(thumbnailCandidates) ?? thumbnailCandidates[0])
       : null;
 
-  let resolvedRecordingPath: string | null =
-    recordingInfo?.current?.src ?? resolvedRecordingSrc;
-  let resolvedThumbnailPath: string | null =
+  const resolvedRecordingPath: string | null = recordingInfo?.current?.src ?? resolvedRecordingSrc;
+  const resolvedThumbnailPath: string | null =
     recordingInfo?.current?.thumbnail ?? resolvedThumbnailSrc;
 
   if (
@@ -1847,7 +1843,7 @@ const appendToolStreamUpdate = ({
   if (!sessionId || !payload) return null;
 
   const rawMetadata = (payload.metadata ?? undefined) as Record<string, unknown> | undefined;
-  let metadata: Record<string, unknown> =
+  const metadata: Record<string, unknown> =
     rawMetadata && typeof rawMetadata === 'object' ? { ...rawMetadata } : {};
   metadata.isExecuting = phase === 'start';
   payload.metadata = metadata as Record<string, unknown>;
@@ -1917,12 +1913,21 @@ const appendToolStreamUpdate = ({
     terminalSessionIdCandidate = metadataTerminalIdRaw;
   }
 
-  if (typeof terminalSessionIdCandidate === 'string' && terminalSessionIdCandidate.trim().length > 0) {
+  if (
+    typeof terminalSessionIdCandidate === 'string' &&
+    terminalSessionIdCandidate.trim().length > 0
+  ) {
     const trimmedTerminalId = terminalSessionIdCandidate.trim();
-    if (typeof metadata.terminalSessionId !== 'string' || !(metadata.terminalSessionId as string).trim()) {
+    if (
+      typeof metadata.terminalSessionId !== 'string' ||
+      !(metadata.terminalSessionId as string).trim()
+    ) {
       metadata.terminalSessionId = trimmedTerminalId;
     }
-    if (typeof metadata.terminalStreamId !== 'string' || !(metadata.terminalStreamId as string).trim()) {
+    if (
+      typeof metadata.terminalStreamId !== 'string' ||
+      !(metadata.terminalStreamId as string).trim()
+    ) {
       metadata.terminalStreamId = trimmedTerminalId;
     }
     metadata.isTerminalStream = true;
@@ -2111,7 +2116,8 @@ const appendToolStreamUpdate = ({
       : undefined;
 
   const metaTerminalSessionId =
-    typeof metaTerminal?.terminalSessionId === 'string' && metaTerminal.terminalSessionId.trim().length > 0
+    typeof metaTerminal?.terminalSessionId === 'string' &&
+    metaTerminal.terminalSessionId.trim().length > 0
       ? metaTerminal.terminalSessionId.trim()
       : typeof metaTerminal?.sessionId === 'string' && metaTerminal.sessionId.trim().length > 0
         ? metaTerminal.sessionId.trim()
@@ -2155,7 +2161,8 @@ const appendToolStreamUpdate = ({
       : null);
 
   const terminalStreamIdCandidate =
-    typeof terminalStreamIdCandidateRaw === 'string' && terminalStreamIdCandidateRaw.trim().length > 0
+    typeof terminalStreamIdCandidateRaw === 'string' &&
+    terminalStreamIdCandidateRaw.trim().length > 0
       ? terminalStreamIdCandidateRaw.trim()
       : null;
 
@@ -2209,7 +2216,7 @@ const appendToolStreamUpdate = ({
 
     const sessionStreamKeys = Object.keys(sessionStreams);
     if (!existing) {
-      const metadataMatchedStream = Object.values(sessionStreams).find((entry) => {
+      const metadataMatchedStream = Object.values(sessionStreams).find(entry => {
         if (!entry) {
           return false;
         }
@@ -2246,7 +2253,7 @@ const appendToolStreamUpdate = ({
         });
       } else {
         const firstTerminalStream = Object.values(sessionStreams).find(
-          (entry) => entry?.streamType === 'terminal'
+          entry => entry?.streamType === 'terminal'
         );
         if (firstTerminalStream) {
           streamId = firstTerminalStream.streamId;
@@ -2279,7 +2286,7 @@ const appendToolStreamUpdate = ({
       terminalControllerLog('Terminal stream entry ready with text', {
         sessionId,
         streamId,
-        textLength: existing.media?.kind === 'text' ? existing.media.text?.length ?? 0 : 0,
+        textLength: existing.media?.kind === 'text' ? (existing.media.text?.length ?? 0) : 0,
       });
     }
 
@@ -2355,18 +2362,17 @@ const appendToolStreamUpdate = ({
       createdAt: existing.createdAt,
       updatedAt: existing.updatedAt,
       status: existing.status ?? 'running',
-      interaction:
-        existing.interaction ?? {
-          actions: ['type'],
-          target: 'terminal',
-          requiresFocus: true,
-        },
+      interaction: existing.interaction ?? {
+        actions: ['type'],
+        target: 'terminal',
+        requiresFocus: true,
+      },
     };
 
     terminalControllerLog('Returning interactive terminal entry', {
       sessionId,
       streamId,
-      textLength: existing.media?.kind === 'text' ? existing.media.text?.length ?? 0 : 0,
+      textLength: existing.media?.kind === 'text' ? (existing.media.text?.length ?? 0) : 0,
     });
 
     return { streamId, entry };
@@ -2543,12 +2549,7 @@ const appendToolStreamUpdate = ({
     streamType: 'terminal',
     createdAt: existing?.createdAt ?? Date.now(),
     updatedAt: Date.now(),
-    status:
-      phase === 'start'
-        ? 'running'
-        : phase === 'complete'
-          ? 'ended'
-          : 'error',
+    status: phase === 'start' ? 'running' : phase === 'complete' ? 'ended' : 'error',
     interaction: {
       actions: ['type'],
       target: 'terminal',
@@ -2740,9 +2741,7 @@ export function useSessionDialogController({
       }
       const title = typeof entry.title === 'string' ? entry.title.toLowerCase() : '';
       const isToolStream =
-        streamId.includes(':tool:') ||
-        entry.streamType === 'tool' ||
-        title.startsWith('1p_');
+        streamId.includes(':tool:') || entry.streamType === 'tool' || title.startsWith('1p_');
       if (isToolStream) {
         store.clearLiveStream(targetSessionId, streamId, { broadcast: false });
       }
@@ -2856,7 +2855,10 @@ export function useSessionDialogController({
         const path = `/provider-invocations/sessions/${encodeURIComponent(
           activeSessionId
         )}/queue?agentId=${encodeURIComponent(agentId)}`;
-        const response = await api.call<{ queued?: SessionQueuedMessage[]; pendingCount?: number } | null>({
+        const response = await api.call<{
+          queued?: SessionQueuedMessage[];
+          pendingCount?: number;
+        } | null>({
           method: 'GET',
           path,
         });
@@ -3058,7 +3060,7 @@ export function useSessionDialogController({
         });
       }
     },
-    [pendingToolApproval, setCurrentSession, streamingOutput]
+    [setCurrentSession]
   );
 
   const scheduleConversationRebuild = useCallback(
@@ -3530,7 +3532,9 @@ export function useSessionDialogController({
 
       // Skip if request is already inflight to prevent duplicate concurrent requests
       if (hydrationInflightRef.current[targetSessionId]) {
-        console.log(`[SessionDialog] Skipping duplicate hydration request for session ${targetSessionId}`);
+        console.log(
+          `[SessionDialog] Skipping duplicate hydration request for session ${targetSessionId}`
+        );
         return;
       }
 
@@ -3583,7 +3587,8 @@ export function useSessionDialogController({
         }
 
         // Handle 502/500 errors - don't retry tunnel errors, just wait for next poll
-        const is5xxError = message.includes('502') || message.includes('500') || message.includes('Bad Gateway');
+        const is5xxError =
+          message.includes('502') || message.includes('500') || message.includes('Bad Gateway');
         if (is5xxError) {
           hydratedSessionsRef.current.delete(targetSessionId);
           hydrationRetryAttemptsRef.current[targetSessionId] = 0;
@@ -3662,16 +3667,16 @@ export function useSessionDialogController({
 
           const streamId = explicitStreamId || buildToolStreamId(sourceSessionId, payload);
 
-        const timestampMs = coerceTimestamp(execution.timestamp);
-        entries.push({
-          streamId,
-          title: imageMedia.title || execution.toolName || 'App Capture',
-          media: storedMedia,
-          streamType: 'app',
-          createdAt: timestampMs,
-          updatedAt: timestampMs,
-          status: 'ended',
-        });
+          const timestampMs = coerceTimestamp(execution.timestamp);
+          entries.push({
+            streamId,
+            title: imageMedia.title || execution.toolName || 'App Capture',
+            media: storedMedia,
+            streamType: 'app',
+            createdAt: timestampMs,
+            updatedAt: timestampMs,
+            status: 'ended',
+          });
           return;
         }
 
@@ -3911,33 +3916,27 @@ export function useSessionDialogController({
     return agentModelOverride ?? trimmedDefault ?? null;
   }, [agentModelOverride, defaultModel]);
 
-  const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(
-    () => {
-      const normalized = normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
-      console.log('[SessionDialog] Normalized example phrases:', {
-        agentId: resolvedAgent?.id,
-        count: normalized.length,
-        phrases: normalized,
-      });
-      return normalized;
-    },
-    [resolvedAgent?.examplePhrases, resolvedAgent?.id]
-  );
+  const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
+    const normalized = normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
+    console.log('[SessionDialog] Normalized example phrases:', {
+      agentId: resolvedAgent?.id,
+      count: normalized.length,
+      phrases: normalized,
+    });
+    return normalized;
+  }, [resolvedAgent?.examplePhrases, resolvedAgent?.id]);
 
-  const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(
-    () => {
-      const filtered = filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
-      console.log('[SessionDialog] Filtered example phrases:', {
-        agentId: resolvedAgent?.id,
-        tagFilter: examplePhraseTagFilter,
-        inputCount: normalizedExamplePhrases.length,
-        outputCount: filtered.length,
-        phrases: filtered,
-      });
-      return filtered;
-    },
-    [normalizedExamplePhrases, examplePhraseTagFilter, resolvedAgent?.id]
-  );
+  const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
+    const filtered = filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
+    console.log('[SessionDialog] Filtered example phrases:', {
+      agentId: resolvedAgent?.id,
+      tagFilter: examplePhraseTagFilter,
+      inputCount: normalizedExamplePhrases.length,
+      outputCount: filtered.length,
+      phrases: filtered,
+    });
+    return filtered;
+  }, [normalizedExamplePhrases, examplePhraseTagFilter, resolvedAgent?.id]);
 
   const examplePhrases = useMemo(
     () => examplePhrasesToStrings(filteredExamplePhrases),
@@ -4242,48 +4241,49 @@ export function useSessionDialogController({
           sessionId?: string | null;
         };
         const liveEvent = envelope?.event;
-      if (!liveEvent) {
+        if (!liveEvent) {
+          return;
+        }
+
+        const targetSessionId =
+          typeof envelope?.sessionId === 'string' && envelope.sessionId.trim().length > 0
+            ? envelope.sessionId.trim()
+            : trackedSessionId;
+        if (!targetSessionId || targetSessionId !== trackedSessionId) {
+          return;
+        }
+
+        if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
+          terminalControllerLog('Live terminal event received', {
+            sessionId: targetSessionId,
+            streamId: liveEvent.streamId,
+            eventType: liveEvent.type,
+            frameLength: typeof liveEvent.frame === 'string' ? liveEvent.frame.length : 0,
+            status: liveEvent.status,
+          });
+        }
+
+        useSessionStreamingStore.getState().ingestLiveStreamEvent(targetSessionId, liveEvent);
+
+        if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
+          const sessionStreams =
+            useSessionStreamingStore.getState().liveStreams[targetSessionId] ?? {};
+          const storedEntry = liveEvent.streamId ? sessionStreams[liveEvent.streamId] : undefined;
+          terminalControllerLog('Live terminal event stored', {
+            sessionId: targetSessionId,
+            streamId: liveEvent.streamId,
+            hasEntry: Boolean(storedEntry),
+            mediaKind: storedEntry?.media?.kind,
+            textLength:
+              storedEntry?.media?.kind === 'text'
+                ? (storedEntry.media.text?.length ?? 0)
+                : undefined,
+            status: storedEntry?.status,
+            knownStreamIds: Object.keys(sessionStreams),
+          });
+        }
         return;
       }
-
-      const targetSessionId =
-        typeof envelope?.sessionId === 'string' && envelope.sessionId.trim().length > 0
-          ? envelope.sessionId.trim()
-          : trackedSessionId;
-      if (!targetSessionId || targetSessionId !== trackedSessionId) {
-        return;
-      }
-
-      if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
-        terminalControllerLog('Live terminal event received', {
-          sessionId: targetSessionId,
-          streamId: liveEvent.streamId,
-          eventType: liveEvent.type,
-          frameLength: typeof liveEvent.frame === 'string' ? liveEvent.frame.length : 0,
-          status: liveEvent.status,
-        });
-      }
-
-      useSessionStreamingStore
-        .getState()
-        .ingestLiveStreamEvent(targetSessionId, liveEvent);
-
-      if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
-        const sessionStreams = useSessionStreamingStore.getState().liveStreams[targetSessionId] ?? {};
-        const storedEntry = liveEvent.streamId ? sessionStreams[liveEvent.streamId] : undefined;
-        terminalControllerLog('Live terminal event stored', {
-          sessionId: targetSessionId,
-          streamId: liveEvent.streamId,
-          hasEntry: Boolean(storedEntry),
-          mediaKind: storedEntry?.media?.kind,
-          textLength:
-            storedEntry?.media?.kind === 'text' ? storedEntry.media.text?.length ?? 0 : undefined,
-          status: storedEntry?.status,
-          knownStreamIds: Object.keys(sessionStreams),
-        });
-      }
-      return;
-    }
 
       // Browser and desktop stream events are handled via live_stream_event envelopes.
 
@@ -4999,8 +4999,7 @@ export function useSessionDialogController({
       return;
     }
 
-    const activeSessionId =
-      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
     if (!activeSessionId) {
       showError('Start the session before adding items to the checklist.');
       return;
@@ -5008,9 +5007,7 @@ export function useSessionDialogController({
 
     setQueueSubmitting(true);
     try {
-      const path = `/provider-invocations/sessions/${encodeURIComponent(
-        activeSessionId
-      )}/queue`;
+      const path = `/provider-invocations/sessions/${encodeURIComponent(activeSessionId)}/queue`;
       await api.call({
         method: 'POST',
         path,
@@ -5028,7 +5025,17 @@ export function useSessionDialogController({
     } finally {
       setQueueSubmitting(false);
     }
-  }, [agentId, api, currentSession?.id, info, message, refreshQueuedMessages, sessionId, sessionIdRef, showError]);
+  }, [
+    agentId,
+    api,
+    currentSession?.id,
+    info,
+    message,
+    refreshQueuedMessages,
+    sessionId,
+    sessionIdRef,
+    showError,
+  ]);
 
   useEffect(() => {
     if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {
@@ -5079,22 +5086,10 @@ export function useSessionDialogController({
     });
 
     if (merged.size > 0) {
-      console.log('[SessionDialog] Aggregated live stream entries', {
-        sessionId: sessionId ?? currentSession?.id ?? null,
-        storeCount: storeEntries.length,
-        snapshotCount: snapshotEntries.length,
-        mergedCount: merged.size,
-      });
       return normalizeAndSort(Array.from(merged.values()));
     }
 
-    console.log('[SessionDialog] No live streams available for session', {
-      sessionId: sessionId ?? currentSession?.id ?? null,
-      storeKeys: liveStreamMap ? Object.keys(liveStreamMap) : [],
-      snapshotCount: currentSession?.liveStreamSnapshots
-        ? Object.keys(currentSession.liveStreamSnapshots).length
-        : 0,
-    });
+    // No live streams available
 
     return [];
   }, [liveStreamMap, currentSession?.liveStreamSnapshots, sessionId, currentSession?.id]);
@@ -5242,7 +5237,13 @@ export function useSessionDialogController({
     let subscribed = true;
     sessionEventsManager
       .subscribeToSession(targetSessionId, targetAgentId)
-      .catch(error => console.warn('[SessionDialogController] Failed to subscribe to session events', { targetSessionId, targetAgentId, error }))
+      .catch(error =>
+        console.warn('[SessionDialogController] Failed to subscribe to session events', {
+          targetSessionId,
+          targetAgentId,
+          error,
+        })
+      )
       .finally(() => {
         if (!subscribed && sessionEventsManager.isTracking(targetSessionId)) {
           sessionEventsManager.unsubscribeFromSession(targetSessionId);
@@ -5257,7 +5258,14 @@ export function useSessionDialogController({
         }
       }
     };
-  }, [sessionId, currentSession?.id, currentSession?.agentId, agentId, resolvedAgent?.id, storeSessionKey]);
+  }, [
+    sessionId,
+    currentSession?.id,
+    currentSession?.agentId,
+    agentId,
+    resolvedAgent?.id,
+    storeSessionKey,
+  ]);
 
   // Subscribe to session events from sessionEventsManager
   // This ensures we receive events even when dialog is closed

@@ -36,7 +36,7 @@ export class ShowFileTool {
   get description(): string {
     return `Preview a file inside a dedicated live stream.
 
-Use this when you want the UI to surface a file preview (text or image) alongside other live streams. Supports text files (renders inline) and common image formats (PNG/JPG/WebP/GIF).`;
+Use this when you want the UI to surface a file preview (text or image) alongside other live streams. Supports text files (renders inline) and common image formats (PNG/JPG/WebP/GIF). Images are automatically converted to WebP format to reduce file size.`;
   }
 
   get shortDescription(): string {
@@ -131,8 +131,11 @@ Use this when you want the UI to surface a file preview (text or image) alongsid
     let screenshotPath: string | undefined;
 
     if (isBinaryFilePath(absolutePath)) {
-      const { sessionAssetUri, sharedPath, mimeType, mediaKind } =
-        await this.persistBinaryPreview(absolutePath, agentId, sessionId);
+      const { sessionAssetUri, sharedPath, mimeType, mediaKind } = await this.persistBinaryPreview(
+        absolutePath,
+        agentId,
+        sessionId
+      );
 
       const linkUri = sessionAssetUri ?? sharedPath;
       if (linkUri) {
@@ -170,7 +173,8 @@ Use this when you want the UI to surface a file preview (text or image) alongsid
     } else {
       const fileContents = fs.readFileSync(absolutePath, 'utf8');
       const formatHint = inferTextFormatFromPath(absolutePath);
-      const codeBlock = formatHint === 'plain' ? fileContents : `\`\`\`${formatHint}\n${fileContents}\n\`\`\``;
+      const codeBlock =
+        formatHint === 'plain' ? fileContents : `\`\`\`${formatHint}\n${fileContents}\n\`\`\``;
 
       content.push({
         type: 'text',

@@ -1,9 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
-import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
-
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
@@ -15,7 +12,9 @@ import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { usePageStore } from '../../../stores/pageStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
+import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionFollowUpPanel } from '../SessionFollowUpPanel';
@@ -136,9 +135,7 @@ const normalizeToolIdentifier = (value: unknown): string => {
   return segments.length > 0 ? segments[segments.length - 1] : trimmed;
 };
 
-const buildFileHistorySignature = (
-  entries?: FileStreamHistoryEntry[] | null
-): string => {
+const buildFileHistorySignature = (entries?: FileStreamHistoryEntry[] | null): string => {
   if (!entries || entries.length === 0) {
     return '';
   }
@@ -200,7 +197,8 @@ const mergeFileHistoryEntries = (
     if (!entry) {
       return;
     }
-    const key = entry.id && entry.id.trim().length > 0 ? entry.id : `${entry.updatedAt}-${entry.summary}`;
+    const key =
+      entry.id && entry.id.trim().length > 0 ? entry.id : `${entry.updatedAt}-${entry.summary}`;
     if (!map.has(key)) {
       map.set(key, entry);
     }
@@ -254,7 +252,7 @@ const buildFileHistoryFromToolExecutions = (
   }
 
   const fileTools = executions.filter(e => e?.toolName?.includes('file'));
-sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions', {
+  sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions', {
     executionCount: executions.length,
     fileToolsCount: fileTools.length,
     fileToolNames: fileTools.map(e => e.toolName),
@@ -300,7 +298,7 @@ sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions', {
           toolName: execution.toolName,
           hasMeta: !!(execution as any)._meta,
           hasMetadata: !!execution.metadata,
-          hasFullToolData: !!(execution as any).fullToolData
+          hasFullToolData: !!(execution as any).fullToolData,
         });
       }
       return;
@@ -334,17 +332,18 @@ sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions', {
       return Date.now();
     })();
 
-    const diffTextFromMetadata = typeof metadata?.diffText === 'string' && metadata.diffText.trim().length > 0
-      ? (metadata.diffText as string)
-      : null;
-    const diffTextFromAssetEvent = typeof (assetEvent as { diffText?: string }).diffText === 'string'
-      ? ((assetEvent as { diffText?: string }).diffText as string)
-      : null;
+    const diffTextFromMetadata =
+      typeof metadata?.diffText === 'string' && metadata.diffText.trim().length > 0
+        ? (metadata.diffText as string)
+        : null;
+    const diffTextFromAssetEvent =
+      typeof (assetEvent as { diffText?: string }).diffText === 'string'
+        ? ((assetEvent as { diffText?: string }).diffText as string)
+        : null;
     const finalDiffText = diffTextFromMetadata || diffTextFromAssetEvent;
 
-    const beforeSnapshotFromMetadata = typeof metadata?.beforeSnapshot === 'string'
-      ? (metadata.beforeSnapshot as string)
-      : null;
+    const beforeSnapshotFromMetadata =
+      typeof metadata?.beforeSnapshot === 'string' ? (metadata.beforeSnapshot as string) : null;
 
     sessionDialogDebugLog('[SessionDialog] Creating file history entry', {
       filePath,
@@ -366,7 +365,7 @@ sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions', {
       summary:
         typeof assetEvent.message === 'string' && assetEvent.message.trim().length > 0
           ? assetEvent.message.trim()
-          : execution.toolName ?? 'File updated',
+          : (execution.toolName ?? 'File updated'),
       operation:
         typeof metadata?.operation === 'string' && metadata.operation.trim().length > 0
           ? metadata.operation.trim()
@@ -393,9 +392,7 @@ sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions', {
 
 const TRUNCATION_MARKER = '... [Output truncated';
 
-const collectToolExecutionsFromTimeline = (
-  items: SessionTimelineItem[]
-): ToolExecutionRecord[] => {
+const collectToolExecutionsFromTimeline = (items: SessionTimelineItem[]): ToolExecutionRecord[] => {
   if (!items || items.length === 0) {
     return [];
   }
@@ -446,9 +443,7 @@ const sanitizeStoredLayoutState = (
   const order = normalizeIdList(raw.order);
   const minimized = normalizeIdList(raw.minimized);
   const expandedValue =
-    typeof raw.expanded === 'string' && raw.expanded.trim().length > 0
-      ? raw.expanded.trim()
-      : null;
+    typeof raw.expanded === 'string' && raw.expanded.trim().length > 0 ? raw.expanded.trim() : null;
   return {
     order: order.length > 0 ? order : undefined,
     minimized: minimized.length > 0 ? minimized : undefined,
@@ -987,7 +982,10 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
   if (!media) {
     const ready = Boolean(card.thumbnailPath || card.recordingPath);
     if (!ready) {
-      sessionDialogStreamLog('[SessionDialog] stream card missing media, thumbnail, and recording', card);
+      sessionDialogStreamLog(
+        '[SessionDialog] stream card missing media, thumbnail, and recording',
+        card
+      );
     }
     return ready;
   }
@@ -1125,8 +1123,12 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         path,
         count: entries.length,
         hasDiffs: entries.filter(e => e.diffText).length,
-        entries: entries.map(e => ({ summary: e.summary, hasDiff: !!e.diffText, diffLen: e.diffText?.length ?? 0 }))
-      }))
+        entries: entries.map(e => ({
+          summary: e.summary,
+          hasDiff: !!e.diffText,
+          diffLen: e.diffText?.length ?? 0,
+        })),
+      })),
     });
     return merged;
   }, [derivedHistoryFromTimeline, derivedHistoryFromTools]);
@@ -1443,10 +1445,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           continue;
         }
         const baseTimestamp =
-          collected.timestamp ??
-          toTimestamp(tool.timestamp) ??
-          toTimestamp(item.timestamp) ??
-          0;
+          collected.timestamp ?? toTimestamp(tool.timestamp) ?? toTimestamp(item.timestamp) ?? 0;
         if (!latest || baseTimestamp > latest.timestamp) {
           latest = {
             suggestions: collected.suggestions,
@@ -1602,10 +1601,9 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     if (!streamingOutput) {
       return false;
     }
-    const pendingMessages =
-      Array.isArray((streamingOutput as any).messages)
-        ? (streamingOutput as any).messages.filter((entry: any) => entry?.role === 'assistant')
-        : [];
+    const pendingMessages = Array.isArray((streamingOutput as any).messages)
+      ? (streamingOutput as any).messages.filter((entry: any) => entry?.role === 'assistant')
+      : [];
     const pendingTools = Array.isArray((streamingOutput as any).toolExecutions)
       ? (streamingOutput as any).toolExecutions
       : [];
@@ -1668,9 +1666,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       }
     }
 
-    await handleSendMessage(
-      attachmentPayload ? { attachment: attachmentPayload } : undefined
-    );
+    await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
     clearPendingAttachment();
   }, [
     canSend,
@@ -1700,9 +1696,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       }
       const file = files[0];
       if (file.size > MAX_ATTACHMENT_BYTES) {
-        showError(
-          `Attachments must be smaller than ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`
-        );
+        showError(`Attachments must be smaller than ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`);
         event.target.value = '';
         setPendingAttachment(null);
         return;
@@ -1850,7 +1844,9 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           cardFileHistoryLength: card.fileHistory?.length ?? 0,
         });
         if (!filePath) {
-          sessionDialogStreamLog('[SessionDialog] No file path for card', { streamId: card.streamId });
+          sessionDialogStreamLog('[SessionDialog] No file path for card', {
+            streamId: card.streamId,
+          });
           return card;
         }
         const derivedHistory = findDerivedHistoryForPath(filePath);
@@ -1952,15 +1948,15 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const visibleStreamCards = useMemo(() => {
     const cards = orderedStreamCards.filter(card => {
-        const streamId = card.streamId;
-        if (!streamId) {
-          return false;
-        }
-        if (expandedStreamId && streamId === expandedStreamId) {
-          return false;
-        }
-        return !minimizedStreamIds.has(streamId);
-      });
+      const streamId = card.streamId;
+      if (!streamId) {
+        return false;
+      }
+      if (expandedStreamId && streamId === expandedStreamId) {
+        return false;
+      }
+      return !minimizedStreamIds.has(streamId);
+    });
     sessionDialogStreamLog('[SessionDialog] visibleStreamCards', {
       total: orderedStreamCards.length,
       visible: cards.length,
@@ -2157,9 +2153,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         const sourceOrder =
           prev.length > 0
             ? [...prev]
-            : streamCards
-                .map(card => card.streamId)
-                .filter((id): id is string => Boolean(id));
+            : streamCards.map(card => card.streamId).filter((id): id is string => Boolean(id));
         if (sourceOrder.length === 0) {
           return prev;
         }
@@ -2215,8 +2209,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       return;
     }
 
-    const recordingPending = Boolean(activeStreamCard.recording?.pending);
-    const nextRecordingPending = Boolean(updatedCard.recording?.pending);
     const fileHistoryChanged = !fileHistoryListsEqual(
       activeStreamCard.fileHistory,
       updatedCard.fileHistory
@@ -2225,7 +2217,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       activeStreamCard.lastUpdatedAt !== updatedCard.lastUpdatedAt ||
       activeStreamCard.status !== updatedCard.status ||
       activeStreamCard.isLive !== updatedCard.isLive ||
-      recordingPending !== nextRecordingPending ||
       fileHistoryChanged;
 
     if (shouldUpdate) {
@@ -2281,23 +2272,22 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const shouldReserveSideSpace = showDesktopFloatingDock;
 
-  const topDock =
-    showTopLiveStreamDock ? (
-      <div className="px-1 pt-3 sm:px-3 sm:pt-4">
-        <LiveStreamDock
-          streams={readyStreamCards}
-          placement="top"
-          onOpenStream={handleOpenLiveStream}
-          onMinimizeStream={handleMinimizeStream}
-          onCloseStream={handleCloseStream}
-          className="w-full"
-          forceVisible
-          reorderable={readyStreamCards.length > 1}
-          onReorderStream={handleReorderStream}
-          streamOrder={streamOrder}
-        />
-      </div>
-    ) : null;
+  const topDock = showTopLiveStreamDock ? (
+    <div className="px-1 pt-3 sm:px-3 sm:pt-4">
+      <LiveStreamDock
+        streams={readyStreamCards}
+        placement="top"
+        onOpenStream={handleOpenLiveStream}
+        onMinimizeStream={handleMinimizeStream}
+        onCloseStream={handleCloseStream}
+        className="w-full"
+        forceVisible
+        reorderable={readyStreamCards.length > 1}
+        onReorderStream={handleReorderStream}
+        streamOrder={streamOrder}
+      />
+    </div>
+  ) : null;
 
   const mainPanelMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-96px)]';
   const mainPanel = (
@@ -2315,7 +2305,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         canDownload={Boolean(exportJson)}
         metadataTooltip={metadataTooltip}
         variant={headerVariant}
-        onBack={isPublicLayout ? onBack ?? undefined : undefined}
+        onBack={isPublicLayout ? (onBack ?? undefined) : undefined}
       />
 
       {topDock}
@@ -2352,10 +2342,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           }`}
         >
           <div className="flex flex-1 min-h-0 flex-col gap-3">
-            <div
-              ref={timelineContainerRef}
-              className="flex flex-1 min-h-0 w-full overflow-y-auto"
-            >
+            <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full overflow-y-auto">
               <SessionViewerTimeline
                 items={timelineItems}
                 session={sessionForTimeline}
@@ -2384,9 +2371,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
             </div>
 
             {loading && !pendingToolApproval ? (
-              <ThinkingStatusBanner
-                agentName={resolvedAgentName ?? sessionForTimeline.agentName}
-              />
+              <ThinkingStatusBanner agentName={resolvedAgentName ?? sessionForTimeline.agentName} />
             ) : null}
           </div>
         </div>
@@ -2397,59 +2382,59 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           isPublicLayout ? 'py-2 sm:py-3' : 'py-3 sm:py-4'
         }`}
       >
-          {hasMinimizedStreams && !isToolDialogOpen ? (
-            <div className="flex flex-shrink-0 overflow-x-auto pb-2">
-              <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
-                {minimizedStreamCards.map(card => {
-                  const streamId = card.streamId;
-                  if (!streamId) {
-                    return null;
-                  }
-                  const isTerminal =
-                    card.kind === 'terminal' || card.id.includes(':terminal');
-                  const streamTitle = (card.title ?? '').trim();
-                  const metadataStreamKind = (() => {
-                    const raw =
-                      card.media && typeof card.media === 'object' && 'metadata' in card.media
-                        ? ((card.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-                        : null;
-                    if (raw && typeof raw === 'object') {
-                      const value = (raw as Record<string, unknown>).streamKind;
-                      if (typeof value === 'string') {
-                        return value;
-                      }
+        {hasMinimizedStreams && !isToolDialogOpen ? (
+          <div className="flex flex-shrink-0 overflow-x-auto pb-2">
+            <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
+              {minimizedStreamCards.map(card => {
+                const streamId = card.streamId;
+                if (!streamId) {
+                  return null;
+                }
+                const isTerminal = card.kind === 'terminal' || card.id.includes(':terminal');
+                const streamTitle = (card.title ?? '').trim();
+                const metadataStreamKind = (() => {
+                  const raw =
+                    card.media && typeof card.media === 'object' && 'metadata' in card.media
+                      ? ((card.media as { metadata?: Record<string, unknown> | null }).metadata ??
+                        null)
+                      : null;
+                  if (raw && typeof raw === 'object') {
+                    const value = (raw as Record<string, unknown>).streamKind;
+                    if (typeof value === 'string') {
+                      return value;
                     }
-                    return undefined;
-                  })();
-
-                  let streamLabel: string;
-                  if (isTerminal) {
-                    streamLabel = streamTitle || 'Terminal';
-                  } else if (metadataStreamKind === 'app' || card.id.includes(':app_')) {
-                    streamLabel = streamTitle || 'App';
-                  } else if (metadataStreamKind === 'desktop' || card.id.includes(':desktop')) {
-                    streamLabel = streamTitle || 'Desktop';
-                  } else if (metadataStreamKind === 'browser' || card.id.includes(':browser')) {
-                    streamLabel = streamTitle || 'Browser';
-                  } else {
-                    streamLabel = streamTitle || 'Stream';
                   }
-                  const StreamIcon = isTerminal ? TerminalIcon : Monitor;
-                  return (
-                    <button
-                      key={streamId}
-                      type="button"
-                      onClick={() => handleRestoreStream(streamId)}
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
-                    >
-                      <StreamIcon className="h-3 w-3" />
-                      Open {streamLabel}
-                    </button>
-                  );
-                })}
-              </div>
+                  return undefined;
+                })();
+
+                let streamLabel: string;
+                if (isTerminal) {
+                  streamLabel = streamTitle || 'Terminal';
+                } else if (metadataStreamKind === 'app' || card.id.includes(':app_')) {
+                  streamLabel = streamTitle || 'App';
+                } else if (metadataStreamKind === 'desktop' || card.id.includes(':desktop')) {
+                  streamLabel = streamTitle || 'Desktop';
+                } else if (metadataStreamKind === 'browser' || card.id.includes(':browser')) {
+                  streamLabel = streamTitle || 'Browser';
+                } else {
+                  streamLabel = streamTitle || 'Stream';
+                }
+                const StreamIcon = isTerminal ? TerminalIcon : Monitor;
+                return (
+                  <button
+                    key={streamId}
+                    type="button"
+                    onClick={() => handleRestoreStream(streamId)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
+                  >
+                    <StreamIcon className="h-3 w-3" />
+                    Open {streamLabel}
+                  </button>
+                );
+              })}
             </div>
-          ) : null}
+          </div>
+        ) : null}
         <SessionFollowUpPanel
           providerOptions={[]}
           currentProvider={undefined}

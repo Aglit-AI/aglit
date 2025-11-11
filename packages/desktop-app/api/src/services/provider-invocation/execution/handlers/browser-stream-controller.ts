@@ -6,11 +6,7 @@ import {
   BROWSER_STREAM_SAMPLE_RATE_FOCUSED,
   FrameThrottleState,
 } from '../utils/stream-throttle';
-import {
-  BrowserConsoleStreamState,
-  BrowserStreamState,
-  InvocationStreamRegistry,
-} from './stream-registry';
+import { BrowserStreamState, InvocationStreamRegistry } from './stream-registry';
 import { compressFrameIfNeeded } from './stream-controller-utils';
 
 const SESSION_READY_TIMEOUT_MS = 15_000;
@@ -37,8 +33,6 @@ export interface BrowserStreamController {
     options?: { force?: boolean; label?: string | null }
   ) => Promise<void>;
   stopBrowserStream: (reason?: string) => Promise<void>;
-  startBrowserConsoleStream: (requestData: any) => Promise<void>;
-  stopBrowserConsoleStream: (reason?: string, message?: string) => Promise<void>;
 }
 
 export const createBrowserStreamController = (
@@ -55,178 +49,6 @@ export const createBrowserStreamController = (
   } = deps;
 
   const browserThrottleKey = `${sessionId}:browser`;
-
-  const startBrowserConsoleStream = async (requestData: any): Promise<void> => {
-    if (!browserService) {
-      return;
-    }
-
-    const existing = streamRegistry.getBrowserConsoleStream(sessionId);
-    if (existing) {
-      return;
-    }
-
-    const metadataRecord =
-      requestData?.metadata && typeof requestData.metadata === 'object'
-        ? (requestData.metadata as Record<string, any>)
-        : {};
-    const configuredLabel =
-      typeof requestData?.toolName === 'string' && requestData.toolName.trim().length > 0
-        ? requestData.toolName.trim()
-        : typeof metadataRecord.browserConsoleLabel === 'string' &&
-            metadataRecord.browserConsoleLabel.trim().length > 0
-          ? metadataRecord.browserConsoleLabel.trim()
-          : 'Browser Console';
-
-    const historyLimit =
-      typeof requestData?.historyLimit === 'number' && Number.isFinite(requestData.historyLimit)
-        ? Math.max(1, Math.floor(requestData.historyLimit))
-        : 400;
-    const includeHistory = requestData?.includeHistory === false ? false : true;
-
-    const state: BrowserConsoleStreamState = {
-      stop: async () => {},
-      toolName: configuredLabel,
-      buffer: [],
-      maxLines: historyLimit,
-    };
-
-    streamRegistry.setBrowserConsoleStream(sessionId, state);
-
-    const streamId = `${sessionId}:browser_console`;
-
-    try {
-      const unsubscribe = await browserService.startConsoleStream(
-        sessionId,
-        frame => {
-          const streamState = streamRegistry.getBrowserConsoleStream(sessionId);
-          if (!streamState) {
-            return;
-          }
-
-          const entry =
-            frame && typeof frame === 'object' && frame.entry
-              ? (frame.entry as Record<string, any>)
-              : {};
-          const timestamp =
-            typeof entry?.timestamp === 'number' && Number.isFinite(entry.timestamp)
-              ? entry.timestamp
-              : Date.now();
-          const level =
-            typeof entry?.type === 'string' && entry.type.trim().length > 0
-              ? entry.type.trim()
-              : 'log';
-          const text = typeof entry?.text === 'string' ? entry.text : '';
-          const args = Array.isArray(entry?.args) ? entry.args : [];
-          const argsText = args.length > 0 ? ` ${args.map(arg => String(arg)).join(' ')}` : '';
-          const location =
-            typeof entry?.location === 'string' && entry.location.trim().length > 0
-              ? ` (${entry.location.trim()})`
-              : '';
-          const line =
-            `[${new Date(timestamp).toISOString()}] [${level.toUpperCase()}] ${text}${argsText}${location}`.trim();
-
-          if (line) {
-            streamState.buffer.push(line);
-            if (streamState.buffer.length > streamState.maxLines) {
-              streamState.buffer.splice(0, streamState.buffer.length - streamState.maxLines);
-            }
-          }
-
-          const aggregatedText = streamState.buffer.join('\n');
-
-          safeWrite({
-            type: 'browser_console_stream_frame',
-            data: {
-              sessionId,
-              streamId,
-              toolName: streamState.toolName,
-              text: aggregatedText,
-              line,
-              sequence: frame?.sequence,
-              isReplay: frame?.isReplay === true,
-              level,
-              timestamp,
-              location: entry?.location,
-              args,
-            },
-          });
-        },
-        {
-          includeHistory,
-          historyLimit,
-        }
-      );
-
-      state.stop = async () => {
-        try {
-          unsubscribe();
-        } catch (unsubscribeError) {
-          console.warn(
-            `⚠️ [BrowserStreamController] Failed to unsubscribe browser console stream for ${sessionId}:`,
-            unsubscribeError
-          );
-        }
-      };
-
-      safeWrite({
-        type: 'browser_console_stream_begin',
-        data: {
-          sessionId,
-          streamId,
-          toolName: state.toolName,
-        },
-      });
-    } catch (error) {
-      streamRegistry.deleteBrowserConsoleStream(sessionId);
-      console.warn(
-        `⚠️ [BrowserStreamController] Failed to start browser console stream for session ${sessionId}:`,
-        error
-      );
-      safeWrite({
-        type: 'browser_console_stream_end',
-        data: {
-          sessionId,
-          streamId,
-          toolName: configuredLabel,
-          reason: 'error',
-          message: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  };
-
-  const stopBrowserConsoleStream = async (
-    reason?: string,
-    message?: string
-  ): Promise<void> => {
-    const streamState = streamRegistry.getBrowserConsoleStream(sessionId);
-    if (!streamState) {
-      return;
-    }
-
-    streamRegistry.deleteBrowserConsoleStream(sessionId);
-
-    try {
-      await streamState.stop();
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserStreamController] Failed to stop browser console stream for session ${sessionId}:`,
-        error
-      );
-    }
-
-    safeWrite({
-      type: 'browser_console_stream_end',
-      data: {
-        sessionId,
-        streamId: `${sessionId}:browser_console`,
-        toolName: streamState.toolName,
-        reason: reason ?? 'ended',
-        message,
-      },
-    });
-  };
 
   const startBrowserStream = async (
     toolEventData: any,
@@ -404,7 +226,8 @@ export const createBrowserStreamController = (
       console.warn('⚠️ [BrowserStreamController] Failed to stop browser screencast:', error);
     }
 
-    const exitMessage = reason === 'error' ? 'Browser stream ended due to an error.' : 'App closed.';
+    const exitMessage =
+      reason === 'error' ? 'Browser stream ended due to an error.' : 'App closed.';
 
     safeWrite({
       type: 'browser_stream_end',
@@ -415,14 +238,10 @@ export const createBrowserStreamController = (
         message: exitMessage,
       },
     });
-
-    void stopBrowserConsoleStream('browser_stream_end', exitMessage);
   };
 
   return {
     startBrowserStream,
     stopBrowserStream,
-    startBrowserConsoleStream,
-    stopBrowserConsoleStream,
   };
 };

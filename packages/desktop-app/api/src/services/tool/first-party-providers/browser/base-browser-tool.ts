@@ -112,7 +112,11 @@ export abstract class BaseBrowserTool extends BaseTool {
     args: Record<string, any>,
     context?: ToolExecutionContext,
     options: { required?: boolean } = {}
-  ): { agentId: string; browserId: string; session?: ReturnType<BrowserService['getSessionForAgent']> } {
+  ): {
+    agentId: string;
+    browserId: string;
+    session?: ReturnType<BrowserService['getSessionForAgent']>;
+  } {
     const { required = true } = options;
     const agentId = this.resolveAgentId(args, context);
     const browserId = this.getBrowserId(args, context);
@@ -206,10 +210,7 @@ export abstract class BaseBrowserTool extends BaseTool {
 
     const summary: BrowserResourceSummary = {};
 
-    const assign = (
-      key: keyof BrowserResourceSummary,
-      entry: BrowserResourceEntry | undefined
-    ) => {
+    const assign = (key: keyof BrowserResourceSummary, entry: BrowserResourceEntry | undefined) => {
       if (entry) {
         summary[key] = entry;
       }
@@ -233,10 +234,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     );
     assign(
       'pageMetadata',
-      this.resolveResourcePath(
-        capturePaths?.pageMetadataPath,
-        sessionPaths.pageMetadataPath
-      )
+      this.resolveResourcePath(capturePaths?.pageMetadataPath, sessionPaths.pageMetadataPath)
     );
     assign(
       'consoleLogs',
@@ -246,10 +244,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         sessionPaths.consoleLogsPath
       )
     );
-    assign(
-      'userActions',
-      this.resolveResourcePath(sessionPaths.userActionsPath)
-    );
+    assign('userActions', this.resolveResourcePath(sessionPaths.userActionsPath));
     assign(
       'networkRequests',
       this.resolveResourcePath(
@@ -258,13 +253,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         sessionPaths.networkRequestsPath
       )
     );
-    assign(
-      'trace',
-      this.resolveResourcePath(
-        capturePaths?.traceZipPath,
-        meta.traceZipPath
-      )
-    );
+    assign('trace', this.resolveResourcePath(capturePaths?.traceZipPath, meta.traceZipPath));
 
     return summary;
   }
@@ -368,28 +357,6 @@ export abstract class BaseBrowserTool extends BaseTool {
             `⚠️ [BaseBrowserTool] Failed to open developer console for session ${sessionId}:`,
             error
           );
-        }
-
-        if (typeof context?.streamUpdate === 'function') {
-          try {
-            context.streamUpdate('browser_console_stream_enable', {
-              sessionId,
-              streamId: `${sessionId}:browser_console`,
-              toolName: 'Browser Console',
-              includeHistory: true,
-              metadata: {
-                requestedBy: this.id,
-                requestedAt: new Date().toISOString(),
-                agentId,
-                browserId,
-              },
-            });
-          } catch (error) {
-            console.warn(
-              `⚠️ [BaseBrowserTool] Failed to request console stream for session ${sessionId}:`,
-              error
-            );
-          }
         }
       })
     );
@@ -698,7 +665,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       type: 'resource_link',
       name: 'Screenshot',
       uri: sessionAssetUri ?? fileUrl,
-      mimeType: 'image/png',
+      mimeType: 'image/webp',
       description: label,
       _meta: {
         sessionId,
@@ -805,7 +772,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         continue;
       }
 
-      const screenshotPath = path.join(entry.capturePath, 'screenshot.png');
+      const screenshotPath = path.join(entry.capturePath, 'screenshot.webp');
       if (seenPaths.has(screenshotPath)) {
         continue;
       }

@@ -236,9 +236,6 @@ export const createDesktopStreamController = (
           title: streamLabel,
           status: 'running',
           updatedAt: Date.now(),
-          recording: {
-            pending: true,
-          },
           media: {
             kind: 'text',
             text: `Capturing ${streamLabel}…`,
@@ -255,6 +252,7 @@ export const createDesktopStreamController = (
         // Frames are automatically persisted every 1.5s - no continuous recording needed
       }
 
+      const displayInfo = displayInfoMap.get(displayId);
       const unsubscribe = await desktopCapturerService.startDisplayCapture(
         displayId,
         frame => {
@@ -351,6 +349,8 @@ export const createDesktopStreamController = (
         {
           format: 'jpeg',
           quality: 60,
+          width: displayInfo?.bounds.width || 1920,
+          height: displayInfo?.bounds.height || 1080,
         }
       );
 
@@ -438,25 +438,8 @@ export const createDesktopStreamController = (
           },
         ];
 
-  let sharedBrowserRecordingInfo: {
-    recordingPath?: string;
-    thumbnailPath?: string;
-    durationMs?: number;
-  } | null = null;
-
-    if (browserService && agentId) {
-      try {
-        sharedBrowserRecordingInfo = await browserService.ensureSessionRecordingAssets(
-          sessionId,
-          agentId
-        );
-      } catch (error) {
-        console.warn(
-          `⚠️ [DesktopStreamController] Failed to ensure browser recording assets for ${sessionId}:`,
-          error
-        );
-      }
-    }
+    // Frame-based playback only - no video generation
+    // Removed browserService.ensureSessionRecordingAssets() call
 
     const existingDesktopState =
       agentId && typeof agentId === 'string'
@@ -569,9 +552,6 @@ export const createDesktopStreamController = (
             streamType: 'desktop',
             title: placeholderLabel,
             status: streamStatus,
-            recording: {
-              pending: true,
-            },
             media: {
               kind: 'text',
               text: 'Preparing desktop replay…',
@@ -579,7 +559,6 @@ export const createDesktopStreamController = (
               format: 'plain',
               metadata: {
                 ...baseMetadata,
-                recordingPending: true,
               },
             },
           });
@@ -598,31 +577,26 @@ export const createDesktopStreamController = (
             const streamStartTime = targetState.startedAt ?? Date.now();
             const streamEndTime = Date.now();
             const actualDurationMs = streamEndTime - streamStartTime;
-            const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
-            const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop');
-            const timestamp = Date.now();
+            // Wait for all pending frame writes to complete before collecting metadata
+            await liveStreamStateService.waitForPendingFrameWrites(
+              agentId,
+              sessionId,
+              entry.streamId
+            );
 
-              const recordingInfo =
-                (await desktopService.ensureDesktopRecordingAssetsFromImage(
-                  sessionId,
-                  agentId,
-                  entry.streamId,
-                  lastFramePath,
-                  {
-                    videoFilename: `${sanitizedLabel}-${timestamp}.mp4`,
-                    thumbnailFilename: `${sanitizedLabel}-${timestamp}.png`,
-                    maxWidth: 1280,
-                    durationSeconds,
-                    fps: 12,
-                    preset: 'ultrafast',
-                  }
-                )) ??
-                sharedBrowserRecordingInfo ??
-                undefined;
-              const recordingDurationMs = recordingInfo?.durationMs;
+            // Collect all frames instead of generating video
+            const frames = liveStreamStateService.collectFrameMetadata(
+              agentId,
+              sessionId,
+              entry.streamId
+            );
 
-            if (!recordingInfo) {
+            console.log(
+              `🎞️ [DesktopStreamController] Collected ${frames.length} frames for ${entry.streamId}`
+            );
+
+            if (frames.length === 0) {
               sessionReplayService.persistReplaySnapshot({
                 agentId,
                 sessionId,
@@ -630,10 +604,10 @@ export const createDesktopStreamController = (
                 streamType: 'desktop',
                 title: placeholderLabel,
                 status: streamStatus,
-                statusMessage: 'No desktop replay generated.',
+                statusMessage: 'No frames captured for this stream.',
                 existingMedia: {
                   kind: 'text',
-                  text: 'No desktop replay was generated for this stream.',
+                  text: 'No frames were captured for this stream.',
                   label: placeholderLabel,
                   format: 'plain',
                   metadata: null,
@@ -642,32 +616,45 @@ export const createDesktopStreamController = (
               return;
             }
 
-              const snapshotResult = sessionReplayService.persistReplaySnapshot({
-                agentId,
-                sessionId,
-                streamId: entry.streamId,
-                streamType: 'desktop',
-                title: placeholderLabel,
-                status: streamStatus,
-                statusMessage: statusMessage ?? undefined,
-                recordingPath: recordingInfo.recordingPath ?? null,
-                thumbnailPath: recordingInfo.thumbnailPath ?? null,
-                existingMedia:
-                  existingMedia && existingMedia['kind'] && existingMedia['kind'] !== 'text'
-                    ? existingMedia
-                    : {
-                        kind: 'text',
-                        text: 'Replay available once processing completes.',
-                        label: placeholderLabel,
-                        format: 'plain',
-                        metadata: { ...baseMetadata, recordingPending: false, recordingDurationMs },
-                      },
-                recordingDurationMs,
-              });
+            // Use first frame as thumbnail
+            const thumbnailPath = frames[0]?.path ?? null;
+            const recordingDurationMs = actualDurationMs;
 
-            if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {
+            // Store frames in metadata for frame-by-frame playback
+            const frameMetadata = {
+              ...baseMetadata,
+              recordingDurationMs,
+              frames: frames.map(f => ({ path: f.path, index: f.index, timestamp: f.timestamp })),
+              frameCount: frames.length,
+              playbackMode: 'frames', // Indicate this uses frame scrubbing, not video
+            };
+
+            const snapshotResult = sessionReplayService.persistReplaySnapshot({
+              agentId,
+              sessionId,
+              streamId: entry.streamId,
+              streamType: 'desktop',
+              title: placeholderLabel,
+              status: streamStatus,
+              statusMessage: statusMessage ?? `${frames.length} frames captured`,
+              recordingPath: null, // No video recording
+              thumbnailPath,
+              existingMedia:
+                existingMedia && existingMedia['kind'] && existingMedia['kind'] !== 'text'
+                  ? existingMedia
+                  : {
+                      kind: 'image',
+                      path: thumbnailPath,
+                      mimeType: 'image/jpeg',
+                      label: placeholderLabel,
+                      metadata: frameMetadata,
+                    },
+              recordingDurationMs,
+            });
+
+            if (snapshotResult.kind === 'recording') {
               verboseLog(
-                `🎥 [DesktopStreamController] Persisted desktop recording for ${sessionId}: ${recordingInfo.recordingPath}`
+                `🎞️ [DesktopStreamController] Stored ${frames.length} frames for ${entry.streamId}`
               );
             }
           } catch (generationError) {

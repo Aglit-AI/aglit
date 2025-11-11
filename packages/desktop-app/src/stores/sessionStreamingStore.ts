@@ -81,8 +81,7 @@ const toRecordingAsset = (entry: unknown): LiveStreamRecordingAsset | null => {
     const asset = entry as LiveStreamRecordingAsset;
     return {
       src: asset.src,
-      thumbnail:
-        typeof asset.thumbnail === 'string' ? asset.thumbnail : asset.thumbnail ?? null,
+      thumbnail: typeof asset.thumbnail === 'string' ? asset.thumbnail : (asset.thumbnail ?? null),
       updatedAt: typeof asset.updatedAt === 'number' ? asset.updatedAt : undefined,
       durationMs: typeof asset.durationMs === 'number' ? asset.durationMs : undefined,
       turnIndex: typeof asset.turnIndex === 'number' ? asset.turnIndex : undefined,
@@ -140,8 +139,7 @@ const dedupeRecordingAssetList = (
     seen.add(key);
     results.push({
       src: key,
-      thumbnail:
-        typeof asset.thumbnail === 'string' ? asset.thumbnail : asset.thumbnail ?? null,
+      thumbnail: typeof asset.thumbnail === 'string' ? asset.thumbnail : (asset.thumbnail ?? null),
       updatedAt: typeof asset.updatedAt === 'number' ? asset.updatedAt : undefined,
       durationMs: typeof asset.durationMs === 'number' ? asset.durationMs : undefined,
       turnIndex: typeof asset.turnIndex === 'number' ? asset.turnIndex : undefined,
@@ -202,7 +200,11 @@ interface SessionStreamingState {
 
   // Live stream methods (UI visualization only, not data storage)
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
-  clearLiveStream: (sessionId: string, streamId?: string, options?: { broadcast?: boolean }) => void;
+  clearLiveStream: (
+    sessionId: string,
+    streamId?: string,
+    options?: { broadcast?: boolean }
+  ) => void;
   ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => void;
   markSessionEnded: (sessionId: string) => void;
 
@@ -251,9 +253,7 @@ const defaultTitleForType = (type: SessionStreamType): string => {
   }
 };
 
-const defaultInteractionForType = (
-  type: SessionStreamType
-): StreamInteractionDefinition | null => {
+const defaultInteractionForType = (type: SessionStreamType): StreamInteractionDefinition | null => {
   switch (type) {
     case 'browser':
       return {
@@ -283,10 +283,7 @@ const defaultInteractionForType = (
   }
 };
 
-const deriveStreamType = (
-  eventType: string,
-  fallback?: SessionStreamType
-): SessionStreamType => {
+const deriveStreamType = (eventType: string, fallback?: SessionStreamType): SessionStreamType => {
   if (eventType.startsWith('browser_stream_') || eventType.startsWith('browser_console_stream_')) {
     return 'browser';
   }
@@ -299,7 +296,10 @@ const deriveStreamType = (
   if (eventType.startsWith('terminal_stream_')) {
     return 'terminal';
   }
-  if (eventType.startsWith('annotation_stream') || eventType.startsWith('image_annotation_stream')) {
+  if (
+    eventType.startsWith('annotation_stream') ||
+    eventType.startsWith('image_annotation_stream')
+  ) {
     return 'image_annotation';
   }
   if (eventType.startsWith('file_stream')) {
@@ -391,7 +391,7 @@ const appendTerminalText = (previous: string, addition: string): string => {
 
   // Split previous text into lines for efficient manipulation
   const lines = previous.split('\n');
-  let currentLine = lines.pop() || ''; // Get the last (incomplete) line
+  const currentLine = lines.pop() || ''; // Get the last (incomplete) line
   const chars: string[] = Array.from(currentLine); // Convert to char array for efficient editing
 
   for (let i = 0; i < normalizedAddition.length; i++) {
@@ -437,14 +437,6 @@ const appendTerminalText = (previous: string, addition: string): string => {
 
   const output = lines.join('\n');
   const finalOutput = truncateTerminalText(output);
-
-  console.log('[SessionStreamingStore] appendTerminalText:', {
-    previousLength,
-    additionLength,
-    outputLength: output.length,
-    finalLength: finalOutput.length,
-    wasTruncated: finalOutput.length < output.length,
-  });
 
   return finalOutput;
 };
@@ -637,9 +629,7 @@ const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean
         return false;
       }
     }
-    const pendingA = a.recording?.pending ?? false;
-    const pendingB = b.recording?.pending ?? false;
-    return pendingA === pendingB;
+    return true;
   })();
 
   return (
@@ -671,17 +661,17 @@ const buildMediaFromEvent = (
   const frame = typeof event.frame === 'string' ? event.frame : '';
 
   if (streamType === 'terminal') {
-    const previousText =
-      existing?.media?.kind === 'text' ? existing.media.text ?? '' : '';
+    const previousText = existing?.media?.kind === 'text' ? (existing.media.text ?? '') : '';
     const nextText = frame ? appendTerminalText(previousText, frame) : previousText;
 
     const previousMetadata =
-      existing?.media?.kind === 'text' ? existing.media.metadata ?? null : null;
+      existing?.media?.kind === 'text' ? (existing.media.metadata ?? null) : null;
 
-    const mergedMetadata = mergeMetadata(previousMetadata, {
-      streamSubtype: 'terminal_log',
-      isTerminalStream: true,
-    }) || {};
+    const mergedMetadata =
+      mergeMetadata(previousMetadata, {
+        streamSubtype: 'terminal_log',
+        isTerminalStream: true,
+      }) || {};
 
     if (rawStreamId && rawStreamId !== streamId && !mergedMetadata.rawStreamId) {
       mergedMetadata.rawStreamId = rawStreamId;
@@ -704,15 +694,18 @@ const buildMediaFromEvent = (
       ? previousMetadata
       : mergedMetadata;
 
-    if (existing?.media?.kind === 'text' && previousText === nextText && metadataToUse === previousMetadata) {
+    if (
+      existing?.media?.kind === 'text' &&
+      previousText === nextText &&
+      metadataToUse === previousMetadata
+    ) {
       return existing.media;
     }
 
     return {
       kind: 'text',
       text: nextText,
-      label:
-        existing?.media?.kind === 'text' ? existing.media.label ?? null : title,
+      label: existing?.media?.kind === 'text' ? (existing.media.label ?? null) : title,
       format: 'ansi',
       metadata: metadataToUse,
     };
@@ -724,7 +717,8 @@ const buildMediaFromEvent = (
       return {
         kind: mediaPayload.kind,
         path: mediaPayload.path ?? null,
-        mimeType: mediaPayload.mimeType ?? (mediaPayload.kind === 'video' ? 'video/mp4' : 'image/png'),
+        mimeType:
+          mediaPayload.mimeType ?? (mediaPayload.kind === 'video' ? 'video/mp4' : 'image/png'),
         label: mediaPayload.label ?? title,
         metadata: mediaPayload.metadata ?? null,
       };
@@ -745,8 +739,7 @@ const buildMediaFromEvent = (
     const parsed = parseDataUrl(frame);
     if (parsed) {
       const kind = parsed.mimeType.startsWith('video/') ? 'video' : 'image';
-      const metadata =
-        existing?.media?.kind === kind ? existing.media.metadata ?? null : null;
+      const metadata = existing?.media?.kind === kind ? (existing.media.metadata ?? null) : null;
       return {
         kind,
         path: frame,
@@ -761,8 +754,7 @@ const buildMediaFromEvent = (
       text: frame,
       label: title,
       format: 'plain',
-      metadata:
-        existing?.media?.kind === 'text' ? existing.media.metadata ?? null : null,
+      metadata: existing?.media?.kind === 'text' ? (existing.media.metadata ?? null) : null,
     };
   }
 
@@ -796,473 +788,465 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
  */
 export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => {
   return {
-  // Active sessions - updated by SSE subscription
-  activeSessions: {},
+    // Active sessions - updated by SSE subscription
+    activeSessions: {},
 
-  // Live streams are UI-only state for visualization
-  // No session data cached - all data fetched from backend
-  liveStreams: {},
-  endedSessions: {},
-  assetStreamAliases: {},
-  terminalChunks: {},
+    // Live streams are UI-only state for visualization
+    // No session data cached - all data fetched from backend
+    liveStreams: {},
+    endedSessions: {},
+    assetStreamAliases: {},
+    terminalChunks: {},
 
-  // DEPRECATED: markActive is now a no-op
-  // Backend manages session state via SSE
-  markActive: (_sessionId: string, _metadata?: ActiveSessionMetadata) => {
-    // No-op: Backend is source of truth
-  },
+    // DEPRECATED: markActive is now a no-op
+    // Backend manages session state via SSE
+    markActive: (_sessionId: string, _metadata?: ActiveSessionMetadata) => {
+      // No-op: Backend is source of truth
+    },
 
-  // DEPRECATED: markComplete is now a no-op
-  // Backend manages session state via SSE
-  markComplete: (_sessionId: string, _status?: 'stopped' | 'ended') => {
-    // No-op: Backend is source of truth
-  },
+    // DEPRECATED: markComplete is now a no-op
+    // Backend manages session state via SSE
+    markComplete: (_sessionId: string, _status?: 'stopped' | 'ended') => {
+      // No-op: Backend is source of truth
+    },
 
-  replaceSessionId: (_currentId: string, _nextId: string) => {
-    // No-op: Not needed with new architecture
-    console.log('[Zustand Proxy] replaceSessionId is deprecated');
-  },
+    replaceSessionId: (_currentId: string, _nextId: string) => {
+      // No-op: Not needed with new architecture
+      console.log('[Zustand Proxy] replaceSessionId is deprecated');
+    },
 
-  isActive: (sessionId: string) => {
-    const session = sseSubscriptionManager.getSession(sessionId);
-    return session?.status === 'active';
-  },
+    isActive: (sessionId: string) => {
+      const session = sseSubscriptionManager.getSession(sessionId);
+      return session?.status === 'active';
+    },
 
-  // Live stream methods still work (UI-only state)
-  updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => {
-    const currentStreams = get().liveStreams;
-    const nextStreams = { ...currentStreams };
+    // Live stream methods still work (UI-only state)
+    updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => {
+      const currentStreams = get().liveStreams;
+      const nextStreams = { ...currentStreams };
 
-    if (!entry) {
-      // If entry is null, clear all streams for this session
-      delete nextStreams[sessionId];
-    } else {
-      const rawStreamId = entry.streamId ?? '';
-      let normalizedStreamId =
-        entry.streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
+      if (!entry) {
+        // If entry is null, clear all streams for this session
+        delete nextStreams[sessionId];
+      } else {
+        const rawStreamId = entry.streamId ?? '';
+        let normalizedStreamId =
+          entry.streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
 
-      if (entry.streamType === 'terminal') {
-        const mediaMetadata =
-          entry.media && entry.media.kind === 'text' && entry.media.metadata &&
-          typeof entry.media.metadata === 'object'
-            ? (entry.media.metadata as Record<string, unknown>)
-            : null;
-        const metadataTerminalStreamId =
-          typeof mediaMetadata?.terminalStreamId === 'string'
-            ? mediaMetadata.terminalStreamId.trim()
-            : null;
-        if (metadataTerminalStreamId) {
-          normalizedStreamId = metadataTerminalStreamId;
+        if (entry.streamType === 'terminal') {
+          const mediaMetadata =
+            entry.media &&
+            entry.media.kind === 'text' &&
+            entry.media.metadata &&
+            typeof entry.media.metadata === 'object'
+              ? (entry.media.metadata as Record<string, unknown>)
+              : null;
+          const metadataTerminalStreamId =
+            typeof mediaMetadata?.terminalStreamId === 'string'
+              ? mediaMetadata.terminalStreamId.trim()
+              : null;
+          if (metadataTerminalStreamId) {
+            normalizedStreamId = metadataTerminalStreamId;
+          }
         }
+
+        // Create immutable copy of session streams
+        const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
+
+        // Remove old unnormalized terminal stream ID if applicable
+        if (
+          entry.streamType === 'terminal' &&
+          rawStreamId &&
+          rawStreamId !== normalizedStreamId &&
+          sessionStreams[rawStreamId]
+        ) {
+          delete sessionStreams[rawStreamId];
+        }
+
+        const existing = sessionStreams[normalizedStreamId];
+        const normalizedCreatedAt =
+          typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
+            ? entry.createdAt
+            : (existing?.createdAt ?? entry.updatedAt ?? Date.now());
+        const normalizedUpdatedAt =
+          typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
+            ? entry.updatedAt
+            : Date.now();
+        const normalizedEntry: LiveStreamEntry = {
+          ...entry,
+          sessionId,
+          streamId: normalizedStreamId,
+          createdAt: normalizedCreatedAt,
+          updatedAt: normalizedUpdatedAt,
+        };
+
+        if (entry.fileHistory === undefined && existing?.fileHistory) {
+          normalizedEntry.fileHistory = existing.fileHistory;
+        }
+
+        if (entry.streamType === 'terminal' && rawStreamId && rawStreamId !== normalizedStreamId) {
+          const existingMetadata =
+            normalizedEntry.media && typeof normalizedEntry.media === 'object'
+              ? ((normalizedEntry.media as { metadata?: Record<string, unknown> | null })
+                  .metadata ?? null)
+              : null;
+          const mergedMetadata = existingMetadata ? { ...existingMetadata } : {};
+          mergedMetadata.rawStreamId = rawStreamId;
+          normalizedEntry.media = normalizedEntry.media
+            ? {
+                ...(normalizedEntry.media as any),
+                metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
+              }
+            : normalizedEntry.media;
+        }
+
+        if (existing && liveStreamEntriesEqual(existing, normalizedEntry)) {
+          return;
+        }
+
+        sessionStreams[normalizedStreamId] = normalizedEntry;
+        nextStreams[sessionId] = sessionStreams;
       }
 
-      // Create immutable copy of session streams
-      const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
+      set({ liveStreams: nextStreams });
+    },
 
-      // Remove old unnormalized terminal stream ID if applicable
-      if (
-        entry.streamType === 'terminal' &&
-        rawStreamId &&
-        rawStreamId !== normalizedStreamId &&
-        sessionStreams[rawStreamId]
-      ) {
-        delete sessionStreams[rawStreamId];
+    clearLiveStream: (sessionId: string, streamId?: string, options?: { broadcast?: boolean }) => {
+      const shouldBroadcast = options?.broadcast !== false;
+      const currentStreams = get().liveStreams;
+      const nextStreams = { ...currentStreams };
+
+      if (streamId) {
+        // Clear specific stream
+        if (nextStreams[sessionId]) {
+          const sessionStreams = { ...nextStreams[sessionId] };
+          delete sessionStreams[streamId];
+
+          const normalizedId = normalizeTerminalStreamId(streamId);
+          if (normalizedId && normalizedId !== streamId) {
+            delete sessionStreams[normalizedId];
+          }
+
+          if (Object.keys(sessionStreams).length === 0) {
+            delete nextStreams[sessionId];
+          } else {
+            nextStreams[sessionId] = sessionStreams;
+          }
+        }
+      } else {
+        // Clear all streams for session
+        delete nextStreams[sessionId];
       }
 
-      const existing = sessionStreams[normalizedStreamId];
-      const normalizedCreatedAt =
-        typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
-          ? entry.createdAt
-          : existing?.createdAt ?? entry.updatedAt ?? Date.now();
-      const normalizedUpdatedAt =
-        typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
-          ? entry.updatedAt
-          : Date.now();
-      const normalizedEntry: LiveStreamEntry = {
-        ...entry,
-        sessionId,
-        streamId: normalizedStreamId,
-        createdAt: normalizedCreatedAt,
-        updatedAt: normalizedUpdatedAt,
-      };
-
-      if (entry.fileHistory === undefined && existing?.fileHistory) {
-        normalizedEntry.fileHistory = existing.fileHistory;
+      if (shouldBroadcast) {
+        set({ liveStreams: nextStreams });
       }
 
-      if (
-        entry.streamType === 'terminal' &&
-        rawStreamId &&
-        rawStreamId !== normalizedStreamId
-      ) {
-        const existingMetadata =
-          normalizedEntry.media && typeof normalizedEntry.media === 'object'
-            ? (normalizedEntry.media as { metadata?: Record<string, unknown> | null }).metadata ??
-              null
-            : null;
-        const mergedMetadata = existingMetadata ? { ...existingMetadata } : {};
-        mergedMetadata.rawStreamId = rawStreamId;
-        normalizedEntry.media = normalizedEntry.media
-          ? {
-              ...(normalizedEntry.media as any),
-              metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
-            }
-          : normalizedEntry.media;
-      }
+      get().clearTerminalChunks(sessionId, streamId);
+    },
 
-      if (existing && liveStreamEntriesEqual(existing, normalizedEntry)) {
+    ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => {
+      if (!sessionId || !event || typeof event.streamId !== 'string') {
         return;
       }
 
-      sessionStreams[normalizedStreamId] = normalizedEntry;
+      const endedSessions = get().endedSessions;
+      if (endedSessions[sessionId]) {
+        return;
+      }
+
+      const rawStreamId = event.streamId.trim();
+      let streamType = deriveStreamType(event.type);
+      if (streamType === 'desktop') {
+        const eventExtras = event as unknown as {
+          streamMode?: unknown;
+          data?: { streamMode?: unknown };
+          metadata?: Record<string, unknown>;
+        };
+        const primitiveStreamModeRaw = eventExtras.streamMode ?? eventExtras.data?.streamMode;
+        const primitiveStreamMode =
+          typeof primitiveStreamModeRaw === 'string' ? primitiveStreamModeRaw : undefined;
+        const metadata = eventExtras.metadata;
+        const metadataStreamMode =
+          metadata && typeof metadata.streamMode === 'string' ? metadata.streamMode : undefined;
+        const metadataStreamKind =
+          metadata && typeof metadata.streamKind === 'string' ? metadata.streamKind : undefined;
+        const normalizedMode = (metadataStreamMode ?? primitiveStreamMode)?.toLowerCase();
+        const normalizedKind = metadataStreamKind?.toLowerCase();
+        if (normalizedMode === 'app' || normalizedKind === 'app') {
+          streamType = 'app';
+        }
+      }
+      const streamId =
+        streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
+      if (!streamId) {
+        return;
+      }
+
+      const currentStreams = get().liveStreams;
+      const existingSessionStreams = currentStreams[sessionId] ?? {};
+      let existingEntry = existingSessionStreams[streamId] ?? null;
+      const resolvedStreamType =
+        deriveStreamType(event.type, existingEntry?.streamType) ?? streamType;
+
+      // Check if we need to migrate from old rawStreamId to normalized streamId
+      const needsMigration =
+        !existingEntry &&
+        resolvedStreamType === 'terminal' &&
+        rawStreamId &&
+        rawStreamId !== streamId &&
+        existingSessionStreams[rawStreamId];
+
+      if (needsMigration) {
+        existingEntry = existingSessionStreams[rawStreamId];
+      }
+      const title =
+        event.streamName?.trim() || existingEntry?.title || defaultTitleForType(resolvedStreamType);
+
+      if (
+        resolvedStreamType === 'terminal' &&
+        typeof event.frame === 'string' &&
+        event.frame.length > 0
+      ) {
+        get().recordTerminalChunk(sessionId, streamId, event.frame);
+      }
+
+      const media = buildMediaFromEvent(
+        resolvedStreamType,
+        title,
+        event,
+        existingEntry,
+        streamId,
+        rawStreamId
+      );
+      if (!media) {
+        return;
+      }
+
+      const status = deriveStreamStatus(
+        event.type,
+        event.frame,
+        existingEntry,
+        event.status as any
+      );
+      let interaction = existingEntry?.interaction ?? defaultInteractionForType(resolvedStreamType);
+      if (resolvedStreamType === 'browser' && streamId.includes('browser_console')) {
+        interaction = null;
+      }
+
+      const eventTimestamp =
+        typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
+          ? event.timestamp
+          : Date.now();
+
+      const mediaMetadata =
+        media && typeof media === 'object' && 'metadata' in media && media.metadata
+          ? (media.metadata as unknown as Record<string, unknown>)
+          : null;
+
+      let recordingPath = existingEntry?.recordingPath ?? null;
+      let thumbnailPath = existingEntry?.thumbnailPath ?? null;
+      if (media.kind === 'video' || media.kind === 'image') {
+        if (typeof media.path === 'string' && media.path.trim().length > 0) {
+          recordingPath = media.path;
+        }
+      }
+      if (mediaMetadata) {
+        if (
+          typeof mediaMetadata.recordingPath === 'string' &&
+          mediaMetadata.recordingPath.trim().length > 0
+        ) {
+          recordingPath = mediaMetadata.recordingPath.trim();
+        }
+        if (
+          typeof mediaMetadata.thumbnailPath === 'string' &&
+          mediaMetadata.thumbnailPath.trim().length > 0
+        ) {
+          thumbnailPath = mediaMetadata.thumbnailPath.trim();
+        }
+      }
+
+      const metadataFileHistory: FileStreamHistoryEntry[] = Array.isArray(
+        (mediaMetadata as { fileHistory?: unknown })?.fileHistory
+      )
+        ? ((mediaMetadata as { fileHistory?: FileStreamHistoryEntry[] })
+            .fileHistory as FileStreamHistoryEntry[])
+        : [];
+
+      const historyFromMetadata: LiveStreamRecordingAsset[] = (() => {
+        let historySource: unknown[] = [];
+        if (Array.isArray(mediaMetadata?.recordingHistory)) {
+          historySource = mediaMetadata!.recordingHistory as unknown[];
+        } else if (existingEntry?.recording && Array.isArray(existingEntry.recording.history)) {
+          historySource = existingEntry.recording.history as unknown[];
+        }
+        return dedupeRecordingAssetList(historySource.map(item => toRecordingAsset(item)));
+      })();
+
+      const deriveDurationMs = (): number | undefined => {
+        if (!mediaMetadata) {
+          return undefined;
+        }
+        if (typeof mediaMetadata.recordingDurationMs === 'number') {
+          return mediaMetadata.recordingDurationMs as number;
+        }
+        if (typeof mediaMetadata.durationMs === 'number') {
+          return mediaMetadata.durationMs as number;
+        }
+        if (typeof mediaMetadata.durationSeconds === 'number') {
+          return (mediaMetadata.durationSeconds as number) * 1000;
+        }
+        return undefined;
+      };
+
+      const currentRecordingAsset: LiveStreamRecordingAsset | null =
+        recordingPath && recordingPath.trim().length > 0
+          ? {
+              src: recordingPath,
+              thumbnail: thumbnailPath ?? null,
+              updatedAt: eventTimestamp,
+              durationMs: deriveDurationMs(),
+            }
+          : (existingEntry?.recording?.current ?? null);
+
+      const recordingInfo: LiveStreamRecordingInfo | null =
+        currentRecordingAsset || historyFromMetadata.length > 0
+          ? {
+              current: currentRecordingAsset,
+              history:
+                historyFromMetadata.length > 0
+                  ? historyFromMetadata
+                  : (existingEntry?.recording?.history ?? []),
+            }
+          : (existingEntry?.recording ?? null);
+
+      const entry: LiveStreamEntry = {
+        streamId,
+        sessionId,
+        title,
+        streamType: resolvedStreamType,
+        status,
+        createdAt: existingEntry?.createdAt ?? eventTimestamp,
+        updatedAt: eventTimestamp,
+        recordingPath,
+        thumbnailPath,
+        recording: recordingInfo,
+        interaction,
+        media,
+        fileHistory:
+          metadataFileHistory.length > 0
+            ? metadataFileHistory
+            : (existingEntry?.fileHistory ?? undefined),
+      };
+
+      const nextStreams = { ...currentStreams };
+      const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
+
+      // Remove old unnormalized streamId if we're migrating
+      if (needsMigration && rawStreamId && rawStreamId !== streamId) {
+        delete sessionStreams[rawStreamId];
+      }
+
+      sessionStreams[streamId] = entry;
       nextStreams[sessionId] = sessionStreams;
-    }
 
-    set({ liveStreams: nextStreams });
-  },
+      set({ liveStreams: nextStreams });
+    },
 
-  clearLiveStream: (sessionId: string, streamId?: string, options?: { broadcast?: boolean }) => {
-    const shouldBroadcast = options?.broadcast !== false;
-    const currentStreams = get().liveStreams;
-    const nextStreams = { ...currentStreams };
+    markSessionEnded: (sessionId: string) => {
+      if (!sessionId) {
+        return;
+      }
+      const current = get().endedSessions;
+      if (current[sessionId]) {
+        return;
+      }
+      set({ endedSessions: { ...current, [sessionId]: true } });
+    },
 
-    if (streamId) {
-      // Clear specific stream
-      if (nextStreams[sessionId]) {
-        const sessionStreams = { ...nextStreams[sessionId] };
-        delete sessionStreams[streamId];
+    clearAll: () => {
+      // Clear local state only (backend state managed via SSE)
+      set({ liveStreams: {}, endedSessions: {}, terminalChunks: {} });
+    },
+
+    cleanupOldSessions: (_maxAgeMs?: number) => {
+      // No-op: Backend manages session lifecycle
+      console.log('[Zustand Proxy] cleanupOldSessions is deprecated');
+    },
+
+    // Called by SSE stream to sync backend state
+    syncActiveSessions: (_snapshots: ActiveSessionSnapshot[]) => {
+      // No-op: The SSE manager handles updates automatically
+      // This method is deprecated but kept for compatibility
+    },
+
+    recordTerminalChunk: (sessionId: string, streamId: string, chunk: string) => {
+      if (!sessionId || !streamId || typeof chunk !== 'string' || chunk.length === 0) {
+        return;
+      }
+
+      set(state => {
+        const normalizedId = normalizeTerminalStreamId(streamId);
+        if (!normalizedId) {
+          return {};
+        }
+        const existingSession = state.terminalChunks[sessionId] ?? {};
+        const sessionChunks = Object.keys(existingSession).length > 0 ? { ...existingSession } : {};
+        const previous = sessionChunks[normalizedId];
+        sessionChunks[normalizedId] = {
+          chunk,
+          revision: (previous?.revision ?? 0) + 1,
+          timestamp: Date.now(),
+        };
+
+        return {
+          terminalChunks: {
+            ...state.terminalChunks,
+            [sessionId]: sessionChunks,
+          },
+        };
+      });
+    },
+
+    clearTerminalChunks: (sessionId: string, streamId?: string) => {
+      if (!sessionId) {
+        return;
+      }
+
+      set(state => {
+        const currentSession = state.terminalChunks[sessionId];
+        if (!currentSession) {
+          return {};
+        }
+
+        // Clear entire session map
+        if (!streamId) {
+          const next = { ...state.terminalChunks };
+          delete next[sessionId];
+          return { terminalChunks: next };
+        }
 
         const normalizedId = normalizeTerminalStreamId(streamId);
+        const sessionChunks = { ...currentSession };
+        delete sessionChunks[streamId];
         if (normalizedId && normalizedId !== streamId) {
-          delete sessionStreams[normalizedId];
+          delete sessionChunks[normalizedId];
         }
 
-        if (Object.keys(sessionStreams).length === 0) {
-          delete nextStreams[sessionId];
-        } else {
-          nextStreams[sessionId] = sessionStreams;
+        if (Object.keys(sessionChunks).length === 0) {
+          const next = { ...state.terminalChunks };
+          delete next[sessionId];
+          return { terminalChunks: next };
         }
-      }
-    } else {
-      // Clear all streams for session
-      delete nextStreams[sessionId];
-    }
 
-    if (shouldBroadcast) {
-      set({ liveStreams: nextStreams });
-    }
-
-    get().clearTerminalChunks(sessionId, streamId);
-  },
-
-  ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => {
-    if (!sessionId || !event || typeof event.streamId !== 'string') {
-      return;
-    }
-
-    const endedSessions = get().endedSessions;
-    if (endedSessions[sessionId]) {
-      return;
-    }
-
-    let rawStreamId = event.streamId.trim();
-    let streamType = deriveStreamType(event.type);
-    if (streamType === 'desktop') {
-      const eventExtras = event as unknown as {
-        streamMode?: unknown;
-        data?: { streamMode?: unknown };
-        metadata?: Record<string, unknown>;
-      };
-      const primitiveStreamModeRaw = eventExtras.streamMode ?? eventExtras.data?.streamMode;
-      const primitiveStreamMode =
-        typeof primitiveStreamModeRaw === 'string' ? primitiveStreamModeRaw : undefined;
-      const metadata = eventExtras.metadata;
-      const metadataStreamMode =
-        metadata && typeof metadata.streamMode === 'string' ? metadata.streamMode : undefined;
-      const metadataStreamKind =
-        metadata && typeof metadata.streamKind === 'string' ? metadata.streamKind : undefined;
-      const normalizedMode = (metadataStreamMode ?? primitiveStreamMode)?.toLowerCase();
-      const normalizedKind = metadataStreamKind?.toLowerCase();
-      if (normalizedMode === 'app' || normalizedKind === 'app') {
-        streamType = 'app';
-      }
-    }
-    const streamId =
-      streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
-    if (!streamId) {
-      return;
-    }
-
-    const currentStreams = get().liveStreams;
-    const existingSessionStreams = currentStreams[sessionId] ?? {};
-    let existingEntry = existingSessionStreams[streamId] ?? null;
-    const resolvedStreamType =
-      deriveStreamType(event.type, existingEntry?.streamType) ?? streamType;
-
-    // Check if we need to migrate from old rawStreamId to normalized streamId
-    const needsMigration = !existingEntry &&
-      resolvedStreamType === 'terminal' &&
-      rawStreamId &&
-      rawStreamId !== streamId &&
-      existingSessionStreams[rawStreamId];
-
-    if (needsMigration) {
-      existingEntry = existingSessionStreams[rawStreamId];
-    }
-    const title =
-      event.streamName?.trim() || existingEntry?.title || defaultTitleForType(resolvedStreamType);
-
-    if (resolvedStreamType === 'terminal') {
-      console.log('[SessionStreamingStore] ingestLiveStreamEvent:', {
-        sessionId,
-        streamId,
-        eventType: event.type,
-        streamType,
-        title,
-        hasExistingEntry: !!existingEntry,
-        frameLength: event.frame?.length ?? 0,
-        timestamp: event.timestamp,
+        return {
+          terminalChunks: {
+            ...state.terminalChunks,
+            [sessionId]: sessionChunks,
+          },
+        };
       });
-    }
-
-    if (resolvedStreamType === 'terminal' && typeof event.frame === 'string' && event.frame.length > 0) {
-      get().recordTerminalChunk(sessionId, streamId, event.frame);
-    }
-
-    const media = buildMediaFromEvent(resolvedStreamType, title, event, existingEntry, streamId, rawStreamId);
-    if (!media) {
-      if (resolvedStreamType === 'terminal') {
-        console.log('[SessionStreamingStore] No media built from terminal event, skipping');
-      }
-      return;
-    }
-
-    if (resolvedStreamType === 'terminal' && media.kind === 'text') {
-      console.log('[SessionStreamingStore] Terminal text event:', {
-        streamId,
-        textLength: media.text?.length ?? 0,
-        previousTextLength: existingEntry?.media?.kind === 'text' ? existingEntry.media.text?.length ?? 0 : 0,
-      });
-    }
-
-    const status = deriveStreamStatus(event.type, event.frame, existingEntry, event.status as any);
-    let interaction = existingEntry?.interaction ?? defaultInteractionForType(resolvedStreamType);
-    if (resolvedStreamType === 'browser' && streamId.includes('browser_console')) {
-      interaction = null;
-    }
-
-    const eventTimestamp =
-      typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
-        ? event.timestamp
-        : Date.now();
-
-    const mediaMetadata =
-      media && typeof media === 'object' && 'metadata' in media && media.metadata
-        ? ((media.metadata as unknown) as Record<string, unknown>)
-        : null;
-
-    let recordingPath = existingEntry?.recordingPath ?? null;
-    let thumbnailPath = existingEntry?.thumbnailPath ?? null;
-    if (media.kind === 'video' || media.kind === 'image') {
-      if (typeof media.path === 'string' && media.path.trim().length > 0) {
-        recordingPath = media.path;
-      }
-    }
-    if (mediaMetadata) {
-      if (typeof mediaMetadata.recordingPath === 'string' && mediaMetadata.recordingPath.trim().length > 0) {
-        recordingPath = mediaMetadata.recordingPath.trim();
-      }
-      if (typeof mediaMetadata.thumbnailPath === 'string' && mediaMetadata.thumbnailPath.trim().length > 0) {
-        thumbnailPath = mediaMetadata.thumbnailPath.trim();
-      }
-    }
-
-    const recordingPending =
-      mediaMetadata?.recordingPending === true || existingEntry?.recording?.pending === true
-        ? true
-        : undefined;
-
-    const metadataFileHistory: FileStreamHistoryEntry[] = Array.isArray(
-      (mediaMetadata as { fileHistory?: unknown })?.fileHistory
-    )
-      ? ((mediaMetadata as { fileHistory?: FileStreamHistoryEntry[] }).fileHistory as FileStreamHistoryEntry[])
-      : [];
-
-    const historyFromMetadata: LiveStreamRecordingAsset[] = (() => {
-      let historySource: unknown[] = [];
-      if (Array.isArray(mediaMetadata?.recordingHistory)) {
-        historySource = mediaMetadata!.recordingHistory as unknown[];
-      } else if (existingEntry?.recording && Array.isArray(existingEntry.recording.history)) {
-        historySource = existingEntry.recording.history as unknown[];
-      }
-      return dedupeRecordingAssetList(historySource.map(item => toRecordingAsset(item)));
-    })();
-
-    const deriveDurationMs = (): number | undefined => {
-      if (!mediaMetadata) {
-        return undefined;
-      }
-      if (typeof mediaMetadata.recordingDurationMs === 'number') {
-        return mediaMetadata.recordingDurationMs as number;
-      }
-      if (typeof mediaMetadata.durationMs === 'number') {
-        return mediaMetadata.durationMs as number;
-      }
-      if (typeof mediaMetadata.durationSeconds === 'number') {
-        return (mediaMetadata.durationSeconds as number) * 1000;
-      }
-      return undefined;
-    };
-
-    const currentRecordingAsset: LiveStreamRecordingAsset | null =
-      recordingPath && recordingPath.trim().length > 0
-        ? {
-            src: recordingPath,
-            thumbnail: thumbnailPath ?? null,
-            updatedAt: eventTimestamp,
-            durationMs: deriveDurationMs(),
-          }
-        : existingEntry?.recording?.current ?? null;
-
-    const recordingInfo: LiveStreamRecordingInfo | null =
-      currentRecordingAsset || historyFromMetadata.length > 0 || recordingPending
-        ? {
-            current: currentRecordingAsset,
-            history:
-              historyFromMetadata.length > 0
-                ? historyFromMetadata
-                : existingEntry?.recording?.history ?? [],
-            pending: recordingPending,
-          }
-        : existingEntry?.recording ?? null;
-
-    const entry: LiveStreamEntry = {
-      streamId,
-      sessionId,
-      title,
-      streamType: resolvedStreamType,
-      status,
-      createdAt: existingEntry?.createdAt ?? eventTimestamp,
-      updatedAt: eventTimestamp,
-      recordingPath,
-      thumbnailPath,
-      recording: recordingInfo,
-      interaction,
-      media,
-      fileHistory:
-        metadataFileHistory.length > 0
-          ? metadataFileHistory
-          : existingEntry?.fileHistory ?? undefined,
-    };
-
-    const nextStreams = { ...currentStreams };
-    const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
-
-    // Remove old unnormalized streamId if we're migrating
-    if (needsMigration && rawStreamId && rawStreamId !== streamId) {
-      delete sessionStreams[rawStreamId];
-    }
-
-    sessionStreams[streamId] = entry;
-    nextStreams[sessionId] = sessionStreams;
-
-    set({ liveStreams: nextStreams });
-  },
-
-  markSessionEnded: (sessionId: string) => {
-    if (!sessionId) {
-      return;
-    }
-    const current = get().endedSessions;
-    if (current[sessionId]) {
-      return;
-    }
-    set({ endedSessions: { ...current, [sessionId]: true } });
-  },
-
-  clearAll: () => {
-    // Clear local state only (backend state managed via SSE)
-    set({ liveStreams: {}, endedSessions: {}, terminalChunks: {} });
-  },
-
-  cleanupOldSessions: (_maxAgeMs?: number) => {
-    // No-op: Backend manages session lifecycle
-    console.log('[Zustand Proxy] cleanupOldSessions is deprecated');
-  },
-
-  // Called by SSE stream to sync backend state
-  syncActiveSessions: (_snapshots: ActiveSessionSnapshot[]) => {
-    // No-op: The SSE manager handles updates automatically
-    // This method is deprecated but kept for compatibility
-  },
-
-  recordTerminalChunk: (sessionId: string, streamId: string, chunk: string) => {
-    if (!sessionId || !streamId || typeof chunk !== 'string' || chunk.length === 0) {
-      return;
-    }
-
-    set(state => {
-      const normalizedId = normalizeTerminalStreamId(streamId);
-      if (!normalizedId) {
-        return {};
-      }
-      const existingSession = state.terminalChunks[sessionId] ?? {};
-      const sessionChunks = Object.keys(existingSession).length > 0 ? { ...existingSession } : {};
-      const previous = sessionChunks[normalizedId];
-      sessionChunks[normalizedId] = {
-        chunk,
-        revision: (previous?.revision ?? 0) + 1,
-        timestamp: Date.now(),
-      };
-
-      return {
-        terminalChunks: {
-          ...state.terminalChunks,
-          [sessionId]: sessionChunks,
-        },
-      };
-    });
-  },
-
-  clearTerminalChunks: (sessionId: string, streamId?: string) => {
-    if (!sessionId) {
-      return;
-    }
-
-    set(state => {
-      const currentSession = state.terminalChunks[sessionId];
-      if (!currentSession) {
-        return {};
-      }
-
-      // Clear entire session map
-      if (!streamId) {
-        const next = { ...state.terminalChunks };
-        delete next[sessionId];
-        return { terminalChunks: next };
-      }
-
-      const normalizedId = normalizeTerminalStreamId(streamId);
-      const sessionChunks = { ...currentSession };
-      delete sessionChunks[streamId];
-      if (normalizedId && normalizedId !== streamId) {
-        delete sessionChunks[normalizedId];
-      }
-
-      if (Object.keys(sessionChunks).length === 0) {
-        const next = { ...state.terminalChunks };
-        delete next[sessionId];
-        return { terminalChunks: next };
-      }
-
-      return {
-        terminalChunks: {
-          ...state.terminalChunks,
-          [sessionId]: sessionChunks,
-        },
-      };
-    });
-  },
+    },
   };
 });
 

@@ -36,7 +36,9 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   }
 
   if (media.kind === 'image') {
-    const src = media.path ? (resolveSessionAssetSrc([media.path]) ?? media.path) : (media.path ?? '');
+    const src = media.path
+      ? (resolveSessionAssetSrc([media.path]) ?? media.path)
+      : (media.path ?? '');
     return {
       kind: 'image',
       src,
@@ -47,7 +49,9 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   }
 
   if (media.kind === 'video') {
-    const src = media.path ? (resolveSessionAssetSrc([media.path]) ?? media.path) : (media.path ?? '');
+    const src = media.path
+      ? (resolveSessionAssetSrc([media.path]) ?? media.path)
+      : (media.path ?? '');
     return {
       kind: 'video',
       src,
@@ -112,9 +116,7 @@ const formatStreamTitle = (
   return shortenFileDisplayPath(filePath);
 };
 
-const extractFilePathFromMetadata = (
-  metadata: Record<string, unknown> | null
-): string | null => {
+const extractFilePathFromMetadata = (metadata: Record<string, unknown> | null): string | null => {
   if (!metadata) {
     return null;
   }
@@ -190,9 +192,8 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const currentRecording = recordingInfo?.current ?? null;
   const recordingHistory: LiveStreamRecordingAsset[] =
-    recordingInfo?.history?.filter(
-      (asset): asset is LiveStreamRecordingAsset =>
-        Boolean(asset && typeof asset.src === 'string' && asset.src.trim().length > 0)
+    recordingInfo?.history?.filter((asset): asset is LiveStreamRecordingAsset =>
+      Boolean(asset && typeof asset.src === 'string' && asset.src.trim().length > 0)
     ) ?? [];
   const hasRecordingAsset = Boolean(
     (currentRecording && currentRecording.src && currentRecording.src.trim().length > 0) ||
@@ -216,7 +217,24 @@ export const mapLiveStreamEntryToScreenCard = (
       typeof (entry.media.metadata as Record<string, unknown>).statusMessage === 'string' &&
       ((entry.media.metadata as Record<string, unknown>).statusMessage as string).trim().length > 0;
 
+    // Filter out error-only streams (e.g., "Screenshot capture failed")
+    const isErrorStream =
+      entry.media?.kind === 'text' &&
+      typeof entry.media.text === 'string' &&
+      (entry.media.text.includes('Screenshot capture failed') ||
+        entry.media.text.includes('capture failed') ||
+        entry.media.text.includes('Unable to generate'));
+
     if (!hasNonTextMedia && !hasRecordingAsset && !hasTextContent && !hasMetadataStatusMessage) {
+      return null;
+    }
+
+    if (isErrorStream && !hasNonTextMedia && !hasRecordingAsset) {
+      const errorText = entry.media?.kind === 'text' ? entry.media.text : '';
+      console.log('[LiveStreamPresentation] Skipping error-only stream', {
+        streamId: entry.streamId,
+        errorText,
+      });
       return null;
     }
   }
@@ -235,7 +253,7 @@ export const mapLiveStreamEntryToScreenCard = (
   const createdAt =
     typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
       ? entry.createdAt
-      : entry.updatedAt ?? Date.now();
+      : (entry.updatedAt ?? Date.now());
   const timestamp = new Date(createdAt);
   const statusMessage =
     effectiveMediaMetadataRecord && typeof effectiveMediaMetadataRecord.statusMessage === 'string'
@@ -250,12 +268,12 @@ export const mapLiveStreamEntryToScreenCard = (
   const resolvedRecordingSrc =
     currentRecording?.src && currentRecording.src.trim().length > 0
       ? currentRecording.src
-      : entry.recordingPath ?? undefined;
+      : (entry.recordingPath ?? undefined);
 
   const resolvedThumbnailSrc =
     currentRecording?.thumbnail && currentRecording.thumbnail.trim().length > 0
       ? currentRecording.thumbnail
-      : fallbackThumbnailFromMedia ?? entry.thumbnailPath ?? undefined;
+      : (fallbackThumbnailFromMedia ?? entry.thumbnailPath ?? undefined);
 
   const baseTitle = DEFAULT_TITLE_BY_TYPE[entry.streamType] ?? 'Session';
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
@@ -267,7 +285,8 @@ export const mapLiveStreamEntryToScreenCard = (
   );
 
   if ((!effectiveMedia || effectiveMedia.kind === 'text') && resolvedThumbnailSrc) {
-    const resolvedPreviewSrc = resolveSessionAssetSrc([resolvedThumbnailSrc]) ?? resolvedThumbnailSrc;
+    const resolvedPreviewSrc =
+      resolveSessionAssetSrc([resolvedThumbnailSrc]) ?? resolvedThumbnailSrc;
     const fallbackMetadata: Record<string, unknown> = {
       ...(effectiveMediaMetadataRecord ?? {}),
       fallbackPreview: true,
