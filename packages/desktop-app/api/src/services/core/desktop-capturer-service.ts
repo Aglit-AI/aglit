@@ -629,30 +629,6 @@ export class DesktopCapturerService {
 
     session.isCapturing = true;
 
-    // Focus the window before starting capture loop (for window captures)
-    if (session.targetType === 'window' && session.windowId) {
-      try {
-        // Get window info to extract bundleId and appName
-        const windows = await this.listWindows();
-        const windowInfo = windows.find(w => w.id === session.windowId);
-
-        if (windowInfo && windowInfo.bundleId) {
-          await this.focusWindowForCapture(
-            windowInfo.bundleId,
-            session.windowId,
-            session.appName || windowInfo.appName
-          );
-          // Wait for window to be fully focused and rendered
-          await new Promise(resolve => setTimeout(resolve, 1500));
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️ [DesktopCapturerService] Failed to focus window before starting capture loop:`,
-          error
-        );
-      }
-    }
-
     const captureFrame = async () => {
       // Capture the current isCapturing state at the start of this frame
       const shouldCapture = session.isCapturing;
@@ -693,43 +669,13 @@ export class DesktopCapturerService {
           }
 
           if (!source) {
-            console.warn(
-              `⚠️ [DesktopCapturerService] No source found for capture target ${session.sessionKey}`
-            );
-            // Stop the capture session and notify listeners of the error
-            session.isCapturing = false;
-            if (session.captureInterval) {
-              clearInterval(session.captureInterval);
-              session.captureInterval = undefined;
-            }
-            // Notify all listeners that capture failed
-            const errorFrame: CaptureFrame = {
-              data: '',
-              metadata: {
-                timestamp: Date.now(),
-                windowId: session.windowId ?? session.sessionKey,
-                appName: session.appName,
-                windowName: session.windowName,
-                error:
-                  'Window source not found - window may have been closed or is no longer available',
-                captureEnded: true,
-              },
-              format: session.format,
-            };
-            session.listeners.forEach(listener => {
-              try {
-                listener(errorFrame);
-              } catch (listenerError) {
-                console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
-              }
-            });
-            // Remove the session after a short delay to allow error propagation
-            setTimeout(() => {
-              this.captureSessions.delete(session.sessionKey);
-              verboseLog(
-                `🧹 [DesktopCapturerService] Cleaned up failed session: ${session.sessionKey}`
+            session.consecutiveFailures++;
+            if (session.consecutiveFailures === EMPTY_FRAME_WARNING_THRESHOLD) {
+              console.warn(
+                `⚠️ [DesktopCapturerService] No source found for capture target ${session.sessionKey} (${session.consecutiveFailures} consecutive failures)`
               );
-            }, 1000);
+            }
+            // Don't stop capture - just skip this frame and continue
             return;
           }
 
@@ -761,30 +707,10 @@ export class DesktopCapturerService {
                   ? `display ${session.displayId ?? session.sessionKey}`
                   : `window "${session.windowName}"`
               );
-              const errorFrame: CaptureFrame = {
-                data: '',
-                metadata: {
-                  timestamp: Date.now(),
-                  windowId: session.windowId ?? session.sessionKey,
-                  appName: session.appName,
-                  windowName: session.windowName,
-                  error: error.message,
-                  captureEnded: true,
-                },
-                format: session.format,
-              };
-
-              session.listeners.forEach(listener => {
-                try {
-                  listener(errorFrame);
-                } catch (listenerError) {
-                  console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
-                }
-              });
-
-              session.isCapturing = false;
-              await this.stopWindowCapture(session.sessionKey);
-              return;
+              console.warn(
+                `⚠️ [DesktopCapturerService] ${session.sessionKey} has ${session.consecutiveFailures} consecutive empty frames – ${error.message}`
+              );
+              // Don't stop capture - just continue trying
             }
 
             // Continue sampling—macOS can report empty thumbnails when windows are initializing.
@@ -1113,12 +1039,17 @@ export class DesktopCapturerService {
       let buffer: Buffer | null = null;
       let matchedSource: Electron.DesktopCapturerSource | undefined;
 
-      // Focus the specific window before capturing
-      if (windowInfo.bundleId && windowInfo.id) {
-        const appName = windowInfo.appName || windowInfo.bundleId.split('.').pop() || 'App';
-        await this.focusWindowForCapture(windowInfo.bundleId, windowInfo.id, appName);
-        // Wait for window to be fully focused and rendered (critical for OpenGL/Metal apps)
-        await new Promise(resolve => setTimeout(resolve, 1500));
+      if (windowInfo.bundleId) {
+        try {
+          const activateScript = `tell application id "${windowInfo.bundleId}" to activate`;
+          await execAsync(`osascript -e '${activateScript.replace(/'/g, "'\\''")}'`);
+          await new Promise(resolve => setTimeout(resolve, 150));
+        } catch (activationError) {
+          console.warn(
+            `⚠️ [DesktopCapturerService] Failed to activate ${windowInfo.bundleId} before screenshot:`,
+            activationError
+          );
+        }
       }
 
       for (let attempt = 0; attempt < 3; attempt++) {

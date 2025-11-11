@@ -8,7 +8,7 @@ import { LiveStreamStateService } from './live-stream-state-service';
 @injectable()
 export class LiveStreamActionService {
   constructor(
-    @inject('LiveStreamStateService')
+    @inject(LiveStreamStateService)
     private liveStreamStateService: LiveStreamStateService
   ) {}
 

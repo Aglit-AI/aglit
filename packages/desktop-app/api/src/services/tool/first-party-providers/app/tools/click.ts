@@ -293,84 +293,82 @@ export class AppClickTool extends BaseDesktopTool {
 
       const preDisplayCapture = await this.captureDisplayContainingPoint(context, screenX, screenY);
 
-      // Use executeWithFocusPreservation to minimize user disruption
+      // Focus window and perform click WITHOUT focus preservation
+      // (focus preservation was causing immediate screen switches that broke live stream capture)
       let windowFocused = false;
-      const method = await this.executeWithFocusPreservation(async () => {
-        if (targetWindow) {
-          windowFocused = await this.desktopService.focusWindow(
-            bundleId,
-            targetWindow.id,
-            targetWindow.ownerName || appName
-          );
+      if (targetWindow) {
+        windowFocused = await this.desktopService.focusWindow(
+          bundleId,
+          targetWindow.id,
+          targetWindow.ownerName || appName
+        );
 
-          if (!windowFocused) {
-            console.warn(
-              `⚠️  [AppClick] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort click.`
-            );
-          } else {
-            const refreshed = await this.desktopService.getWindowById(targetWindow.id, bundleId);
-            if (refreshed) {
-              targetWindow = refreshed;
-              windowBounds = refreshed.bounds;
-              if (coordinateSystem === 'window') {
-                screenX = windowBounds.x + inputX;
-                screenY = windowBounds.y + inputY;
-                windowCoordinates = { x: inputX, y: inputY };
-                coordinateSummary = buildCoordinateSummary();
-                const revalidation = await this.desktopService.validateCoordinates(
-                  screenX,
-                  screenY
-                );
-                if (!revalidation.valid) {
-                  let errorMsg = revalidation.reason || ERROR_MESSAGES.INVALID_COORDINATES;
-                  if (revalidation.suggestedBounds) {
-                    const bounds = revalidation.suggestedBounds;
-                    errorMsg +=
-                      `\n\nValid coordinate range:\n` +
-                      `X: ${bounds.minX} to ${bounds.maxX}\n` +
-                      `Y: ${bounds.minY} to ${bounds.maxY}`;
-                  }
-                  throw new Error(errorMsg);
+        if (!windowFocused) {
+          console.warn(
+            `⚠️  [AppClick] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort click.`
+          );
+        } else {
+          const refreshed = await this.desktopService.getWindowById(targetWindow.id, bundleId);
+          if (refreshed) {
+            targetWindow = refreshed;
+            windowBounds = refreshed.bounds;
+            if (coordinateSystem === 'window') {
+              screenX = windowBounds.x + inputX;
+              screenY = windowBounds.y + inputY;
+              windowCoordinates = { x: inputX, y: inputY };
+              coordinateSummary = buildCoordinateSummary();
+              const revalidation = await this.desktopService.validateCoordinates(
+                screenX,
+                screenY
+              );
+              if (!revalidation.valid) {
+                let errorMsg = revalidation.reason || ERROR_MESSAGES.INVALID_COORDINATES;
+                if (revalidation.suggestedBounds) {
+                  const bounds = revalidation.suggestedBounds;
+                  errorMsg +=
+                    `\n\nValid coordinate range:\n` +
+                    `X: ${bounds.minX} to ${bounds.maxX}\n` +
+                    `Y: ${bounds.minY} to ${bounds.maxY}`;
                 }
-              } else if (windowBounds) {
-                const relativeX = screenX - windowBounds.x;
-                const relativeY = screenY - windowBounds.y;
-                if (
-                  relativeX >= 0 &&
-                  relativeY >= 0 &&
-                  relativeX < windowBounds.width &&
-                  relativeY < windowBounds.height
-                ) {
-                  windowCoordinates = { x: relativeX, y: relativeY };
-                } else {
-                  windowCoordinates = undefined;
-                }
-                coordinateSummary = buildCoordinateSummary();
+                throw new Error(errorMsg);
               }
+            } else if (windowBounds) {
+              const relativeX = screenX - windowBounds.x;
+              const relativeY = screenY - windowBounds.y;
+              if (
+                relativeX >= 0 &&
+                relativeY >= 0 &&
+                relativeX < windowBounds.width &&
+                relativeY < windowBounds.height
+              ) {
+                windowCoordinates = { x: relativeX, y: relativeY };
+              } else {
+                windowCoordinates = undefined;
+              }
+              coordinateSummary = buildCoordinateSummary();
             }
           }
         }
+      }
 
-        // Activate the app first (if we have a bundleId) - macOS only for now
-        if (bundleId && process.platform === 'darwin') {
-          try {
-            const activateScript = `tell application id "${bundleId}" to activate`;
-            await this.executeAppleScript(activateScript);
-            await new Promise(resolve => setTimeout(resolve, 100));
-          } catch (error: any) {
-            console.warn(
-              `⚠️  [AppClick] Failed to activate app ${bundleId}:`,
-              error?.message || error
-            );
-          }
+      // Activate the app first (if we have a bundleId) - macOS only for now
+      if (bundleId && process.platform === 'darwin') {
+        try {
+          const activateScript = `tell application id "${bundleId}" to activate`;
+          await this.executeAppleScript(activateScript);
+          await new Promise(resolve => setTimeout(resolve, 100));
+        } catch (error: any) {
+          console.warn(
+            `⚠️  [AppClick] Failed to activate app ${bundleId}:`,
+            error?.message || error
+          );
         }
+      }
 
-        // Delegate to platform-specific automation implementation
-        await this.desktopService.click(screenX, screenY, clickType);
-        const method = this.desktopService.getAutomationMethod();
-        console.log(`✅ [AppClick] Click performed using ${method}`);
-        return method;
-      });
+      // Delegate to platform-specific automation implementation
+      await this.desktopService.click(screenX, screenY, clickType);
+      const method = this.desktopService.getAutomationMethod();
+      console.log(`✅ [AppClick] Click performed using ${method}`);
 
       let screenshot: WindowCapture | null = null;
       if (targetWindow) {
@@ -444,8 +442,7 @@ export class AppClickTool extends BaseDesktopTool {
           (windowBounds
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
             : '') +
-          `\n\n✨ **Focus preserved** - User's current window restored after click` +
-          (windowFocused ? `\n🔍 Target window was brought to front before clicking` : '') +
+          (windowFocused ? `\n🔍 Target window was brought to front for clicking` : '') +
           (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : ''),
         {
           bundleId,
