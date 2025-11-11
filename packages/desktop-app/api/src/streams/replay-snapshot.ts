@@ -61,7 +61,6 @@ interface SnapshotRecordingAsset {
 interface SnapshotRecordingInfo {
   current?: SnapshotRecordingAsset | null;
   history?: SnapshotRecordingAsset[];
-  pending?: boolean;
 }
 
 const NORMALIZED_STATUS: StreamStatus[] = ['running', 'ended', 'error'];
@@ -361,10 +360,12 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
 
   metadata.recordingUpdatedAt = now;
 
-  const computedRecordingInfo = buildRecordingInfoFromMetadata(metadata, recordingPath, thumbnailPath, now);
-  if (!computedRecordingInfo?.pending && 'recordingPending' in metadata) {
-    delete metadata.recordingPending;
-  }
+  const computedRecordingInfo = buildRecordingInfoFromMetadata(
+    metadata,
+    recordingPath,
+    thumbnailPath,
+    now
+  );
   const normalizedRecordingInfo = normalizeRecordingInfoForPersist(computedRecordingInfo);
 
   const baseUpdate = {
@@ -531,13 +532,11 @@ const buildRecordingInfoFromMetadata = (
   updatedAt: number
 ): SnapshotRecordingInfo | null => {
   const resolvedPath =
-    typeof metadata.recordingPath === 'string'
-      ? (metadata.recordingPath as string)
-      : recordingPath;
+    typeof metadata.recordingPath === 'string' ? (metadata.recordingPath as string) : recordingPath;
   const resolvedThumbnail =
     typeof metadata.thumbnailPath === 'string'
       ? (metadata.thumbnailPath as string)
-      : thumbnailPath ?? null;
+      : (thumbnailPath ?? null);
   const resolvedUpdatedAt =
     typeof metadata.recordingUpdatedAt === 'number'
       ? (metadata.recordingUpdatedAt as number)
@@ -564,18 +563,13 @@ const buildRecordingInfoFromMetadata = (
     asset => !current || asset.src !== current.src
   );
 
-  const rawPending =
-    metadata.recordingPending === true || metadata.recordingPending === 'true' ? true : undefined;
-  const pending = rawPending && !current ? true : undefined;
-
-  if (!current && historyAssets.length === 0 && pending === undefined) {
+  if (!current && historyAssets.length === 0) {
     return null;
   }
 
   return {
     current,
     history: historyAssets.length > 0 ? historyAssets : undefined,
-    pending,
   };
 };
 
@@ -589,13 +583,11 @@ const normalizeRecordingInfoForPersist = (
   const history = dedupeRecordingAssets(info.history ?? []).filter(
     asset => !current || asset.src !== current.src
   );
-  const pending = info.pending ? true : undefined;
-  if (!current && history.length === 0 && pending === undefined) {
+  if (!current && history.length === 0) {
     return null;
   }
   return {
     current,
     history: history.length > 0 ? history : undefined,
-    pending,
   };
 };

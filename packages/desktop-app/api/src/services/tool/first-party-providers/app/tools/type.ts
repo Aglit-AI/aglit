@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { container } from 'tsyringe';
 import {
   AppleScriptTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
@@ -7,6 +8,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { DesktopService } from '../../../../core/desktop-service';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 
 /**
  * Type tool - types text into the currently focused application
@@ -203,7 +205,10 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
             await this.executeAppleScript(activateScript, 5000);
             await new Promise(resolve => setTimeout(resolve, 100));
           } catch (error: any) {
-            console.warn(`⚠️  [AppType] Failed to activate app ${bundleId}:`, error?.message || error);
+            console.warn(
+              `⚠️  [AppType] Failed to activate app ${bundleId}:`,
+              error?.message || error
+            );
           }
         }
 
@@ -231,7 +236,10 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
             await new Promise(resolve => setTimeout(resolve, 100));
             await this.sendEscapeKey();
           } catch (error: any) {
-            console.warn(`⚠️  [AppType] Failed to send Escape after typing:`, error?.message || error);
+            console.warn(
+              `⚠️  [AppType] Failed to send Escape after typing:`,
+              error?.message || error
+            );
           }
         }
 
@@ -291,6 +299,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           bundleId,
           appBundleId: bundleId,
           appName,
+          text, // Add the actual text for annotation
           textLength: text.length,
           method,
           delay,
@@ -307,9 +316,33 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           appName,
           windowId,
           action: 'type',
+          text, // Add the text to the action metadata
           source,
         }
       );
+
+      // Annotate the app live stream with the type action
+      if (context?.agentId && context?.sessionId && bundleId) {
+        try {
+          const { deriveDesktopStreamId } = await import(
+            '../../../../provider-invocation/execution/utils/tool-event-utils'
+          );
+          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamId = deriveDesktopStreamId(context.sessionId, {
+            bundleId,
+            windowId: originalWindowId ?? windowId,
+            metadata: successResult._meta,
+          });
+          await liveStreamActionService.annotateLiveStreamWithAction(
+            context.agentId,
+            context.sessionId,
+            streamId,
+            successResult
+          );
+        } catch (error) {
+          console.warn('⚠️  [AppType] Failed to annotate live stream:', error);
+        }
+      }
 
       return successResult;
     } catch (error: any) {

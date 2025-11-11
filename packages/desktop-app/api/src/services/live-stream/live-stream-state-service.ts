@@ -113,8 +113,7 @@ const convertMetadataHistory = (value: unknown): SnapshotRecordingAsset[] => {
             : typeof record.thumbnail === 'string'
               ? (record.thumbnail as string)
               : null,
-        updatedAt:
-          typeof record.updatedAt === 'number' ? (record.updatedAt as number) : undefined,
+        updatedAt: typeof record.updatedAt === 'number' ? (record.updatedAt as number) : undefined,
       };
       if (typeof record.durationMs === 'number') {
         asset.durationMs = record.durationMs as number;
@@ -234,7 +233,10 @@ export class LiveStreamStateService {
   private static readonly REMOTE_SNAPSHOT_MIN_INTERVAL_MS = 1500;
 
   // Removed in-memory state cache - always read from disk to prevent stale cache issues
-  private readonly pendingStateWrites = new Map<string, { timer: NodeJS.Timeout; state: Record<string, any> }>();
+  private readonly pendingStateWrites = new Map<
+    string,
+    { timer: NodeJS.Timeout; state: Record<string, any> }
+  >();
   private readonly remoteSnapshotSyncCache = new Map<
     string,
     {
@@ -289,9 +291,10 @@ export class LiveStreamStateService {
       if (!entry || typeof entry !== 'object') {
         continue;
       }
-      const streamType = typeof (entry as Record<string, unknown>).streamType === 'string'
-        ? ((entry as Record<string, unknown>).streamType as string)
-        : undefined;
+      const streamType =
+        typeof (entry as Record<string, unknown>).streamType === 'string'
+          ? ((entry as Record<string, unknown>).streamType as string)
+          : undefined;
       if (streamType !== 'terminal') {
         continue;
       }
@@ -317,7 +320,16 @@ export class LiveStreamStateService {
     session: string,
     streamId: string,
     update: {
-      streamType?: 'browser' | 'app' | 'desktop' | 'terminal' | 'image_annotation' | 'file' | 'image' | 'video' | 'other';
+      streamType?:
+        | 'browser'
+        | 'app'
+        | 'desktop'
+        | 'terminal'
+        | 'image_annotation'
+        | 'file'
+        | 'image'
+        | 'video'
+        | 'other';
       title?: string;
       status?: 'running' | 'ended' | 'error';
       updatedAt?: number;
@@ -370,7 +382,8 @@ export class LiveStreamStateService {
           : existingStatusRaw === 'error'
             ? 'error'
             : 'running';
-      const existingFinalized = existingStatusNormalized === 'ended' || existingStatusNormalized === 'error';
+      const existingFinalized =
+        existingStatusNormalized === 'ended' || existingStatusNormalized === 'error';
       const finalizedWithVideo = existingFinalized && existingMediaKind === 'video';
       if (!ALLOWED_STREAM_TYPES.has(incomingStreamType)) {
         console.warn(
@@ -381,7 +394,11 @@ export class LiveStreamStateService {
 
       // Extract recordingPath from media.path if not explicitly provided
       let recordingPath = update.recordingPath ?? existing.recordingPath ?? null;
-      if (!recordingPath && update.media && (update.media.kind === 'image' || update.media.kind === 'video')) {
+      if (
+        !recordingPath &&
+        update.media &&
+        (update.media.kind === 'image' || update.media.kind === 'video')
+      ) {
         recordingPath = update.media.path ?? null;
       }
       let thumbnailPath = update.thumbnailPath ?? existing.thumbnailPath ?? null;
@@ -401,9 +418,7 @@ export class LiveStreamStateService {
         nextMedia = existing.media as LiveStreamMedia | undefined;
       }
 
-      const normalizeStatusValue = (
-        value?: string | null
-      ): 'running' | 'ended' | 'error' => {
+      const normalizeStatusValue = (value?: string | null): 'running' | 'ended' | 'error' => {
         if (!value) {
           return 'running';
         }
@@ -420,7 +435,10 @@ export class LiveStreamStateService {
         typeof update.status === 'string' ? (update.status as string) : null
       );
       const fallbackStatus =
-        existingStatusRaw && (existingStatusRaw === 'running' || existingStatusRaw === 'ended' || existingStatusRaw === 'error')
+        existingStatusRaw &&
+        (existingStatusRaw === 'running' ||
+          existingStatusRaw === 'ended' ||
+          existingStatusRaw === 'error')
           ? (existingStatusRaw as 'running' | 'ended' | 'error')
           : 'running';
       const desiredStatus =
@@ -428,9 +446,7 @@ export class LiveStreamStateService {
           ? incomingStatus
           : fallbackStatus;
       const resolvedStatus =
-        existingFinalized && desiredStatus === 'running'
-          ? existingStatusNormalized
-          : desiredStatus;
+        existingFinalized && desiredStatus === 'running' ? existingStatusNormalized : desiredStatus;
 
       const next: {
         streamId: string;
@@ -458,8 +474,8 @@ export class LiveStreamStateService {
         media: nextMedia,
         interaction:
           update.interaction !== undefined
-            ? update.interaction ?? null
-            : (existing.interaction as StreamInteractionDefinition | null | undefined) ?? null,
+            ? (update.interaction ?? null)
+            : ((existing.interaction as StreamInteractionDefinition | null | undefined) ?? null),
         recording: existing.recording ?? null,
         fileHistory: (() => {
           const normalizedHistory = normalizeFileHistoryEntries(existing.fileHistory);
@@ -507,8 +523,10 @@ export class LiveStreamStateService {
           kind: 'text',
           text: trimmedText,
           label: update.media.label ?? existing.media.label ?? null,
-          format: (update.media.kind === 'text' ? update.media.format : undefined) ??
-                  (existing.media.kind === 'text' ? existing.media.format : undefined) ?? 'plain',
+          format:
+            (update.media.kind === 'text' ? update.media.format : undefined) ??
+            (existing.media.kind === 'text' ? existing.media.format : undefined) ??
+            'plain',
           metadata: {
             ...existingMetadata,
             ...incomingMetadata,
@@ -536,17 +554,27 @@ export class LiveStreamStateService {
         (existing.recording as SnapshotRecordingInfo | undefined) ?? null;
 
       const mediaMetadataRecord =
-        next.media && typeof (next.media as any).metadata === 'object' && (next.media as any).metadata !== null
-          ? { ...((next.media as { metadata?: Record<string, unknown> | null }).metadata as Record<
-              string,
-              unknown
-            >) }
+        next.media &&
+        typeof (next.media as any).metadata === 'object' &&
+        (next.media as any).metadata !== null
+          ? {
+              ...((next.media as { metadata?: Record<string, unknown> | null }).metadata as Record<
+                string,
+                unknown
+              >),
+            }
           : {};
 
-      if (typeof mediaMetadataRecord.recordingPath === 'string' && mediaMetadataRecord.recordingPath.trim().length > 0) {
+      if (
+        typeof mediaMetadataRecord.recordingPath === 'string' &&
+        mediaMetadataRecord.recordingPath.trim().length > 0
+      ) {
         recordingPath = mediaMetadataRecord.recordingPath.trim();
       }
-      if (typeof mediaMetadataRecord.thumbnailPath === 'string' && mediaMetadataRecord.thumbnailPath.trim().length > 0) {
+      if (
+        typeof mediaMetadataRecord.thumbnailPath === 'string' &&
+        mediaMetadataRecord.thumbnailPath.trim().length > 0
+      ) {
         thumbnailPath = mediaMetadataRecord.thumbnailPath.trim();
       }
 
@@ -597,26 +625,17 @@ export class LiveStreamStateService {
         ...(incomingRecording?.history ?? []),
         ...metadataHistoryAssets,
         ...(existingRecordingInfo?.history ?? []),
-      ]).filter(asset => !normalizedCurrentRecording || asset.src !== normalizedCurrentRecording.src);
-
-      const metadataPending =
-        (mediaMetadataRecord.recordingPending === true ||
-          mediaMetadataRecord.recordingPending === 'true') &&
-        !normalizedCurrentRecording;
-
-      const pendingFlag =
-        incomingRecording?.pending ??
-        (metadataPending ? true : undefined) ??
-        (normalizedCurrentRecording ? undefined : existingRecordingInfo?.pending);
+      ]).filter(
+        asset => !normalizedCurrentRecording || asset.src !== normalizedCurrentRecording.src
+      );
 
       const normalizedRecordingInfo: SnapshotRecordingInfo | null = normalizeSnapshotRecordingInfo(
-        normalizedCurrentRecording || combinedHistory.length > 0 || pendingFlag !== undefined
+        normalizedCurrentRecording || combinedHistory.length > 0
           ? {
               current: normalizedCurrentRecording ?? null,
               history: combinedHistory.length > 0 ? combinedHistory : undefined,
-              pending: pendingFlag,
             }
-          : existingRecordingInfo ?? null
+          : (existingRecordingInfo ?? null)
       );
 
       if (normalizedRecordingInfo) {
@@ -684,7 +703,12 @@ export class LiveStreamStateService {
           'windowId',
           'windowIdentifier',
         ] as const;
-        const metadataNumberKeys = ['windowIndex', 'windowNumber', 'displayId', 'turnIndex'] as const;
+        const metadataNumberKeys = [
+          'windowIndex',
+          'windowNumber',
+          'displayId',
+          'turnIndex',
+        ] as const;
 
         for (const key of metadataStringKeys) {
           const value = (mediaMetadataRecord as Record<string, unknown>)[key];
@@ -700,7 +724,10 @@ export class LiveStreamStateService {
           }
         }
 
-        if (sharedRecordingMetadata.streamKind === undefined && typeof next.streamType === 'string') {
+        if (
+          sharedRecordingMetadata.streamKind === undefined &&
+          typeof next.streamType === 'string'
+        ) {
           sharedRecordingMetadata.streamKind = next.streamType;
         }
 
@@ -728,16 +755,12 @@ export class LiveStreamStateService {
         delete mediaMetadataRecord.recordingHistory;
       }
 
-      if (normalizedRecordingInfo?.pending) {
-        mediaMetadataRecord.recordingPending = true;
-      } else {
-        delete mediaMetadataRecord.recordingPending;
-      }
-
       next.media = {
         ...next.media,
         metadata:
-          Object.keys(mediaMetadataRecord).length > 0 ? mediaMetadataRecord : next.media.metadata ?? null,
+          Object.keys(mediaMetadataRecord).length > 0
+            ? mediaMetadataRecord
+            : (next.media.metadata ?? null),
       };
       next.recordingPath = recordingPath;
       next.thumbnailPath = thumbnailPath;
@@ -755,7 +778,12 @@ export class LiveStreamStateService {
     }
   }
 
-  private scheduleStateWrite(agent: string, session: string, state: Record<string, any>, flushImmediately: boolean): void {
+  private scheduleStateWrite(
+    agent: string,
+    session: string,
+    state: Record<string, any>,
+    flushImmediately: boolean
+  ): void {
     const cacheKey = this.cacheKey(agent, session);
 
     const existingPending = this.pendingStateWrites.get(cacheKey);
@@ -916,7 +944,12 @@ export class LiveStreamStateService {
     try {
       const entries = fs.readdirSync(framesDir, { withFileTypes: true });
       const matching = entries
-        .filter(entry => entry.isFile() && entry.name.startsWith('frame-') && entry.name.endsWith(`.${extension}`))
+        .filter(
+          entry =>
+            entry.isFile() &&
+            entry.name.startsWith('frame-') &&
+            entry.name.endsWith(`.${extension}`)
+        )
         .map(entry => entry.name)
         .sort();
       if (matching.length === 0) {
@@ -940,6 +973,85 @@ export class LiveStreamStateService {
   ): Promise<void> {
     // Frame retention: keep all captured frames for downstream video generation and auditing.
     return;
+  }
+
+  /**
+   * Wait for all pending frame writes for a specific stream to complete
+   */
+  async waitForPendingFrameWrites(agent: string, session: string, streamId: string): Promise<void> {
+    const sanitized = sanitizeStreamId(streamId);
+    const { baseDir } = this.getStatePaths(agent, session);
+    const framesDir = path.join(baseDir, sanitized, 'frames');
+
+    // Find all pending frame write promises for this stream
+    const pendingPromises: Promise<unknown>[] = [];
+    for (const [key, promise] of LiveStreamStateService.fileWriteQueues.entries()) {
+      if (key.startsWith(`frame:${framesDir}`)) {
+        pendingPromises.push(promise);
+      }
+    }
+
+    if (pendingPromises.length === 0) {
+      return;
+    }
+
+    console.log(
+      `⏳ [LiveStreamStateService] Waiting for ${pendingPromises.length} pending frame writes for ${streamId}...`
+    );
+
+    // Wait for all pending writes to complete
+    await Promise.all(pendingPromises.map(p => p.catch(() => undefined)));
+    console.log(`✅ [LiveStreamStateService] All frame writes completed for ${streamId}`);
+  }
+
+  /**
+   * Collect metadata for all persisted frames of a stream
+   */
+  collectFrameMetadata(
+    agent: string,
+    session: string,
+    streamId: string
+  ): Array<{ path: string; localPath: string; index: number; timestamp: number }> {
+    try {
+      const sanitized = sanitizeStreamId(streamId);
+      const { baseDir } = this.getStatePaths(agent, session);
+      const framesDir = path.join(baseDir, sanitized, 'frames');
+
+      if (!fs.existsSync(framesDir)) {
+        return [];
+      }
+
+      const entries = fs.readdirSync(framesDir, { withFileTypes: true });
+      const frames = entries
+        .filter(entry => entry.isFile() && entry.name.startsWith('frame-'))
+        .map(entry => {
+          const match = entry.name.match(/frame-(\d+)\./);
+          const index = match ? Number.parseInt(match[1], 10) : -1;
+          const localPath = path.join(framesDir, entry.name);
+          const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${sanitized}/frames/${entry.name}`;
+
+          // Get file modification time as timestamp
+          let timestamp = Date.now();
+          try {
+            const stats = fs.statSync(localPath);
+            timestamp = stats.mtimeMs;
+          } catch {
+            // Fallback to current time if stat fails
+          }
+
+          return { path: sessionUri, localPath, index, timestamp };
+        })
+        .filter(f => f.index >= 0)
+        .sort((a, b) => a.index - b.index);
+
+      return frames;
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamStateService] Failed to collect frame metadata for ${agent}/${session}/${streamId}:`,
+        error
+      );
+      return [];
+    }
   }
 
   loadStreamLayout(agent: string, session: string): StreamLayoutState | null {
@@ -994,10 +1106,19 @@ export class LiveStreamStateService {
     agent: string,
     session: string,
     streamId: string,
-    asset: { recordingPath: string; thumbnailPath?: string; durationMs?: number; turnIndex?: number }
+    asset: {
+      recordingPath: string;
+      thumbnailPath?: string;
+      durationMs?: number;
+      turnIndex?: number;
+    }
   ): void {
     try {
-      if (!asset || typeof asset.recordingPath !== 'string' || asset.recordingPath.trim().length === 0) {
+      if (
+        !asset ||
+        typeof asset.recordingPath !== 'string' ||
+        asset.recordingPath.trim().length === 0
+      ) {
         console.warn(
           `⚠️ [LiveStreamStateService] promoteRecordingAsset called with invalid asset for ${streamId}`
         );
@@ -1020,7 +1141,8 @@ export class LiveStreamStateService {
       const now = Date.now();
       const existingMediaMetadata =
         existingSnapshot.media && typeof existingSnapshot.media === 'object'
-          ? ((existingSnapshot.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+          ? ((existingSnapshot.media as { metadata?: Record<string, unknown> | null }).metadata ??
+            null)
           : null;
 
       const updatedMetadata: Record<string, unknown> = existingMediaMetadata
@@ -1060,7 +1182,11 @@ export class LiveStreamStateService {
       const previousHistory = existingSnapshot.recording?.history ?? [];
       const historyCandidates: SnapshotRecordingAsset[] = [];
 
-      if (previousRecording && previousRecording.src && previousRecording.src !== asset.recordingPath) {
+      if (
+        previousRecording &&
+        previousRecording.src &&
+        previousRecording.src !== asset.recordingPath
+      ) {
         historyCandidates.push(previousRecording);
       }
       if (Array.isArray(previousHistory)) {
@@ -1085,7 +1211,8 @@ export class LiveStreamStateService {
       this.persistLiveStreamSnapshot(agent, session, streamId, {
         streamType: existingSnapshot.streamType ?? 'desktop',
         title: streamLabel ?? existingSnapshot.title ?? 'Desktop',
-        status: existingSnapshot.status === 'running' ? 'ended' : existingSnapshot.status ?? 'ended',
+        status:
+          existingSnapshot.status === 'running' ? 'ended' : (existingSnapshot.status ?? 'ended'),
         updatedAt: now,
         media: {
           kind: 'video',
@@ -1159,9 +1286,10 @@ export class LiveStreamStateService {
           : persisted.kind === 'image' || persisted.kind === 'video'
             ? `${persisted.path ?? ''}|${persisted.mimeType ?? ''}`
             : JSON.stringify({ kind: persisted.kind, metadata: persisted.metadata ?? null });
-      const snapshotHash = snapshotHashSource.length > 1024
-        ? `${snapshotHashSource.slice(0, 1024)}#${snapshotHashSource.length}`
-        : snapshotHashSource;
+      const snapshotHash =
+        snapshotHashSource.length > 1024
+          ? `${snapshotHashSource.slice(0, 1024)}#${snapshotHashSource.length}`
+          : snapshotHashSource;
 
       if (cacheEntry) {
         const interval = now - cacheEntry.lastSentAt;
@@ -1178,11 +1306,7 @@ export class LiveStreamStateService {
       const streamType = (snapshot.streamType ?? 'other') as string;
       if (streamType === 'terminal') {
         updates.terminalSnapshots = { [streamId]: persisted };
-      } else if (
-        streamType === 'browser' ||
-        streamType === 'app' ||
-        streamType === 'desktop'
-      ) {
+      } else if (streamType === 'browser' || streamType === 'app' || streamType === 'desktop') {
         updates.browserSnapshots = { [streamId]: persisted };
       } else if (
         streamType === 'image_annotation' &&
@@ -1329,8 +1453,7 @@ const buildFileHistoryEntryFromMetadata = (
     typeof metadata.eventId === 'string' && metadata.eventId.trim().length > 0
       ? metadata.eventId.trim()
       : null;
-  const diffText =
-    typeof metadata.diffText === 'string' ? (metadata.diffText as string) : null;
+  const diffText = typeof metadata.diffText === 'string' ? (metadata.diffText as string) : null;
   const diffFormat =
     typeof metadata.diffFormat === 'string' ? (metadata.diffFormat as string) : null;
 
@@ -1352,8 +1475,7 @@ const appendFileHistoryEntry = (
   entry: FileStreamHistoryEntry
 ): FileStreamHistoryEntry[] => {
   const deduped = [entry, ...(existing ?? [])].filter(
-    (candidate, index, array) =>
-      array.findIndex(other => other.id === candidate.id) === index
+    (candidate, index, array) => array.findIndex(other => other.id === candidate.id) === index
   );
   return deduped.slice(0, MAX_FILE_HISTORY_ENTRIES);
 };
@@ -1370,15 +1492,12 @@ const normalizeFileHistoryEntries = (value: unknown): FileStreamHistoryEntry[] =
     }
     const record = item as Record<string, unknown>;
     const id =
-      typeof record.id === 'string' && record.id.trim().length > 0
-        ? record.id.trim()
-        : null;
+      typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : null;
     const summary =
       typeof record.summary === 'string' && record.summary.trim().length > 0
         ? record.summary.trim()
         : null;
-    const snapshotText =
-      typeof record.snapshotText === 'string' ? record.snapshotText : null;
+    const snapshotText = typeof record.snapshotText === 'string' ? record.snapshotText : null;
     if (!id || !summary || snapshotText === null) {
       continue;
     }
@@ -1394,14 +1513,9 @@ const normalizeFileHistoryEntries = (value: unknown): FileStreamHistoryEntry[] =
           ? (record.updatedAt as number)
           : Date.now(),
       snapshotText,
-      snapshotFormat:
-        typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
-      diffText:
-        typeof record.diffText === 'string' ? (record.diffText as string) : null,
-      diffFormat:
-        typeof record.diffFormat === 'string'
-          ? (record.diffFormat as string)
-          : null,
+      snapshotFormat: typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
+      diffText: typeof record.diffText === 'string' ? (record.diffText as string) : null,
+      diffFormat: typeof record.diffFormat === 'string' ? (record.diffFormat as string) : null,
       metadata:
         record.metadata && typeof record.metadata === 'object'
           ? (record.metadata as Record<string, unknown>)

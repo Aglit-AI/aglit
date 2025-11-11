@@ -232,7 +232,6 @@ export class TerminalService {
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
   private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
   private static readonly STREAM_FLUSH_INTERVAL_MS = 50; // Batch chunks for 50ms before flushing
-  private activeTerminalStreams = new Set<string>();
   private streamChunkBuffers = new Map<string, string>(); // terminalId -> accumulated chunks
   private streamFlushTimers = new Map<string, NodeJS.Timeout>(); // terminalId -> flush timer
 
@@ -255,9 +254,7 @@ export class TerminalService {
     terminalId: string
   ): string {
     if (!agentId || agentId.trim().length === 0) {
-      throw new Error(
-        `Agent id is required to resolve storage path for terminal ${terminalId}.`
-      );
+      throw new Error(`Agent id is required to resolve storage path for terminal ${terminalId}.`);
     }
     const resolvedAgentId = agentId.trim();
     const resolvedTerminalId =
@@ -282,7 +279,10 @@ export class TerminalService {
 
     // Restore persisted terminal sessions from disk
     this.restorePersistedSessions().catch(err => {
-      console.error('❌ [TerminalService] Failed to restore persisted sessions during initialization:', err);
+      console.error(
+        '❌ [TerminalService] Failed to restore persisted sessions during initialization:',
+        err
+      );
     });
   }
 
@@ -409,14 +409,11 @@ export class TerminalService {
     options?: TerminalSecurityOptions
   ): Promise<void> {
     try {
-      const agentManagementService = container.resolve<AgentManagementService>(
-        'AgentManagementService'
-      );
+      const agentManagementService =
+        container.resolve<AgentManagementService>('AgentManagementService');
       const agentConfig = await agentManagementService.getAgent(agentId);
       const rawStartDirectory =
-        typeof agentConfig?.startDirectory === 'string'
-          ? agentConfig.startDirectory.trim()
-          : '';
+        typeof agentConfig?.startDirectory === 'string' ? agentConfig.startDirectory.trim() : '';
       if (!rawStartDirectory) {
         return;
       }
@@ -428,7 +425,9 @@ export class TerminalService {
 
       const currentDir = session.workingDirectory;
       const shouldApplyStartDir =
-        !currentDir || currentDir === agentSessionDir || currentDir === this.normalizePath(agentSessionDir);
+        !currentDir ||
+        currentDir === agentSessionDir ||
+        currentDir === this.normalizePath(agentSessionDir);
 
       if (!shouldApplyStartDir && currentDir === normalizedStartDir) {
         return;
@@ -824,7 +823,7 @@ export class TerminalService {
     options: TerminalSecurityOptions
   ): Promise<TerminalExecutionResult> {
     const startTime = Date.now();
-    let activeEntry: CommandHistoryEntry | null = null;
+    const activeEntry: CommandHistoryEntry | null = null;
 
     try {
       // Get or create session sandbox
@@ -3037,7 +3036,9 @@ This README is generated once per session and provides guidance for analyzing te
     pty.onExit(event => {
       session.isActive = false;
       const exitMessage = `[process exited with code ${event?.exitCode ?? 0}]`;
-      console.log(`[TerminalService] PTY exited for ${session.terminalId} (sessionId: ${session.sessionId}, headless: ${session.headless}, exitCode: ${event?.exitCode ?? 0})`);
+      console.log(
+        `[TerminalService] PTY exited for ${session.terminalId} (sessionId: ${session.sessionId}, headless: ${session.headless}, exitCode: ${event?.exitCode ?? 0})`
+      );
 
       // Don't broadcast the exit message to subscribers - keeps the terminal output clean
       // The exit status is still logged internally for diagnostics
@@ -3098,7 +3099,11 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
     try {
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId, session.terminalId);
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
       await this.storageManager.put(baseKey, 'terminalBacklog', {
         updatedAt: new Date().toISOString(),
         length: session.ptyBacklog?.length ?? 0,
@@ -3135,7 +3140,11 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
     try {
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId, session.terminalId);
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
       const stored = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');
       if (!stored) {
         return;
@@ -3199,19 +3208,31 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
     try {
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId, session.terminalId);
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
 
       // Try to restore from command-history (new key name)
-      let commandHistory = await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'command-history');
+      let commandHistory = await this.storageManager.get<CommandHistoryEntry[]>(
+        baseKey,
+        'command-history'
+      );
 
       // If not found, try old key name for backwards compatibility
       if (!commandHistory) {
-        commandHistory = await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'commandHistory');
+        commandHistory = await this.storageManager.get<CommandHistoryEntry[]>(
+          baseKey,
+          'commandHistory'
+        );
       }
 
       if (commandHistory && Array.isArray(commandHistory)) {
         session.commandHistory = commandHistory;
-        verboseLog(`✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.terminalId}`);
+        verboseLog(
+          `✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.terminalId}`
+        );
         session.activeCommandEntryId = undefined;
         session.streamParser.setLastCommand(undefined);
       }
@@ -3386,9 +3407,7 @@ This README is generated once per session and provides guidance for analyzing te
     entry: CommandHistoryEntry,
     rawInput: string
   ): Promise<void> {
-    const normalized = stripControlSequences(
-      stripBackspaces(rawInput.replace(/\r/g, '\n'))
-    ).trim();
+    const normalized = stripControlSequences(stripBackspaces(rawInput.replace(/\r/g, '\n'))).trim();
 
     if (!normalized) {
       return;
@@ -3409,9 +3428,9 @@ This README is generated once per session and provides guidance for analyzing te
     await this.recordTerminalEvents(session, [event]);
   }
 
-  private getTerminalStreamContext(session: TerminalSession):
-    | { agentId: string; sessionId: string; streamId: string; streamName: string }
-    | null {
+  private getTerminalStreamContext(
+    session: TerminalSession
+  ): { agentId: string; sessionId: string; streamId: string; streamName: string } | null {
     const agentId = session.agentId?.trim();
     const sessionId = session.sessionId?.trim();
     if (!agentId || !sessionId) {
@@ -3447,8 +3466,11 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Debug logging to detect duplicate publications
     if (event.type === 'terminal_stream_data' && event.frame) {
-      const framePreview = event.frame.length > 50 ? event.frame.substring(0, 50) + '...' : event.frame;
-      console.log(`[TerminalService] Publishing terminal_stream_data for ${context.streamId}: ${JSON.stringify(framePreview)}`);
+      const framePreview =
+        event.frame.length > 50 ? event.frame.substring(0, 50) + '...' : event.frame;
+      console.log(
+        `[TerminalService] Publishing terminal_stream_data for ${context.streamId}: ${JSON.stringify(framePreview)}`
+      );
     }
 
     await this.liveStreamBroadcaster.publish(context.agentId, context.sessionId, payload);
@@ -3471,24 +3493,19 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
 
-    const isFirstChunk = !this.activeTerminalStreams.has(context.streamId);
-    if (isFirstChunk) {
-      this.activeTerminalStreams.add(context.streamId);
-
-      // Persist the numbered terminal title to state.json so it survives app restarts
-      if (context.agentId && context.sessionId) {
-        this.liveStreamStateService.persistLiveStreamSnapshot(
-          context.agentId,
-          context.sessionId,
-          context.streamId,
-          {
-            streamType: 'terminal',
-            title: context.streamName, // This is the numbered title like "Terminal #1"
-            status: 'running',
-            updatedAt: Date.now(),
-          }
-        );
-      }
+    // Always persist terminal stream to state.json on every chunk (idempotent operation)
+    if (context.agentId && context.sessionId) {
+      this.liveStreamStateService.persistLiveStreamSnapshot(
+        context.agentId,
+        context.sessionId,
+        context.streamId,
+        {
+          streamType: 'terminal',
+          title: context.streamName,
+          status: 'running',
+          updatedAt: Date.now(),
+        }
+      );
     }
 
     const terminalId = session.terminalId;
@@ -3553,10 +3570,7 @@ This README is generated once per session and provides guidance for analyzing te
     return normalized;
   }
 
-  private async handleTerminalStop(
-    session: TerminalSession,
-    frame: string
-  ): Promise<void> {
+  private async handleTerminalStop(session: TerminalSession, frame: string): Promise<void> {
     const context = this.getTerminalStreamContext(session);
     if (!context) {
       return;
@@ -3582,7 +3596,6 @@ This README is generated once per session and provides guidance for analyzing te
     }
     this.streamChunkBuffers.delete(terminalId);
     this.streamFlushTimers.delete(terminalId);
-    this.activeTerminalStreams.delete(context.streamId);
 
     // Persist the final state as "ended" while keeping the numbered title
     if (context.agentId && context.sessionId) {
@@ -3696,7 +3709,11 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     const resolvedSessionId = sessionId || activeSession?.sessionId || terminalId;
-    const resolvedAgentId = await this.resolveAgentIdForTerminal(terminalId, resolvedSessionId, agentId);
+    const resolvedAgentId = await this.resolveAgentIdForTerminal(
+      terminalId,
+      resolvedSessionId,
+      agentId
+    );
     if (!resolvedAgentId) {
       // No agent ID found - terminal likely hasn't executed any commands yet
       return '';
@@ -3834,9 +3851,10 @@ This README is generated once per session and provides guidance for analyzing te
     };
   }
 
-  private resolveActiveTerminalSession(
-    terminalOrSessionId: string
-  ): { session: TerminalSession | undefined; terminalId: string } {
+  private resolveActiveTerminalSession(terminalOrSessionId: string): {
+    session: TerminalSession | undefined;
+    terminalId: string;
+  } {
     let terminalId = terminalOrSessionId;
     let session = this.sessions.get(terminalId);
 
@@ -3884,8 +3902,7 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   writeToTerminal(terminalId: string, data: string): void {
-    const { session, terminalId: resolvedId } =
-      this.resolveActiveTerminalSession(terminalId);
+    const { session, terminalId: resolvedId } = this.resolveActiveTerminalSession(terminalId);
     if (!session) {
       throw new Error(`Session ${terminalId} not found`);
     }
@@ -3900,8 +3917,7 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   resizeTerminal(terminalId: string, cols: number, rows: number): void {
-    const { session, terminalId: resolvedId } =
-      this.resolveActiveTerminalSession(terminalId);
+    const { session, terminalId: resolvedId } = this.resolveActiveTerminalSession(terminalId);
     if (!session) {
       throw new Error(`Session ${terminalId} not found`);
     }
@@ -3927,7 +3943,11 @@ This README is generated once per session and provides guidance for analyzing te
     snapshotId: string,
     snapshot: Record<string, any>
   ): Promise<void> {
-    const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId, session.terminalId);
+    const baseKey = this.getSessionStorageBase(
+      session.agentId,
+      session.sessionId,
+      session.terminalId
+    );
     await this.storageManager.put(`${baseKey}/snapshots`, snapshotId, snapshot);
   }
   private registerTerminalForSession(session: TerminalSession, sessionId: string): void {
@@ -4016,7 +4036,7 @@ This README is generated once per session and provides guidance for analyzing te
         return [];
       }
 
-      return readdirSync(terminalsPath).filter((name) => {
+      return readdirSync(terminalsPath).filter(name => {
         try {
           const terminalPath = path.join(terminalsPath, name);
           return statSync(terminalPath).isDirectory();
@@ -4102,9 +4122,7 @@ This README is generated once per session and provides guidance for analyzing te
 
               // Reconstruct terminal session
               const createdAt =
-                typeof metadata?.createdAt === 'string'
-                  ? new Date(metadata.createdAt)
-                  : new Date();
+                typeof metadata?.createdAt === 'string' ? new Date(metadata.createdAt) : new Date();
               const lastActivity =
                 typeof metadata?.lastActivity === 'string'
                   ? new Date(metadata.lastActivity)
@@ -4123,8 +4141,7 @@ This README is generated once per session and provides guidance for analyzing te
                 executionMode:
                   metadata?.executionMode === 'container' ? 'container' : 'unrestricted',
                 environmentVariables: {} as Record<string, string>,
-                profileId:
-                  typeof metadata?.profileId === 'string' ? metadata.profileId : undefined,
+                profileId: typeof metadata?.profileId === 'string' ? metadata.profileId : undefined,
                 createdAt,
                 lastActivity,
                 isActive: false, // Will check if PTY is alive
@@ -4187,7 +4204,6 @@ This README is generated once per session and provides guidance for analyzing te
 
               this.sessions.set(terminalId, session);
               restoredCount++;
-
             } catch (err) {
               console.warn(`⚠️ [TerminalService] Failed to restore terminal ${terminalId}:`, err);
             }
@@ -4195,8 +4211,9 @@ This README is generated once per session and provides guidance for analyzing te
         }
       }
 
-      verboseLog(`✅ [TerminalService] Restored ${restoredCount} terminal sessions (${reconnectedCount} reconnected, ${restoredCount - reconnectedCount} history-only)`);
-
+      verboseLog(
+        `✅ [TerminalService] Restored ${restoredCount} terminal sessions (${reconnectedCount} reconnected, ${restoredCount - reconnectedCount} history-only)`
+      );
     } catch (error) {
       console.error('❌ [TerminalService] Failed to restore persisted sessions:', error);
     }

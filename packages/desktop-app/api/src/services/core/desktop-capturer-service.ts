@@ -1,10 +1,11 @@
-import { injectable } from 'tsyringe';
+import { injectable, container } from 'tsyringe';
 import { exec, execFile } from 'child_process';
 import { nativeImage, type NativeImage } from 'electron';
 import { promisify } from 'util';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import sharp from 'sharp';
 
 import { enumerateWindows } from './window-enumerator';
 
@@ -19,7 +20,7 @@ const EMPTY_FRAME_WARNING_THRESHOLD = 5;
 const EMPTY_FRAME_ABORT_THRESHOLD = 15;
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024; // 5 MB per MCP limits
 const DEFAULT_JPEG_QUALITY = 60; // keep screenshots lean without complex scaling
-const DEFAULT_STREAM_CAPTURE_QUALITY = 60;
+const DEFAULT_STREAM_CAPTURE_QUALITY = 85; // Higher quality for WebP (better compression than JPEG)
 const CLI_CAPTURE_SUPPRESSION_MS = 30_000;
 const CLI_CAPTURE_TIMEOUT_MS = 8000;
 const MIN_WINDOW_CAPTURE_EDGE = 48;
@@ -48,13 +49,13 @@ type WindowCaptureRequest = {
   name?: string;
   appName?: string;
   bundleId?: string;
-   bounds?: { width: number; height: number };
-   isOnScreen?: boolean;
+  bounds?: { width: number; height: number };
+  isOnScreen?: boolean;
 };
 
 export interface CaptureOptions {
-  format?: 'jpeg' | 'png';
-  quality?: number; // 0-100 for JPEG (default: 40 for low-overhead capture)
+  format?: 'webp' | 'jpeg' | 'png';
+  quality?: number; // 0-100 for WebP/JPEG (default: 85 for WebP high quality with better compression)
   width?: number; // Max width for scaling (default: 800)
   height?: number; // Max height for scaling (default: 450)
 }
@@ -68,7 +69,7 @@ export interface CaptureFrame {
     windowName: string;
     [key: string]: any;
   };
-  format: 'jpeg' | 'png';
+  format: 'webp' | 'jpeg' | 'png';
 }
 
 type FrameListener = (frame: CaptureFrame) => void;
@@ -85,7 +86,7 @@ interface CaptureSession {
   appName: string;
   windowName: string;
   listeners: Set<FrameListener>;
-  format: 'jpeg' | 'png';
+  format: 'webp' | 'jpeg' | 'png';
   quality: number;
   frameCount: number;
   captureInterval?: NodeJS.Timeout;
@@ -377,9 +378,8 @@ export class DesktopCapturerService {
       throw new Error('Desktop capture is only available in Electron context');
     }
 
-    const format = options.format ?? 'jpeg';
-    const quality =
-      format === 'jpeg' ? options.quality ?? DEFAULT_STREAM_CAPTURE_QUALITY : 100;
+    const format = options.format ?? 'webp';
+    const quality = format === 'png' ? 100 : (options.quality ?? DEFAULT_STREAM_CAPTURE_QUALITY);
 
     let thumbnailWidth = options.width ?? 0;
     let thumbnailHeight = options.height ?? 0;
@@ -441,9 +441,7 @@ export class DesktopCapturerService {
         // Start the capture loop
         await this.startCaptureLoop(session);
 
-        verboseLog(
-          `✅ [DesktopCapturerService] Capture session started for ${windowInfo.appName}`
-        );
+        verboseLog(`✅ [DesktopCapturerService] Capture session started for ${windowInfo.appName}`);
       } catch (error) {
         console.error('❌ [DesktopCapturerService] Failed to start capture:', error);
         throw error;
@@ -499,9 +497,8 @@ export class DesktopCapturerService {
           ? normalizedDisplayId
           : '1';
     const sessionKey = `display:${displayKey}`;
-    const format = options.format ?? 'jpeg';
-    const quality =
-      format === 'jpeg' ? options.quality ?? DEFAULT_STREAM_CAPTURE_QUALITY : 100;
+    const format = options.format ?? 'webp';
+    const quality = format === 'png' ? 100 : (options.quality ?? DEFAULT_STREAM_CAPTURE_QUALITY);
     const thumbnailSize = {
       width: options.width && options.width > 0 ? Math.round(options.width) : 0,
       height: options.height && options.height > 0 ? Math.round(options.height) : 0,
@@ -566,7 +563,10 @@ export class DesktopCapturerService {
     sources: Electron.DesktopCapturerSource[],
     target: number | string | undefined,
     session?: CaptureSession
-  ): { source: Electron.DesktopCapturerSource | undefined; strategy: 'exact' | 'index' | 'first' | 'none' } {
+  ): {
+    source: Electron.DesktopCapturerSource | undefined;
+    strategy: 'exact' | 'index' | 'first' | 'none';
+  } {
     if (!sources.length) {
       return { source: undefined, strategy: 'none' };
     }
@@ -628,6 +628,30 @@ export class DesktopCapturerService {
     }
 
     session.isCapturing = true;
+
+    // Focus the window before starting capture loop (for window captures)
+    if (session.targetType === 'window' && session.windowId) {
+      try {
+        // Get window info to extract bundleId and appName
+        const windows = await this.listWindows();
+        const windowInfo = windows.find(w => w.id === session.windowId);
+
+        if (windowInfo && windowInfo.bundleId) {
+          await this.focusWindowForCapture(
+            windowInfo.bundleId,
+            session.windowId,
+            session.appName || windowInfo.appName
+          );
+          // Wait for window to be fully focused and rendered
+          await new Promise(resolve => setTimeout(resolve, 1500));
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopCapturerService] Failed to focus window before starting capture loop:`,
+          error
+        );
+      }
+    }
 
     const captureFrame = async () => {
       // Capture the current isCapturing state at the start of this frame
@@ -770,8 +794,19 @@ export class DesktopCapturerService {
           // Reset failure counter on successful capture
           session.consecutiveFailures = 0;
 
-          const buffer =
-            session.format === 'jpeg' ? thumbnail.toJPEG(session.quality) : thumbnail.toPNG();
+          let buffer: Buffer;
+          if (session.format === 'webp') {
+            // Use Sharp for WebP encoding
+            const pngBuffer = thumbnail.toPNG();
+            buffer = await sharp(pngBuffer)
+              .webp({ quality: session.quality, effort: 4 })
+              .toBuffer();
+          } else if (session.format === 'jpeg') {
+            buffer = thumbnail.toJPEG(session.quality);
+          } else {
+            buffer = thumbnail.toPNG();
+          }
+
           if (!buffer || buffer.length === 0) {
             return;
           }
@@ -795,7 +830,6 @@ export class DesktopCapturerService {
         : `window ${session.windowId ?? session.sessionKey}`;
     verboseLog(`▶️  [DesktopCapturerService] Started capture loop for ${captureLabel} (~1fps)`);
   }
-
 
   /**
    * Stop capturing a window
@@ -1024,7 +1058,7 @@ export class DesktopCapturerService {
     windowInfo: WindowCaptureRequest,
     outputPath: string,
     options?: {
-      format?: 'jpeg' | 'png';
+      format?: 'webp' | 'jpeg' | 'png';
       quality?: number;
       width?: number;
       height?: number;
@@ -1034,8 +1068,8 @@ export class DesktopCapturerService {
       throw new Error('Desktop capturer not initialized');
     }
 
-    const format = options?.format ?? 'png';
-    const quality = format === 'jpeg' ? options?.quality ?? 85 : 100;
+    const format = options?.format ?? 'webp';
+    const quality = format === 'png' ? 100 : (options?.quality ?? 85);
     const derivedWidth = options?.width ?? windowInfo.bounds?.width ?? 0;
     const derivedHeight = options?.height ?? windowInfo.bounds?.height ?? 0;
     const width = derivedWidth > 0 ? Math.round(derivedWidth) : 0;
@@ -1061,7 +1095,9 @@ export class DesktopCapturerService {
 
         const matched = sources.find((s: Electron.DesktopCapturerSource) => s.id === windowInfo.id);
         if (matched) {
-          verboseLog(`📸 [DesktopCapturerService] Matched window by ID: ${windowInfo.id} -> "${matched.name}"`);
+          verboseLog(
+            `📸 [DesktopCapturerService] Matched window by ID: ${windowInfo.id} -> "${matched.name}"`
+          );
           return matched;
         }
 
@@ -1077,24 +1113,16 @@ export class DesktopCapturerService {
       let buffer: Buffer | null = null;
       let matchedSource: Electron.DesktopCapturerSource | undefined;
 
-      if (windowInfo.bundleId) {
-        try {
-          const activateScript = `tell application id "${windowInfo.bundleId}" to activate`;
-          await execAsync(`osascript -e '${activateScript.replace(/'/g, "'\\''")}'`);
-          await new Promise(resolve => setTimeout(resolve, 150));
-        } catch (activationError) {
-          console.warn(
-            `⚠️ [DesktopCapturerService] Failed to activate ${windowInfo.bundleId} before screenshot:`,
-            activationError
-          );
-        }
+      // Focus the specific window before capturing
+      if (windowInfo.bundleId && windowInfo.id) {
+        const appName = windowInfo.appName || windowInfo.bundleId.split('.').pop() || 'App';
+        await this.focusWindowForCapture(windowInfo.bundleId, windowInfo.id, appName);
+        // Wait for window to be fully focused and rendered (critical for OpenGL/Metal apps)
+        await new Promise(resolve => setTimeout(resolve, 1500));
       }
 
       for (let attempt = 0; attempt < 3; attempt++) {
-        const attemptSize =
-          attempt === 2
-            ? { width: 0, height: 0 }
-            : { width, height };
+        const attemptSize = attempt === 2 ? { width: 0, height: 0 } : { width, height };
 
         const sources = await this.desktopCapturer.getSources({
           types: ['window'],
@@ -1123,7 +1151,7 @@ export class DesktopCapturerService {
           continue;
         }
 
-        buffer = this.encodeScreenshotWithSizeLimit(thumbnail, format, quality);
+        buffer = await this.encodeScreenshotWithSizeLimit(thumbnail, format, quality);
         if (!buffer || buffer.length === 0) {
           lastError = new Error(`Failed to encode screenshot for window "${matchedSource.name}"`);
           await new Promise(resolve => setTimeout(resolve, 200));
@@ -1169,7 +1197,7 @@ export class DesktopCapturerService {
     displayId: number | string,
     outputPath: string,
     options?: {
-      format?: 'jpeg' | 'png';
+      format?: 'webp' | 'jpeg' | 'png';
       quality?: number;
       width?: number;
       height?: number;
@@ -1179,8 +1207,8 @@ export class DesktopCapturerService {
       throw new Error('Desktop capturer not initialized');
     }
 
-    const format = options?.format ?? 'png';
-    const quality = format === 'jpeg' ? options?.quality ?? 85 : 100;
+    const format = options?.format ?? 'webp';
+    const quality = format === 'png' ? 100 : (options?.quality ?? 85);
     const width = options?.width && options.width > 0 ? Math.round(options.width) : 0;
     const height = options?.height && options.height > 0 ? Math.round(options.height) : 0;
 
@@ -1232,7 +1260,7 @@ export class DesktopCapturerService {
       }
 
       // Convert to buffer (with size guard)
-      const buffer = this.encodeScreenshotWithSizeLimit(thumbnail, format, quality);
+      const buffer = await this.encodeScreenshotWithSizeLimit(thumbnail, format, quality);
 
       if (!buffer || buffer.length === 0) {
         throw new Error(`Failed to encode screenshot for display ${logDisplayLabel}`);
@@ -1250,11 +1278,16 @@ export class DesktopCapturerService {
     }
   }
 
-  private encodeScreenshotWithSizeLimit(
+  private async encodeScreenshotWithSizeLimit(
     thumbnail: NativeImage,
-    format: 'jpeg' | 'png',
+    format: 'webp' | 'jpeg' | 'png',
     requestedQuality: number
-  ): Buffer {
+  ): Promise<Buffer> {
+    if (format === 'webp') {
+      const pngBuffer = thumbnail.toPNG();
+      return await sharp(pngBuffer).webp({ quality: requestedQuality, effort: 4 }).toBuffer();
+    }
+
     if (format === 'jpeg') {
       return this.encodeJpegWithFixedCompression(thumbnail, requestedQuality);
     }
@@ -1423,15 +1456,68 @@ export class DesktopCapturerService {
     return null;
   }
 
-  private convertCliBufferToFormat(
+  /**
+   * Focus a specific window using DesktopService
+   * Lazily resolves DesktopService to avoid circular dependencies
+   */
+  private async focusWindowForCapture(
+    bundleId: string,
+    windowId: number | string,
+    appName: string
+  ): Promise<boolean> {
+    try {
+      const DesktopService = (await import('./desktop-service')).DesktopService;
+      const desktopService = container.resolve(DesktopService);
+
+      const numericId =
+        typeof windowId === 'string'
+          ? this.resolveNumericWindowIdFromAny(windowId, windowId)
+          : windowId;
+
+      if (!numericId) {
+        verboseLog(
+          `⚠️ [DesktopCapturerService] Could not resolve numeric window ID from ${windowId}`
+        );
+        return false;
+      }
+
+      const focused = await desktopService.focusWindow(bundleId, numericId, appName);
+
+      if (focused) {
+        verboseLog(
+          `✅ [DesktopCapturerService] Successfully focused window ${windowId} for ${appName}`
+        );
+      } else {
+        verboseLog(
+          `⚠️ [DesktopCapturerService] focusWindow returned false for ${appName} window ${windowId}`
+        );
+      }
+
+      return focused;
+    } catch (error) {
+      console.warn(
+        `⚠️ [DesktopCapturerService] Failed to focus window ${windowId} for ${appName}:`,
+        error
+      );
+      return false;
+    }
+  }
+
+  private async convertCliBufferToFormat(
     buffer: Buffer,
-    format: 'jpeg' | 'png',
+    format: 'webp' | 'jpeg' | 'png',
     quality: number
-  ): Buffer | null {
+  ): Promise<Buffer | null> {
     if (format === 'png') {
       return buffer;
     }
     try {
+      if (format === 'webp') {
+        // Convert to WebP using Sharp directly from PNG buffer
+        return await sharp(buffer).webp({ quality, effort: 4 }).toBuffer();
+      }
+
+      // JPEG conversion
       const image = nativeImage.createFromBuffer(buffer);
       if (image.isEmpty()) {
         return null;
@@ -1439,7 +1525,7 @@ export class DesktopCapturerService {
       return this.encodeJpegWithFixedCompression(image, quality);
     } catch (error) {
       console.warn(
-        '⚠️ [DesktopCapturerService] Failed to convert CLI capture buffer to JPEG:',
+        `⚠️ [DesktopCapturerService] Failed to convert CLI capture buffer to ${format.toUpperCase()}:`,
         error
       );
       return null;
@@ -1508,7 +1594,7 @@ export class DesktopCapturerService {
 
   private async captureWindowBufferViaCli(
     windowInfo: WindowCaptureRequest,
-    format: 'jpeg' | 'png',
+    format: 'webp' | 'jpeg' | 'png',
     quality: number
   ): Promise<Buffer | null> {
     if (!this.isCliCaptureSupported()) {
@@ -1536,7 +1622,7 @@ export class DesktopCapturerService {
     try {
       const rawBuffer = await this.runScreencapture(['-x', '-l', String(windowNumericId)]);
       const converted =
-        this.convertCliBufferToFormat(rawBuffer, format, quality) ?? rawBuffer;
+        (await this.convertCliBufferToFormat(rawBuffer, format, quality)) ?? rawBuffer;
       return converted;
     } catch (error) {
       if (suppressionKey && this.isRecoverableCliCaptureError(error)) {
@@ -1570,7 +1656,7 @@ export class DesktopCapturerService {
 
   private async captureDisplayBufferViaCli(
     displayId: number | string | undefined,
-    format: 'jpeg' | 'png',
+    format: 'webp' | 'jpeg' | 'png',
     quality: number
   ): Promise<Buffer | null> {
     if (!this.isCliCaptureSupported()) {
@@ -1589,7 +1675,7 @@ export class DesktopCapturerService {
     try {
       const rawBuffer = await this.runScreencapture(['-x', '-D', String(displayIndex)]);
       const converted =
-        this.convertCliBufferToFormat(rawBuffer, format, quality) ?? rawBuffer;
+        (await this.convertCliBufferToFormat(rawBuffer, format, quality)) ?? rawBuffer;
       return converted;
     } catch (error) {
       if (key && this.isRecoverableCliCaptureError(error)) {
@@ -1629,7 +1715,6 @@ export class DesktopCapturerService {
     return rawBuffer;
   }
 
-
   /**
    * Determine the current screen recording permission status, if available
    */
@@ -1639,7 +1724,10 @@ export class DesktopCapturerService {
     | 'denied'
     | 'restricted'
     | 'not-determined' {
-    if (!this.systemPreferences || typeof this.systemPreferences.getMediaAccessStatus !== 'function') {
+    if (
+      !this.systemPreferences ||
+      typeof this.systemPreferences.getMediaAccessStatus !== 'function'
+    ) {
       return 'unknown';
     }
 
@@ -1653,7 +1741,6 @@ export class DesktopCapturerService {
       return 'unknown';
     }
   }
-
 
   /**
    * Build a descriptive error for empty thumbnails and hint at permission issues when detected

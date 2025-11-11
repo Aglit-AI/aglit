@@ -154,12 +154,12 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     options?: {
       appName?: string;
       filename?: string;
-      format?: 'png' | 'jpg';
+      format?: 'webp' | 'png' | 'jpg';
     }
   ): Promise<{
     outputPath: string;
     filename: string;
-    format: 'png' | 'jpg';
+    format: 'webp' | 'png' | 'jpg';
     windowTitle: string;
     appName: string;
     bundleId: string;
@@ -174,7 +174,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     screenshotPath: string;
   } | null> {
     try {
-      const format: 'png' | 'jpg' = options?.format ?? 'png';
+      const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
       const appName = options?.appName ?? (await this.getAppNameFromBundleId(bundleId));
       const windows = await this.desktopService.getWindows(bundleId);
       const targetWindow = windows[0];
@@ -209,7 +209,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       appName?: string;
       bundleId?: string;
       filename?: string;
-      format?: 'png' | 'jpg';
+      format?: 'webp' | 'png' | 'jpg';
       recordLatest?: boolean;
       sessionDirs?: SessionDirectoryInfo | null;
       dimensions?: { width?: number; height?: number };
@@ -218,7 +218,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   ): Promise<{
     outputPath: string;
     filename: string;
-    format: 'png' | 'jpg';
+    format: 'webp' | 'png' | 'jpg';
     windowTitle: string;
     appName: string;
     bundleId: string;
@@ -232,7 +232,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     isFrontmost: boolean;
     screenshotPath: string;
   }> {
-    const format: 'png' | 'jpg' = options?.format ?? 'png';
+    const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
     const bundleId = options?.bundleId ?? window.bundleId;
     const appName = options?.appName ?? window.ownerName ?? bundleId;
     const sessionDirs = options?.sessionDirs ?? this.resolveSessionDirectories(context);
@@ -262,14 +262,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         title: window.title,
         appName: window.ownerName,
         bundleId: window.bundleId,
+        bounds: window.bounds, // Required for CLI fallback to verify window is viable size
       },
       outputPath,
       {
         format: format === 'jpg' ? 'jpeg' : format,
         quality:
-          format === 'jpg'
-            ? options?.quality ?? 80
-            : options?.quality,
+          format === 'webp'
+            ? (options?.quality ?? 85)
+            : format === 'jpg'
+              ? (options?.quality ?? 80)
+              : options?.quality,
         width: options?.dimensions?.width,
         height: options?.dimensions?.height,
       }
@@ -322,14 +325,14 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     context?: ToolExecutionContext,
     options?: {
       filename?: string;
-      format?: 'png' | 'jpg';
+      format?: 'webp' | 'png' | 'jpg';
       recordLatest?: boolean;
       sessionDirs?: SessionDirectoryInfo | null;
     }
   ): Promise<{
     outputPath: string;
     filename: string;
-    format: 'png' | 'jpg';
+    format: 'webp' | 'png' | 'jpg';
     displayId: number;
     bounds: {
       x: number;
@@ -343,7 +346,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       throw new Error('Display screenshots are currently only supported on macOS');
     }
 
-    const format: 'png' | 'jpg' = options?.format ?? 'png';
+    const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
     const sessionDirs = options?.sessionDirs ?? this.resolveSessionDirectories(context);
     if (!sessionDirs) {
       throw new Error(
@@ -373,7 +376,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       outputPath,
       {
         format: format === 'jpg' ? 'jpeg' : format,
-        quality: format === 'jpg' ? 85 : undefined,
+        quality: format === 'webp' ? 85 : format === 'jpg' ? 85 : undefined,
       }
     );
 
@@ -534,16 +537,14 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         await fs.promises.copyFile(sourcePath, assetPath);
       }
 
-      const sharedSegments = ['~/.aglit-ai', 'agents', agentId, 'sessions', sessionId, ...segments];
-      const sharedPath = `${sharedSegments.join('/')}/${filename}`;
-
+      // Return the full absolute path instead of tilde path
       verboseLog('📸 [DesktopTool] Persisted screenshot asset', {
         agentId,
         sessionId,
-        sharedPath,
+        assetPath,
         ...metadata,
       });
-      return sharedPath;
+      return assetPath;
     } catch (error) {
       console.warn('⚠️ [DesktopTool] Failed to persist screenshot asset for session:', error);
       return null;

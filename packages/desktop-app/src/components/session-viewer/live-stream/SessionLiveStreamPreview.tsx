@@ -10,26 +10,26 @@ import {
 
 import { ArrowDown, ArrowUp } from 'lucide-react';
 
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
-import { CodePreview } from './CodePreview';
-import { TerminalStreamView } from './TerminalStreamView';
-import { useTerminalStream } from './useTerminalStream';
-import {
-  buildRecordingMetadata,
-  isRecordingCandidateRelevant,
-  normalizeStreamKind,
-  sanitizeIdentifier,
-  toNonEmptyString,
-  type RecordingCandidateBase,
-} from './recordingMetadataUtils';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
   AnnotationMetadataRecord,
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
 } from '../../../utils/annotationMetadata';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { CodePreview } from './CodePreview';
+import { TerminalStreamView } from './TerminalStreamView';
+import {
+  type RecordingCandidateBase,
+  buildRecordingMetadata,
+  isRecordingCandidateRelevant,
+  normalizeStreamKind,
+  sanitizeIdentifier,
+  toNonEmptyString,
+} from './recordingMetadataUtils';
+import { useTerminalStream } from './useTerminalStream';
 
 interface LiveStreamPreviewProps {
   sessionId: string;
@@ -61,9 +61,7 @@ const streamStatusToCardStatus = (
   }
 };
 
-const streamTypeToKind = (
-  streamType?: string | null
-): SessionScreenCard['kind'] => {
+const streamTypeToKind = (streamType?: string | null): SessionScreenCard['kind'] => {
   switch (streamType) {
     case 'browser':
       return 'browser';
@@ -157,8 +155,14 @@ export function SessionLiveStreamPreview({
   canMoveBackward = false,
 }: LiveStreamPreviewProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
-  const liveEntry = useMemo(() => liveStreams[sessionId]?.[streamId] ?? null, [liveStreams, sessionId, streamId]);
-  const liveCard = useMemo(() => (liveEntry ? mapLiveStreamEntryToScreenCard(liveEntry) : null), [liveEntry]);
+  const liveEntry = useMemo(
+    () => liveStreams[sessionId]?.[streamId] ?? null,
+    [liveStreams, sessionId, streamId]
+  );
+  const liveCard = useMemo(
+    () => (liveEntry ? mapLiveStreamEntryToScreenCard(liveEntry) : null),
+    [liveEntry]
+  );
 
   const fallbackCard: SessionScreenCard = useMemo(() => {
     if (initialCard) {
@@ -189,17 +193,33 @@ export function SessionLiveStreamPreview({
   const displayCard = liveCard ?? fallbackCard;
   const effectiveMedia = displayCard.media ?? null;
   const textMedia = effectiveMedia && effectiveMedia.kind === 'text' ? effectiveMedia : null;
-  const videoMedia = effectiveMedia && effectiveMedia.kind === 'video' ? effectiveMedia : null;
-  const imageMedia = effectiveMedia && effectiveMedia.kind === 'image' ? effectiveMedia : null;
+
+  // Only allow video for screen recordings, NOT for desktop/app/browser streams
+  const isDesktopAppBrowserStream =
+    displayCard.kind === 'desktop' || displayCard.kind === 'app' || displayCard.kind === 'browser';
+  const videoMedia =
+    effectiveMedia && effectiveMedia.kind === 'video' && !isDesktopAppBrowserStream
+      ? effectiveMedia
+      : null;
+
+  // Treat desktop/app/browser video media as images (show frames instead)
+  const imageMedia =
+    effectiveMedia &&
+    (effectiveMedia.kind === 'image' ||
+      (effectiveMedia.kind === 'video' && isDesktopAppBrowserStream))
+      ? effectiveMedia
+      : null;
   const isVideo = Boolean(videoMedia);
   const isText = Boolean(textMedia);
   const isAnnotation = displayCard.kind === 'image_annotation' && Boolean(imageMedia);
-  const mediaMetadata = (effectiveMedia && 'metadata' in effectiveMedia
-    ? (effectiveMedia.metadata as Record<string, unknown> | null)
-    : null) ?? null;
-  const liveMediaMetadata = (liveEntry && 'media' in liveEntry && liveEntry?.media && 'metadata' in liveEntry.media
-    ? ((liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-    : null);
+  const mediaMetadata =
+    (effectiveMedia && 'metadata' in effectiveMedia
+      ? (effectiveMedia.metadata as Record<string, unknown> | null)
+      : null) ?? null;
+  const liveMediaMetadata =
+    liveEntry && 'media' in liveEntry && liveEntry?.media && 'metadata' in liveEntry.media
+      ? ((liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
   const combinedMetadata = useMemo(() => {
     const merged: Record<string, unknown> = {};
     let hasEntries = false;
@@ -218,9 +238,10 @@ export function SessionLiveStreamPreview({
     push(liveMediaMetadata);
     return hasEntries ? merged : null;
   }, [liveMediaMetadata, mediaMetadata]);
-  const terminalMetadata = (textMedia?.metadata ?? mediaMetadata ?? liveMediaMetadata ?? null) as
-    | Record<string, unknown>
-    | null;
+  const terminalMetadata = (textMedia?.metadata ??
+    mediaMetadata ??
+    liveMediaMetadata ??
+    null) as Record<string, unknown> | null;
   const combinedMetadataRecord =
     combinedMetadata && typeof combinedMetadata === 'object'
       ? (combinedMetadata as Record<string, unknown>)
@@ -245,7 +266,8 @@ export function SessionLiveStreamPreview({
       : null;
   const liveEntryTerminalSessionId =
     liveEntry?.media?.kind === 'text' &&
-    typeof (liveEntry.media.metadata as Record<string, unknown> | null)?.terminalSessionId === 'string'
+    typeof (liveEntry.media.metadata as Record<string, unknown> | null)?.terminalSessionId ===
+      'string'
       ? ((liveEntry.media.metadata as Record<string, unknown>).terminalSessionId as string)
       : null;
   const terminalSessionId = metadataTerminalSessionId ?? liveEntryTerminalSessionId ?? null;
@@ -276,11 +298,10 @@ export function SessionLiveStreamPreview({
   const resolvedTerminalPreview = stripTruncationNotice(
     terminalPreviewContent || persistedTerminalContent
   );
-  const textPreview = textMedia
-    ? stripTruncationNotice(textMedia.text ?? '')
-    : null;
+  const textPreview = textMedia ? stripTruncationNotice(textMedia.text ?? '') : null;
   const streamKey = streamId;
-  const mediaKey = liveEntry?.updatedAt ?? displayCard.lastUpdatedAt ?? displayCard.timestamp.getTime();
+  const mediaKey =
+    liveEntry?.updatedAt ?? displayCard.lastUpdatedAt ?? displayCard.timestamp.getTime();
   const canOpenStream = typeof onOpen === 'function';
   const canShowInteractButton = showInteractButton && canOpenStream;
 
@@ -468,7 +489,7 @@ export function SessionLiveStreamPreview({
 
       if (typeof option.turnIndex === 'number') {
         const existing = turnSelections.get(option.turnIndex);
-        const existingScore = existing ? existing.updatedAt ?? 0 : -Infinity;
+        const existingScore = existing ? (existing.updatedAt ?? 0) : -Infinity;
         const candidateScore = option.updatedAt ?? 0;
         const preferCandidate =
           candidateScore > existingScore ||
@@ -513,23 +534,8 @@ export function SessionLiveStreamPreview({
   ]);
 
   const recordingAvailable = recordingOptions.length > 0;
-  const recordingPending = useMemo(() => {
-    if (streamRecording?.pending === true) {
-      return true;
-    }
-    const metadataSource = mediaMetadata ?? liveMediaMetadata;
-    if (metadataSource && typeof metadataSource === 'object') {
-      const pendingValue = (metadataSource as Record<string, unknown>).recordingPending;
-      if (pendingValue === true || pendingValue === 'true') {
-        return true;
-      }
-    }
-    return false;
-  }, [liveMediaMetadata, mediaMetadata, streamRecording?.pending]);
   const streamFinished =
-    displayCard.status === 'done' ||
-    displayCard.status === 'error' ||
-    displayCard.isLive === false;
+    displayCard.status === 'done' || displayCard.status === 'error' || displayCard.isLive === false;
 
   const [assetError, setAssetError] = useState(false);
   const [imageOverrideSrc, setImageOverrideSrc] = useState<string | null>(null);
@@ -537,6 +543,7 @@ export function SessionLiveStreamPreview({
   const [assetRetryCount, setAssetRetryCount] = useState(0);
   const [videoRetryCount, setVideoRetryCount] = useState(0);
   const [videoCacheBuster, setVideoCacheBuster] = useState<number | null>(null);
+  const [pollAttempts, setPollAttempts] = useState(0);
   const mediaRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const videoRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const recordingPollIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -547,6 +554,7 @@ export function SessionLiveStreamPreview({
     setAssetRetryCount(0);
     setVideoRetryCount(0);
     setVideoCacheBuster(null);
+    setPollAttempts(0);
     if (mediaRetryTimeoutRef.current) {
       clearTimeout(mediaRetryTimeoutRef.current);
       mediaRetryTimeoutRef.current = null;
@@ -579,9 +587,9 @@ export function SessionLiveStreamPreview({
   }, []);
 
   useEffect(() => {
-    // Poll for video when stream has finished and recording is pending
-    // (recordingPending means backend has set expected path in metadata)
-    const shouldPoll = streamFinished && recordingPending;
+    // Poll for video when stream has finished and no recording is available yet
+    // Poll every 5 seconds up to 5 times (25 seconds max)
+    const shouldPoll = streamFinished && !recordingAvailable && pollAttempts < 5;
 
     if (!shouldPoll) {
       if (recordingPollIntervalRef.current) {
@@ -593,28 +601,29 @@ export function SessionLiveStreamPreview({
 
     // Poll by updating cache buster which will add query param to video src
     const poll = () => {
+      setPollAttempts(prev => prev + 1);
       setVideoCacheBuster(Date.now());
     };
 
     poll();
-    const interval = setInterval(poll, 2500);
+    const interval = setInterval(poll, 5000);
     recordingPollIntervalRef.current = interval;
 
     return () => {
       clearInterval(interval);
       recordingPollIntervalRef.current = null;
     };
-  }, [recordingPending, streamFinished]);
+  }, [recordingAvailable, streamFinished, pollAttempts]);
 
   const primaryRecording =
-    recordingOptions.length > 0
-      ? recordingOptions[recordingOptions.length - 1]
-      : null;
+    recordingOptions.length > 0 ? recordingOptions[recordingOptions.length - 1] : null;
   const primaryRecordingIsVideo = useMemo(
     () => isVideoAssetSource(primaryRecording?.src ?? primaryRecording?.id ?? null),
     [primaryRecording?.id, primaryRecording?.src]
   );
-  const recordingToggleAvailable = Boolean(recordingAvailable && primaryRecording && primaryRecordingIsVideo);
+  const recordingToggleAvailable = Boolean(
+    recordingAvailable && primaryRecording && primaryRecordingIsVideo
+  );
   const isRecordingViewActive = Boolean(recordingToggleAvailable && streamFinished);
 
   const annotationMetadata = useMemo<AnnotationMetadataRecord | null>(() => {
@@ -628,7 +637,10 @@ export function SessionLiveStreamPreview({
     return null;
   }, [combinedMetadataRecord, imageMedia?.metadata]);
 
-  const annotationBox = useMemo(() => computeNormalizedAnnotationBox(annotationMetadata), [annotationMetadata]);
+  const annotationBox = useMemo(
+    () => computeNormalizedAnnotationBox(annotationMetadata),
+    [annotationMetadata]
+  );
   const hasAnnotationOverlay = Boolean(annotationMetadata && annotationBox);
 
   const annotationId = useMemo(() => {
@@ -659,18 +671,13 @@ export function SessionLiveStreamPreview({
       }
     }
     return null;
-  }, [
-    displayCard.thumbnailPath,
-    imageMedia?.metadata,
-    mediaMetadata,
-    primaryRecording?.thumbnail,
-  ]);
+  }, [displayCard.thumbnailPath, imageMedia?.metadata, mediaMetadata, primaryRecording?.thumbnail]);
 
   const resolvedImageSrc = imageOverrideSrc ?? (imageMedia ? imageMedia.src : null);
 
   // Show last good image if current image fails to load
   const imageSrcToShow = useMemo(
-    () => assetError && lastGoodImageSrc ? lastGoodImageSrc : resolvedImageSrc,
+    () => (assetError && lastGoodImageSrc ? lastGoodImageSrc : resolvedImageSrc),
     [assetError, lastGoodImageSrc, resolvedImageSrc]
   );
 
@@ -740,9 +747,7 @@ export function SessionLiveStreamPreview({
         >
           <div
             className={
-              options?.scrollable
-                ? 'h-full w-full'
-                : 'flex w-full items-center justify-center'
+              options?.scrollable ? 'h-full w-full' : 'flex w-full items-center justify-center'
             }
           >
             {child}
@@ -824,7 +829,8 @@ export function SessionLiveStreamPreview({
   }, [assetRetryCount, fallbackThumbnailSrc, imageOverrideSrc, resolvedImageSrc, lastGoodImageSrc]);
 
   const handleVideoError = useCallback(() => {
-    if (recordingPending) {
+    // If we're still polling for video (stream finished but no recording yet), keep retrying
+    if (streamFinished && !recordingAvailable && pollAttempts < 5) {
       if (videoRetryTimeoutRef.current) {
         clearTimeout(videoRetryTimeoutRef.current);
       }
@@ -849,7 +855,7 @@ export function SessionLiveStreamPreview({
       setAssetError(true);
       return prev;
     });
-  }, [recordingPending]);
+  }, [streamFinished, recordingAvailable, pollAttempts]);
 
   const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -907,8 +913,7 @@ export function SessionLiveStreamPreview({
       ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden'
       : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden';
   const previewHeightClass =
-    appearance === 'compact'
-        ? 'h-[180px] min-h-[180px]' : 'h-[260px] min-h-[260px]';
+    appearance === 'compact' ? 'h-[180px] min-h-[180px]' : 'h-[260px] min-h-[260px]';
 
   const renderWindowControlButtons = () => (
     <>
@@ -933,7 +938,7 @@ export function SessionLiveStreamPreview({
         className="h-2.5 w-2.5 rounded-full bg-[#27c93f] transition-transform hover:scale-110 active:scale-95"
         title="Expand"
       />
-      {(onMoveForward || onMoveBackward) ? (
+      {onMoveForward || onMoveBackward ? (
         <span className="ml-2 flex items-center gap-1.5">
           {onMoveForward ? (
             <button
@@ -1094,79 +1099,25 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             {(() => {
-              if (recordingPending) {
+              // Show "Generating" message if stream finished but no recording yet
+              // (but not for file/terminal streams, which don't have video recordings)
+              // Also don't show for desktop/app/browser with frame-based playback (imageSrcToShow means frames exist)
+              const isNonVideoStream =
+                displayCard.kind === 'file' || displayCard.kind === 'terminal';
+              const isFrameBasedStream =
+                (displayCard.kind === 'desktop' ||
+                  displayCard.kind === 'app' ||
+                  displayCard.kind === 'browser') &&
+                imageSrcToShow;
+              if (
+                streamFinished &&
+                !recordingAvailable &&
+                !isNonVideoStream &&
+                !isFrameBasedStream
+              ) {
                 return renderAssetPlaceholder('Generating desktop replay…');
               }
-              if (recordingToggleAvailable && isRecordingViewActive) {
-                if (!recordingSrc) {
-                  return renderAssetPlaceholder(streamStatusMessage ?? undefined);
-                }
-                if (assetError) {
-                  return renderAssetPlaceholder(streamStatusMessage ?? undefined);
-                }
-                const recordingDuration = formatRecordingDuration(primaryRecording?.durationMs);
-                const recordingTurnLabel =
-                  typeof primaryRecording?.turnIndex === 'number'
-                    ? `Turn ${primaryRecording.turnIndex + 1}`
-                    : null;
-                return (
-                  <div className="relative w-full flex-1 box-border p-1 min-h-0">
-                    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-black">
-                      <video
-                        key={`recording-${mediaKey}-${videoCacheBuster ?? 'stable'}`}
-                        className="h-full w-full select-none object-contain"
-                        style={{ maxHeight: '100%', maxWidth: '100%' }}
-                        src={recordingSrc}
-                        controls
-                        preload="metadata"
-                        onError={handleVideoError}
-                      >
-                        <source src={recordingSrc} type="video/webm" />
-                        Your browser does not support video playback.
-                      </video>
-                      {recordingPending ? (
-                        <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
-                          Generating Replay…
-                        </div>
-                      ) : null}
-                      {recordingTurnLabel ? (
-                        <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-semibold text-slate-200">
-                          {recordingTurnLabel}
-                        </div>
-                      ) : null}
-                      {recordingDuration ? (
-                        <div className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-200">
-                          {recordingDuration}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              }
-
-              if (videoMedia && liveVideoSrc && !assetError) {
-                return (
-                  <div className="relative w-full flex-1 box-border p-1 min-h-0">
-                    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-black">
-                      <video
-                        key={`${mediaKey}-${videoCacheBuster ?? 'stable'}`}
-                        className="h-full w-full select-none object-contain"
-                        style={{ maxHeight: '100%', maxWidth: '100%' }}
-                        src={liveVideoSrc}
-                        autoPlay
-                        muted
-                        loop
-                        playsInline
-                        onError={handleVideoError}
-                      >
-                        <source src={liveVideoSrc} type={videoMedia.mimeType} />
-                        Your browser does not support live video playback.
-                      </video>
-                    </div>
-                  </div>
-                );
-              }
-
+              // Frame-based playback - show the image thumbnail
               if (imageSrcToShow) {
                 return renderMediaShell(
                   <div className="relative w-full">

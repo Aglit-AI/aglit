@@ -17,6 +17,7 @@ import type {
 } from 'playwright';
 import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
+import sharp from 'sharp';
 import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { SessionReplayService } from '../live-stream/session-replay-service';
@@ -370,24 +371,22 @@ export class BrowserService {
           const raw = await fs.promises.readFile(preferencesPath, 'utf-8');
           preferences = JSON.parse(raw);
         } catch (error) {
-          console.warn(
-            `⚠️ [BrowserService] Unable to parse existing DevTools preferences:`,
-            error
-          );
+          console.warn(`⚠️ [BrowserService] Unable to parse existing DevTools preferences:`, error);
         }
       }
 
       const devtools = preferences.devtools ?? {};
       const devtoolsPreferences: Record<string, any> = devtools.preferences ?? {};
 
-        const desiredPreferences: Record<string, string> = {
-          currentDockState: '"undocked"',
-          lastDockState: '"undocked"',
-          'panel-selectedTab': '"console"',
-          selectedPanel: '"console"',
-          'settings.splitViewState': '{"vertical":{"size":0.6,"orientation":1},"horizontal":{"size":0.4,"orientation":0}}',
-          'console.showWelcome': 'false',
-        };
+      const desiredPreferences: Record<string, string> = {
+        currentDockState: '"undocked"',
+        lastDockState: '"undocked"',
+        'panel-selectedTab': '"console"',
+        selectedPanel: '"console"',
+        'settings.splitViewState':
+          '{"vertical":{"size":0.6,"orientation":1},"horizontal":{"size":0.4,"orientation":0}}',
+        'console.showWelcome': 'false',
+      };
 
       let changed = false;
       for (const [key, value] of Object.entries(desiredPreferences)) {
@@ -408,11 +407,7 @@ export class BrowserService {
         },
       };
 
-      await fs.promises.writeFile(
-        preferencesPath,
-        JSON.stringify(preferences, null, 2),
-        'utf-8'
-      );
+      await fs.promises.writeFile(preferencesPath, JSON.stringify(preferences, null, 2), 'utf-8');
     } catch (error) {
       console.warn(
         '⚠️ [BrowserService] Failed to configure DevTools preferences for session profile:',
@@ -866,7 +861,9 @@ export class BrowserService {
       const candidates = [
         path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
         path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-        localAppData ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe') : null,
+        localAppData
+          ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')
+          : null,
       ].filter((p): p is string => Boolean(p));
 
       for (const candidate of candidates) {
@@ -972,10 +969,7 @@ export class BrowserService {
           break;
         } catch (error) {
           downloadError = error;
-          console.warn(
-            `⚠️ [BrowserService] Failed to download Chrome DMG from ${dmgUrl}:`,
-            error
-          );
+          console.warn(`⚠️ [BrowserService] Failed to download Chrome DMG from ${dmgUrl}:`, error);
         }
       }
 
@@ -1011,11 +1005,7 @@ export class BrowserService {
           '⚠️  [BrowserService] Failed to copy Chrome to /Applications. Attempting user Applications directory instead.',
           error
         );
-        const userDestination = path.join(
-          os.homedir(),
-          'Applications',
-          'Google Chrome.app'
-        );
+        const userDestination = path.join(os.homedir(), 'Applications', 'Google Chrome.app');
         await this.copyApplicationBundle(appSource, userDestination);
         try {
           await execFileAsync('xattr', ['-dr', 'com.apple.quarantine', userDestination]);
@@ -1056,16 +1046,13 @@ export class BrowserService {
     );
   }
 
-  private async handleChromeIncompatibility(existingExecutablePath: string): Promise<string | null> {
+  private async handleChromeIncompatibility(
+    existingExecutablePath: string
+  ): Promise<string | null> {
     const cleanupTargets = new Set<string>();
 
     if (existingExecutablePath) {
-      const bundleFromExecutable = path.resolve(
-        existingExecutablePath,
-        '..',
-        '..',
-        '..'
-      );
+      const bundleFromExecutable = path.resolve(existingExecutablePath, '..', '..', '..');
       cleanupTargets.add(bundleFromExecutable);
     }
 
@@ -1136,7 +1123,10 @@ export class BrowserService {
         continue;
       }
 
-      if (normalizedBrowserId && this.normalizeBrowserId(session.browserId) !== normalizedBrowserId) {
+      if (
+        normalizedBrowserId &&
+        this.normalizeBrowserId(session.browserId) !== normalizedBrowserId
+      ) {
         continue;
       }
 
@@ -1261,11 +1251,7 @@ export class BrowserService {
     requestedSessionId?: string,
     browserId?: string
   ): BrowserSession | undefined {
-    const resolvedSessionId = this.resolveSessionIdForAgent(
-      agentId,
-      requestedSessionId,
-      browserId
-    );
+    const resolvedSessionId = this.resolveSessionIdForAgent(agentId, requestedSessionId, browserId);
     if (!resolvedSessionId) {
       return undefined;
     }
@@ -1434,7 +1420,7 @@ export class BrowserService {
         : requestedRuntimeRaw === 'aglit-self' || preferSelfRuntime
           ? 'aglit-self'
           : 'chrome';
-    let runtime: BrowserRuntime = normalizedRequestedRuntime;
+    const runtime: BrowserRuntime = normalizedRequestedRuntime;
     const isChromeRuntime = runtime === 'chrome';
 
     if (existingSession) {
@@ -1718,9 +1704,7 @@ export class BrowserService {
 
     const shouldBackground = isChromeRuntime && !startInFocus;
     const canCheckFocus = shouldBackground && toolTimeout > 7000;
-    const previousFrontmostProcess = canCheckFocus
-      ? await this.getFrontmostProcessName()
-      : null;
+    const previousFrontmostProcess = canCheckFocus ? await this.getFrontmostProcessName() : null;
     if (previousFrontmostProcess && shouldBackground) {
       console.log(`🌓 [BrowserService] Preserving focus for process: ${previousFrontmostProcess}`);
     }
@@ -1794,7 +1778,10 @@ export class BrowserService {
         });
 
         const launchWithExecutable = async (executable: string) => {
-          return chromiumLauncher.launchPersistentContext(sessionProfilePath, buildLaunchOptions(executable));
+          return chromiumLauncher.launchPersistentContext(
+            sessionProfilePath,
+            buildLaunchOptions(executable)
+          );
         };
 
         // Use Playwright's bundled Chromium for all cases
@@ -2271,10 +2258,7 @@ export class BrowserService {
     }
   }
 
-  private resolveSelfAutomationAppId(
-    browserId: string,
-    options?: BrowserSecurityOptions
-  ): string {
+  private resolveSelfAutomationAppId(browserId: string, options?: BrowserSecurityOptions): string {
     if (options?.selfAutomationAppId) {
       return PathManager.normalizeSelfAutomationAppId(options.selfAutomationAppId);
     }
@@ -2511,9 +2495,7 @@ app.on('window-all-closed', () => {
               // Ignore rewrite failures
             }
           }
-          console.log(
-            `🛰️ [BrowserService] Chrome debugging endpoint ready on ${host}:${port}`
-          );
+          console.log(`🛰️ [BrowserService] Chrome debugging endpoint ready on ${host}:${port}`);
           return data.webSocketDebuggerUrl;
         }
       } catch (error) {
@@ -2753,7 +2735,12 @@ app.on('window-all-closed', () => {
     let lastKnownAgentId: string | undefined = agentId;
 
     const attemptNavigation = async () => {
-      const session = await this.getOrCreateSession(sessionId, options, agentId, normalizedBrowserId);
+      const session = await this.getOrCreateSession(
+        sessionId,
+        options,
+        agentId,
+        normalizedBrowserId
+      );
       lastKnownAgentId = session.agentId;
 
       await this.prepareWarmupFocus(session);
@@ -2795,11 +2782,7 @@ app.on('window-all-closed', () => {
         console.warn('⚠️ [BrowserService] Current URL not available after navigation:', urlError);
       }
 
-      const sessionPath = this.getSessionFolderPath(
-        sessionId,
-        session.agentId,
-        session.browserId
-      );
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
 
       // Create session folder if it doesn't exist
       await fs.promises.mkdir(sessionPath, { recursive: true });
@@ -4683,7 +4666,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
         return;
       }
 
-      const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId, session.browserId);
+      const sessionPath = this.getSessionFolderPath(
+        session.sessionId,
+        session.agentId,
+        session.browserId
+      );
 
       const networkRequestsPath = path.join(sessionPath, 'network-requests');
       await this.prepareCleanDirectory(networkRequestsPath);
@@ -4795,18 +4782,16 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const screenshotTimeout =
       BrowserService.SCREENSHOT_TIMEOUT_MS > 0 ? BrowserService.SCREENSHOT_TIMEOUT_MS : undefined;
 
+    // Playwright doesn't support webp natively, use jpeg and we'll convert to webp manually
     const screenshotOptions: Parameters<Page['screenshot']>[0] = {
       fullPage: options.fullPage ?? false,
       type: 'jpeg',
-      quality: options.fullPage ? 75 : 65,
+      quality: 85,
       animations: 'disabled',
       caret: 'hide',
       scale: 'css',
+      timeout: screenshotTimeout,
     };
-
-    if (screenshotTimeout !== undefined) {
-      screenshotOptions.timeout = screenshotTimeout;
-    }
 
     // Try Playwright standard capture first with a bounded timeout
     try {
@@ -4834,7 +4819,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     await fs.promises.mkdir(path.dirname(screenshotPath), { recursive: true });
-    await fs.promises.writeFile(screenshotPath, buffer);
+
+    // Convert JPEG to WebP if the path requests webp
+    if (screenshotPath.endsWith('.webp')) {
+      const webpBuffer = await sharp(buffer).webp({ quality: 85, effort: 4 }).toBuffer();
+      await fs.promises.writeFile(screenshotPath, webpBuffer);
+    } else {
+      await fs.promises.writeFile(screenshotPath, buffer);
+    }
+
     return true;
   }
 
@@ -5423,10 +5416,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       let recordingPath: string | undefined;
       let thumbnailPath: string | undefined;
 
-      const recordingAssets = await this.ensureSessionRecordingAssets(
-        sessionId,
-        effectiveAgentId
-      );
+      const recordingAssets = await this.ensureSessionRecordingAssets(sessionId, effectiveAgentId);
       if (recordingAssets) {
         recordingPath = recordingAssets.recordingPath ?? recordingPath;
         thumbnailPath = recordingAssets.thumbnailPath ?? thumbnailPath;
@@ -5460,7 +5450,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       return { recordingPath, thumbnailPath };
     } catch (error) {
-      console.warn(`⚠️ [BrowserService] Error finalizing replay for session ${sessionId}: ${error}`);
+      console.warn(
+        `⚠️ [BrowserService] Error finalizing replay for session ${sessionId}: ${error}`
+      );
       return {};
     }
   }
@@ -6086,7 +6078,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const screenshotDir = path.join(basePath, 'screenshots', domainSlug);
       await fs.promises.mkdir(screenshotDir, { recursive: true });
 
-      const screenshotPath = path.join(screenshotDir, `${timestamp}.jpg`);
+      const screenshotPath = path.join(screenshotDir, `${timestamp}.webp`);
       const captured = await this.writeScreenshot(session, screenshotPath, {
         fullPage: false,
       });
@@ -6114,11 +6106,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
         try {
           const latestDir = path.join(basePath, 'screenshots');
           await fs.promises.mkdir(latestDir, { recursive: true });
-          const normalizedLatest = path.join(latestDir, 'latest.jpg');
+          const normalizedLatest = path.join(latestDir, 'latest.webp');
           await fs.promises.copyFile(screenshotPath, normalizedLatest);
         } catch (copyError) {
           console.warn(
-            `⚠️ [BrowserService] Failed to update latest.jpg for ${sessionId}:`,
+            `⚠️ [BrowserService] Failed to update latest.webp for ${sessionId}:`,
             copyError
           );
         }
@@ -6139,7 +6131,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     capturePath: string
   ): Promise<void> {
     try {
-      const screenshotPath = path.join(capturePath, 'screenshot.png');
+      const screenshotPath = path.join(capturePath, 'screenshot.webp');
 
       await this.writeScreenshot(session, screenshotPath, { fullPage: true });
     } catch (error) {
@@ -8119,7 +8111,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return;
     }
 
-    const streamId = `${sessionId}:browser`;
+    const streamId = `${sessionId}:browser:${session.browserId}`;
     const fps = 10;
     const maxWidth = 1280;
     const maxHeight = 720;
@@ -8311,11 +8303,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     if (!recordingPath || !thumbnailPath) {
-      const assets = await this.locateRecordingAssetsOnDisk(
-        sessionId,
-        agentId,
-        session?.browserId
-      );
+      const assets = await this.locateRecordingAssetsOnDisk(sessionId, agentId, session?.browserId);
       if (!recordingPath && assets.recordingHostPath) {
         recordingPath =
           this.toSessionAssetUri(assets.recordingHostPath) ??
@@ -8434,5 +8422,4 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
     }
   }
-
 }

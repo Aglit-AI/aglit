@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import { container } from 'tsyringe';
+import * as fs from 'fs/promises';
 import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
 import { deriveDesktopStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -48,9 +49,9 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         },
         format: {
           type: 'string',
-          enum: ['png', 'jpg'],
-          description: 'Screenshot format (default: png).',
-          default: 'png',
+          enum: ['webp', 'png', 'jpg'],
+          description: 'Screenshot format (default: webp).',
+          default: 'webp',
         },
       },
       required: ['bundleId'],
@@ -61,8 +62,8 @@ export class AppViewApplicationTool extends BaseDesktopTool {
     if (!args.bundleId || typeof args.bundleId !== 'string') {
       throw new Error('bundleId is required and must be a string');
     }
-    if (args.format && !['png', 'jpg'].includes(args.format)) {
-      throw new Error('format must be one of: png, jpg');
+    if (args.format && !['webp', 'png', 'jpg'].includes(args.format)) {
+      throw new Error('format must be one of: webp, png, jpg');
     }
   }
 
@@ -82,7 +83,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
 
     try {
       appName = await this.getAppNameFromBundleId(bundleId);
-      const format: 'png' | 'jpg' = args.format || 'png';
+      const format: 'webp' | 'png' | 'jpg' = args.format || 'webp';
 
       const windows = await this.desktopService.getWindows(bundleId);
       if (windows.length === 0) {
@@ -94,7 +95,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
 
       const prioritizeWindows = () => {
         const MAX_WINDOWS = 1;
-        const uniquenessMap = new Map<number, typeof windows[0]>();
+        const uniquenessMap = new Map<number, (typeof windows)[0]>();
         const normalized: typeof windows = [];
         for (const window of windows) {
           const key = Number.isFinite(window.id) ? window.id : normalized.length;
@@ -136,7 +137,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         screenshot: {
           outputPath: string;
           filename: string;
-          format: 'png' | 'jpg';
+          format: 'webp' | 'png' | 'jpg';
           windowTitle: string;
           appName: string;
           bundleId: string;
@@ -284,27 +285,66 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
       const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
 
-      captures.forEach((capture, index) => {
+      // Add base64 encoded images for each capture
+      for (const [index, capture] of captures.entries()) {
         const screenshotPath = capture.screenshot?.screenshotPath;
         if (!screenshotPath) {
-          return;
+          continue;
         }
-        content.push({
-          type: 'resource_link',
-          name: capture.title || appName || `Window ${index + 1}`,
-          description: capture.title || appName || `Captured window #${index + 1}`,
-          uri: screenshotPath,
-          _meta: {
-            'x-type-subtype': 'image',
-            sessionAssetUri: screenshotPath,
-            screenshotPath,
-            desktopAppleBundleId: bundleId,
-            bundleId,
-            appName,
-            windowId: capture.windowId,
-          },
-        });
-      });
+
+        try {
+          // Read screenshot and convert to base64
+          const buffer = await fs.readFile(screenshotPath);
+          const base64 = buffer.toString('base64');
+
+          // Determine MIME type based on format
+          const mimeType =
+            format === 'webp' ? 'image/webp' : format === 'jpg' ? 'image/jpeg' : 'image/png';
+
+          // Add image content with base64 data (for Claude to see)
+          content.push({
+            type: 'image',
+            mimeType,
+            data: base64,
+            description: capture.title || appName || `Captured window #${index + 1}`,
+            _meta: {
+              source: 'app_view',
+              screenshotPath,
+              desktopAppleBundleId: bundleId,
+              bundleId,
+              appName,
+              windowId: capture.windowId,
+              windowTitle: capture.title,
+              bounds: capture.bounds,
+            },
+          } as any);
+
+          // Add resource_link with data URI (for UI to render in tool dialog)
+          const dataUri = `data:${mimeType};base64,${base64}`;
+          content.push({
+            type: 'resource_link',
+            name: capture.title || appName || `Window ${index + 1}`,
+            description: capture.title || appName || `Captured window #${index + 1}`,
+            uri: dataUri,
+            _meta: {
+              'x-type-subtype': 'image',
+              source: 'app_view',
+              screenshotPath,
+              desktopAppleBundleId: bundleId,
+              bundleId,
+              appName,
+              windowId: capture.windowId,
+              windowTitle: capture.title,
+              bounds: capture.bounds,
+            },
+          });
+        } catch (error) {
+          console.warn(
+            `⚠️ [AppViewApplication] Failed to read screenshot for base64 encoding: ${screenshotPath}`,
+            error
+          );
+        }
+      }
 
       return {
         ...baseResult,
@@ -340,9 +380,8 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       return;
     }
     try {
-      const liveStreamStateService = container.resolve<LiveStreamStateService>(
-        LiveStreamStateService
-      );
+      const liveStreamStateService =
+        container.resolve<LiveStreamStateService>(LiveStreamStateService);
       const targets = windows.length > 0 ? windows : [{ id: 0 }];
       for (const window of targets) {
         const streamId = deriveDesktopStreamId(context.sessionId, {
@@ -356,31 +395,32 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         const existingSnapshot = state?.[streamId] ?? null;
         const existingMedia = existingSnapshot?.media as LiveStreamMedia | undefined;
 
-        const metadataBase = existingMedia?.metadata && typeof existingMedia.metadata === 'object'
-          ? { ...(existingMedia.metadata as Record<string, unknown>) }
-          : {
-              desktopAppleBundleId: bundleId,
-              windowId: window.id,
-            };
+        const metadataBase =
+          existingMedia?.metadata && typeof existingMedia.metadata === 'object'
+            ? { ...(existingMedia.metadata as Record<string, unknown>) }
+            : {
+                desktopAppleBundleId: bundleId,
+                windowId: window.id,
+              };
 
         const errorMetadata = {
           ...metadataBase,
-          recordingPending: false,
           statusMessage: message,
         };
 
-        const mediaPayload: LiveStreamMedia = existingMedia && existingMedia.kind !== 'text'
-          ? {
-              ...existingMedia,
-              metadata: errorMetadata,
-            }
-          : {
-              kind: 'text',
-              text: message,
-              label: appName,
-              format: 'plain',
-              metadata: errorMetadata,
-            };
+        const mediaPayload: LiveStreamMedia =
+          existingMedia && existingMedia.kind !== 'text'
+            ? {
+                ...existingMedia,
+                metadata: errorMetadata,
+              }
+            : {
+                kind: 'text',
+                text: message,
+                label: appName,
+                format: 'plain',
+                metadata: errorMetadata,
+              };
 
         liveStreamStateService.persistLiveStreamSnapshot(
           context.agentId,

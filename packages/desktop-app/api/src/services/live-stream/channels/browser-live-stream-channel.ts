@@ -9,9 +9,6 @@ const EVENT_TYPES = new Set<string>([
   'browser_stream_begin',
   'browser_stream_frame',
   'browser_stream_end',
-  'browser_console_stream_begin',
-  'browser_console_stream_frame',
-  'browser_console_stream_end',
 ]);
 
 @injectable()
@@ -70,41 +67,6 @@ export class BrowserLiveStreamChannel implements LiveStreamChannel {
           : reason === 'error'
             ? `${streamName} stream ended due to an error.`
             : `${streamName} stream ended.`;
-      return {
-        type: eventType,
-        streamId,
-        streamName,
-        frame: message,
-        timestamp,
-      };
-    }
-
-    if (eventType === 'browser_console_stream_begin') {
-      return {
-        type: eventType,
-        streamId,
-        streamName,
-        frame: `${streamName} console stream starting…`,
-        timestamp,
-      };
-    }
-
-    if (eventType === 'browser_console_stream_frame') {
-      const text = typeof data.text === 'string' ? data.text : '';
-      return {
-        type: eventType,
-        streamId,
-        streamName,
-        frame: text,
-        timestamp,
-      };
-    }
-
-    if (eventType === 'browser_console_stream_end') {
-      const message =
-        typeof data.message === 'string'
-          ? data.message
-          : `${streamName} console stream ended.`;
       return {
         type: eventType,
         streamId,

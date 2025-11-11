@@ -13,7 +13,11 @@ import { BackgroundExecutionManager } from '../../../core/background-execution-m
 import { BrowserService } from '../../../core/browser-service';
 import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { ClickTool } from './tools/click';
 import { CloseBrowserTool } from './tools/close-browser';
 import { ElectronLogsTool } from './tools/electron-logs';
@@ -33,6 +37,7 @@ import { StopRecordingTool } from './tools/stop-recording';
 import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
+import { ViewBrowserTool } from './tools/view-browser';
 
 @injectable()
 export class BrowserProvider {
@@ -46,9 +51,10 @@ export class BrowserProvider {
     if (!context) {
       return null;
     }
-    const agentPart = typeof context.agentId === 'string' && context.agentId.trim().length > 0
-      ? context.agentId.trim()
-      : null;
+    const agentPart =
+      typeof context.agentId === 'string' && context.agentId.trim().length > 0
+        ? context.agentId.trim()
+        : null;
     const sessionPart =
       typeof context.sessionId === 'string' && context.sessionId.trim().length > 0
         ? context.sessionId.trim()
@@ -98,6 +104,8 @@ export class BrowserProvider {
       // Snapshot tool for user flow recreation
       SnapshotTool,
       ViewBrowserLogsTool,
+      // View tool for screenshots
+      ViewBrowserTool,
       ElectronLogsTool,
       InputLoginTool,
     ]);
@@ -314,7 +322,7 @@ export class BrowserProvider {
 
       // Check if should run in background
       if (executionOptions.run_in_background) {
-          const executeFunction = async () => {
+        const executeFunction = async () => {
           return await tool.execute(toolArgsWithContext, executionContext);
         };
 
