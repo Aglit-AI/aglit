@@ -38,12 +38,34 @@ export class DesktopLiveStreamChannel implements LiveStreamChannel {
         return null;
       }
 
+      // If frame is a session asset path, create a media object for proper rendering
+      let frameMedia: LiveStreamEvent['media'] | undefined = undefined;
+      if (frameData.startsWith('aglit-session://')) {
+        const formatValue = typeof data.format === 'string' ? data.format.trim() : '';
+        const mimeType = formatValue
+          ? formatValue.startsWith('image/') || formatValue.startsWith('video/')
+            ? formatValue
+            : `image/${formatValue}`
+          : 'image/jpeg';
+
+        frameMedia = {
+          kind: 'image',
+          path: frameData,
+          mimeType,
+          label: streamName,
+          metadata: data.metadata && typeof data.metadata === 'object'
+            ? (data.metadata as Record<string, unknown>)
+            : null,
+        };
+      }
+
       return {
         type: eventType,
         streamId,
         streamName,
         frame: frameData,
         timestamp,
+        ...(frameMedia ? { media: frameMedia } : {}),
       };
     }
 
@@ -137,6 +159,12 @@ export class DesktopLiveStreamChannel implements LiveStreamChannel {
       return null;
     }
 
+    // If frame is already a session asset path, return it as-is
+    if (rawFrame.startsWith('aglit-session://')) {
+      return rawFrame;
+    }
+
+    // Otherwise, it's base64 data - wrap it in a data URI
     const formatValue = typeof payload.format === 'string' ? payload.format.trim() : '';
     const normalizedFormat = formatValue
       ? formatValue.startsWith('image/') || formatValue.startsWith('video/')

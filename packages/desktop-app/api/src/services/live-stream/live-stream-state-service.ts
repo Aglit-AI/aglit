@@ -906,11 +906,12 @@ export class LiveStreamStateService {
       const streamDir = path.join(baseDir, sanitized);
       const framesDir = path.join(streamDir, 'frames');
 
-      const nextIndex = this.computeNextFrameIndex(framesDir, extension);
-      const paddedIndex = String(nextIndex).padStart(6, '0');
-      const frameFileName = `frame-${paddedIndex}.${extension}`;
+      // Use index-based frame naming for FFmpeg compatibility
+      const frameIndex = this.computeNextFrameIndex(framesDir, extension);
+      const frameFileName = `frame-${String(frameIndex).padStart(6, '0')}.${extension}`;
       const assetPath = path.join(framesDir, frameFileName);
       const latestPath = path.join(streamDir, `latest.${extension}`);
+      const timestamp = Date.now();
 
       LiveStreamStateService.enqueueFileWrite(
         `frame:${assetPath}`,
@@ -920,6 +921,8 @@ export class LiveStreamStateService {
           await fs.promises.writeFile(assetPath, buffer);
           await fs.promises.mkdir(path.dirname(latestPath), { recursive: true });
           await fs.promises.writeFile(latestPath, buffer);
+          // Store timestamp metadata
+          await this.storeFrameTimestamp(framesDir, frameIndex, timestamp);
           await this.pruneFrameDirectory(framesDir, extension);
         },
         error => {
@@ -976,6 +979,54 @@ export class LiveStreamStateService {
   }
 
   /**
+   * Store timestamp metadata for a frame
+   */
+  private async storeFrameTimestamp(
+    framesDir: string,
+    frameIndex: number,
+    timestamp: number
+  ): Promise<void> {
+    try {
+      const metadataPath = path.join(framesDir, 'metadata.json');
+      let metadata: Record<string, number> = {};
+
+      // Read existing metadata if it exists
+      if (fs.existsSync(metadataPath)) {
+        try {
+          const content = await fs.promises.readFile(metadataPath, 'utf-8');
+          metadata = JSON.parse(content);
+        } catch {
+          // If parse fails, start fresh
+        }
+      }
+
+      // Add new frame timestamp
+      metadata[String(frameIndex)] = timestamp;
+
+      // Write back
+      await fs.promises.writeFile(metadataPath, JSON.stringify(metadata, null, 2));
+    } catch (error) {
+      console.warn(`⚠️ [LiveStreamStateService] Failed to store frame timestamp:`, error);
+    }
+  }
+
+  /**
+   * Get all frame timestamps from metadata
+   */
+  private getFrameTimestamps(framesDir: string): Record<string, number> {
+    try {
+      const metadataPath = path.join(framesDir, 'metadata.json');
+      if (!fs.existsSync(metadataPath)) {
+        return {};
+      }
+      const content = fs.readFileSync(metadataPath, 'utf-8');
+      return JSON.parse(content);
+    } catch {
+      return {};
+    }
+  }
+
+  /**
    * Wait for all pending frame writes for a specific stream to complete
    */
   async waitForPendingFrameWrites(agent: string, session: string, streamId: string): Promise<void> {
@@ -1021,6 +1072,9 @@ export class LiveStreamStateService {
         return [];
       }
 
+      // Load timestamp metadata
+      const timestampMetadata = this.getFrameTimestamps(framesDir);
+
       const entries = fs.readdirSync(framesDir, { withFileTypes: true });
       const frames = entries
         .filter(entry => entry.isFile() && entry.name.startsWith('frame-'))
@@ -1030,13 +1084,16 @@ export class LiveStreamStateService {
           const localPath = path.join(framesDir, entry.name);
           const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${sanitized}/frames/${entry.name}`;
 
-          // Get file modification time as timestamp
-          let timestamp = Date.now();
-          try {
-            const stats = fs.statSync(localPath);
-            timestamp = stats.mtimeMs;
-          } catch {
-            // Fallback to current time if stat fails
+          // Get timestamp from metadata, fallback to file modification time
+          let timestamp = timestampMetadata[String(index)];
+          if (!timestamp) {
+            try {
+              const stats = fs.statSync(localPath);
+              timestamp = stats.mtimeMs;
+            } catch {
+              // Fallback to current time if stat fails
+              timestamp = Date.now();
+            }
           }
 
           return { path: sessionUri, localPath, index, timestamp };

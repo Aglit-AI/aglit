@@ -9,6 +9,9 @@ import {
   compressFrameIfNeeded,
   extractAppNameFromTool,
   resolveDesktopMediaLocalPath,
+  needsChunking,
+  generateFrameId,
+  chunkFrameData,
 } from './stream-controller-utils';
 import { InvocationStreamRegistry, AppStreamState } from './stream-registry';
 import { BrowserService } from '../../../core/browser-service';
@@ -555,11 +558,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                   );
                 }
 
-                // Compress frame if needed to prevent SSE fragmentation
-                const { frameData, format } = await compressFrameIfNeeded(frame.data, frame.format);
+                // Send frame path instead of inline data to avoid SSE size limits
+                // Frame is already persisted above, use the path from metadata
+                const framePath = metadata.previewFramePath;
 
                 safeWrite({
-                  type: 'desktop_stream_frame',
+                  type: 'app_stream_frame',
                   data: {
                     sessionId,
                     streamId: streamEntry.streamId,
@@ -568,8 +572,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                     windowId: streamEntry.windowId,
                     windowIndex: streamEntry.windowIndex,
                     windowNumber: streamEntry.windowNumber,
-                    frame: frameData,
-                    format,
+                    frame: framePath || null,
+                    format: frame.format,
                     metadata,
                     label: streamLabel,
                     streamMode: 'app',
@@ -717,8 +721,6 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               title: streamLabel,
               status: 'error',
               statusMessage: statusMessage ?? 'App stream ended due to an error.',
-              recordingPath: existingEntry?.recordingPath ?? null,
-              thumbnailPath: existingEntry?.thumbnailPath ?? null,
               existingMedia: (existingEntry?.media as Record<string, unknown> | null) ?? {
                 kind: 'text',
                 text: statusMessage ?? 'App stream ended due to an error.',
@@ -820,8 +822,6 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                 title: streamLabel,
                 status: streamStatus,
                 statusMessage: statusMessage ?? `${frames.length} frames captured`,
-                recordingPath: null, // No video recording
-                thumbnailPath,
                 existingMedia:
                   existingEntry?.media && existingEntry.media.kind !== 'text'
                     ? (existingEntry.media as Record<string, unknown>)
@@ -832,7 +832,6 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                         label: streamLabel,
                         metadata: frameMetadata,
                       },
-                recordingDurationMs,
               });
 
               if (snapshotResult.kind === 'recording') {
