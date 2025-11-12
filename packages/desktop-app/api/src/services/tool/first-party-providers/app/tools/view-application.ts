@@ -94,7 +94,6 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       }
 
       const prioritizeWindows = () => {
-        const MAX_WINDOWS = 1;
         const uniquenessMap = new Map<number, (typeof windows)[0]>();
         const normalized: typeof windows = [];
         for (const window of windows) {
@@ -120,11 +119,10 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           return (a.title ?? '').localeCompare(b.title ?? '');
         });
 
-        return normalized.slice(0, MAX_WINDOWS);
+        return normalized; // Return all windows, not just first one
       };
 
       const prioritizedWindows = prioritizeWindows();
-      const truncatedCount = windows.length - prioritizedWindows.length;
 
       const sessionDirs =
         this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
@@ -247,15 +245,11 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         summaryLines.push('');
       }
 
-      if (truncatedCount > 0) {
-        summaryLines.push(
-          `ℹ️ Captured the foremost window. ${truncatedCount} additional window${truncatedCount === 1 ? '' : 's'} detected—run \`1p_app_view\` again after focusing another window if you need it.`
-        );
-        summaryLines.push('');
-      }
-
       summaryLines.push(
-        'Use `windowId` with `1p_app_click` or `1p_app_type` to target a specific window.'
+        `To interact with a specific window, use its **Window ID** with \`1p_app_click\` or \`1p_app_type\`.`
+      );
+      summaryLines.push(
+        `Example: \`1p_app_click\` with \`windowId: ${captures[0]?.windowId}\` to click in "${captures[0]?.title || 'this window'}"`
       );
 
       const windowsData = captures.map(capture => ({
@@ -346,10 +340,49 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         }
       }
 
-      return {
+      const finalResult = {
         ...baseResult,
         content,
+        _meta: {
+          ...baseResult._meta,
+          action: 'view_app',
+          appName,
+          bundleId,
+          windows: windowsData, // All windows metadata with their unique IDs
+        },
       };
+
+      // Annotate the app live stream with the view action
+      if (context?.agentId && context?.sessionId && bundleId && captures.length > 0) {
+        try {
+          const { LiveStreamActionService } = await import(
+            '../../../../live-stream/live-stream-action-service'
+          );
+          const liveStreamActionService = container.resolve(LiveStreamActionService);
+
+          // Annotate each captured window
+          for (const capture of captures) {
+            const streamId = deriveDesktopStreamId(context.sessionId, {
+              bundleId,
+              windowId: capture.windowId,
+              metadata: finalResult._meta,
+            });
+            await liveStreamActionService.annotateLiveStreamWithAction(
+              context.agentId,
+              context.sessionId,
+              streamId,
+              finalResult
+            );
+          }
+        } catch (error: any) {
+          console.warn(
+            `⚠️ [AppViewApplication] Failed to annotate live stream:`,
+            error?.message || error
+          );
+        }
+      }
+
+      return finalResult;
     } catch (error: any) {
       console.error('❌ [AppViewApplication] Error:', error);
       const bundleId: string = args.bundleId;
@@ -373,7 +406,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
     context: ToolExecutionContext | undefined,
     bundleId: string,
     appName: string,
-    windows: Array<{ id: number; title?: string }>,
+    windows: Array<{ id: string | number; title?: string }>,
     message: string
   ): Promise<void> {
     if (!context?.agentId || !context?.sessionId) {
@@ -382,12 +415,16 @@ export class AppViewApplicationTool extends BaseDesktopTool {
     try {
       const liveStreamStateService =
         container.resolve<LiveStreamStateService>(LiveStreamStateService);
-      const targets = windows.length > 0 ? windows : [{ id: 0 }];
+      const targets = windows.length > 0 ? windows : [{ id: 'window:0:0' }];
       for (const window of targets) {
+        // Ensure windowId is the full identifier string, not just the numeric ID
+        // Window objects from getWindows() have id as "window:62980:0" format
+        const windowId = typeof window.id === 'string' ? window.id : `window:${window.id}:0`;
+
         const streamId = deriveDesktopStreamId(context.sessionId, {
           metadata: {
             desktopAppleBundleId: bundleId,
-            windowId: window.id,
+            windowId: windowId,
           },
         });
 
@@ -400,7 +437,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
             ? { ...(existingMedia.metadata as Record<string, unknown>) }
             : {
                 desktopAppleBundleId: bundleId,
-                windowId: window.id,
+                windowId: windowId,
               };
 
         const errorMetadata = {

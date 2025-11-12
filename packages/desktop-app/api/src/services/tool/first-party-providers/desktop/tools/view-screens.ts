@@ -119,7 +119,46 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         } as any);
       });
 
-      return baseResult;
+      const finalResult = {
+        ...baseResult,
+        _meta: {
+          ...baseResult._meta,
+          action: 'view_screens',
+          displayIds,
+        },
+      };
+
+      // Annotate desktop live streams with the view action (reused frames path)
+      if (context?.agentId && context?.sessionId && displayIds.length > 0) {
+        try {
+          const { deriveDesktopStreamId } = await import(
+            '../../../../provider-invocation/execution/utils/tool-event-utils'
+          );
+          const { LiveStreamActionService } = await import(
+            '../../../../live-stream/live-stream-action-service'
+          );
+          const { container } = await import('tsyringe');
+          const liveStreamActionService = container.resolve(LiveStreamActionService);
+
+          // Annotate each display's stream
+          for (const displayId of displayIds) {
+            const streamId = deriveDesktopStreamId(context.sessionId, {
+              displayId,
+              metadata: finalResult._meta,
+            });
+            await liveStreamActionService.annotateLiveStreamWithAction(
+              context.agentId,
+              context.sessionId,
+              streamId,
+              finalResult
+            );
+          }
+        } catch (error: any) {
+          console.warn(`⚠️ [DesktopViewScreensTool] Failed to annotate live stream:`, error?.message || error);
+        }
+      }
+
+      return finalResult;
     }
 
     const format: 'webp' | 'png' | 'jpg' = args?.format || 'webp';
@@ -261,7 +300,46 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       }
     }
 
-    return baseResult;
+    const finalResult = {
+      ...baseResult,
+      _meta: {
+        ...baseResult._meta,
+        action: 'view_screens',
+        displayIds,
+      },
+    };
+
+    // Annotate desktop live streams with the view action
+    if (context?.agentId && context?.sessionId && displayIds.length > 0) {
+      try {
+        const { deriveDesktopStreamId } = await import(
+          '../../../../provider-invocation/execution/utils/tool-event-utils'
+        );
+        const { LiveStreamActionService } = await import(
+          '../../../../live-stream/live-stream-action-service'
+        );
+        const { container } = await import('tsyringe');
+        const liveStreamActionService = container.resolve(LiveStreamActionService);
+
+        // Annotate each display's stream
+        for (const displayId of displayIds) {
+          const streamId = deriveDesktopStreamId(context.sessionId, {
+            displayId,
+            metadata: finalResult._meta,
+          });
+          await liveStreamActionService.annotateLiveStreamWithAction(
+            context.agentId,
+            context.sessionId,
+            streamId,
+            finalResult
+          );
+        }
+      } catch (error: any) {
+        console.warn(`⚠️ [DesktopViewScreensTool] Failed to annotate live stream:`, error?.message || error);
+      }
+    }
+
+    return finalResult;
   }
 
   private async collectLiveStreamFrames(context?: ToolExecutionContext): Promise<

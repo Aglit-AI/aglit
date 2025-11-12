@@ -43,15 +43,49 @@ export class LiveStreamActionService {
 
     // Get current stream state
     const state = this.liveStreamStateService.loadState(agentId, sessionId);
-    const currentStream = state[streamId];
+    let currentStream = state[streamId];
 
     if (!currentStream) {
-      // Stream doesn't exist yet - skip annotation
-      // This is expected for tools that execute before the stream is initialized
+      // Stream doesn't exist yet - create a minimal entry
+      // This happens when tools execute before the first frame is captured
       console.log(
-        `[LiveStreamActionService] Stream ${streamId} doesn't exist yet, skipping annotation`
+        `[LiveStreamActionService] Stream ${streamId} doesn't exist yet, creating minimal entry`
       );
-      return;
+
+      // Infer stream type from streamId
+      const streamType = streamId.includes(':app_')
+        ? 'app'
+        : streamId.includes(':desktop')
+          ? 'desktop'
+          : streamId.includes(':browser')
+            ? 'browser'
+            : 'other';
+
+      // Extract window title from metadata if available
+      const windowTitle =
+        typeof toolResult._meta?.windowTitle === 'string' && toolResult._meta.windowTitle.trim()
+          ? toolResult._meta.windowTitle.trim()
+          : null;
+
+      // Use window title if available, otherwise fall back to generic stream type title
+      const streamTitle = windowTitle || `${streamType.charAt(0).toUpperCase() + streamType.slice(1)} Stream`;
+
+      currentStream = {
+        streamId,
+        streamType,
+        title: streamTitle,
+        status: 'running',
+        updatedAt: Date.now(),
+        recordingPath: null,
+        thumbnailPath: null,
+        media: {
+          kind: 'image',
+          src: '',
+          metadata: {},
+        },
+        interaction: null,
+        recording: null,
+      };
     }
 
     // Check if the annotation is the same as what's already there (avoid redundant updates)
@@ -81,6 +115,10 @@ export class LiveStreamActionService {
     // Append new action to history (keep last 100 actions to avoid unbounded growth)
     const actionHistory = [...existingActions, actionData].slice(-100);
 
+    console.log(
+      `[LiveStreamActionService] Action history now has ${actionHistory.length} entries. Latest: ${JSON.stringify(actionData)}`
+    );
+
     // Update stream metadata with action annotation
     await this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
       ...currentStream,
@@ -95,6 +133,10 @@ export class LiveStreamActionService {
         },
       },
     });
+
+    console.log(
+      `[LiveStreamActionService] Successfully persisted annotation to disk for streamId: ${streamId}`
+    );
   }
 
   /**
@@ -221,6 +263,43 @@ export class LiveStreamActionService {
         const displayPath =
           menuPath.length > maxLength ? `${menuPath.substring(0, maxLength)}...` : menuPath;
         return `Selected: ${displayPath}`;
+      }
+
+      case 'view_app':
+      case 'view_application': {
+        const { appName, windowTitle } = meta;
+        if (windowTitle && typeof windowTitle === 'string') {
+          return `Viewing: ${windowTitle}`;
+        }
+        if (appName && typeof appName === 'string') {
+          return `Viewing app: ${appName}`;
+        }
+        return 'Viewed application';
+      }
+
+      case 'view_desktop':
+      case 'view_screens': {
+        const { displayId, screenId } = meta;
+        if (displayId !== undefined) {
+          return `Viewing desktop display ${displayId}`;
+        }
+        if (screenId !== undefined) {
+          return `Viewing screen ${screenId}`;
+        }
+        return 'Viewed desktop';
+      }
+
+      case 'view_browser': {
+        const { url, title } = meta;
+        if (url && typeof url === 'string') {
+          const maxLength = 60;
+          const displayUrl = url.length > maxLength ? `${url.substring(0, maxLength)}...` : url;
+          return `Viewing: ${displayUrl}`;
+        }
+        if (title && typeof title === 'string') {
+          return `Viewing: ${title}`;
+        }
+        return 'Viewed browser';
       }
 
       default:

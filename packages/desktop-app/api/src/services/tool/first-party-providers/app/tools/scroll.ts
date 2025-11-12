@@ -118,6 +118,25 @@ export class AppScrollTool extends BaseDesktopTool {
           : undefined;
       const bundleId = providedBundleId ?? (await this.getFrontmostBundleId());
 
+      // Focus the application if bundleId was explicitly provided
+      if (providedBundleId) {
+        try {
+          const appName = await this.getAppNameFromBundleId(providedBundleId);
+          await this.desktopService.openApplicationWithAutomation({
+            bundleId: providedBundleId,
+            activate: true,
+            waitForLaunch: false,
+            timeoutMs: 1000,
+          });
+          console.log(`✅ [AppScroll] Focused ${appName} (${providedBundleId})`);
+          // Small delay to ensure app is focused
+          await new Promise(resolve => setTimeout(resolve, 300));
+        } catch (error) {
+          console.warn(`⚠️  [AppScroll] Failed to focus app ${providedBundleId}:`, error);
+          // Continue anyway - scroll might still work
+        }
+      }
+
       // Validate coordinates if provided
       if (x !== undefined && y !== undefined) {
         const validation = await this.desktopService.validateCoordinates(x, y);

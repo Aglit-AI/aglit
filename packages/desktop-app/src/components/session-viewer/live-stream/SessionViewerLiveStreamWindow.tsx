@@ -448,6 +448,16 @@ function SessionViewerLiveStreamWindowComponent({
       : null;
   const actions = Array.isArray(actionHistory) ? actionHistory : [];
 
+  // Debug: Log action history for app streams
+  useEffect(() => {
+    if (actions.length > 0) {
+      console.log(
+        `[SessionViewerLiveStreamWindow] Stream ${streamId} has ${actions.length} action(s):`,
+        actions
+      );
+    }
+  }, [actions.length, streamId]);
+
   const [currentFrameIndex, setCurrentFrameIndex] = useState(() => Math.max(0, frames.length - 1));
 
   useEffect(() => {
