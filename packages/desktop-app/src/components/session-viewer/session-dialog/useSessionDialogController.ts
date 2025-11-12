@@ -5075,12 +5075,26 @@ export function useSessionDialogController({
         : [];
 
     const merged = new Map<string, LiveStreamEntry>();
+
+    // Helper to identify blank recorder-only streams that should be filtered
+    const isBlankRecorderStream = (entry: LiveStreamEntry): boolean => {
+      return (
+        entry.title === 'App Stream' &&
+        entry.media?.kind === 'video' &&
+        entry.media?.mimeType === 'video/webm' &&
+        !entry.thumbnailPath &&
+        !entry.media?.metadata?.previewFramePath
+      );
+    };
+
     storeEntries.forEach(entry => {
-      merged.set(entry.streamId, entry);
+      if (!isBlankRecorderStream(entry)) {
+        merged.set(entry.streamId, entry);
+      }
     });
 
     snapshotEntries.forEach(entry => {
-      if (!merged.has(entry.streamId)) {
+      if (!merged.has(entry.streamId) && !isBlankRecorderStream(entry)) {
         merged.set(entry.streamId, entry);
       }
     });

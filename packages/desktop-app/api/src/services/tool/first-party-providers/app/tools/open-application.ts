@@ -269,7 +269,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       }
     }
 
-    return await this.buildSuccessResponse({
+    const result = await this.buildSuccessResponse({
       bundleId: resolvedBundleId,
       appName: resolvedAppName ?? identifier,
       activateApp,
@@ -278,6 +278,64 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       context,
       message: automationMessage ?? undefined,
     });
+
+    // Add action field for live stream annotation
+    result._meta = {
+      ...result._meta,
+      action: 'view_app', // open_app would annotate as "Opened app"
+    };
+
+    // Annotate live stream with open action
+    if (context?.agentId && context?.sessionId && resolvedBundleId) {
+      try {
+        const { LiveStreamActionService } = await import(
+          '../../../../live-stream/live-stream-action-service'
+        );
+        const { deriveDesktopStreamId } = await import(
+          '../../../../provider-invocation/execution/utils/tool-event-utils'
+        );
+        const { container } = await import('tsyringe');
+
+        const liveStreamActionService = container.resolve(LiveStreamActionService);
+
+        // Get windows for the newly opened app
+        try {
+          const windows = await this.desktopService.getWindows(resolvedBundleId);
+          for (const window of windows) {
+            const streamId = deriveDesktopStreamId(context.sessionId, {
+              bundleId: resolvedBundleId,
+              windowId: window.id,
+              metadata: result._meta,
+            });
+
+            await liveStreamActionService.annotateLiveStreamWithAction(
+              context.agentId,
+              context.sessionId,
+              streamId,
+              {
+                ...result,
+                _meta: {
+                  ...result._meta,
+                  windowTitle: window.title,
+                },
+              }
+            );
+          }
+        } catch (error: any) {
+          console.warn(
+            `⚠️ [AppOpenApplication] Could not get windows for annotation:`,
+            error?.message || error
+          );
+        }
+      } catch (error: any) {
+        console.warn(
+          `⚠️ [AppOpenApplication] Failed to annotate live stream:`,
+          error?.message || error
+        );
+      }
+    }
+
+    return result;
   }
 
   private async buildSuccessResponse(options: {

@@ -11,7 +11,7 @@ import {
 import ReactDOM from 'react-dom';
 
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
-import { Keyboard, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
@@ -1631,15 +1631,12 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return activeRecording.src;
   }, [activeRecording?.src, recordingCacheBust]);
-  const isRecordingViewActive = Boolean(activeRecording);
-  const recordingToggleAvailable = recordingAvailable;
   const showFileHistoryTimeline = fileHistoryEntries.length > 0;
 
   const canInteract =
     isInteractiveStream &&
     liveModeAvailable &&
     !interactionDisabledReason &&
-    !isRecordingViewActive &&
     interactionModeEnabled;
   const pointerInteractionsActive = pointerInteractionsEnabled && canInteract;
   const mediaContainerScrollClass = pointerInteractionsActive ? 'overflow-hidden' : 'overflow-auto';
@@ -1648,15 +1645,12 @@ function SessionViewerLiveStreamWindowComponent({
     !supportsTyping ||
     !interactionModeEnabled ||
     isSendingText ||
-    isRecordingViewActive ||
     !liveModeAvailable;
   const textInteractionTitle = interactionDisabledReason
     ? interactionDisabledReason
-    : isRecordingViewActive
-      ? 'Interaction disabled for recordings'
-      : !liveModeAvailable
-        ? (liveModeDisabledReason ?? 'Live stream is no longer available.')
-        : !interactionModeEnabled
+    : !liveModeAvailable
+      ? (liveModeDisabledReason ?? 'Live stream is no longer available.')
+      : !interactionModeEnabled
           ? 'Enable interaction mode first'
           : !supportsTyping
             ? 'This stream does not support text input.'
@@ -1669,7 +1663,6 @@ function SessionViewerLiveStreamWindowComponent({
   const showBrowserNavigationBar =
     isBrowserVideoStream &&
     interactionModeEnabled &&
-    !isRecordingViewActive &&
     !interactionDisabledReason;
 
   const isNavigateActionDisabled =
@@ -2824,8 +2817,8 @@ function SessionViewerLiveStreamWindowComponent({
     }
 
     const shouldEnableBrowserHighFps =
-      isBrowserVideoStream && isStreamActive && !isRecordingViewActive;
-    const shouldEnableDesktopHighFps = isDesktopStream && isStreamActive && !isRecordingViewActive;
+      isBrowserVideoStream && isStreamActive;
+    const shouldEnableDesktopHighFps = isDesktopStream && isStreamActive;
 
     const applyHighFpsChanges = async () => {
       if (highFpsStateRef.current.browser !== shouldEnableBrowserHighFps) {
@@ -2886,7 +2879,6 @@ function SessionViewerLiveStreamWindowComponent({
     desktopWindowId,
     isBrowserVideoStream,
     isDesktopStream,
-    isRecordingViewActive,
     isStreamActive,
     owningSessionId,
     streamKey,
@@ -2994,15 +2986,11 @@ function SessionViewerLiveStreamWindowComponent({
               <span>{headerDisplayTitle}</span>
             </p>
             <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
-              {isFileHistoryViewActive
-                ? 'History preview'
-                : isRecordingViewActive
-                  ? 'Replay Mode'
-                  : 'Live preview'}
+              {isFileHistoryViewActive ? 'History preview' : 'Live preview'}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        {/* <div className="flex items-center gap-3">
           {supportsTyping && interactionModeEnabled && !isRecordingViewActive ? (
             <button
               type="button"
@@ -3015,7 +3003,7 @@ function SessionViewerLiveStreamWindowComponent({
               Type Text
             </button>
           ) : null}
-        </div>
+        </div> */}
       </div>
 
       <div className="relative flex flex-1 flex-col overflow-hidden">
@@ -3065,40 +3053,7 @@ function SessionViewerLiveStreamWindowComponent({
           aria-label={headerTitleTooltip ?? streamLabel}
           tabIndex={pointerInteractionsActive || (supportsTyping && canInteract) ? 0 : -1}
         >
-          {recordingToggleAvailable && isRecordingViewActive ? (
-            <div className="relative flex h-full w-full items-center justify-center bg-black">
-              <video
-                key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
-                className="h-full w-full select-none object-contain"
-                src={activeRecordingSrc ?? undefined}
-                controls
-                preload="metadata"
-                autoPlay
-              >
-                <source src={activeRecordingSrc ?? undefined} type="video/webm" />
-                Your browser does not support video playback.
-              </video>
-              <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
-                {recordingPending
-                  ? 'Generating Replay…'
-                  : isSessionPaused && stream.status !== 'done'
-                    ? 'Session Paused — Replay Mode'
-                    : isAppStream
-                      ? 'Application Replay'
-                      : 'Desktop Stream Replay'}
-              </div>
-              {typeof activeRecording?.durationMs === 'number' ? (
-                <div className="absolute top-3 right-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">
-                  {formatRecordingDuration(activeRecording.durationMs)}
-                </div>
-              ) : null}
-              {typeof activeRecording?.turnIndex === 'number' ? (
-                <div className="absolute left-3 bottom-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-semibold text-slate-200">
-                  {`Turn ${activeRecording.turnIndex + 1}`}
-                </div>
-              ) : null}
-            </div>
-          ) : isFramePlayback && frames.length > 0 ? (
+          {isFramePlayback && frames.length > 0 ? (
             <div className="flex h-full w-full flex-col bg-black overflow-hidden">
               {/* Current frame display - full screen fit */}
               <div className="relative flex flex-1 items-center justify-center min-h-0">
@@ -3448,12 +3403,12 @@ function SessionViewerLiveStreamWindowComponent({
           </div>
         ) : null}
 
-        <div className="flex items-center justify-between border-t border-slate-800/70 px-4 py-2 text-[11px] text-slate-400">
-          <span>
+        <div className="flex items-center justify-between gap-4 border-t border-slate-800/70 px-4 py-2 text-[11px] text-slate-400">
+          <span className="min-w-0 truncate">
             {isAnnotationStream ? annotationLabel : (stream.description ?? 'Live stream preview.')}
           </span>
           {stream.lastUpdatedAt ? (
-            <span>Updated {formatRelativeTime(stream.lastUpdatedAt)}</span>
+            <span className="shrink-0 whitespace-nowrap">Updated {formatRelativeTime(stream.lastUpdatedAt)}</span>
           ) : null}
         </div>
       </div>

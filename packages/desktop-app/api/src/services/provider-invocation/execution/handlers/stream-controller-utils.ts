@@ -3,8 +3,13 @@ import { fileURLToPath } from 'url';
 
 import { FileStorageManager } from '../../../core/file-storage-manager';
 
-const SIZE_THRESHOLD_MB = 4;
-const SIZE_THRESHOLD_BYTES = SIZE_THRESHOLD_MB * 1024 * 1024;
+// Compression threshold - compress frames larger than this
+const SIZE_THRESHOLD_KB = 200;
+const SIZE_THRESHOLD_BYTES = SIZE_THRESHOLD_KB * 1024;
+
+// Chunk size for SSE messages - split frames larger than this into chunks
+const SSE_CHUNK_SIZE_KB = 64;
+const SSE_CHUNK_SIZE_BYTES = SSE_CHUNK_SIZE_KB * 1024;
 
 export const resolveDesktopMediaLocalPath = (
   storageManager: FileStorageManager,
@@ -162,17 +167,30 @@ export const compressFrameIfNeeded = async (
 
     // Decode base64 to buffer
     const buffer = Buffer.from(frameData, 'base64');
-    const sizeMB = (buffer.length / 1024 / 1024).toFixed(2);
+    const sizeKB = (buffer.length / 1024).toFixed(1);
 
-    console.log(`🔄 [StreamCompression] Converting large frame (${sizeMB}MB) to WebP`);
+    console.log(`🔄 [StreamCompression] Converting large frame (${sizeKB}KB) to WebP`);
 
-    // Convert to WebP with quality 100 (lossless)
-    const compressedBuffer = await sharp(buffer)
-      .webp({ quality: 100 })
+    // Try quality 70 first
+    let compressedBuffer = await sharp(buffer)
+      .webp({ quality: 70 })
       .toBuffer();
 
-    const compressedSizeMB = (compressedBuffer.length / 1024 / 1024).toFixed(2);
-    console.log(`✅ [StreamCompression] Compressed to ${compressedSizeMB}MB`);
+    let compressedSizeKB = (compressedBuffer.length / 1024).toFixed(1);
+
+    // If still too large (>100KB), try lower quality
+    const maxOutputSizeBytes = 100 * 1024; // 100KB binary
+    if (compressedBuffer.length > maxOutputSizeBytes) {
+      console.log(`⚠️ [StreamCompression] First pass too large (${compressedSizeKB}KB), trying quality 40`);
+      compressedBuffer = await sharp(buffer)
+        .webp({ quality: 40 })
+        .toBuffer();
+      compressedSizeKB = (compressedBuffer.length / 1024).toFixed(1);
+    }
+
+    // Note: If still too large after compression, chunking will handle it
+    // We don't skip frames anymore - chunking prevents SSE truncation
+    console.log(`✅ [StreamCompression] Compressed to ${compressedSizeKB}KB`);
 
     return {
       frameData: compressedBuffer.toString('base64'),
@@ -182,4 +200,52 @@ export const compressFrameIfNeeded = async (
     console.warn('⚠️ [StreamCompression] WebP conversion failed, using original:', error);
     return { frameData, format };
   }
+};
+
+/**
+ * Generate unique frame ID for chunking
+ */
+let frameIdCounter = 0;
+export const generateFrameId = (): string => {
+  return `frame_${Date.now()}_${++frameIdCounter}`;
+};
+
+/**
+ * Chunk frame data into smaller pieces for SSE transmission
+ */
+export interface FrameChunk {
+  frameId: string;
+  chunkIndex: number;
+  totalChunks: number;
+  data: string;
+}
+
+export const chunkFrameData = (
+  frameData: string,
+  frameId: string
+): FrameChunk[] => {
+  const chunks: FrameChunk[] = [];
+  const totalChunks = Math.ceil(frameData.length / SSE_CHUNK_SIZE_BYTES);
+
+  for (let i = 0; i < totalChunks; i++) {
+    const start = i * SSE_CHUNK_SIZE_BYTES;
+    const end = Math.min(start + SSE_CHUNK_SIZE_BYTES, frameData.length);
+    const chunkData = frameData.substring(start, end);
+
+    chunks.push({
+      frameId,
+      chunkIndex: i,
+      totalChunks,
+      data: chunkData,
+    });
+  }
+
+  return chunks;
+};
+
+/**
+ * Check if frame needs chunking
+ */
+export const needsChunking = (frameData: string): boolean => {
+  return frameData.length > SSE_CHUNK_SIZE_BYTES;
 };
