@@ -84,6 +84,17 @@ export function createSessionLiveStreamRouter(
       return;
     }
 
+    // Debug: Log action history for app streams
+    if (snapshots) {
+      Object.entries(snapshots).forEach(([streamId, snapshot]: [string, any]) => {
+        if (snapshot?.media?.metadata?.actionHistory) {
+          console.log(
+            `[SessionLiveStreamRouter] Stream ${streamId} has ${snapshot.media.metadata.actionHistory.length} action(s) in history`
+          );
+        }
+      });
+    }
+
     res.json({
       success: true,
       agentId,
