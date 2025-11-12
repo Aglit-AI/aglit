@@ -315,6 +315,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           bundleId,
           appName,
           windowId,
+          windowTitle: targetWindow?.title,
           action: 'type',
           text, // Add the text to the action metadata
           source,
