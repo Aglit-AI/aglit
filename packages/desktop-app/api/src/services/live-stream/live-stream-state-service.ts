@@ -553,17 +553,47 @@ export class LiveStreamStateService {
       const existingRecordingInfo =
         (existing.recording as SnapshotRecordingInfo | undefined) ?? null;
 
-      const mediaMetadataRecord =
+      // Preserve action-related metadata from existing state
+      const existingMetadata =
+        existingMedia && typeof existingMedia.metadata === 'object' && existingMedia.metadata !== null
+          ? (existingMedia.metadata as Record<string, unknown>)
+          : {};
+
+      const incomingMetadata =
         next.media &&
         typeof (next.media as any).metadata === 'object' &&
         (next.media as any).metadata !== null
-          ? {
-              ...((next.media as { metadata?: Record<string, unknown> | null }).metadata as Record<
-                string,
-                unknown
-              >),
-            }
+          ? ((next.media as { metadata?: Record<string, unknown> | null }).metadata as Record<
+              string,
+              unknown
+            >)
           : {};
+
+      // Preserve action history and related fields from existing state if not in incoming update
+      const preservedActionFields: Record<string, unknown> = {};
+      if (existingMetadata.actionHistory && !incomingMetadata.actionHistory) {
+        preservedActionFields.actionHistory = existingMetadata.actionHistory;
+      }
+      if (existingMetadata.lastAction && !incomingMetadata.lastAction) {
+        preservedActionFields.lastAction = existingMetadata.lastAction;
+      }
+      if (existingMetadata.statusMessage && !incomingMetadata.statusMessage) {
+        preservedActionFields.statusMessage = existingMetadata.statusMessage;
+      }
+
+      const mediaMetadataRecord = {
+        ...existingMetadata, // Start with existing metadata as base
+        ...incomingMetadata, // Override with incoming metadata
+        ...preservedActionFields, // Ensure action fields are preserved if not in incoming
+      };
+
+      // Debug: Log action history preservation
+      if (mediaMetadataRecord.actionHistory) {
+        console.log(
+          `🔍 [LiveStreamStateService] mediaMetadataRecord has actionHistory:`,
+          `${Array.isArray(mediaMetadataRecord.actionHistory) ? mediaMetadataRecord.actionHistory.length : 'not an array'} entries`
+        );
+      }
 
       if (
         typeof mediaMetadataRecord.recordingPath === 'string' &&
@@ -753,6 +783,21 @@ export class LiveStreamStateService {
         }));
       } else {
         delete mediaMetadataRecord.recordingHistory;
+      }
+
+      // Debug: Log final metadata before assignment
+      if (mediaMetadataRecord.actionHistory) {
+        console.log(
+          `✅ [LiveStreamStateService] Final mediaMetadataRecord DOES have actionHistory (${
+            Array.isArray(mediaMetadataRecord.actionHistory)
+              ? mediaMetadataRecord.actionHistory.length
+              : 'not an array'
+          } entries)`
+        );
+      } else if ((next.media as any)?.metadata?.actionHistory) {
+        console.log(
+          `⚠️ [LiveStreamStateService] Incoming metadata had actionHistory but mediaMetadataRecord does NOT!`
+        );
       }
 
       next.media = {
