@@ -354,6 +354,19 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
 
     const captureableWindows = windows.filter(isCaptureableWindow);
     const windowPool = captureableWindows.length > 0 ? captureableWindows : windows;
+
+    // Log all windows before prioritization for debugging
+    console.log(
+      `🪟 [AppStreamController] Window candidates for ${bundleId}:`,
+      windowPool.map((w: any) => ({
+        id: w.id,
+        title: w.name || w.title,
+        frontmost: w.frontmost,
+        area: computeWindowArea(w),
+        bounds: w.bounds,
+      }))
+    );
+
     const prioritizedWindows = windowPool
       .sort((a: any, b: any) => {
         const aFront = a.frontmost ? 1 : 0;
@@ -375,6 +388,23 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         return bNameLength - aNameLength;
       })
       .slice(0, 1); // Only capture the first (frontmost/largest) window
+
+    // Log selected window
+    if (prioritizedWindows.length > 0) {
+      const selected = prioritizedWindows[0];
+      console.log(
+        `✅ [AppStreamController] Selected window for ${bundleId}:`,
+        {
+          id: selected.id,
+          title: selected.name || selected.title,
+          frontmost: selected.frontmost,
+          area: computeWindowArea(selected),
+          reason: selected.frontmost
+            ? 'frontmost'
+            : `largest area (${computeWindowArea(selected)}px)`,
+        }
+      );
+    }
 
     if (prioritizedWindows.length === 0 && windows.length > 0) {
       prioritizedWindows.push(windows[0]);

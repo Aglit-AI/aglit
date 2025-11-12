@@ -407,6 +407,64 @@ function SessionViewerLiveStreamWindowComponent({
     stream.kind === 'desktop' || stream.kind === 'app' || stream.kind === 'browser';
   const isFramePlayback = isDesktopOrAppStream;
 
+  // Load frame timestamps from metadata.json
+  const [frameTimestamps, setFrameTimestamps] = useState<Record<number, number>>({});
+
+  useEffect(() => {
+    if (!isFramePlayback || !owningSessionId || !streamId) {
+      return;
+    }
+
+    const sanitizedStreamId = streamId.replace(/:/g, '_');
+    const previewFramePath =
+      mediaMetadata && typeof mediaMetadata === 'object'
+        ? (mediaMetadata as Record<string, unknown>).previewFramePath ||
+          (mediaMetadata as Record<string, unknown>).previewFrameLocalPath
+        : null;
+
+    if (typeof previewFramePath === 'string' && previewFramePath.includes('/frames/')) {
+      let agentIdForFrames: string | null = null;
+      if (previewFramePath.includes('aglit-session://agents/')) {
+        const agentMatch = previewFramePath.match(/aglit-session:\/\/agents\/([^/]+)\//);
+        if (agentMatch) {
+          agentIdForFrames = agentMatch[1];
+        }
+      }
+
+      if (agentIdForFrames) {
+        // Load frame timestamps from metadata.json
+        const metadataUrl = resolveSessionAssetSrc([
+          `aglit-session://agents/${agentIdForFrames}/sessions/${owningSessionId}/live-streams/${sanitizedStreamId}/frames/metadata.json`,
+        ]);
+
+        if (metadataUrl) {
+          fetch(metadataUrl)
+            .then((res) => res.json())
+            .then((data) => {
+              // Convert string keys to numbers
+              const timestamps: Record<number, number> = {};
+              Object.entries(data).forEach(([key, value]) => {
+                const frameIndex = parseInt(key, 10);
+                if (!isNaN(frameIndex) && typeof value === 'number') {
+                  timestamps[frameIndex] = value;
+                }
+              });
+              setFrameTimestamps(timestamps);
+              console.log(
+                `[SessionViewerLiveStreamWindow] Loaded ${Object.keys(timestamps).length} frame timestamps for stream ${streamId}`
+              );
+            })
+            .catch((error) => {
+              console.warn(
+                `[SessionViewerLiveStreamWindow] Failed to load frame metadata for ${streamId}:`,
+                error
+              );
+            });
+        }
+      }
+    }
+  }, [isFramePlayback, owningSessionId, streamId, mediaMetadata]);
+
   let frames: Array<{ path: string; index: number; timestamp: number }> = [];
 
   // Generate frames from metadata
@@ -435,7 +493,8 @@ function SessionViewerLiveStreamWindowComponent({
           frames = Array.from({ length: lastFrameNum + 1 }, (_, i) => ({
             path: `aglit-session://agents/${agentIdForFrames}/sessions/${owningSessionId}/live-streams/${sanitizedStreamId}/frames/frame-${String(i).padStart(6, '0')}.jpg`,
             index: i,
-            timestamp: Date.now() + i * 1000,
+            // Use real timestamp from metadata.json if available, otherwise use synthetic timestamp
+            timestamp: frameTimestamps[i] ?? Date.now() + i * 1000,
           }));
         }
       }
@@ -505,7 +564,8 @@ function SessionViewerLiveStreamWindowComponent({
         closestAction = actionObj;
       }
     }
-    if (closestAction && minTimeDiff < 2000) {
+    // Increased tolerance from 2000ms to 5000ms to catch actions that happen slightly before/after frame capture
+    if (closestAction && minTimeDiff < 5000) {
       return {
         type: closestAction.type as string,
         description: closestAction.description as string,

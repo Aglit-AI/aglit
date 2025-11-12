@@ -34,6 +34,7 @@ export interface WindowInfo {
   bundleId: string;
   ownerName: string;
   isOnScreen: boolean;
+  frontmost?: boolean;
   bounds?: {
     x: number;
     y: number;
@@ -375,6 +376,7 @@ export class DesktopCapturerService {
           bundleId: metadata?.bundleId || '',
           ownerName: metadata?.ownerName || appName,
           isOnScreen: metadata?.isOnScreen ?? true,
+          frontmost: metadata?.isFrontmost ?? undefined,
           bounds: metadata?.bounds,
         };
       });
