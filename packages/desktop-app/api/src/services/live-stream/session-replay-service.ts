@@ -35,12 +35,9 @@ export interface SessionReplaySnapshotOptions {
   streamType: ReplayStreamType;
   title: string;
   status?: StreamStatus;
-  recordingPath?: string | null;
-  thumbnailPath?: string | null;
   existingMedia?: Record<string, unknown> | null;
   statusMessage?: string | null;
   timestampMs?: number;
-  recordingDurationMs?: number;
   turnIndex?: number | null;
 }
 
@@ -81,12 +78,9 @@ export class SessionReplayService {
       streamType,
       title,
       status = 'ended',
-      recordingPath,
-      thumbnailPath,
       existingMedia,
       statusMessage,
       timestampMs,
-      recordingDurationMs,
       turnIndex: turnIndexOverride,
     } = options;
 
@@ -97,23 +91,13 @@ export class SessionReplayService {
         ? turnIndexOverride
         : this.resolveTurnIndex(agentId, sessionId, resolvedTimestamp);
 
-    const recordingInfo =
-      recordingPath || thumbnailPath
-        ? {
-            recordingPath: recordingPath ?? undefined,
-            thumbnailPath: thumbnailPath ?? undefined,
-          }
-        : undefined;
-
     const snapshotResult = buildReplaySnapshot({
       streamType: normalizedStreamType,
       title,
       statusWithoutRecording: status,
       statusMessage: statusMessage ?? undefined,
-      recordingInfo,
       existingMedia: existingMedia ?? undefined,
       timestampMs: resolvedTimestamp,
-      recordingDurationMs,
       turnIndex: resolvedTurnIndex ?? undefined,
     });
 
@@ -686,8 +670,6 @@ export class SessionReplayService {
         title: baseTitle,
         status: 'ended',
         statusMessage,
-        recordingPath: recordingInfo?.recordingPath ?? null,
-        thumbnailPath: recordingInfo?.thumbnailPath ?? null,
         existingMedia: entry.media,
       });
     }
@@ -729,104 +711,12 @@ export class SessionReplayService {
       const statusMessage = 'Desktop stream ended.';
       const existingMedia = entry.media as Record<string, unknown> | null | undefined;
 
-      // Generate video from saved frames using desktopService
-      let recordingInfo: RecordingAssetInfo | null = null;
-      if (desktopService) {
-        // Idempotency check: skip if recording already exists
-        const existingRecording = entry.recording?.current;
-        const existingRecordingSrc =
-          existingRecording && typeof existingRecording === 'object'
-            ? (existingRecording as { src?: string | null }).src
-            : undefined;
-        const hasVideoRecording =
-          typeof existingRecordingSrc === 'string' &&
-          existingRecordingSrc.trim().length > 0 &&
-          this.isVideoRecordingAsset(existingRecordingSrc);
+      // Video generation disabled - using frame-based playback only
+      console.log(
+        `⏭️  [SessionReplayService] Skipping video generation for ${streamId} - using frame-based playback`
+      );
 
-        if (hasVideoRecording) {
-          console.log(
-            `⏭️  [SessionReplayService] Skipping video generation for ${streamId} - recording already exists: ${existingRecording.src}`
-          );
-          recordingInfo = {
-            recordingPath: existingRecording.src,
-            thumbnailPath:
-              'thumbnail' in existingRecording && typeof existingRecording.thumbnail === 'string'
-                ? existingRecording.thumbnail
-                : undefined,
-            durationMs:
-              'durationMs' in existingRecording && typeof existingRecording.durationMs === 'number'
-                ? existingRecording.durationMs
-                : undefined,
-          };
-        } else {
-          const lastFramePath = this.resolveDesktopMediaLocalPath(
-            storageManager,
-            agentId,
-            sessionId,
-            existingMedia,
-            streamId
-          );
-          if (!lastFramePath || !fs.existsSync(lastFramePath)) {
-            console.warn(
-              `⚠️ [SessionReplayService] No local frame available for ${streamId}; skipping replay synthesis`
-            );
-          } else {
-            try {
-              console.log(
-                `🎥 [SessionReplayService] Generating video recording for ${streamId} from frame: ${lastFramePath}`
-              );
-
-              // Extract expected filename from metadata if it was pre-generated
-              const expectedRecordingPath =
-                existingMedia?.metadata &&
-                typeof (existingMedia.metadata as Record<string, unknown>).recordingPath === 'string'
-                  ? ((existingMedia.metadata as Record<string, unknown>).recordingPath as string)
-                  : null;
-              let expectedFilename = expectedRecordingPath
-                ? decodeURIComponent(expectedRecordingPath.split('/').pop() ?? '')
-                : undefined;
-
-              // Ensure video filename has .mp4 extension when synthesizing from frames
-              // If the existing filename has an image extension (.jpg, .png, etc.), replace it with .mp4
-              if (expectedFilename && /\.(jpg|jpeg|png|webp)$/i.test(expectedFilename)) {
-                expectedFilename = expectedFilename.replace(/\.(jpg|jpeg|png|webp)$/i, '.mp4');
-              }
-
-              recordingInfo = await desktopService.ensureDesktopRecordingAssetsFromImage(
-                sessionId,
-                agentId,
-                streamId,
-                lastFramePath,
-                {
-                  maxWidth: entryStreamType === 'app' ? 2048 : 1920,
-                  fps: entryStreamType === 'app' ? 10 : 6,
-                  preset: entryStreamType === 'app' ? 'faster' : 'veryfast',
-                  targetCategory: entryStreamType === 'app' ? 'app' : 'desktop',
-                  videoFilename: expectedFilename,
-                }
-              );
-              if (recordingInfo?.recordingPath) {
-                console.log(
-                  `✅ [SessionReplayService] Video generated successfully for ${streamId}: ${recordingInfo.recordingPath} (${recordingInfo.durationMs}ms)`
-                );
-              } else {
-                console.warn(
-                  `⚠️ [SessionReplayService] Video generation returned no recording path for ${streamId}`
-                );
-              }
-            } catch (error) {
-              console.warn(
-                `⚠️ [SessionReplayService] Failed to finalize desktop recording for ${streamId}:`,
-                error
-              );
-            }
-          }
-        }
-      }
-
-      const hasRecordingAsset =
-        Boolean(recordingInfo?.recordingPath && recordingInfo.recordingPath.trim().length > 0) ||
-        Boolean(recordingInfo?.thumbnailPath && recordingInfo.thumbnailPath.trim().length > 0);
+      const hasRecordingAsset = false;
 
       const hasExistingMedia =
         existingMedia && typeof existingMedia === 'object' && existingMedia !== null;
@@ -867,23 +757,10 @@ export class SessionReplayService {
         delete (sanitizedExistingMedia as any).metadata.recordingPending;
       }
 
-      const timestampMs =
-        recordingInfo && recordingInfo.recordingPath
-          ? Date.now()
-          : typeof entry.updatedAt === 'number'
-            ? entry.updatedAt
-            : Date.now(); // When no recording is synthesized we preserve the stream's last update time.
+      const timestampMs = typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now();
 
-      if (recordingInfo?.recordingPath) {
-        console.log(
-          `📤 [SessionReplayService] Promoting video recording for ${streamId} with kind=video`
-        );
-        this.liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
-          recordingPath: recordingInfo.recordingPath,
-          thumbnailPath: recordingInfo.thumbnailPath ?? undefined,
-          durationMs: recordingInfo.durationMs,
-        });
-      }
+      // No video recording - using frame-based playback only
+      // Thumbnail is derived from the last frame
 
       this.persistReplaySnapshot({
         agentId,
@@ -893,11 +770,8 @@ export class SessionReplayService {
         title: entry.title ?? defaultLabel,
         status: 'ended',
         statusMessage,
-        recordingPath: recordingInfo?.recordingPath ?? null,
-        thumbnailPath: recordingInfo?.thumbnailPath ?? null,
         existingMedia: sanitizedExistingMedia,
         timestampMs,
-        recordingDurationMs: recordingInfo?.durationMs,
       });
     }
   }
@@ -951,25 +825,6 @@ export class SessionReplayService {
           ? entry.title.trim()
           : this.defaultTitleForStream(streamType);
 
-      const recordingPath =
-        typeof entry.recordingPath === 'string' && entry.recordingPath.trim().length > 0
-          ? entry.recordingPath
-          : typeof entry.recording?.current?.src === 'string'
-            ? entry.recording.current.src
-            : null;
-
-      const thumbnailPath =
-        typeof entry.thumbnailPath === 'string' && entry.thumbnailPath.trim().length > 0
-          ? entry.thumbnailPath
-          : typeof entry.recording?.current?.thumbnail === 'string'
-            ? entry.recording.current.thumbnail
-            : null;
-
-      const recordingDurationMs =
-        typeof entry.recording?.current?.durationMs === 'number'
-          ? entry.recording.current.durationMs
-          : undefined;
-
       const turnIndex =
         typeof entry.recording?.current?.turnIndex === 'number'
           ? entry.recording.current.turnIndex
@@ -986,11 +841,8 @@ export class SessionReplayService {
           status === 'error'
             ? `${title} stream encountered an error and was finalized automatically.`
             : `${title} stream ended without additional frames.`,
-        recordingPath: recordingPath ?? null,
-        thumbnailPath: thumbnailPath ?? null,
         existingMedia: (entry.media as Record<string, unknown> | null | undefined) ?? undefined,
         timestampMs: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
-        recordingDurationMs,
         turnIndex,
       });
     }

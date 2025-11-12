@@ -7,7 +7,13 @@ import { SessionReplayService } from '../../../live-stream/session-replay-servic
 import { DesktopService } from '../../../core/desktop-service';
 import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
-import { compressFrameIfNeeded, resolveDesktopMediaLocalPath } from './stream-controller-utils';
+import {
+  compressFrameIfNeeded,
+  resolveDesktopMediaLocalPath,
+  needsChunking,
+  generateFrameId,
+  chunkFrameData,
+} from './stream-controller-utils';
 import { DesktopStreamState, InvocationStreamRegistry } from './stream-registry';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -325,8 +331,9 @@ export const createDesktopStreamController = (
                 }
               }
 
-              // Compress frame if needed to prevent SSE fragmentation
-              const { frameData, format } = await compressFrameIfNeeded(frame.data, frame.format);
+              // Send frame path instead of inline data to avoid SSE size limits
+              // Frame is already persisted above, use the path from metadata
+              const framePath = metadata.previewFramePath;
 
               safeWrite({
                 type: 'desktop_stream_frame',
@@ -336,8 +343,8 @@ export const createDesktopStreamController = (
                   windowId,
                   windowIndex: index,
                   windowNumber: index + 1,
-                  frame: frameData,
-                  format,
+                  frame: framePath || null,
+                  format: frame.format,
                   metadata,
                   streamMode: 'desktop',
                   label: streamLabel,
@@ -501,20 +508,6 @@ export const createDesktopStreamController = (
             title: placeholderLabel,
             status: 'error',
             statusMessage: statusMessage ?? 'Desktop stream ended due to an error.',
-            recordingPath:
-              existingRecording &&
-              typeof existingRecording['current'] === 'object' &&
-              existingRecording['current'] !== null &&
-              typeof (existingRecording['current'] as { src?: string }).src === 'string'
-                ? ((existingRecording['current'] as { src?: string }).src as string)
-                : null,
-            thumbnailPath:
-              existingRecording &&
-              typeof existingRecording['current'] === 'object' &&
-              existingRecording['current'] !== null &&
-              typeof (existingRecording['current'] as { thumbnail?: string }).thumbnail === 'string'
-                ? ((existingRecording['current'] as { thumbnail?: string }).thumbnail as string)
-                : null,
             existingMedia:
               existingMedia && existingMedia['kind'] && existingMedia['kind'] !== 'text'
                 ? existingMedia
@@ -637,8 +630,6 @@ export const createDesktopStreamController = (
               title: placeholderLabel,
               status: streamStatus,
               statusMessage: statusMessage ?? `${frames.length} frames captured`,
-              recordingPath: null, // No video recording
-              thumbnailPath,
               existingMedia:
                 existingMedia && existingMedia['kind'] && existingMedia['kind'] !== 'text'
                   ? existingMedia
@@ -649,7 +640,6 @@ export const createDesktopStreamController = (
                       label: placeholderLabel,
                       metadata: frameMetadata,
                     },
-              recordingDurationMs,
             });
 
             if (snapshotResult.kind === 'recording') {

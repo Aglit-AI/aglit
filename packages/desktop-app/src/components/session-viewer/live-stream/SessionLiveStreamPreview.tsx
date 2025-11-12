@@ -1070,7 +1070,7 @@ export function SessionLiveStreamPreview({
               />
             </div>
             {displayCard.description && displayCard.status !== 'running' ? (
-              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
+              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0 truncate">
                 {displayCard.description}
               </div>
             ) : null}
@@ -1179,7 +1179,7 @@ export function SessionLiveStreamPreview({
               );
             })()}
             {displayCard.description && displayCard.status !== 'running' ? (
-              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
+              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0 truncate">
                 {displayCard.description}
               </div>
             ) : null}

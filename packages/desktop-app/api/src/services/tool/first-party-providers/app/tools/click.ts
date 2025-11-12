@@ -530,9 +530,25 @@ export class AppClickTool extends BaseDesktopTool {
             '../../../../provider-invocation/execution/utils/tool-event-utils'
           );
           const liveStreamActionService = container.resolve(LiveStreamActionService);
+
+          // If no windowId provided, get the frontmost window for this app
+          let finalWindowId = originalWindowId ?? windowId;
+          if (finalWindowId === undefined) {
+            try {
+              const windows = await this.desktopService.getWindows(bundleId);
+              const frontmost = windows.find(w => w.isFrontmost);
+              if (frontmost) {
+                finalWindowId = frontmost.id;
+                console.log(`✅ [AppClick] Using frontmost window ${finalWindowId} for ${bundleId}`);
+              }
+            } catch (error) {
+              console.warn('⚠️  [AppClick] Failed to get frontmost window:', error);
+            }
+          }
+
           const streamId = deriveDesktopStreamId(context.sessionId, {
             bundleId,
-            windowId: originalWindowId ?? windowId,
+            windowId: finalWindowId,
             metadata: finalResult._meta,
           });
           await liveStreamActionService.annotateLiveStreamWithAction(

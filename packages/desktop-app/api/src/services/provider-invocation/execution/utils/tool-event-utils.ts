@@ -132,9 +132,18 @@ export const deriveDesktopStreamId = (
       : typeof payload?.windowId !== 'undefined'
         ? payload.windowId
         : undefined;
-  const windowSuffix =
+
+  // Normalize windowId: if it's a number, convert to proper window identifier format
+  const normalizedWindowId =
     windowIdValue !== undefined && windowIdValue !== null
-      ? `_window_${sanitizeStreamId(String(windowIdValue))}`
+      ? typeof windowIdValue === 'string'
+        ? windowIdValue
+        : `window:${windowIdValue}:0`
+      : undefined;
+
+  const windowSuffix =
+    normalizedWindowId !== undefined
+      ? `_window_${sanitizeStreamId(normalizedWindowId)}`
       : '';
   const suffix = `app_${sanitizedBundle}${windowSuffix}`;
   return `${sessionId}:${suffix}`;

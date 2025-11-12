@@ -353,25 +353,39 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       };
 
       // Annotate the app live stream with the view action
-      if (context?.agentId && context?.sessionId && bundleId && captures.length > 0) {
+      // Annotate even if captures failed, so the tool action appears in frame history
+      if (context?.agentId && context?.sessionId && bundleId) {
         try {
           const { LiveStreamActionService } = await import(
             '../../../../live-stream/live-stream-action-service'
           );
           const liveStreamActionService = container.resolve(LiveStreamActionService);
 
-          // Annotate each captured window
-          for (const capture of captures) {
+          // Annotate windows - use captures if successful, otherwise use prioritizedWindows
+          const windowsToAnnotate = captures.length > 0 ? captures : prioritizedWindows;
+
+          for (const window of windowsToAnnotate) {
+            const windowId = 'windowId' in window ? window.windowId : window.id;
             const streamId = deriveDesktopStreamId(context.sessionId, {
               bundleId,
-              windowId: capture.windowId,
+              windowId: windowId,
               metadata: finalResult._meta,
             });
+
+            // Add window title to metadata for better context
+            const annotationResult = {
+              ...finalResult,
+              _meta: {
+                ...finalResult._meta,
+                windowTitle: window.title,
+              },
+            };
+
             await liveStreamActionService.annotateLiveStreamWithAction(
               context.agentId,
               context.sessionId,
               streamId,
-              finalResult
+              annotationResult
             );
           }
         } catch (error: any) {

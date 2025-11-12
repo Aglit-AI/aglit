@@ -5,6 +5,7 @@ import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import type { LiveStreamChannel, LiveStreamChannelContext } from './live-stream-channel';
 import { BrowserLiveStreamChannel } from './browser-live-stream-channel';
 import { DesktopLiveStreamChannel } from './desktop-live-stream-channel';
+import { AppLiveStreamChannel } from './app-live-stream-channel';
 import { AnnotationLiveStreamChannel } from './annotation-live-stream-channel';
 import { TerminalLiveStreamChannel } from './terminal-live-stream-channel';
 import { AssetLiveStreamChannel } from './asset-live-stream-channel';
@@ -18,6 +19,8 @@ export class LiveStreamChannelRegistry {
     private readonly browserChannel: BrowserLiveStreamChannel,
     @inject(DesktopLiveStreamChannel)
     private readonly desktopChannel: DesktopLiveStreamChannel,
+    @inject(AppLiveStreamChannel)
+    private readonly appChannel: AppLiveStreamChannel,
     @inject(AnnotationLiveStreamChannel)
     private readonly annotationChannel: AnnotationLiveStreamChannel,
     @inject(TerminalLiveStreamChannel)
@@ -28,6 +31,7 @@ export class LiveStreamChannelRegistry {
     this.channels = [
       this.browserChannel,
       this.desktopChannel,
+      this.appChannel,
       this.annotationChannel,
       this.terminalChannel,
       this.assetChannel,
