@@ -1132,6 +1132,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 verboseLog('✅ [ProviderInvocationRouter] startAppStream call completed');
 
                 // Also start desktop stream when app tools are used
+                // This allows debugging by showing full desktop context alongside app window
                 if (isAppTool) {
                   verboseLog(
                     '🖥️ [ProviderInvocationRouter] Also starting desktop stream for app tool'
