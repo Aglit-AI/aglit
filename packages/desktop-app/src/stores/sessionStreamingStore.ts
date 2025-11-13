@@ -180,6 +180,7 @@ type TerminalChunkSnapshot = {
   chunk: string;
   revision: number;
   timestamp: number;
+  sequence?: number;
 };
 
 interface SessionStreamingState {
@@ -216,7 +217,12 @@ interface SessionStreamingState {
   // Backend sync (called by SSE stream)
   syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => void;
 
-  recordTerminalChunk: (sessionId: string, streamId: string, chunk: string) => void;
+  recordTerminalChunk: (
+    sessionId: string,
+    streamId: string,
+    chunk: string,
+    sequence?: number | null
+  ) => void;
   clearTerminalChunks: (sessionId: string, streamId?: string) => void;
 }
 
@@ -668,10 +674,18 @@ const buildMediaFromEvent = (
     const previousMetadata =
       existing?.media?.kind === 'text' ? (existing.media.metadata ?? null) : null;
 
+    const rawSequence =
+      event.metadata && typeof event.metadata === 'object'
+        ? (event.metadata as Record<string, unknown>).terminalSequence
+        : undefined;
+    const terminalSequence =
+      typeof rawSequence === 'number' && Number.isFinite(rawSequence) ? rawSequence : undefined;
+
     const mergedMetadata =
       mergeMetadata(previousMetadata, {
         streamSubtype: 'terminal_log',
         isTerminalStream: true,
+        terminalSequence,
       }) || {};
 
     if (rawStreamId && rawStreamId !== streamId && !mergedMetadata.rawStreamId) {
@@ -1004,12 +1018,29 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       const title =
         event.streamName?.trim() || existingEntry?.title || defaultTitleForType(resolvedStreamType);
 
+      let metadataSequence: number | undefined;
+      if (event.metadata && typeof event.metadata === 'object') {
+        const candidate = (event.metadata as Record<string, unknown>).terminalSequence;
+        if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+          metadataSequence = candidate;
+        }
+      }
+      if (metadataSequence === undefined && event.media && typeof event.media === 'object') {
+        const mediaMetadata = (event.media as LiveStreamMedia)?.metadata;
+        if (mediaMetadata && typeof mediaMetadata === 'object') {
+          const candidate = (mediaMetadata as Record<string, unknown>).terminalSequence;
+          if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+            metadataSequence = candidate;
+          }
+        }
+      }
+
       if (
         resolvedStreamType === 'terminal' &&
         typeof event.frame === 'string' &&
         event.frame.length > 0
       ) {
-        get().recordTerminalChunk(sessionId, streamId, event.frame);
+        get().recordTerminalChunk(sessionId, streamId, event.frame, metadataSequence);
       }
 
       const media = buildMediaFromEvent(
@@ -1181,7 +1212,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       // This method is deprecated but kept for compatibility
     },
 
-    recordTerminalChunk: (sessionId: string, streamId: string, chunk: string) => {
+    recordTerminalChunk: (
+      sessionId: string,
+      streamId: string,
+      chunk: string,
+      sequence?: number | null
+    ) => {
       if (!sessionId || !streamId || typeof chunk !== 'string' || chunk.length === 0) {
         return;
       }
@@ -1194,10 +1230,29 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         const existingSession = state.terminalChunks[sessionId] ?? {};
         const sessionChunks = Object.keys(existingSession).length > 0 ? { ...existingSession } : {};
         const previous = sessionChunks[normalizedId];
+        const normalizedSequence =
+          typeof sequence === 'number' && Number.isFinite(sequence) ? sequence : undefined;
+        const previousSequence =
+          typeof previous?.sequence === 'number' ? previous.sequence : undefined;
+
+        if (
+          normalizedSequence !== undefined &&
+          previousSequence !== undefined &&
+          normalizedSequence <= previousSequence
+        ) {
+          return {};
+        }
+
+        const assignedSequence =
+          normalizedSequence !== undefined
+            ? normalizedSequence
+            : (previousSequence ?? 0) + 1;
+
         sessionChunks[normalizedId] = {
           chunk,
           revision: (previous?.revision ?? 0) + 1,
           timestamp: Date.now(),
+          sequence: assignedSequence,
         };
 
         return {

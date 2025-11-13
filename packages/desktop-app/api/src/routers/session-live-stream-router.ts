@@ -4,11 +4,13 @@ import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { LiveStreamStateService } from '../services/live-stream/live-stream-state-service';
+import { TerminalService } from '../services/core/terminal-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionLiveStreamRouterDependencies {
   liveStreamEventStore: LiveStreamEventStore;
   liveStreamStateService?: LiveStreamStateService;
+  terminalService?: TerminalService;
 }
 
 const sortEvents = (events: LiveStreamEvent[]): LiveStreamEvent[] => {
@@ -35,7 +37,7 @@ export function createSessionLiveStreamRouter(
     enableCSRF: config?.enableCSRF ?? false,
   });
 
-  const { liveStreamEventStore, liveStreamStateService } = deps;
+  const { liveStreamEventStore, liveStreamStateService, terminalService } = deps;
 
   const handleFetchEvents = async (
     req: Request,
@@ -120,6 +122,36 @@ export function createSessionLiveStreamRouter(
       return handleFetchEvents(req, res, streamId);
     },
   });
+
+  if (terminalService) {
+    baseRouter.registerRoute({
+      path: '/:agentId/:sessionId/terminals/:terminalId/history',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const { agentId, sessionId, terminalId } = req.params;
+        if (!agentId || !sessionId || !terminalId) {
+          res.status(400).json({
+            success: false,
+            error: 'missing_parameters',
+            message: 'agentId, sessionId, and terminalId are required',
+          });
+          return;
+        }
+
+        try {
+          const record = await terminalService.getTerminalHistoryRecord(
+            terminalId,
+            sessionId,
+            agentId
+          );
+          res.json({ success: true, data: record });
+        } catch (error) {
+          console.error('❌ [SessionLiveStreamRouter] Failed to load terminal history:', error);
+          res.status(500).json({ success: false, error: 'failed_to_load_terminal_history' });
+        }
+      },
+    });
+  }
 
   return baseRouter.getRouter();
 }

@@ -55,6 +55,11 @@ type NodePtyModule = {
   ) => PtyProcess;
 };
 
+interface TerminalStreamChunkPayload {
+  chunk: string;
+  sequence: number;
+}
+
 let cachedNodePty: NodePtyModule | null = null;
 
 const loadNodePty = (): NodePtyModule => {
@@ -132,7 +137,7 @@ export interface TerminalSession {
   allowedCommands?: string[];
   sandboxProfilePath?: string;
   ptyBacklog: string;
-  streamSubscribers?: Map<string, (data: string) => void>;
+  streamSubscribers?: Map<string, (data: TerminalStreamChunkPayload) => void>;
   pendingOperations: number; // Number of operations currently in progress
   activeCommandEntryId?: string;
   streamParser: TerminalStreamParser;
@@ -142,6 +147,16 @@ export interface TerminalSession {
   lastDeliveredEventIndex?: number;
   lastDeliveredCommandIndex?: number;
   lastViewTimestamp?: Date;
+  terminalSequence?: number;
+}
+
+export interface TerminalHistoryRecord {
+  terminalId: string;
+  sessionId: string;
+  agentId?: string;
+  content: string;
+  sequence: number;
+  updatedAt?: string;
 }
 
 export interface CommandHistoryEntry {
@@ -1198,6 +1213,7 @@ export class TerminalService {
         lastDeliveredEventIndex: 0,
         lastDeliveredCommandIndex: 0,
         lastViewTimestamp: undefined,
+        terminalSequence: 0,
       };
 
       session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
@@ -1630,6 +1646,7 @@ export class TerminalService {
       lastDeliveredEventIndex: 0,
       lastDeliveredCommandIndex: 0,
       lastViewTimestamp: undefined,
+      terminalSequence: 0,
     };
 
     this.ensureWorkingDirectoryAllowed(pseudoSession);
@@ -2012,6 +2029,7 @@ export class TerminalService {
         lastDeliveredEventIndex: session.lastDeliveredEventIndex ?? 0,
         lastDeliveredCommandIndex: session.lastDeliveredCommandIndex ?? 0,
         lastViewTimestamp: session.lastViewTimestamp?.toISOString() ?? null,
+        terminalSequence: session.terminalSequence ?? 0,
       };
 
       const baseKey = this.getSessionStorageBase(
@@ -2292,9 +2310,14 @@ This README is generated once per session and provides guidance for analyzing te
       }
       if (session.streamSubscribers && session.streamSubscribers.size > 0) {
         const finalMessage = '\n[terminal session closed]\n';
+        session.terminalSequence = (session.terminalSequence ?? 0) + 1;
+        const payload: TerminalStreamChunkPayload = {
+          chunk: finalMessage,
+          sequence: session.terminalSequence,
+        };
         session.streamSubscribers.forEach(handler => {
           try {
-            handler(finalMessage);
+            handler(payload);
           } catch (notifyError) {
             console.warn(
               `⚠️ [TerminalService] Failed to notify subscriber about session close:`,
@@ -2505,6 +2528,7 @@ This README is generated once per session and provides guidance for analyzing te
       pendingOperations: 0,
       streamParser: new TerminalStreamParser(sessionId, terminalId),
       privacyMode: 'private', // Don't persist standalone terminal sessions
+      terminalSequence: 0,
     };
 
     // Store session
@@ -3103,9 +3127,9 @@ This README is generated once per session and provides guidance for analyzing te
       if (!normalized) {
         return;
       }
-      this.appendToBacklog(session, normalized, true);
+      const sequence = this.appendToBacklog(session, normalized, true);
       session.lastActivity = new Date();
-      this.broadcastToSubscribers(session, normalized, true);
+      this.broadcastToSubscribers(session, normalized, true, sequence);
     });
 
     pty.onExit(event => {
@@ -3143,8 +3167,8 @@ This README is generated once per session and provides guidance for analyzing te
     if (!normalized) {
       return;
     }
-    this.appendToBacklog(session, normalized, true);
-    this.broadcastToSubscribers(session, normalized, true);
+    const sequence = this.appendToBacklog(session, normalized, true);
+    this.broadcastToSubscribers(session, normalized, true, sequence);
   }
 
   private scheduleBacklogPersist(session: TerminalSession): void {
@@ -3182,6 +3206,7 @@ This README is generated once per session and provides guidance for analyzing te
         updatedAt: new Date().toISOString(),
         length: session.ptyBacklog?.length ?? 0,
         content: session.ptyBacklog ?? '',
+        sequence: session.terminalSequence ?? 0,
       });
     } catch (error) {
       console.warn(
@@ -3234,10 +3259,22 @@ This README is generated once per session and provides guidance for analyzing te
         } else if (typeof record.backlog === 'string') {
           backlog = record.backlog;
         }
+        if (
+          typeof (record as { sequence?: unknown }).sequence === 'number' &&
+          Number.isFinite((record as { sequence?: number }).sequence)
+        ) {
+          session.terminalSequence = (record as { sequence?: number }).sequence ?? 0;
+        }
       }
 
       if (backlog && backlog.length > 0) {
         session.ptyBacklog = backlog.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
+        if (session.terminalSequence === undefined) {
+          session.terminalSequence = 0;
+        }
+      }
+      if (session.terminalSequence === undefined) {
+        session.terminalSequence = 0;
       }
     } catch (error) {
       console.warn(
@@ -3332,28 +3369,51 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
-  private appendToBacklog(session: TerminalSession, chunk: string, alreadyNormalized = false) {
+  private appendToBacklog(
+    session: TerminalSession,
+    chunk: string,
+    alreadyNormalized = false
+  ): number | null {
     const normalized = alreadyNormalized ? chunk : this.normalizeTerminalChunk(chunk);
     if (!normalized) {
-      return;
+      return null;
     }
     session.ptyBacklog = (session.ptyBacklog + normalized).slice(
       -TerminalService.MAX_PTY_BACKLOG_CHARS
     );
     this.scheduleBacklogPersist(session);
+    session.terminalSequence = (session.terminalSequence ?? 0) + 1;
+    return session.terminalSequence;
   }
 
-  private broadcastToSubscribers(session: TerminalSession, chunk: string, alreadyNormalized = false) {
+  private broadcastToSubscribers(
+    session: TerminalSession,
+    chunk: string,
+    alreadyNormalized = false,
+    sequenceOverride?: number | null
+  ) {
     const normalized = alreadyNormalized ? chunk : this.normalizeTerminalChunk(chunk);
     if (!normalized) {
       return;
     }
     if (!session.streamSubscribers) {
+      void this.handleLiveStreamChunk(session, normalized);
       return;
     }
+
+    const payloadSequence =
+      typeof sequenceOverride === 'number'
+        ? sequenceOverride
+        : session.terminalSequence ?? 0;
+
+    const payload: TerminalStreamChunkPayload = {
+      chunk: normalized,
+      sequence: payloadSequence,
+    };
+
     for (const [, handler] of session.streamSubscribers) {
       try {
-        handler(normalized);
+        handler(payload);
       } catch (error) {
         console.warn('⚠️ [TerminalService] Stream subscriber error:', error);
       }
@@ -3512,11 +3572,21 @@ This README is generated once per session and provides guidance for analyzing te
 
   private async publishTerminalEvent(
     session: TerminalSession,
-    event: Pick<LiveStreamEvent, 'type' | 'frame' | 'timestamp'> & { streamName?: string }
+    event: Pick<LiveStreamEvent, 'type' | 'frame' | 'timestamp' | 'metadata'> & {
+      streamName?: string;
+    }
   ): Promise<void> {
     const context = this.getTerminalStreamContext(session);
     if (!context) {
       return;
+    }
+
+    const metadata: Record<string, unknown> = {
+      ...(event.metadata ?? {}),
+    };
+
+    if (session.terminalSequence !== undefined) {
+      metadata.terminalSequence = session.terminalSequence;
     }
 
     const payload: LiveStreamEvent = {
@@ -3525,6 +3595,7 @@ This README is generated once per session and provides guidance for analyzing te
       streamName: event.streamName ?? context.streamName,
       frame: event.frame,
       timestamp: event.timestamp ?? Date.now(),
+      metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
     };
 
     // Debug logging to detect duplicate publications
@@ -3767,58 +3838,49 @@ This README is generated once per session and provides guidance for analyzing te
     return undefined;
   }
 
-  async getTerminalBacklogSnapshot(
-    terminalId: string,
-    sessionId: string,
-    agentId?: string
-  ): Promise<string> {
-    const activeSession = this.sessions.get(terminalId);
-    if (activeSession?.ptyBacklog) {
-      return this.stripExitMarkers(activeSession.ptyBacklog);
-    }
-
-    const resolvedSessionId = sessionId || activeSession?.sessionId || terminalId;
-    const resolvedAgentId = await this.resolveAgentIdForTerminal(terminalId, resolvedSessionId, agentId);
-    if (!resolvedAgentId) {
-      // No agent ID found - terminal likely hasn't executed any commands yet
-      return '';
-    }
-
-    const baseKey = this.getSessionStorageBase(resolvedAgentId, resolvedSessionId, terminalId);
+  private async buildCommandHistoryBacklog(baseKey: string): Promise<string> {
     try {
-      const storedBacklog = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');
-      if (typeof storedBacklog === 'string' && storedBacklog.length > 0) {
-        return this.stripExitMarkers(storedBacklog);
-      }
-      if (storedBacklog && typeof storedBacklog === 'object') {
-        const backlogRecord = storedBacklog as { content?: unknown; backlog?: unknown };
-        if (typeof backlogRecord.content === 'string' && backlogRecord.content.length > 0) {
-          return this.stripExitMarkers(backlogRecord.content);
+      const entries = await this.storageManager.list(`${baseKey}/terminalBuffer`);
+      if (!entries.length) {
+        const commandHistory =
+          (await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'command-history')) ?? [];
+        if (!commandHistory.length) {
+          return '';
         }
-        if (typeof backlogRecord.backlog === 'string' && backlogRecord.backlog.length > 0) {
-          return this.stripExitMarkers(backlogRecord.backlog);
-        }
+        const sortedHistory = [...commandHistory].sort((a, b) => {
+          const timeA = typeof a.timestamp === 'number' ? a.timestamp : 0;
+          const timeB = typeof b.timestamp === 'number' ? b.timestamp : 0;
+          return timeA - timeB;
+        });
+        return sortedHistory
+          .map(entry => {
+            const command = entry.command ?? '';
+            const normalizedCommand =
+              command.endsWith('\n') || command.length === 0 ? command : `${command}\n`;
+            const output = entry.output ?? '';
+            return `${normalizedCommand}${output}`;
+          })
+          .join('');
       }
-    } catch (error) {
-      console.warn(
-        `⚠️ [TerminalService] Failed to load persisted backlog for ${terminalId}:`,
-        error
-      );
-    }
 
-    const entries = await this.storageManager.list(`${baseKey}/terminalBuffer`);
-    if (!entries.length) {
-      const commandHistory =
-        (await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'command-history')) ?? [];
-      if (!commandHistory.length) {
-        return '';
+      const records: CommandHistoryEntry[] = [];
+      for (const entryId of entries) {
+        const record = await this.storageManager.get<CommandHistoryEntry>(
+          `${baseKey}/terminalBuffer`,
+          entryId
+        );
+        if (record) {
+          records.push(record);
+        }
       }
-      const sortedHistory = [...commandHistory].sort((a, b) => {
+
+      records.sort((a, b) => {
         const timeA = typeof a.timestamp === 'number' ? a.timestamp : 0;
         const timeB = typeof b.timestamp === 'number' ? b.timestamp : 0;
         return timeA - timeB;
       });
-      const combinedHistory = sortedHistory
+
+      return records
         .map(entry => {
           const command = entry.command ?? '';
           const normalizedCommand =
@@ -3827,43 +3889,130 @@ This README is generated once per session and provides guidance for analyzing te
           return `${normalizedCommand}${output}`;
         })
         .join('');
-      return this.stripExitMarkers(combinedHistory);
+    } catch (error) {
+      console.warn(`⚠️ [TerminalService] Failed to rebuild backlog for ${baseKey}:`, error);
+      return '';
     }
+  }
 
-    const records: CommandHistoryEntry[] = [];
-    for (const entryId of entries) {
-      const record = await this.storageManager.get<CommandHistoryEntry>(
-        `${baseKey}/terminalBuffer`,
-        entryId
-      );
-      if (record) {
-        records.push(record);
+  private async loadPersistedTerminalHistory(
+    agentId: string,
+    sessionId: string,
+    terminalId: string
+  ): Promise<{ content: string; sequence: number; updatedAt?: string }> {
+    const baseKey = this.getSessionStorageBase(agentId, sessionId, terminalId);
+    try {
+      const storedBacklog = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');
+      let content = '';
+      let sequence = 0;
+      let updatedAt: string | undefined;
+
+      if (typeof storedBacklog === 'string' && storedBacklog.length > 0) {
+        content = storedBacklog;
+      } else if (storedBacklog && typeof storedBacklog === 'object') {
+        const backlogRecord = storedBacklog as {
+          content?: unknown;
+          backlog?: unknown;
+          sequence?: unknown;
+          updatedAt?: unknown;
+        };
+        if (typeof backlogRecord.content === 'string' && backlogRecord.content.length > 0) {
+          content = backlogRecord.content;
+        } else if (typeof backlogRecord.backlog === 'string' && backlogRecord.backlog.length > 0) {
+          content = backlogRecord.backlog;
+        }
+        if (typeof backlogRecord.sequence === 'number' && Number.isFinite(backlogRecord.sequence)) {
+          sequence = backlogRecord.sequence;
+        }
+        if (typeof backlogRecord.updatedAt === 'string') {
+          updatedAt = backlogRecord.updatedAt;
+        }
       }
+
+      if (!content) {
+        content = await this.buildCommandHistoryBacklog(baseKey);
+      }
+
+      return {
+        content: this.stripExitMarkers(content),
+        sequence,
+        updatedAt,
+      };
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to load persisted backlog for ${terminalId}:`,
+        error
+      );
+      const fallbackContent = await this.buildCommandHistoryBacklog(baseKey);
+      return {
+        content: this.stripExitMarkers(fallbackContent),
+        sequence: 0,
+      };
+    }
+  }
+
+  async getTerminalHistoryRecord(
+    terminalId: string,
+    sessionId?: string,
+    agentId?: string
+  ): Promise<TerminalHistoryRecord> {
+    const activeSession = this.sessions.get(terminalId);
+    if (activeSession) {
+      return {
+        terminalId,
+        sessionId: activeSession.sessionId,
+        agentId: activeSession.agentId,
+        content: this.stripExitMarkers(activeSession.ptyBacklog ?? ''),
+        sequence: activeSession.terminalSequence ?? 0,
+        updatedAt: activeSession.lastActivity?.toISOString(),
+      };
     }
 
-    records.sort((a, b) => {
-      const timeA = typeof a.timestamp === 'number' ? a.timestamp : 0;
-      const timeB = typeof b.timestamp === 'number' ? b.timestamp : 0;
-      return timeA - timeB;
-    });
+    const resolvedSessionId = sessionId || this.sessionIdByTerminal.get(terminalId) || terminalId;
+    const resolvedAgentId = await this.resolveAgentIdForTerminal(
+      terminalId,
+      resolvedSessionId,
+      agentId
+    );
 
-    const combined = records
-      .map(entry => {
-        const command = entry.command ?? '';
-        const normalizedCommand =
-          command.endsWith('\n') || command.length === 0 ? command : `${command}\n`;
-        const output = entry.output ?? '';
-        return `${normalizedCommand}${output}`;
-      })
-      .join('');
+    if (!resolvedAgentId) {
+      return {
+        terminalId,
+        sessionId: resolvedSessionId,
+        content: '',
+        sequence: 0,
+      };
+    }
 
-    return this.stripExitMarkers(combined);
+    const persisted = await this.loadPersistedTerminalHistory(
+      resolvedAgentId,
+      resolvedSessionId,
+      terminalId
+    );
+
+    return {
+      terminalId,
+      sessionId: resolvedSessionId,
+      agentId: resolvedAgentId,
+      content: persisted.content,
+      sequence: persisted.sequence,
+      updatedAt: persisted.updatedAt,
+    };
+  }
+
+  async getTerminalBacklogSnapshot(
+    terminalId: string,
+    sessionId: string,
+    agentId?: string
+  ): Promise<string> {
+    const record = await this.getTerminalHistoryRecord(terminalId, sessionId, agentId);
+    return record.content;
   }
 
   addStreamSubscriber(
     terminalId: string,
     sessionId: string | undefined,
-    handler: (chunk: string) => void,
+    handler: (payload: TerminalStreamChunkPayload) => void,
     options: { replayBacklog?: boolean } = {}
   ): () => void {
     const session = this.sessions.get(terminalId);
@@ -3872,11 +4021,13 @@ This README is generated once per session and provides guidance for analyzing te
     if (!session) {
       // Session is no longer active – replay saved backlog to the subscriber.
       if (shouldReplayBacklog) {
-        this.getTerminalBacklogSnapshot(terminalId, sessionId ?? terminalId)
-          .then(backlog => {
-            const cleaned = this.stripExitMarkers(backlog);
-            if (cleaned && cleaned.length > 0) {
-              handler(cleaned);
+        this.getTerminalHistoryRecord(terminalId, sessionId ?? terminalId)
+          .then(record => {
+            if (record.content && record.content.length > 0) {
+              handler({
+                chunk: record.content,
+                sequence: record.sequence ?? 0,
+              });
             }
           })
           .catch(error => {
@@ -3895,12 +4046,12 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Immediately replay backlog to new subscribers so history is restored on reopen.
     if (shouldReplayBacklog) {
-      const backlog = session.ptyBacklog ?? '';
+      const backlog = this.stripExitMarkers(session.ptyBacklog ?? '');
       if (backlog.length > 0) {
-        const cleaned = this.stripExitMarkers(backlog);
-        if (cleaned.length > 0) {
-          handler(cleaned);
-        }
+        handler({
+          chunk: backlog,
+          sequence: session.terminalSequence ?? 0,
+        });
       }
     }
 
@@ -4246,6 +4397,10 @@ This README is generated once per session and provides guidance for analyzing te
                   typeof metadata?.lastViewTimestamp === 'string'
                     ? new Date(metadata.lastViewTimestamp)
                     : undefined,
+                terminalSequence:
+                  typeof metadata?.terminalSequence === 'number'
+                    ? metadata.terminalSequence
+                    : 0,
               };
 
               // Restore backlog and command history
