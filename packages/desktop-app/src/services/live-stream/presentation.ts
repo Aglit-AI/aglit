@@ -284,6 +284,18 @@ export const mapLiveStreamEntryToScreenCard = (
     effectiveMediaMetadataRecord
   );
 
+  const terminalTurnLabel =
+    entry.streamType === 'terminal' && effectiveMediaMetadataRecord
+      ? (() => {
+          const rawTurnLabel = effectiveMediaMetadataRecord.turnLabel;
+          return typeof rawTurnLabel === 'string' && rawTurnLabel.trim().length > 0
+            ? rawTurnLabel.trim()
+            : null;
+        })()
+      : null;
+
+  const resolvedTitle = terminalTurnLabel ?? formattedTitle;
+
   if ((!effectiveMedia || effectiveMedia.kind === 'text') && resolvedThumbnailSrc) {
     const resolvedPreviewSrc =
       resolveSessionAssetSrc([resolvedThumbnailSrc]) ?? resolvedThumbnailSrc;
@@ -308,7 +320,7 @@ export const mapLiveStreamEntryToScreenCard = (
     id: entry.streamId,
     streamId: entry.streamId,
     sessionId: entry.sessionId,
-    title: formattedTitle,
+    title: resolvedTitle,
     kind:
       entry.streamType === 'browser'
         ? 'browser'

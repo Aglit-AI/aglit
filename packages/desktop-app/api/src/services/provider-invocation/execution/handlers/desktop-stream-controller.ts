@@ -366,7 +366,7 @@ export const createDesktopStreamController = (
       const unsubscribe = await desktopCapturerService.startDisplayCapture(
         displayId,
         frame => {
-          const metadata = {
+          const metadata: Record<string, unknown> = {
             ...(frame.metadata ?? {}),
             displayId,
             streamMode: 'desktop',
@@ -397,6 +397,9 @@ export const createDesktopStreamController = (
                       lastFramePersistTimestamp.set(streamId, now);
                       metadata.previewFramePath = persisted.path;
                       metadata.previewFrameLocalPath = persisted.localPath;
+                      metadata.recordingPath = persisted.path;
+                      metadata.recordingLocalPath = persisted.localPath;
+                      metadata.recordingUpdatedAt = now;
                       try {
                         liveStreamStateService.persistLiveStreamSnapshot(
                           agentId,
@@ -407,18 +410,25 @@ export const createDesktopStreamController = (
                             title: streamLabel,
                             status: 'running',
                             updatedAt: now,
-                            media: {
-                              kind: 'image',
-                              path: persisted.path,
-                              mimeType: persisted.mimeType,
-                              label: streamLabel,
-                              metadata: {
-                                ...metadata,
-                                previewCapturedAt: now,
+                              media: {
+                                kind: 'image',
+                                path: persisted.path,
+                                mimeType: persisted.mimeType,
+                                label: streamLabel,
+                                metadata: {
+                                  ...metadata,
+                                  previewCapturedAt: now,
+                                },
                               },
-                            },
-                          }
-                        );
+                              recording: {
+                                current: {
+                                  src: persisted.path,
+                                  thumbnail: persisted.path,
+                                  updatedAt: now,
+                                },
+                              },
+                            }
+                          );
                       } catch (snapshotError) {
                         console.warn(
                           `⚠️ [DesktopStreamController] Failed to update snapshot for ${streamId}:`,

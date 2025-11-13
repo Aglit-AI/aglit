@@ -20,6 +20,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const DISABLE_APP_STREAMS = process.env.AGLIT_DISABLE_APP_STREAMS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
   : () => undefined;
@@ -244,6 +245,11 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
   };
 
   const startAppStream = async (toolEventData: any): Promise<void> => {
+    if (DISABLE_APP_STREAMS) {
+      verboseLog('⏸️ [AppStreamController] app streams disabled via AGLIT_DISABLE_APP_STREAMS');
+      return;
+    }
+
     verboseLog('🎬 [AppStreamController] startAppStream called', {
       toolName: toolEventData?.toolName,
       hasDesktopCapturerService: !!desktopCapturerService,
@@ -553,6 +559,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                         lastFramePersistTimestamp.set(streamEntry.streamId, now);
                         metadata.previewFramePath = persisted.path;
                         metadata.previewFrameLocalPath = persisted.localPath;
+                        metadata.recordingPath = persisted.path;
+                        metadata.recordingLocalPath = persisted.localPath;
+                        metadata.recordingUpdatedAt = now;
                         try {
                           liveStreamStateService.persistLiveStreamSnapshot(
                             agentId,
@@ -571,6 +580,13 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                                 metadata: {
                                   ...metadata,
                                   previewCapturedAt: now,
+                                },
+                              },
+                              recording: {
+                                current: {
+                                  src: persisted.path,
+                                  thumbnail: persisted.path,
+                                  updatedAt: now,
                                 },
                               },
                             }
