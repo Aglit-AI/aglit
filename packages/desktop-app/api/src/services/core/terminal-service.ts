@@ -3700,6 +3700,11 @@ This README is generated once per session and provides guidance for analyzing te
     // This won't match legitimate output like "echo '%'" which would just be "%\n"
     normalized = normalized.replace(/^%[ \t]{20,}$/gm, '');
 
+    // Provider login prompts leak terminal private-mode toggles like ESC[?2026l.
+    // Strip any DEC private mode enable/disable sequences (they shouldn't render).
+    normalized = normalized.replace(/\u001b\[\?\d{1,4}[hl]/g, '');
+    normalized = normalized.replace(/\[\?\d{1,4}[hl]/g, '');
+
     // Clean up excessive consecutive empty lines (more than 2 in a row)
     normalized = normalized.replace(/\n{4,}/g, '\n\n\n');
 
