@@ -5,28 +5,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-let ensureHomebrew;
-const homebrewCandidates = [
-  path.join(__dirname, '..', 'packages', 'desktop-app', 'scripts', 'install-homebrew.js'),
-  path.join(__dirname, 'install-homebrew.js'),
-  path.join(__dirname, '..', 'scripts', 'install-homebrew.js'),
-];
-
-for (const candidate of homebrewCandidates) {
-  try {
-    if (fs.existsSync(candidate)) {
-      ({ ensureHomebrew } = require(candidate));
-      break;
-    }
-  } catch (error) {
-    // Try next candidate
-  }
-}
-
-if (typeof ensureHomebrew !== 'function') {
-  // Homebrew installer may not exist in some builds (e.g., API-only environment)
-  ensureHomebrew = null;
-}
+const PYTHON_VERSION = '3.11.9';
+const PYTHON_MAC_INSTALLER = {
+  filename: `python-${PYTHON_VERSION}-macos11.pkg`,
+  url: `https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-macos11.pkg`,
+};
 
 class PythonInstaller {
   constructor(options = {}) {
@@ -132,29 +115,43 @@ class PythonInstaller {
   }
 
   async installOnMac() {
-    if (typeof ensureHomebrew === 'function') {
-      const homebrewReady = await ensureHomebrew({ logPrefix: `${this.logPrefix}:homebrew` });
-      if (!homebrewReady) {
-        this.warn('Homebrew installation declined; unable to install Python automatically.');
+    const downloadPath = path.join(os.tmpdir(), PYTHON_MAC_INSTALLER.filename);
+
+    try {
+      this.log(`📥 Downloading Python ${PYTHON_VERSION} installer...`);
+      const downloadResult = await this.runCommand(
+        `curl -L -o "${downloadPath}" "${PYTHON_MAC_INSTALLER.url}"`,
+        { allowFail: true }
+      );
+
+      if (downloadResult.code !== 0) {
+        this.warn('Failed to download Python installer.');
         return false;
       }
-    } else {
-      this.warn('Homebrew helper unavailable; attempting to install python with existing Homebrew.');
-    }
 
-    const result = await this.runCommand('brew install python', { allowFail: true });
-    if (result.code === 0) {
-      return true;
-    }
+      this.log('📦 Running Python installer (may prompt for your password)...');
+      const installResult = await this.runCommand(
+        `sudo /usr/sbin/installer -pkg "${downloadPath}" -target /`,
+        { allowFail: true }
+      );
 
-    const combined = `${result.stdout}\n${result.stderr}`;
-    if (/already installed/i.test(combined)) {
-      this.log('Python already installed via Homebrew.');
-      return true;
-    }
+      if (installResult.code === 0) {
+        this.log('✅ Python installation completed.');
+        return true;
+      }
 
-    this.warn('Homebrew installation of Python failed.');
-    return false;
+      this.warn('Python installer exited with a non-zero status.');
+      this.warn('Install manually from https://www.python.org/downloads/macos/ if needed.');
+      return false;
+    } finally {
+      try {
+        if (fs.existsSync(downloadPath)) {
+          fs.unlinkSync(downloadPath);
+        }
+      } catch (error) {
+        // ignore cleanup errors
+      }
+    }
   }
 
   async installOnWindows() {

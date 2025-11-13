@@ -93,7 +93,7 @@ export class GitHubProvider {
 - Repository permissions
 
 **Quick Fixes:**
-1. Install GitHub CLI: \`brew install gh\` or visit https://cli.github.com
+    1. Install GitHub CLI: download from https://cli.github.com or use your platform package manager (winget, apt, etc.)
 2. Authenticate: \`gh auth login\`
 3. Check current directory is a Git repository
 4. Verify file paths exist and are accessible
@@ -214,7 +214,8 @@ I can detect your operating system and provide specific installation commands. I
       cliName: 'gh',
       installCommands: {
         macos: [
-          'brew install gh'
+          'open https://cli.github.com',
+          '# Download and run the macOS installer (PKG)'
         ],
         windows: [
           'winget install GitHub.cli',
