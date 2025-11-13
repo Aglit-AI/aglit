@@ -238,6 +238,12 @@ export class OpenTerminalTool {
         console.warn(`⚠️ [OpenTerminalTool] Terminal ${session.terminalId} may not be fully active yet`);
       }
 
+      // Flush terminal session backlog to ensure persistence after terminal creation
+      const terminalSession = terminalService.getSession(session.terminalId);
+      if (terminalSession) {
+        await terminalService.flushSessionBacklog(terminalSession);
+      }
+
       const availableApps = ['terminal', 'iterm2', 'system'];
 
       const baseResult: CallToolResult = {

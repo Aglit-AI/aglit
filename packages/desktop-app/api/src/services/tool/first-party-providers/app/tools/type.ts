@@ -322,7 +322,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         }
       );
 
-      // Annotate the app live stream with the type action
+      // Annotate both app and desktop live streams with the type action
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
           const { deriveDesktopStreamId } = await import(
@@ -332,30 +332,90 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
           // If no windowId provided, get the frontmost window for this app
           let finalWindowId = originalWindowId ?? windowId;
+          let targetWindow: any = null;
           if (finalWindowId === undefined) {
             try {
               const windows = await this.desktopService.getWindows(bundleId);
               const frontmost = windows.find(w => w.isFrontmost);
               if (frontmost) {
                 finalWindowId = frontmost.id;
+                targetWindow = frontmost;
                 console.log(`✅ [AppType] Using frontmost window ${finalWindowId} for ${bundleId}`);
               }
             } catch (error) {
               console.warn('⚠️  [AppType] Failed to get frontmost window:', error);
             }
+          } else {
+            try {
+              targetWindow = await this.desktopService.getWindowById(finalWindowId, bundleId);
+            } catch (error) {
+              console.warn('⚠️  [AppType] Failed to get target window:', error);
+            }
           }
 
-          const streamId = deriveDesktopStreamId(context.sessionId, {
-            bundleId,
-            windowId: finalWindowId,
-            metadata: successResult._meta,
-          });
-          await liveStreamActionService.annotateLiveStreamWithAction(
-            context.agentId,
-            context.sessionId,
-            streamId,
-            successResult
-          );
+          // Annotate the app stream - but only if we have a windowId
+          // Without a windowId, deriveDesktopStreamId creates a generic stream with no frames
+          if (finalWindowId !== undefined) {
+            const appStreamId = deriveDesktopStreamId(context.sessionId, {
+              bundleId,
+              windowId: finalWindowId,
+              metadata: successResult._meta,
+            });
+            await liveStreamActionService.annotateLiveStreamWithAction(
+              context.agentId,
+              context.sessionId,
+              appStreamId,
+              successResult
+            );
+          } else {
+            console.warn(
+              `⚠️  [AppType] Skipping app stream annotation - no windowId available for ${bundleId}`
+            );
+          }
+
+          // Also annotate the desktop stream (for desktop full screen view)
+          // Find which display contains the window
+          if (targetWindow?.bounds) {
+            try {
+              const displays = await this.desktopService.getDisplays();
+              let targetDisplay: any = null;
+
+              // Find the display that contains the window's center point
+              const centerX = targetWindow.bounds.x + targetWindow.bounds.width / 2;
+              const centerY = targetWindow.bounds.y + targetWindow.bounds.height / 2;
+
+              for (const display of displays) {
+                const bounds = display.bounds;
+                if (
+                  centerX >= bounds.x &&
+                  centerX < bounds.x + bounds.width &&
+                  centerY >= bounds.y &&
+                  centerY < bounds.y + bounds.height
+                ) {
+                  targetDisplay = display;
+                  break;
+                }
+              }
+
+              if (targetDisplay) {
+                const desktopStreamId = deriveDesktopStreamId(context.sessionId, {
+                  displayId: targetDisplay.id,
+                  metadata: successResult._meta,
+                });
+                await liveStreamActionService.annotateLiveStreamWithAction(
+                  context.agentId,
+                  context.sessionId,
+                  desktopStreamId,
+                  successResult
+                );
+                console.log(
+                  `✅ [AppType] Annotated desktop stream ${desktopStreamId} for display ${targetDisplay.id}`
+                );
+              }
+            } catch (error) {
+              console.warn('⚠️  [AppType] Failed to annotate desktop stream:', error);
+            }
+          }
         } catch (error) {
           console.warn('⚠️  [AppType] Failed to annotate live stream:', error);
         }

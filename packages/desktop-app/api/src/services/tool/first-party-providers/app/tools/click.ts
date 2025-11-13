@@ -523,7 +523,7 @@ export class AppClickTool extends BaseDesktopTool {
         _meta: mergedMeta,
       };
 
-      // Annotate the app live stream with the click action
+      // Annotate both app and desktop live streams with the click action
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
           const { deriveDesktopStreamId } = await import(
@@ -546,17 +546,68 @@ export class AppClickTool extends BaseDesktopTool {
             }
           }
 
-          const streamId = deriveDesktopStreamId(context.sessionId, {
-            bundleId,
-            windowId: finalWindowId,
-            metadata: finalResult._meta,
-          });
-          await liveStreamActionService.annotateLiveStreamWithAction(
-            context.agentId,
-            context.sessionId,
-            streamId,
-            finalResult
-          );
+          // Annotate the app stream - but only if we have a windowId
+          // Without a windowId, deriveDesktopStreamId creates a generic stream with no frames
+          if (finalWindowId !== undefined) {
+            const appStreamId = deriveDesktopStreamId(context.sessionId, {
+              bundleId,
+              windowId: finalWindowId,
+              metadata: finalResult._meta,
+            });
+            await liveStreamActionService.annotateLiveStreamWithAction(
+              context.agentId,
+              context.sessionId,
+              appStreamId,
+              finalResult
+            );
+          } else {
+            console.warn(
+              `⚠️  [AppClick] Skipping app stream annotation - no windowId available for ${bundleId}`
+            );
+          }
+
+          // Also annotate the desktop stream (for desktop full screen view)
+          // Determine which display contains the click by checking screen coordinates
+          try {
+            const displays = await this.desktopService.getDisplays();
+            let targetDisplay: DisplayInfo | null = null;
+
+            // Find the display that contains the click coordinates
+            for (const display of displays) {
+              const bounds = display.bounds;
+              if (
+                screenX >= bounds.x &&
+                screenX < bounds.x + bounds.width &&
+                screenY >= bounds.y &&
+                screenY < bounds.y + bounds.height
+              ) {
+                targetDisplay = display;
+                break;
+              }
+            }
+
+            if (targetDisplay) {
+              const desktopStreamId = deriveDesktopStreamId(context.sessionId, {
+                displayId: targetDisplay.id,
+                metadata: finalResult._meta,
+              });
+              await liveStreamActionService.annotateLiveStreamWithAction(
+                context.agentId,
+                context.sessionId,
+                desktopStreamId,
+                finalResult
+              );
+              console.log(
+                `✅ [AppClick] Annotated desktop stream ${desktopStreamId} for display ${targetDisplay.id}`
+              );
+            } else {
+              console.warn(
+                `⚠️  [AppClick] Could not find display containing click at (${screenX}, ${screenY})`
+              );
+            }
+          } catch (error) {
+            console.warn('⚠️  [AppClick] Failed to annotate desktop stream:', error);
+          }
         } catch (error) {
           console.warn('⚠️  [AppClick] Failed to annotate live stream:', error);
         }
