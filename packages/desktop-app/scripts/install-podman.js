@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { ensureHomebrew, HomebrewInstaller } = require('./install-homebrew.js');
+const PODMAN_MAC_INSTALLER_URL = 'https://github.com/containers/podman-mac-installer/releases/latest/download/podman-installer.pkg';
 
 class PodmanInstaller {
   constructor(options = {}) {
@@ -17,7 +17,6 @@ class PodmanInstaller {
       ...options,
     };
     this.logPrefix = this.options.logPrefix;
-    this.homebrewHelper = null;
   }
 
   log(message) {
@@ -87,13 +86,6 @@ class PodmanInstaller {
   }
 
   async commandExists(command) {
-    if (command === 'brew' && this.platform === 'darwin') {
-      const brewCandidates = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'];
-      if (brewCandidates.some(candidate => fs.existsSync(candidate))) {
-        return true;
-      }
-    }
-
     const check = this.platform === 'win32' ? `where ${command}` : `command -v ${command}`;
     const result = await this.runCommand(check, { quiet: true, allowFail: true });
     return result.code === 0;
@@ -141,80 +133,41 @@ class PodmanInstaller {
     return false;
   }
 
-  getHomebrewHelper() {
-    if (!this.homebrewHelper) {
-      this.homebrewHelper = new HomebrewInstaller({ logPrefix: `${this.logPrefix}:homebrew` });
-    }
-    return this.homebrewHelper;
-  }
+  async installOnMac() {
+    const downloadPath = path.join(os.tmpdir(), `podman-installer-${Date.now()}.pkg`);
 
-  async fixHomebrewPermissions() {
-    const helper = this.getHomebrewHelper();
-    const username = os.userInfo().username;
-    const candidates = [
-      path.join(os.homedir(), 'Library', 'Caches', 'Homebrew'),
-      path.join(os.homedir(), 'Library', 'Logs', 'Homebrew'),
-      '/opt/homebrew'
-    ];
+    try {
+      this.log('📥 Downloading Podman installer for macOS...');
+      const downloadResult = await this.runCommand(`curl -L -o "${downloadPath}" "${PODMAN_MAC_INSTALLER_URL}"`, {
+        allowFail: true,
+      });
 
-    const existing = candidates.filter(dir => fs.existsSync(dir));
+      if (downloadResult.code !== 0) {
+        this.warn('Failed to download Podman installer.');
+        return false;
+      }
 
-    if (existing.length === 0) {
-      return false;
-    }
+      this.log('📦 Running Podman installer (may prompt for your password)...');
+      const installResult = await this.runCommand(`sudo /usr/sbin/installer -pkg "${downloadPath}" -target /`, {
+        allowFail: true,
+      });
 
-    const quoted = existing.map(dir => `"${dir.replace(/"/g, '\\"')}"`).join(' ');
-    const command = `mkdir -p ${quoted} && chown -R ${username} ${quoted} && chmod -R ug+rwX ${quoted}`;
-
-    this.log('Fixing Homebrew directory permissions...');
-    const result = await helper.runWithPrivileges(command, { allowFail: true });
-    if (result.code === 0) {
-      this.log('Homebrew permissions repaired.');
-      return true;
-    }
-
-    this.warn('Failed to repair Homebrew permissions automatically.');
-    return false;
-  }
-
-  async installOnMac(options = {}) {
-    const { retriedPermissions = false } = options;
-
-    const homebrewReady = await ensureHomebrew({ logPrefix: `${this.logPrefix}:homebrew` });
-    if (!homebrewReady) {
-      this.warn('Homebrew setup failed or was cancelled; unable to install Podman automatically.');
-      this.warn('Install Homebrew from https://brew.sh/ or install Podman manually: https://podman.io/docs/installation');
-      return false;
-    }
-
-    this.log('Installing Podman via Homebrew (this may take a few minutes)...');
-    const installResult = await this.runCommand('brew install podman', { allowFail: true });
-
-    if (installResult.code !== 0) {
-      const combined = `${installResult.stdout}\n${installResult.stderr}`;
-      if (/already installed/i.test(combined)) {
-        this.log('Podman already installed via Homebrew.');
+      if (installResult.code === 0) {
+        this.log('Podman installation completed.');
         return true;
       }
 
-      if (!retriedPermissions && /not writable by your user/i.test(combined)) {
-        const fixed = await this.fixHomebrewPermissions();
-        if (fixed) {
-          this.log('Retrying Podman installation after repairing Homebrew permissions...');
-          return this.installOnMac({ retriedPermissions: true });
+      this.warn(`Podman installer exited with code ${installResult.code}.`);
+      return false;
+    } finally {
+      try {
+        if (fs.existsSync(downloadPath)) {
+          fs.unlinkSync(downloadPath);
         }
+      } catch (error) {
+        // Ignore cleanup errors
       }
-
-      this.warn(`Homebrew installation returned code ${installResult.code}. Attempting brew upgrade...`);
-      const upgradeResult = await this.runCommand('brew upgrade podman', { allowFail: true });
-      if (upgradeResult.code !== 0 && !/not installed/i.test(upgradeResult.stderr)) {
-        this.warn(`Homebrew upgrade failed (${upgradeResult.code}).`);
-        return false;
-      }
-      return true;
     }
-
-    return true;
   }
 
   async installOnWindows() {

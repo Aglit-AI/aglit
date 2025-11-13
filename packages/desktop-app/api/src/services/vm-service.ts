@@ -1373,8 +1373,8 @@ export class VMService {
       try {
         await execAsync('which fswatch');
       } catch {
-        console.warn('[VMService] fswatch not installed. Install with: brew install fswatch');
-        throw new Error('fswatch is required for auto-sync. Install with: brew install fswatch');
+        console.warn('[VMService] fswatch not installed. Install it from https://emcrisostomo.github.io/fswatch/ or via your system package manager.');
+        throw new Error('fswatch is required for auto-sync. Install it from https://emcrisostomo.github.io/fswatch/ or your system package manager.');
       }
 
       // Create a background process that watches for changes and syncs

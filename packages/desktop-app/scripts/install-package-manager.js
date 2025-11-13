@@ -4,7 +4,7 @@
  * Cross-Platform Package Manager Installer
  *
  * Installs the appropriate package manager for each platform:
- * - macOS: Homebrew
+ * - macOS: Built-in installers
  * - Windows: winget (built-in) or Chocolatey
  * - Linux: Uses built-in (apt, dnf, pacman, etc.)
  */
@@ -89,76 +89,6 @@ class PackageManagerInstaller {
     const check = this.platform === 'win32' ? `where ${command}` : `command -v ${command}`;
     const result = await this.runCommand(check, { quiet: true, allowFail: true });
     return result.code === 0;
-  }
-
-  // ========== macOS: Homebrew ==========
-
-  async ensureHomebrewPath() {
-    const brewPaths = ['/opt/homebrew/bin', '/usr/local/bin'];
-    const currentPath = process.env.PATH || '';
-    const parts = currentPath.split(':');
-    let updated = false;
-
-    brewPaths.forEach(dir => {
-      if (!parts.includes(dir) && fs.existsSync(dir)) {
-        parts.unshift(dir);
-        updated = true;
-      }
-    });
-
-    if (updated) {
-      process.env.PATH = parts.join(':');
-    }
-  }
-
-  async isHomebrewInstalled() {
-    if (this.platform !== 'darwin') {
-      return false;
-    }
-
-    const result = await this.runCommand('command -v brew', { allowFail: true, quiet: true });
-    if (result.code === 0) {
-      await this.ensureHomebrewPath();
-      return true;
-    }
-
-    const brewPaths = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'];
-    for (const brewPath of brewPaths) {
-      if (fs.existsSync(brewPath)) {
-        await this.ensureHomebrewPath();
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  async installHomebrew() {
-    this.log('Installing Homebrew...');
-    const installCommand =
-      '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
-
-    // On macOS, use AppleScript for admin privileges
-    const tmpScript = path.join(os.tmpdir(), `install-brew-${Date.now()}.sh`);
-    fs.writeFileSync(tmpScript, installCommand, 'utf8');
-
-    try {
-      const result = await this.runCommand(`bash ${tmpScript}`, { allowFail: true });
-
-      if (result.code === 0 || (await this.isHomebrewInstalled())) {
-        this.log('✅ Homebrew installed successfully');
-        return true;
-      }
-
-      this.warn('Homebrew installation failed or was cancelled');
-      return false;
-    } finally {
-      try {
-        fs.unlinkSync(tmpScript);
-      } catch (e) {
-        /* ignore */
-      }
-    }
   }
 
   // ========== Windows: winget/Chocolatey ==========
@@ -257,10 +187,7 @@ class PackageManagerInstaller {
   async getAvailablePackageManager() {
     switch (this.platform) {
       case 'darwin':
-        if (await this.isHomebrewInstalled()) {
-          return { name: 'homebrew', command: 'brew', available: true };
-        }
-        return { name: 'homebrew', command: 'brew', available: false };
+        return { name: 'macos', command: null, available: true };
 
       case 'win32':
         if (await this.isWingetAvailable()) {
@@ -296,7 +223,8 @@ class PackageManagerInstaller {
 
     switch (this.platform) {
       case 'darwin':
-        return await this.installHomebrew();
+        this.log('macOS does not require an additional package manager. Skipping.');
+        return true;
 
       case 'win32':
         if (await this.isWingetAvailable()) {
@@ -334,9 +262,9 @@ class PackageManagerInstaller {
 
     let command;
     switch (pm.name) {
-      case 'homebrew':
-        command = `brew install ${packageName}`;
-        break;
+      case 'macos':
+        this.warn('Automatic package installation is not supported on macOS. Please install dependencies via their official installers.');
+        return false;
       case 'winget':
         command = `winget install ${packageName} --accept-package-agreements --accept-source-agreements`;
         break;
