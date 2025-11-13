@@ -50,6 +50,62 @@ export interface DesktopStreamController {
 
 const DESKTOP_STREAM_KEY = 'desktop';
 
+export const shouldShowDesktopPreparingPlaceholder = (
+  existingState: Record<string, unknown> | null,
+  streamId: string
+): boolean => {
+  if (!existingState) {
+    return true;
+  }
+  const rawEntry = existingState[streamId];
+  if (!rawEntry || typeof rawEntry !== 'object') {
+    return true;
+  }
+
+  const entry = rawEntry as Record<string, unknown>;
+  const status = typeof entry['status'] === 'string' ? (entry['status'] as string) : null;
+  if (!status || status !== 'ended') {
+    return true;
+  }
+
+  const media =
+    entry['media'] && typeof entry['media'] === 'object'
+      ? (entry['media'] as Record<string, unknown>)
+      : null;
+  const recording =
+    entry['recording'] && typeof entry['recording'] === 'object'
+      ? (entry['recording'] as Record<string, unknown>)
+      : null;
+
+  let hasPersistedReplay = Boolean(recording);
+
+  if (media) {
+    const mediaKind =
+      typeof media['kind'] === 'string' ? (media['kind'] as string).toLowerCase() : '';
+    const mediaPath = typeof media['path'] === 'string' ? (media['path'] as string) : '';
+    if (mediaKind && mediaKind !== 'text' && mediaPath.length > 0) {
+      hasPersistedReplay = true;
+    }
+
+    const metadata =
+      media['metadata'] && typeof media['metadata'] === 'object'
+        ? (media['metadata'] as Record<string, unknown>)
+        : null;
+    if (metadata) {
+      const frameCount = metadata['frameCount'];
+      if (typeof frameCount === 'number' && frameCount > 0) {
+        hasPersistedReplay = true;
+      }
+      const frames = metadata['frames'];
+      if (Array.isArray(frames) && frames.length > 0) {
+        hasPersistedReplay = true;
+      }
+    }
+  }
+
+  return !hasPersistedReplay;
+};
+
 export const createDesktopStreamController = (
   deps: DesktopStreamControllerDeps
 ): DesktopStreamController => {
@@ -198,6 +254,11 @@ export const createDesktopStreamController = (
       startedAt: Date.now(),
     });
 
+    const existingLiveStreamState: Record<string, unknown> | null =
+      agentId && typeof agentId === 'string'
+        ? (liveStreamStateService.loadState(agentId, sessionId) as Record<string, unknown>)
+        : null;
+
     const unsubscribeFunctions: Array<() => Promise<void>> = [];
     const windowIds: string[] = [];
     const streamEntries: Array<{
@@ -224,6 +285,20 @@ export const createDesktopStreamController = (
       const streamId = deriveDesktopStreamId(sessionId, {
         displayId,
       } as Record<string, unknown>);
+      const displayInfo = displayInfoMap.get(displayId);
+      const captureOptions = (() => {
+        const bounds = displayInfo?.bounds;
+        if (!bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') {
+          return undefined;
+        }
+        if (bounds.width <= 0 || bounds.height <= 0) {
+          return undefined;
+        }
+        return {
+          width: Math.round(bounds.width),
+          height: Math.round(bounds.height),
+        };
+      })();
 
       // Create label with display info
       const streamLabel = `Desktop #${index + 1}`;
@@ -252,28 +327,42 @@ export const createDesktopStreamController = (
       });
 
       if (agentId) {
-        liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-          streamType: 'desktop',
-          title: streamLabel,
-          status: 'running',
-          updatedAt: Date.now(),
-          media: {
-            kind: 'text',
-            text: `Capturing ${streamLabel}…`,
-            label: streamLabel,
-            format: 'plain',
-            metadata: {
-              displayId,
-              desktopStreamMode: 'desktop',
-              streamLabel,
+        const showPreparing = shouldShowDesktopPreparingPlaceholder(
+          existingLiveStreamState,
+          streamId
+        );
+
+        if (showPreparing) {
+          liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+            streamType: 'desktop',
+            title: streamLabel,
+            status: 'running',
+            updatedAt: Date.now(),
+            media: {
+              kind: 'text',
+              text: `Capturing ${streamLabel}…`,
+              label: streamLabel,
+              format: 'plain',
+              metadata: {
+                displayId,
+                desktopStreamMode: 'desktop',
+                streamLabel,
+              },
             },
-          },
-        });
+          });
+        } else {
+          verboseLog(
+            '♻️ [DesktopStreamController] Preserving previous desktop snapshot until new frames arrive',
+            {
+              streamId,
+              sessionId,
+            }
+          );
+        }
 
         // Frames are automatically persisted every 1.5s - no continuous recording needed
       }
 
-      const displayInfo = displayInfoMap.get(displayId);
       const unsubscribe = await desktopCapturerService.startDisplayCapture(
         displayId,
         frame => {
@@ -371,8 +460,8 @@ export const createDesktopStreamController = (
         {
           format: 'jpeg',
           quality: 60,
-          width: displayInfo?.bounds.width || 1920,
-          height: displayInfo?.bounds.height || 1080,
+          width: captureOptions?.width ?? displayInfo?.bounds.width ?? 1920,
+          height: captureOptions?.height ?? displayInfo?.bounds.height ?? 1080,
         }
       );
 

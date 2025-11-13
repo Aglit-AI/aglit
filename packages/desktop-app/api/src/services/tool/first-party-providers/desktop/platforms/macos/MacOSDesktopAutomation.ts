@@ -33,6 +33,9 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private prewarmPromise: Promise<void> | null = null;
   private accessibilityVerified = false;
   private systemEventsReady = false;
+  private displayCache: { timestamp: number; displays: DisplayInfo[] } | null = null;
+  private displayRefreshPromise: Promise<DisplayInfo[]> | null = null;
+  private static readonly DISPLAY_CACHE_TTL = 30_000;
 
   async prewarm(): Promise<void> {
     if (process.platform !== 'darwin') {
@@ -268,52 +271,32 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async getDisplays(): Promise<DisplayInfo[]> {
     this.ensureMacPlatform();
     await this.prewarm();
-    try {
-      const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json', {
-        timeout: 10000,
+
+    const now = Date.now();
+    if (
+      this.displayCache &&
+      now - this.displayCache.timestamp < MacOSDesktopAutomation.DISPLAY_CACHE_TTL &&
+      this.displayCache.displays.length
+    ) {
+      return this.displayCache.displays;
+    }
+
+    if (!this.displayRefreshPromise) {
+      this.displayRefreshPromise = this.fetchDisplays().finally(() => {
+        this.displayRefreshPromise = null;
       });
-      const data = JSON.parse(stdout);
+    }
 
-      const displays: DisplayInfo[] = [];
-      let displayId = 1;
-      let offsetX = 0;
-
-      const displaysData = data.SPDisplaysDataType?.[0]?.spdisplays_ndrvs || [];
-
-      for (const display of displaysData) {
-        const resolution = display._spdisplays_resolution || 'Unknown';
-        const [widthStr, heightStr] = resolution.split(' x ').map((s: string) => s.trim());
-        const width = parseInt(widthStr, 10) || 1920;
-        const height = parseInt(heightStr, 10) || 1080;
-
-        displays.push({
-          id: displayId,
-          resolution,
-          primary: displayId === 1,
-          bounds: {
-            x: offsetX,
-            y: 0,
-            width,
-            height,
-          },
-        });
-
-        offsetX += width;
-        displayId += 1;
-      }
-
-      if (displays.length === 0) {
-        displays.push({
-          id: 1,
-          resolution: '1920x1080',
-          primary: true,
-          bounds: { x: 0, y: 0, width: 1920, height: 1080 },
-        });
-      }
-
+    try {
+      const displays = await this.displayRefreshPromise;
+      this.displayCache = { timestamp: Date.now(), displays };
       return displays;
     } catch (error) {
-      console.error('❌ [MacOSAutomation] Failed to get display information:', error);
+      console.error('❌ [MacOSAutomation] Failed to refresh display information:', error);
+      if (this.displayCache?.displays?.length) {
+        console.warn('⚠️ [MacOSAutomation] Falling back to cached display layout');
+        return this.displayCache.displays;
+      }
       return [
         {
           id: 1,
@@ -323,6 +306,52 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         },
       ];
     }
+  }
+
+  private async fetchDisplays(): Promise<DisplayInfo[]> {
+    const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json', {
+      timeout: 10000,
+    });
+    const data = JSON.parse(stdout);
+
+    const displays: DisplayInfo[] = [];
+    let displayId = 1;
+    let offsetX = 0;
+
+    const displaysData = data.SPDisplaysDataType?.[0]?.spdisplays_ndrvs || [];
+
+    for (const display of displaysData) {
+      const resolution = display._spdisplays_resolution || 'Unknown';
+      const [widthStr, heightStr] = resolution.split(' x ').map((s: string) => s.trim());
+      const width = parseInt(widthStr, 10) || 1920;
+      const height = parseInt(heightStr, 10) || 1080;
+
+      displays.push({
+        id: displayId,
+        resolution,
+        primary: displayId === 1,
+        bounds: {
+          x: offsetX,
+          y: 0,
+          width,
+          height,
+        },
+      });
+
+      offsetX += width;
+      displayId += 1;
+    }
+
+    if (displays.length === 0) {
+      displays.push({
+        id: 1,
+        resolution: '1920x1080',
+        primary: true,
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      });
+    }
+
+    return displays;
   }
 
   async getCursorPosition(): Promise<{ x: number; y: number }> {

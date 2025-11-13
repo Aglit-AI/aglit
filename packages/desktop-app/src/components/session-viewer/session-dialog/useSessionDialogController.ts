@@ -46,6 +46,7 @@ import {
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+import { resolveTerminalTitle } from './terminalTitle';
 
 const ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS = false;
 
@@ -1223,13 +1224,13 @@ const snapshotToLiveStreamEntry = (
     streamType = 'terminal';
   }
 
-  const terminalTitle =
-    (canonicalTerminalSuffix && canonicalTerminalSuffix.trim()) ||
-    (typeof terminalMetadata?.terminalStreamId === 'string' &&
-    terminalMetadata.terminalStreamId.trim().length > 0
-      ? (terminalMetadata.terminalStreamId as string).trim()
-      : null) ||
-    'Terminal';
+  const terminalTitle = resolveTerminalTitle(
+    snapshot.title,
+    canonicalTerminalSuffix,
+    typeof terminalMetadata?.terminalStreamId === 'string'
+      ? (terminalMetadata.terminalStreamId as string)
+      : null
+  );
   const title =
     looksTerminal || streamType === 'terminal' ? terminalTitle : snapshot.title || 'Live Stream';
 

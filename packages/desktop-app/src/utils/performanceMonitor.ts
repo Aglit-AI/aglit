@@ -7,6 +7,52 @@ import { useEffect, useRef } from 'react';
 
 // Allow enabling in production via env var
 const isEnabled = import.meta.env.DEV || import.meta.env.VITE_ENABLE_PERFORMANCE_MONITORING === 'true';
+const VERBOSE_STORAGE_KEY = 'AGLIT_VERBOSE_PERF';
+
+const getStoredVerbosePreference = (): boolean => {
+  if (typeof window === 'undefined' || !window?.localStorage) {
+    return false;
+  }
+  try {
+    return window.localStorage.getItem(VERBOSE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+const envWarnLimit = Number.parseInt(
+  import.meta.env.VITE_PERFORMANCE_MONITOR_WARNINGS_PER_COMPONENT ?? '1',
+  10
+);
+const defaultWarningsPerComponent = Number.isFinite(envWarnLimit) ? Math.max(0, envWarnLimit) : 1;
+const forceVerboseLogging =
+  import.meta.env.VITE_PERFORMANCE_VERBOSE_LOGGING === 'true' || getStoredVerbosePreference();
+const warningsPerComponentLimit = forceVerboseLogging ? Number.POSITIVE_INFINITY : defaultWarningsPerComponent;
+const isRealtimeLoggingEnabled = isEnabled && warningsPerComponentLimit > 0;
+const componentWarningUsage = new Map<string, number>();
+
+const logPerformanceWarning = (componentName: string, messageFactory: () => void) => {
+  if (!isRealtimeLoggingEnabled) {
+    return;
+  }
+
+  const currentUsage = componentWarningUsage.get(componentName) ?? 0;
+  if (currentUsage >= warningsPerComponentLimit) {
+    return;
+  }
+
+  componentWarningUsage.set(componentName, currentUsage + 1);
+  messageFactory();
+
+  if (
+    Number.isFinite(warningsPerComponentLimit) &&
+    componentWarningUsage.get(componentName) === warningsPerComponentLimit
+  ) {
+    console.warn(
+      `⚠️ [Performance] Suppressing additional "${componentName}" warnings. Run __debug.enableVerboseLogging() for full output.`
+    );
+  }
+};
 
 // Track component render counts
 const renderCounts = new Map<string, number>();
@@ -35,7 +81,9 @@ export function useRenderCount(componentName: string) {
   useEffect(() => {
     const newCount = renderCounts.get(componentName) || 0;
     if (newCount > 10 && newCount % 10 === 0) {
-      console.warn(`⚠️ [Performance] ${componentName} has rendered ${newCount} times`);
+      logPerformanceWarning(componentName, () =>
+        console.warn(`⚠️ [Performance] ${componentName} has rendered ${newCount} times`)
+      );
     }
   });
 }
@@ -58,7 +106,9 @@ export function useRenderTime(componentName: string) {
     // Warn on slow renders (configurable threshold)
     const threshold = import.meta.env.VITE_PERFORMANCE_WARN_MS || 16;
     if (renderTime > threshold) {
-      console.warn(`🐌 [Performance] ${componentName} took ${renderTime.toFixed(2)}ms to render`);
+      logPerformanceWarning(componentName, () =>
+        console.warn(`🐌 [Performance] ${componentName} took ${renderTime.toFixed(2)}ms to render`)
+      );
     }
 
     startTime.current = performance.now();
@@ -151,6 +201,7 @@ export function resetPerformanceStats() {
   stateUpdates.clear();
   stateUpdateTimes.clear();
   memorySnapshots.length = 0;
+  componentWarningUsage.clear();
   console.log('🧹 [Performance] Stats reset');
 }
 

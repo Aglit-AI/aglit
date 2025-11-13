@@ -403,6 +403,11 @@ function SessionViewerLiveStreamWindowComponent({
     stream.kind === 'terminal' ||
     (streamMedia?.kind === 'text' && streamMedia.format === 'ansi') ||
     stream.id.includes(':terminal');
+  const terminalSnapshotText =
+    isTerminalStream && streamMedia?.kind === 'text'
+      ? stripTruncationNotice(streamMedia.text ?? '')
+      : '';
+  const hasTerminalSnapshot = terminalSnapshotText.length > 0;
 
   // Frame-based playback for desktop/app/browser streams
   const isDesktopOrAppStream =
@@ -1302,6 +1307,7 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return null;
   }, [isSessionPaused, isStreamActive, streamFinished]);
+  const terminalLiveEnabled = Boolean(owningSessionId && liveModeAvailable);
 
   const streamRecording = stream.recording ?? null;
   const combinedMetadataRecord =
@@ -3333,28 +3339,40 @@ function SessionViewerLiveStreamWindowComponent({
               </div>
             )
           ) : isTerminalStream ? (
-            owningSessionId && isStreamActive ? (
-              <InteractiveTerminalStream
-                sessionId={owningSessionId}
-                streamId={streamId}
-                title={stream.title}
-                terminalSessionId={terminalSessionId ?? owningSessionId ?? undefined}
-                metadata={
-                  typeof mediaMetadata === 'object' && mediaMetadata !== null
-                    ? (mediaMetadata as Record<string, unknown>)
-                    : undefined
-                }
-                agentId={streamAgentId ?? undefined}
-              />
-            ) : streamMedia?.kind === 'text' ? (
-              <TerminalStreamView
-                content={streamMedia.text}
-                className="h-full"
-                variant="full"
-                title={stream.title ?? 'Terminal'}
-                showHeader={false}
-                streamId={streamId}
-              />
+            owningSessionId ? (
+              <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
+                <InteractiveTerminalStream
+                  sessionId={owningSessionId}
+                  streamId={streamId}
+                  title={stream.title}
+                  terminalSessionId={terminalSessionId ?? owningSessionId ?? undefined}
+                  metadata={
+                    typeof mediaMetadata === 'object' && mediaMetadata !== null
+                      ? (mediaMetadata as Record<string, unknown>)
+                      : undefined
+                  }
+                  agentId={streamAgentId ?? undefined}
+                  isLive={terminalLiveEnabled}
+                  initialContent={terminalSnapshotText}
+                />
+                {!terminalLiveEnabled && !hasTerminalSnapshot ? (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center border border-dashed border-slate-700 bg-slate-900/80 px-4 text-center text-sm font-semibold text-slate-200">
+                    {liveModeDisabledReason ?? 'Live stream is unavailable.'}
+                  </div>
+                ) : null}
+              </div>
+            ) : hasTerminalSnapshot ? (
+              <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                <TerminalStreamView
+                  content={terminalSnapshotText}
+                  className="h-full"
+                  variant="full"
+                  title={stream.title ?? 'Terminal'}
+                  showHeader={false}
+                  streamId={streamId}
+                  interactive={false}
+                />
+              </div>
             ) : (
               <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm text-slate-400">
                 Terminal view unavailable.
@@ -3980,15 +3998,19 @@ interface InteractiveTerminalStreamProps {
   terminalSessionId?: string;
   metadata?: Record<string, unknown>;
   agentId?: string | null;
+  isLive?: boolean;
+  initialContent?: string;
 }
 
-function InteractiveTerminalStream({
+const InteractiveTerminalStream = memo(function InteractiveTerminalStream({
   sessionId,
   streamId,
   title,
   terminalSessionId,
   metadata,
   agentId,
+  isLive = true,
+  initialContent,
 }: InteractiveTerminalStreamProps) {
   const { content, lastChunk, lastChunkRevision, sendInput, resize } = useTerminalStream({
     sessionId,
@@ -3997,7 +4019,10 @@ function InteractiveTerminalStream({
     terminalSessionId,
     metadata: metadata ?? null,
     agentId,
+    initialContent,
   });
+
+  const interactive = Boolean(isLive);
 
   return (
     <TerminalStreamView
@@ -4005,12 +4030,13 @@ function InteractiveTerminalStream({
       chunk={lastChunk}
       chunkRevision={lastChunkRevision}
       className="h-full w-full"
-      interactive
-      onInput={sendInput}
+      interactive={interactive}
+      onInput={interactive ? sendInput : undefined}
       onResize={resize}
       showHeader={false}
       title={title ?? 'Terminal'}
       streamId={streamId}
     />
   );
-}
+});
+InteractiveTerminalStream.displayName = 'InteractiveTerminalStream';
