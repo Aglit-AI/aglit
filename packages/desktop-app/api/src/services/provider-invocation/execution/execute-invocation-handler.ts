@@ -1019,6 +1019,17 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   `⚠️ [ProviderInvocationRouter] Failed to stop streams during session completion for ${actualSessionId}:`,
                   streamStopError
                 );
+              } finally {
+                if (desktopCapturerService) {
+                  try {
+                    await desktopCapturerService.stopAllCaptures();
+                  } catch (cleanupError) {
+                    console.warn(
+                      `⚠️ [ProviderInvocationRouter] Failed to cleanup desktop captures for ${actualSessionId}:`,
+                      cleanupError
+                    );
+                  }
+                }
               }
               const preparationPromise = startSessionReplayFinalization();
               if (preparationPromise) {

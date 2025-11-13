@@ -305,7 +305,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     }
 
     if (windows.length > 0) {
-      verboseLog('🪟 [AppStreamController] listWindows returned windows', {
+      console.log('🪟 [AppStreamController] listWindows returned windows', {
         bundleId,
         count: windows.length,
         windows: windows.slice(0, 10).map(window => ({
@@ -318,7 +318,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         })),
       });
     } else {
-      verboseLog('🪟 [AppStreamController] listWindows returned no windows', {
+      console.log('🪟 [AppStreamController] listWindows returned no windows', {
         bundleId,
       });
     }
@@ -375,7 +375,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     const windowPool = captureableWindows.length > 0 ? captureableWindows : windows;
 
     // Log all windows before prioritization for debugging
-    verboseLog(`🪟 [AppStreamController] Window candidates for ${bundleId}:`,
+    console.log(`🪟 [AppStreamController] Window candidates for ${bundleId}:`,
       windowPool.map((w: any) => ({
         id: w.id,
         title: w.name || w.title,
@@ -410,7 +410,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     // Log selected window
     if (prioritizedWindows.length > 0) {
       const selected = prioritizedWindows[0];
-      verboseLog(`✅ [AppStreamController] Selected window for ${bundleId}:`, {
+      console.log(`✅ [AppStreamController] Selected window for ${bundleId}:`, {
         id: selected.id,
         title: selected.name || selected.title,
         frontmost: selected.frontmost,

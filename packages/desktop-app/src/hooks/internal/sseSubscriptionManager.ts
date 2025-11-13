@@ -266,6 +266,17 @@ class SSESubscriptionManager {
       // Cast to string to allow comparison with legacy 'completed' status that might exist in runtime data
       const normalizedStatus = (snapshot.status as string) === 'completed' ? 'ended' : snapshot.status;
 
+      if (normalizedStatus === 'ended' || normalizedStatus === 'stopped') {
+        console.log(`🛑 [SSEManager] Filtering ended session from active map:`, {
+          sessionId,
+          status: normalizedStatus,
+        });
+        sessionEventsManager.unsubscribeFromSession(sessionId);
+        hasStopOrEndTransition = true;
+        currentSessionIds.delete(sessionId);
+        continue;
+      }
+
       const session: ActiveSession = {
         streamId: snapshot.streamId,
         agentId: snapshot.agentId,
