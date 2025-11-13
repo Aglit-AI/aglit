@@ -2938,7 +2938,9 @@ export function useSessionDialogController({
   const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
   const storeActiveSession = storeSessionKey ? activeSessionsMap[storeSessionKey] : undefined;
   const storeSessionEnded = storeSessionKey ? Boolean(endedSessionsMap[storeSessionKey]) : false;
-  const isStoppedSession = storeSessionEnded;
+  const storeSessionStopped =
+    Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
+  const isStoppedSession = storeSessionEnded || storeSessionStopped;
 
   const updateStreamingOutput = useCallback((updater: (prev: string) => string) => {
     setStreamingOutput(prev => updater(prev));
@@ -2980,6 +2982,7 @@ export function useSessionDialogController({
   }, [
     isStoppedSession,
     storeSessionEnded,
+    storeSessionStopped,
     storeActiveSession?.status,
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.isStreaming,
