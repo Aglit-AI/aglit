@@ -355,27 +355,28 @@ export function SetupStepperDialog({
     return providerSelection ?? 'the selected provider';
   }, [providerSelection]);
 
-  const providerTerminalElement = (
-    <InteractiveTerminal
-      key={`provider-${providerSelection ?? 'none'}`}
-      title="Provider Login Terminal"
-      autoLaunch={isOpen && currentStep === 'provider' && Boolean(providerSelection)}
-      launchTerminal={launchProviderTerminal}
-      metadata={{ privacyMode: 'private' }}
-      inline
-      instructions={
-        <div className="space-y-2">
-          <p>
-            Follow the CLI prompts to authenticate <span className="font-semibold">{providerLabel}</span>.
-            Once the CLI reports success, type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
-          </p>
-        </div>
-      }
-      restartLabel="Open CLI"
-      onStatusChange={handleProviderTerminalStatus}
-      onLaunchError={error => setProviderStepError(error.message)}
-    />
-  );
+  const providerTerminalElement =
+    currentStep === 'provider' && providerSelection ? (
+      <InteractiveTerminal
+        key={`provider-${currentStep}-${providerSelection}`}
+        title="Provider Login Terminal"
+        autoLaunch={isOpen && Boolean(providerSelection)}
+        launchTerminal={launchProviderTerminal}
+        metadata={{ privacyMode: 'private' }}
+        inline
+        instructions={
+          <div className="space-y-2">
+            <p>
+              Follow the CLI prompts to authenticate <span className="font-semibold">{providerLabel}</span>.
+              Once the CLI reports success, type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
+            </p>
+          </div>
+        }
+        restartLabel="Open CLI"
+        onStatusChange={handleProviderTerminalStatus}
+        onLaunchError={error => setProviderStepError(error.message)}
+      />
+    ) : null;
 
   const dependencyTerminalElement = (
     <InteractiveTerminal
