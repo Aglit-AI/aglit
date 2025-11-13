@@ -115,6 +115,8 @@ interface BrowserProfileSessionRecord {
   status: 'active' | 'ended';
   recordingPath?: string;
   thumbnailPath?: string;
+  browserId?: string;
+  streamId?: string;
 }
 
 interface SelfAutomationConfig {
@@ -357,6 +359,35 @@ export class BrowserService {
     }
     const normalized = browserId.trim();
     return normalized.length > 0 ? normalized : 'default';
+  }
+
+  private buildBrowserStreamId(sessionId: string, browserId?: string): string {
+    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    return `${sessionId}:browser:${normalizedBrowserId}`;
+  }
+
+  private ensureRecordStreamMetadata(
+    record: BrowserProfileSessionRecord,
+    session?: BrowserSession | null
+  ): void {
+    if (!record) {
+      return;
+    }
+
+    const sessionBrowserId = session?.browserId;
+    const normalizedBrowserId = record.browserId
+      ? this.normalizeBrowserId(record.browserId)
+      : sessionBrowserId
+        ? this.normalizeBrowserId(sessionBrowserId)
+        : undefined;
+
+    if (normalizedBrowserId) {
+      record.browserId = normalizedBrowserId;
+    }
+
+    if (!record.streamId && normalizedBrowserId) {
+      record.streamId = this.buildBrowserStreamId(record.sessionId, normalizedBrowserId);
+    }
   }
 
   private async configureDevtoolsPreferences(sessionProfilePath: string): Promise<void> {
@@ -643,6 +674,7 @@ export class BrowserService {
     } catch {
       currentUrl = undefined;
     }
+    const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
 
     return {
       sessionId: session.sessionId,
@@ -652,6 +684,8 @@ export class BrowserService {
       startTime: session.createdAt.toISOString(),
       lastUrl: currentUrl,
       status: 'active',
+      browserId: normalizedBrowserId,
+      streamId: this.buildBrowserStreamId(session.sessionId, normalizedBrowserId),
     };
   }
 
@@ -665,6 +699,7 @@ export class BrowserService {
       history.set(session.sessionId, this.createProfileSessionRecord(session));
     } else {
       const record = history.get(session.sessionId)!;
+      this.ensureRecordStreamMetadata(record, session);
       record.status = 'active';
       record.endTime = undefined;
       try {
@@ -710,6 +745,7 @@ export class BrowserService {
     record.endTime = new Date().toISOString();
     record.recordingPath = recordingPath;
     record.thumbnailPath = thumbnailPath;
+    this.ensureRecordStreamMetadata(record, session);
     try {
       record.lastUrl = session.page.url();
     } catch {
@@ -5361,6 +5397,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const durationMs = record.endTime
         ? new Date(record.endTime).getTime() - new Date(record.startTime).getTime()
         : undefined;
+      this.ensureRecordStreamMetadata(record, activeSession ?? null);
 
       return {
         sessionId: record.sessionId,
@@ -5377,6 +5414,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         durationMs,
         recordingPath: record.recordingPath,
         thumbnailPath: record.thumbnailPath,
+        streamId: record.streamId,
       };
     });
 
@@ -8332,6 +8370,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     if (profileRecord?.record) {
       const { profileId, record } = profileRecord;
+      this.ensureRecordStreamMetadata(record, session ?? null);
       let changed = false;
       if (recordingPath && record.recordingPath !== recordingPath) {
         record.recordingPath = recordingPath;

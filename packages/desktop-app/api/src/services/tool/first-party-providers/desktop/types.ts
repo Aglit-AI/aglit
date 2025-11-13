@@ -69,9 +69,14 @@ export interface DisplayInfo {
 }
 
 /**
- * Click types supported
+ * Mouse click types supported by all platforms
  */
 export type ClickType = 'left' | 'right' | 'double';
+
+/**
+ * Extended click actions available to tools (includes gesture support)
+ */
+export type ClickActionType = ClickType | 'touchpad_expand';
 
 export type MenuBarTarget =
   | 'app'

@@ -17,7 +17,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture the current state of every connected display and return per-screen screenshots plus metadata. Ideal for multi-monitor diagnostics or verifying desktop-wide automations.';
+    return 'Capture the current state of every connected display and return per-screen screenshots plus metadata. Ideal for multi-monitor diagnostics or verifying desktop-wide automations. ⚠️ Each capture inlines base64 images and can consume tens of thousands of tokens—reserve it for visual bugs and lean on accessibility/metadata tools (e.g., `1p_app_accessibility_tree`, cursor/display introspection) whenever textual context is enough.';
   }
 
   get shortDescription(): string {

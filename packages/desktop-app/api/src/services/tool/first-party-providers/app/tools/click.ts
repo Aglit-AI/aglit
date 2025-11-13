@@ -4,12 +4,14 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { DesktopService } from '../../../../core/desktop-service';
-import { ClickType, DesktopWindow, DisplayInfo } from '../../desktop/types';
+import { ClickType, ClickActionType, DesktopWindow, DisplayInfo } from '../../desktop/types';
 import {
   buildClickResourceLink,
   ClickAnnotationInput,
   ClickPhase,
 } from '../../../../../utils/click-annotation';
+
+const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 
 /**
@@ -71,8 +73,9 @@ export class AppClickTool extends BaseDesktopTool {
         },
         clickType: {
           type: 'string',
-          enum: ['left', 'right', 'double'],
-          description: 'Type of click to perform (default: left)',
+          enum: CLICK_TYPE_VALUES,
+          description:
+            'Type of click to perform (default: left). Use "touchpad_expand" for the macOS smart zoom gesture.',
           default: 'left',
         },
         windowId: {
@@ -105,8 +108,8 @@ export class AppClickTool extends BaseDesktopTool {
       throw new Error('x and y must be non-negative');
     }
 
-    if (args.clickType && !['left', 'right', 'double'].includes(args.clickType)) {
-      throw new Error('clickType must be one of: left, right, double');
+    if (args.clickType && !CLICK_TYPE_VALUES.includes(args.clickType)) {
+      throw new Error('clickType must be one of: left, right, double, touchpad_expand');
     }
 
     if (args.windowId !== undefined) {
@@ -151,7 +154,7 @@ export class AppClickTool extends BaseDesktopTool {
         (windowId !== undefined ? 'window' : 'screen');
       const inputX = args.x;
       const inputY = args.y;
-      const clickType: ClickType = args.clickType || 'left';
+      const clickType: ClickActionType = (args.clickType as ClickActionType) || 'left';
       let coordinateReinterpreted = false;
 
       // Get app name for logging
@@ -350,10 +353,16 @@ export class AppClickTool extends BaseDesktopTool {
         }
       }
 
-      // Delegate to platform-specific automation implementation
-      await this.desktopService.click(screenX, screenY, clickType);
-      const method = this.desktopService.getAutomationMethod();
-      console.log(`✅ [AppClick] Click performed using ${method}`);
+      let method: string;
+      if (clickType === 'touchpad_expand') {
+        await this.desktopService.touchpadExpand(screenX, screenY);
+        method = 'touchpad_expand';
+        console.log('✅ [AppClick] Touchpad expand gesture performed');
+      } else {
+        await this.desktopService.click(screenX, screenY, clickType);
+        method = this.desktopService.getAutomationMethod();
+        console.log(`✅ [AppClick] Click performed using ${method}`);
+      }
 
       const windowCapturePromise: Promise<WindowCapture | null> = targetWindow
         ? this.captureWindowWithGrace(

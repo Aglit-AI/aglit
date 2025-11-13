@@ -672,6 +672,12 @@ export class AgentManagementService {
       toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
     }));
 
+    const rootAgentIndex = normalizedAgents.findIndex(agent => agent.id === ROOT_AGENT_ID);
+    if (rootAgentIndex > 0) {
+      const [rootAgent] = normalizedAgents.splice(rootAgentIndex, 1);
+      normalizedAgents.unshift(rootAgent);
+    }
+
     const hydratedAgents = await Promise.all(
       normalizedAgents.map(agent => this.hydrateRootAgentTools(agent))
     );

@@ -682,12 +682,25 @@ export class BrowserProfileService {
     if (existingById) {
       const existingSecurity = existingById.settings?.securitySettings || {};
       const metadata = existingById.settings?.metadata || {};
+      const definitionSessionOptions = definitionSettingsRest.sessionOptions as
+        | BrowserProfileSettings['sessionOptions']
+        | undefined;
+      const existingSessionOptions = existingById.settings?.sessionOptions;
+      const normalizedExistingShared =
+        typeof existingSessionOptions?.sharedProfileData === 'boolean'
+          ? existingSessionOptions.sharedProfileData
+          : true;
+      const sessionOptionsChanged =
+        typeof definitionSessionOptions?.sharedProfileData === 'boolean' &&
+        definitionSessionOptions.sharedProfileData !== normalizedExistingShared;
       const needsUpdate =
         existingById.name !== definition.name ||
         existingById.description !== definition.description ||
         metadata.slug !== definition.slug ||
         metadata.managed !== true ||
-        JSON.stringify(existingSecurity.allowedOrigins || []) !== JSON.stringify(definitionSecurity.allowedOrigins || []);
+        JSON.stringify(existingSecurity.allowedOrigins || []) !==
+          JSON.stringify(definitionSecurity.allowedOrigins || []) ||
+        sessionOptionsChanged;
 
       if (!needsUpdate) {
         return;

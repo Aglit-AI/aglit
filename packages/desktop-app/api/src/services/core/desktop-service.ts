@@ -8,6 +8,7 @@ import {
   CoordinateValidation,
   DesktopWindow,
   ClickType,
+  ClickActionType,
   MenuSelectionRequest,
   MenuStructureRequest,
   MenuItemNode,
@@ -322,8 +323,27 @@ export class DesktopService {
    * Click at screen coordinates
    * Delegates to platform-specific automation implementation
    */
-  async click(x: number, y: number, clickType: ClickType): Promise<void> {
+  async click(x: number, y: number, clickType: ClickActionType): Promise<void> {
+    if (clickType === 'touchpad_expand') {
+      await this.touchpadExpand(x, y);
+      return;
+    }
+
     return await this.automation.click(x, y, clickType);
+  }
+
+  /**
+   * Perform the macOS touchpad expand (smart zoom) gesture at the current cursor location
+   */
+  async touchpadExpand(x: number, y: number): Promise<void> {
+    this.checkPlatformSupported();
+
+    if (typeof this.automation.touchpadExpand === 'function') {
+      await this.automation.touchpadExpand(x, y);
+      return;
+    }
+
+    throw new Error('Touchpad expand gesture is not supported on this platform.');
   }
 
   /**

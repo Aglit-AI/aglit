@@ -112,6 +112,10 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     }
   }
 
+  async touchpadExpand(): Promise<void> {
+    throw new Error('Touchpad expand gesture is only available on macOS.');
+  }
+
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
     const robot = await this.getRobot();
 
