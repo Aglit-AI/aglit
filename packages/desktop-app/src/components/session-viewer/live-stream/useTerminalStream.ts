@@ -242,22 +242,32 @@ export function useTerminalStream({
   const [status, setStatus] = useState<TerminalStreamStatus>('running');
   const lastSequenceRef = useRef<number>(0);
   const historyHydratedRef = useRef(false);
+  const hasRealtimeUpdatesRef = useRef(false);
+  const latestInitialContentRef = useRef(initialContent ?? '');
 
   useEffect(() => {
-    setContent(initialContent ?? '');
-    setStatus('running');
-    lastSequenceRef.current = 0;
-    historyHydratedRef.current = false;
-  }, [sessionId, streamId, initialContent]);
-
-  useEffect(() => {
-    if (!enabled) {
-      setContent(initialContent ?? '');
-      setStatus('running');
-      lastSequenceRef.current = 0;
-      historyHydratedRef.current = false;
+    latestInitialContentRef.current = initialContent ?? '';
+    if (hasRealtimeUpdatesRef.current || historyHydratedRef.current) {
+      return;
     }
-  }, [enabled, initialContent]);
+    setContent(prev => {
+      const next = latestInitialContentRef.current;
+      return prev === next ? prev : next;
+    });
+  }, [initialContent]);
+
+  const resetStreamState = useCallback(() => {
+    const seedContent = latestInitialContentRef.current;
+    hasRealtimeUpdatesRef.current = false;
+    historyHydratedRef.current = false;
+    lastSequenceRef.current = 0;
+    setContent(seedContent);
+    setStatus('running');
+  }, []);
+
+  useEffect(() => {
+    resetStreamState();
+  }, [sessionId, streamId, resetStreamState]);
 
   useEffect(() => {
     if (!enabled) {
@@ -276,7 +286,7 @@ export function useTerminalStream({
   }, [enabled, liveStreamEntry]);
 
   useEffect(() => {
-    if (!enabled || historyHydratedRef.current) {
+    if (!enabled || historyHydratedRef.current || hasRealtimeUpdatesRef.current) {
       return;
     }
 
@@ -420,6 +430,7 @@ export function useTerminalStream({
         const record = (response as { data?: { content?: string; sequence?: number } })?.data;
         if (record && typeof record.content === 'string') {
           historyHydratedRef.current = true;
+          hasRealtimeUpdatesRef.current = true;
           setContent(record.content);
           if (typeof record.sequence === 'number' && Number.isFinite(record.sequence)) {
             lastSequenceRef.current = record.sequence;
@@ -530,6 +541,7 @@ export function useTerminalStream({
       lastSequenceRef.current += 1;
     }
 
+    hasRealtimeUpdatesRef.current = true;
     setContent(prev => prev + chunkSnapshot.chunk);
   }, [chunkSnapshot?.chunk, chunkSnapshot?.revision, enabled]);
 

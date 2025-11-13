@@ -950,31 +950,33 @@ export class AppClickTool extends BaseDesktopTool {
     timeoutMs: number,
     timeoutMessage: string
   ): Promise<T> {
-    const wrapped = fn().then<
-      | { ok: true; value: T }
-      | { ok: false; error: Error }
-    >(
-      value => ({ ok: true, value }),
-      error => ({
-        ok: false,
-        error: error instanceof Error ? error : new Error(String(error)),
-      })
-    );
+    return await new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(new Error(timeoutMessage));
+      }, timeoutMs);
 
-    let timer: NodeJS.Timeout | null = null;
-    const timeoutPromise = new Promise<{ ok: false; error: Error }>(resolve => {
-      timer = setTimeout(() => resolve({ ok: false, error: new Error(timeoutMessage) }), timeoutMs);
+      fn()
+        .then(value => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        })
+        .catch(error => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        });
     });
-
-    const result = await Promise.race([wrapped, timeoutPromise]);
-    if (timer) {
-      clearTimeout(timer);
-    }
-
-    if (!result.ok) {
-      throw result.error;
-    }
-
-    return result.value;
   }
 }
