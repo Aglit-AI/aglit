@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
@@ -37,7 +37,8 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   onReorderStream,
   streamOrder,
 }: LiveStreamDockProps) {
-  const validStreams = streams.filter(
+  const deferredStreams = useDeferredValue(streams);
+  const validStreams = deferredStreams.filter(
     card => Boolean(card?.sessionId) && Boolean(card?.streamId)
   );
   const topScrollContainerRef = useRef<HTMLDivElement | null>(null);

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
@@ -1910,6 +1910,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     });
   }, [streamCards, streamOrder]);
 
+  const deferredOrderedStreamCards = useDeferredValue(orderedStreamCards);
+
   useEffect(() => {
     if (!layoutHydrated) {
       return;
@@ -1952,7 +1954,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const expandedStreamId = useMemo(() => activeStreamCard?.streamId ?? null, [activeStreamCard]);
 
   const visibleStreamCards = useMemo(() => {
-    const cards = orderedStreamCards.filter(card => {
+    const cards = deferredOrderedStreamCards.filter(card => {
       const streamId = card.streamId;
       if (!streamId) {
         return false;
@@ -1969,15 +1971,15 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       expandedStreamId,
     });
     return cards;
-  }, [orderedStreamCards, minimizedStreamIds, expandedStreamId]);
+  }, [deferredOrderedStreamCards, minimizedStreamIds, expandedStreamId]);
 
   const minimizedStreamCards = useMemo(
     () =>
-      orderedStreamCards.filter(card => {
+      deferredOrderedStreamCards.filter(card => {
         const streamId = card.streamId;
         return streamId ? minimizedStreamIds.has(streamId) : false;
       }),
-    [orderedStreamCards, minimizedStreamIds]
+    [deferredOrderedStreamCards, minimizedStreamIds]
   );
 
   const readyStreamCards = useMemo(() => {

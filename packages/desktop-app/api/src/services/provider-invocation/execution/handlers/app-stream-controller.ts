@@ -304,6 +304,25 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       lastListWindowsError = error;
     }
 
+    if (windows.length > 0) {
+      verboseLog('🪟 [AppStreamController] listWindows returned windows', {
+        bundleId,
+        count: windows.length,
+        windows: windows.slice(0, 10).map(window => ({
+          id: window.id,
+          title: window.name || window.title,
+          visible: window.visible,
+          onScreen: window.isOnScreen,
+          frontmost: window.frontmost,
+          bounds: window.bounds,
+        })),
+      });
+    } else {
+      verboseLog('🪟 [AppStreamController] listWindows returned no windows', {
+        bundleId,
+      });
+    }
+
     if (windows.length === 0) {
       for (let attempt = 1; attempt <= 3; attempt++) {
         verboseLog(`🔄 [AppStreamController] Retry ${attempt}/3 for ${bundleId}`);
@@ -356,8 +375,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     const windowPool = captureableWindows.length > 0 ? captureableWindows : windows;
 
     // Log all windows before prioritization for debugging
-    console.log(
-      `🪟 [AppStreamController] Window candidates for ${bundleId}:`,
+    verboseLog(`🪟 [AppStreamController] Window candidates for ${bundleId}:`,
       windowPool.map((w: any) => ({
         id: w.id,
         title: w.name || w.title,
@@ -392,18 +410,15 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     // Log selected window
     if (prioritizedWindows.length > 0) {
       const selected = prioritizedWindows[0];
-      console.log(
-        `✅ [AppStreamController] Selected window for ${bundleId}:`,
-        {
-          id: selected.id,
-          title: selected.name || selected.title,
-          frontmost: selected.frontmost,
-          area: computeWindowArea(selected),
-          reason: selected.frontmost
-            ? 'frontmost'
-            : `largest area (${computeWindowArea(selected)}px)`,
-        }
-      );
+      verboseLog(`✅ [AppStreamController] Selected window for ${bundleId}:`, {
+        id: selected.id,
+        title: selected.name || selected.title,
+        frontmost: selected.frontmost,
+        area: computeWindowArea(selected),
+        reason: selected.frontmost
+          ? 'frontmost'
+          : `largest area (${computeWindowArea(selected)}px)`,
+      });
     }
 
     if (prioritizedWindows.length === 0 && windows.length > 0) {
@@ -726,6 +741,17 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       for (const entry of activeStream.streams) {
         const streamLabel = entry.label ?? activeStream.toolName ?? 'App Stream';
 
+        const streamMetadata = {
+          streamMode: 'app',
+          streamKind: 'app',
+          desktopAppleBundleId: activeStream.appBundleId ?? null,
+          windowId: entry.windowId,
+          windowIndex: entry.windowIndex,
+          windowNumber: entry.windowNumber,
+          windowCount: activeStream.windowCount,
+          reason: reason ?? null,
+        };
+
         safeWrite({
           type: 'desktop_stream_end',
           data: {
@@ -739,6 +765,15 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
             windowCount: activeStream.windowCount,
             reason: reason ?? null,
             message: statusMessage,
+            streamMode: 'app',
+            metadata: streamMetadata,
+            media: {
+              kind: 'text',
+              text: statusMessage,
+              label: streamLabel,
+              format: 'plain',
+              metadata: streamMetadata,
+            },
           },
         });
 

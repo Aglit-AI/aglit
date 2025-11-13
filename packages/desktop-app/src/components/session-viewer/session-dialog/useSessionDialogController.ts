@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -116,6 +117,22 @@ const extractTerminalIdFromStreamKey = (value: string | null | undefined): strin
     return null;
   }
   return normalized;
+};
+
+const deriveLegacyTerminalAliases = (streamId: string): string[] => {
+  if (!streamId || typeof streamId !== 'string') {
+    return [];
+  }
+  const stripped = streamId.replace(/^terminal[-_:]?/i, '').trim();
+  const sanitized = sanitizeTerminalStreamId(stripped);
+  const aliases = new Set<string>();
+  if (stripped) {
+    aliases.add(stripped);
+  }
+  if (sanitized && sanitized !== stripped) {
+    aliases.add(sanitized);
+  }
+  return Array.from(aliases.values());
 };
 
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
@@ -1139,6 +1156,8 @@ const snapshotToLiveStreamEntry = (
   let hasInteractiveTerminal = false;
   let derivedTerminalId: string | null = null;
 
+  let canonicalTerminalSuffix: string | null = null;
+
   if (looksTerminal) {
     const baseMetadata =
       mediaMetadata && typeof mediaMetadata === 'object'
@@ -1161,6 +1180,8 @@ const snapshotToLiveStreamEntry = (
       baseMetadata.terminalSessionId = derivedTerminalId;
     }
 
+    canonicalTerminalSuffix = derivedTerminalId;
+
     if (typeof baseMetadata.streamSubtype !== 'string') {
       baseMetadata.streamSubtype = 'terminal_log';
     }
@@ -1169,12 +1190,20 @@ const snapshotToLiveStreamEntry = (
 
     terminalMetadata = Object.keys(baseMetadata).length > 0 ? baseMetadata : null;
 
-    const terminalStreamIdSource =
-      derivedTerminalId || extractTerminalIdFromStreamKey(rawStreamId) || rawStreamId;
-    normalizedStreamId =
-      terminalStreamIdSource && terminalStreamIdSource.trim().length > 0
-        ? terminalStreamIdSource.trim()
-        : rawStreamId;
+    const fallbackSuffix = extractTerminalIdFromStreamKey(rawStreamId);
+    canonicalTerminalSuffix =
+      canonicalTerminalSuffix || (fallbackSuffix ? canonicalTerminalId(fallbackSuffix) : null);
+
+    const canonicalStreamId = canonicalTerminalSuffix
+      ? `terminal-${canonicalTerminalSuffix}`
+      : rawStreamId && rawStreamId.trim().length > 0
+        ? rawStreamId.trim()
+        : `terminal-${sessionId ?? 'stream'}`;
+
+    normalizedStreamId = canonicalStreamId;
+    if (terminalMetadata) {
+      terminalMetadata.terminalStreamId = canonicalStreamId;
+    }
   }
 
   const rawStreamType = (snapshot.streamType ?? 'other') as SessionStreamType;
@@ -1195,7 +1224,7 @@ const snapshotToLiveStreamEntry = (
   }
 
   const terminalTitle =
-    (derivedTerminalId && derivedTerminalId.trim()) ||
+    (canonicalTerminalSuffix && canonicalTerminalSuffix.trim()) ||
     (typeof terminalMetadata?.terminalStreamId === 'string' &&
     terminalMetadata.terminalStreamId.trim().length > 0
       ? (terminalMetadata.terminalStreamId as string).trim()
@@ -1567,6 +1596,8 @@ const sanitizeStreamKey = (value: string): string =>
 
 const sanitizeStreamComponent = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
+const LIVE_STREAM_UPDATE_THROTTLE_MS = 90;
+
 const useSessionLiveStreams = (sessionId: string | null): SessionLiveStreamMap | null => {
   const [liveStreamMap, setLiveStreamMap] = useState<SessionLiveStreamMap | null>(() => {
     if (!sessionId) {
@@ -1583,12 +1614,59 @@ const useSessionLiveStreams = (sessionId: string | null): SessionLiveStreamMap |
 
     setLiveStreamMap(useSessionStreamingStore.getState().liveStreams[sessionId] ?? null);
 
+    let pendingValue: SessionLiveStreamMap | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let lastCommit = performance.now();
+
+    const flushPending = () => {
+      if (timeoutId !== null) {
+        (typeof window !== 'undefined' ? window.clearTimeout : clearTimeout)(timeoutId);
+        timeoutId = null;
+      }
+      if (pendingValue !== null) {
+        setLiveStreamMap(pendingValue);
+        pendingValue = null;
+        lastCommit = performance.now();
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (pendingValue === null) {
+        return;
+      }
+      const now = performance.now();
+      const elapsed = now - lastCommit;
+      if (elapsed >= LIVE_STREAM_UPDATE_THROTTLE_MS) {
+        flushPending();
+        return;
+      }
+      const delay = LIVE_STREAM_UPDATE_THROTTLE_MS - elapsed;
+      if (timeoutId !== null) {
+        (typeof window !== 'undefined' ? window.clearTimeout : clearTimeout)(timeoutId);
+      }
+      const schedule = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
+      timeoutId = schedule(() => {
+        timeoutId = null;
+        flushPending();
+      }, delay);
+    };
+
     const unsubscribe = useSessionStreamingStore.subscribe(state => {
-      const next = state.liveStreams[sessionId] ?? null;
-      setLiveStreamMap(next);
+      pendingValue = state.liveStreams[sessionId] ?? null;
+      scheduleFlush();
     });
 
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      if (timeoutId !== null) {
+        (typeof window !== 'undefined' ? window.clearTimeout : clearTimeout)(timeoutId);
+      }
+      if (pendingValue !== null) {
+        setLiveStreamMap(pendingValue);
+      }
+      pendingValue = null;
+      timeoutId = null;
+    };
   }, [sessionId]);
 
   return liveStreamMap;
@@ -2892,6 +2970,7 @@ export function useSessionDialogController({
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   const effectiveSessionId = sessionId ?? currentSession?.id ?? null;
   const liveStreamMap = useSessionLiveStreams(effectiveSessionId);
+  const deferredLiveStreamMap = useDeferredValue(liveStreamMap);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
 
   const refreshQueuedMessages = useCallback(
@@ -3059,6 +3138,11 @@ export function useSessionDialogController({
       snapshotEntries.forEach(entry => {
         if (entry.streamType === 'terminal') {
           streamingStore.clearLiveStream(targetSessionId, entry.streamId);
+          deriveLegacyTerminalAliases(entry.streamId).forEach(alias => {
+            if (alias && alias !== entry.streamId) {
+              streamingStore.clearLiveStream(targetSessionId, alias);
+            }
+          });
         }
         streamingStore.updateLiveStream(targetSessionId, entry);
       });
@@ -5122,7 +5206,91 @@ export function useSessionDialogController({
         return b.updatedAt - a.updatedAt;
       });
 
-    const storeEntries = liveStreamMap ? Object.values(liveStreamMap) : [];
+    const getTextLength = (entry: LiveStreamEntry): number => {
+      if (entry.media?.kind === 'text' && typeof entry.media.text === 'string') {
+        return entry.media.text.length;
+      }
+      return 0;
+    };
+
+    const deriveStreamKey = (entry: LiveStreamEntry): string => {
+      const metadata =
+        entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
+          ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+          : null;
+
+      if (metadata && typeof metadata === 'object') {
+        const terminalId =
+          typeof metadata.terminalSessionId === 'string'
+            ? metadata.terminalSessionId
+            : typeof metadata.terminalStreamId === 'string'
+              ? metadata.terminalStreamId
+              : typeof metadata.terminalId === 'string'
+                ? metadata.terminalId
+                : null;
+        if (terminalId && terminalId.trim().length > 0) {
+          return `terminal:${terminalId.trim().toLowerCase()}`;
+        }
+      }
+
+      return entry.streamId;
+    };
+
+    const shouldPreferIncomingEntry = (
+      existing: LiveStreamEntry,
+      incoming: LiveStreamEntry
+    ): boolean => {
+      if (existing.streamType === 'terminal' && incoming.streamType === 'terminal') {
+        const existingText = getTextLength(existing);
+        const incomingText = getTextLength(incoming);
+        if (incomingText > existingText + 50) {
+          return true;
+        }
+        if (existing.status === 'running' && incoming.status !== 'running') {
+          return true;
+        }
+      }
+
+      if (!existing.recording && incoming.recording) {
+        return true;
+      }
+      if (!existing.media && incoming.media) {
+        return true;
+      }
+      if (
+        incoming.status !== 'running' &&
+        (incoming.updatedAt ?? 0) > (existing.updatedAt ?? 0) + 750 &&
+        existing.status === 'running'
+      ) {
+        return true;
+      }
+
+      return false;
+    };
+
+    const mergeStreamEntries = (
+      existing: LiveStreamEntry,
+      incoming: LiveStreamEntry
+    ): LiveStreamEntry => {
+      const mergedRecording = incoming.recording ?? existing.recording ?? null;
+      const mergedMedia = incoming.media?.kind ? incoming.media : existing.media;
+      const mergedHistory =
+        Array.isArray(incoming.fileHistory) && incoming.fileHistory.length > 0
+          ? incoming.fileHistory
+          : existing.fileHistory;
+
+      return {
+        ...existing,
+        ...incoming,
+        streamId: existing.streamId,
+        title: existing.title || incoming.title,
+        media: mergedMedia,
+        recording: mergedRecording,
+        fileHistory: mergedHistory,
+      };
+    };
+
+    const storeEntries = deferredLiveStreamMap ? Object.values(deferredLiveStreamMap) : [];
     const snapshotEntries =
       currentSession?.liveStreamSnapshots && currentSession?.id
         ? Object.values(currentSession.liveStreamSnapshots)
@@ -5143,17 +5311,24 @@ export function useSessionDialogController({
       );
     };
 
-    storeEntries.forEach(entry => {
-      if (!isBlankRecorderStream(entry)) {
-        merged.set(entry.streamId, entry);
+    const insertEntry = (entry: LiveStreamEntry) => {
+      if (isBlankRecorderStream(entry)) {
+        return;
       }
-    });
+      const key = deriveStreamKey(entry);
+      const existing = merged.get(key);
+      if (!existing) {
+        merged.set(key, entry);
+        return;
+      }
 
-    snapshotEntries.forEach(entry => {
-      if (!merged.has(entry.streamId) && !isBlankRecorderStream(entry)) {
-        merged.set(entry.streamId, entry);
+      if (shouldPreferIncomingEntry(existing, entry)) {
+        merged.set(key, mergeStreamEntries(existing, entry));
       }
-    });
+    };
+
+    storeEntries.forEach(insertEntry);
+    snapshotEntries.forEach(insertEntry);
 
     if (merged.size > 0) {
       return normalizeAndSort(Array.from(merged.values()));
@@ -5162,7 +5337,7 @@ export function useSessionDialogController({
     // No live streams available
 
     return [];
-  }, [liveStreamMap, currentSession?.liveStreamSnapshots, sessionId, currentSession?.id]);
+  }, [deferredLiveStreamMap, currentSession?.liveStreamSnapshots, sessionId, currentSession?.id]);
 
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? null;

@@ -182,7 +182,7 @@ Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`
         };
       }
 
-      return this.captureTerminalOutput(session, resolvedSessionId, terminalId, context);
+      return this.captureTerminalOutput(terminalService, session, resolvedSessionId, terminalId, context);
     } catch (error: any) {
       console.error(`❌ [ViewTerminalTool] Error:`, error);
 
@@ -303,6 +303,7 @@ Use \`view_terminal\` with \`{"terminal_id": "<terminal-id>"}\` to pull the late
   }
 
   private async captureTerminalOutput(
+    terminalService: TerminalService,
     session: TerminalSession,
     sessionId: string,
     terminalId: string,
@@ -335,6 +336,32 @@ The headless stream remains the source of truth. Please recreate the session wit
 
     const events = session.eventHistory ?? [];
     const history = session.commandHistory ?? [];
+
+    const loadBacklogSnapshot = async (): Promise<string> => {
+      // Prefer in-memory backlog when available so we avoid disk reads.
+      const liveBacklog = terminalService.getTerminalBacklog(session.terminalId);
+      if (liveBacklog && liveBacklog.trim().length > 0) {
+        return liveBacklog;
+      }
+
+      if (!session.sessionId) {
+        return '';
+      }
+
+      try {
+        return await terminalService.getTerminalBacklogSnapshot(
+          session.terminalId,
+          session.sessionId,
+          session.agentId
+        );
+      } catch (snapshotError) {
+        console.warn(
+          `⚠️ [ViewTerminalTool] Failed to load backlog snapshot for ${session.terminalId}:`,
+          snapshotError
+        );
+        return '';
+      }
+    };
 
     const isFirstView =
       (session.lastDeliveredEventIndex ?? 0) === 0 &&
@@ -375,6 +402,67 @@ The headless stream remains the source of truth. Please recreate the session wit
     const hasNewOutput = newEventSegments.length > 0 || newHistorySegments.length > 0;
 
     if (!hasNewOutput && history.length === 0) {
+      const backlogSnapshot = (await loadBacklogSnapshot())?.trimEnd() ?? '';
+      const backlogHasMeaningfulOutput =
+        backlogSnapshot.length > 0 && (backlogSnapshot.includes('\n') || backlogSnapshot.length > 120);
+
+      if (backlogHasMeaningfulOutput) {
+        const maxChars = 4000;
+        const terminalBuffer =
+          backlogSnapshot.length > maxChars
+            ? '...\n' + backlogSnapshot.slice(-maxChars)
+            : backlogSnapshot;
+        const isTruncated = backlogSnapshot.length > maxChars;
+
+        session.lastDeliveredEventIndex = events.length;
+        session.lastDeliveredCommandIndex = history.length;
+        session.lastViewTimestamp = new Date();
+
+        const backlogResult: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: `**Headless Terminal Session (persisted backlog)**
+
+Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
+Working Directory: \`${session.workingDirectory}\`
+
+The live command history was unavailable, so the persisted backlog has been replayed instead${
+                isTruncated ? ' (last 4K chars).' : '.'
+              }
+
+\`\`\`
+${terminalBuffer || '(terminal is empty)'}
+\`\`\`
+
+_Source: persisted backlog_
+`,
+            },
+          ],
+          isError: false,
+          _meta: {
+            toolName: 'view_terminal',
+            sessionId,
+            terminalId,
+            headless: true,
+            bufferEntries: 0,
+            eventCount: events.length,
+            bufferSize: backlogSnapshot.length,
+            truncated: isTruncated,
+            bufferSource: 'backlog',
+            delta: false,
+            newBytes: terminalBuffer.length,
+          },
+        };
+
+        return augmentResultWithTerminalHistory(
+          backlogResult,
+          sessionId,
+          session.terminalId,
+          session.agentId
+        );
+      }
+
       const baseResult: CallToolResult = {
         content: [
           {

@@ -130,9 +130,24 @@ export const createDesktopStreamController = (
     }
 
     // Desktop provider tools (1p_desktop_*) should always trigger desktop streams
-    const toolName = typeof toolEventData.toolName === 'string' ? toolEventData.toolName : '';
-    if (!toolName.startsWith('1p_desktop_')) {
-      verboseLog('⚠️ [DesktopStreamController] Not a desktop provider tool', { toolName });
+    const toolName = typeof toolEventData?.toolName === 'string' ? toolEventData.toolName : '';
+    const isDesktopTool = toolName.startsWith('1p_desktop_');
+    const isAppTool = toolName.startsWith('1p_app_');
+    const metadata =
+      toolEventData?.metadata && typeof toolEventData.metadata === 'object'
+        ? (toolEventData.metadata as Record<string, unknown>)
+        : null;
+    const streamModeHint = (() => {
+      const rawMode =
+        (metadata?.desktopStreamMode as string | undefined) ??
+        (metadata?.streamMode as string | undefined) ??
+        (typeof toolEventData?.streamMode === 'string' ? toolEventData.streamMode : undefined);
+      return rawMode?.toLowerCase();
+    })();
+    const forceDesktopStream = streamModeHint === 'desktop' || streamModeHint === 'display';
+
+    if (!isDesktopTool && !isAppTool && !forceDesktopStream) {
+      verboseLog('⚠️ [DesktopStreamController] Not a desktop/app provider tool', { toolName });
       return;
     }
 
