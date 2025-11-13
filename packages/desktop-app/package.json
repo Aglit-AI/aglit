@@ -181,6 +181,7 @@
   "build": {
     "appId": "ai.aglit.desktop",
     "productName": "Aglit AI",
+    "artifactName": "Aglit.AI-${version}-${os}-${arch}.${ext}",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
     "compression": "maximum",

@@ -45,6 +45,10 @@ export async function enumerateWindows(filter: WindowFilter = {}): Promise<Enume
   }
 }
 
+const WINDOW_CACHE_TTL_MS = 5000;
+const windowCache = new Map<string, { timestamp: number; data: EnumeratedWindow[] }>();
+const pendingEnumerations = new Map<string, Promise<EnumeratedWindow[]>>();
+
 const SWIFT_WINDOW_ENUMERATOR = `import Foundation
 import ApplicationServices
 import AppKit
@@ -173,34 +177,59 @@ async function ensureSwiftEnumeratorScript(): Promise<string> {
 }
 
 async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
+  const filterKey = JSON.stringify(filter ?? {});
+  const now = Date.now();
+  const cached = windowCache.get(filterKey);
+  if (cached && now - cached.timestamp < WINDOW_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const pending = pendingEnumerations.get(filterKey);
+  if (pending) {
+    return pending;
+  }
+
   const startTime = Date.now();
   console.log(`🔍 [WindowEnumerator] Starting window enumeration for filter:`, filter);
   const scriptPath = await ensureSwiftEnumeratorScript();
 
-  try {
-    const env = {
-      ...process.env,
-      AGLIT_WINDOW_FILTER: JSON.stringify(filter ?? {}),
-    } as NodeJS.ProcessEnv;
-    const { stdout } = await execFileAsync('swift', [scriptPath], {
-      env,
-      timeout: 8000,
-      maxBuffer: 10 * 1024 * 1024,
-    });
-    const parsed = stdout.trim().length
-      ? (JSON.parse(stdout) as EnumeratedWindow[])
-      : [];
-    console.log(
-      `✅ [WindowEnumerator] Swift enumeration returned ${parsed.length} windows (took ${Date.now() - startTime}ms)`
-    );
-    return parsed;
-  } catch (error: any) {
-    if (error?.code === 'ENOENT') {
-      console.error('❌ [WindowEnumerator] Swift executable not found. Install Xcode Command Line Tools to enable window enumeration.');
+  const enumerationPromise = (async () => {
+    try {
+      const env = {
+        ...process.env,
+        AGLIT_WINDOW_FILTER: JSON.stringify(filter ?? {}),
+      } as NodeJS.ProcessEnv;
+      const { stdout } = await execFileAsync('swift', [scriptPath], {
+        env,
+        timeout: 8000,
+        maxBuffer: 10 * 1024 * 1024,
+      });
+      const parsed = stdout.trim().length
+        ? (JSON.parse(stdout) as EnumeratedWindow[])
+        : [];
+      console.log(
+        `✅ [WindowEnumerator] Swift enumeration returned ${parsed.length} windows (took ${Date.now() - startTime}ms)`
+      );
+      windowCache.set(filterKey, { timestamp: Date.now(), data: parsed });
+      return parsed;
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        console.error('❌ [WindowEnumerator] Swift executable not found. Install Xcode Command Line Tools to enable window enumeration.');
+      }
+      console.error('❌ [WindowEnumerator] Swift enumeration failed:', error);
+      const fallback = windowCache.get(filterKey);
+      if (fallback) {
+        console.warn('⚠️ [WindowEnumerator] Using cached window metadata after failure');
+        return fallback.data;
+      }
+      throw error;
+    } finally {
+      pendingEnumerations.delete(filterKey);
     }
-    console.error('❌ [WindowEnumerator] Swift enumeration failed:', error);
-    throw error;
-  }
+  })();
+
+  pendingEnumerations.set(filterKey, enumerationPromise);
+  return enumerationPromise;
 }
 
 async function enumerateWindowsWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
