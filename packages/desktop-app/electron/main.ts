@@ -273,14 +273,14 @@ const attachWebContentsConsoleLogging = (webContents: WebContents | undefined, l
   const cleanup = () => {
     try {
       webContents.removeListener('console-message', consoleHandler);
-      webContents.removeListener('render-process-gone', processGoneHandler);
+      webContents.removeListener('render-process-gone' as any, processGoneHandler as any);
     } catch (error) {
       log.warn(`[Renderer:${label}] failed to remove console listeners`, error);
     }
   };
 
   webContents.on('console-message', consoleHandler);
-  webContents.on('render-process-gone', processGoneHandler);
+  webContents.on('render-process-gone' as any, processGoneHandler as any);
   webContents.once('destroyed', cleanup);
 };
 
@@ -2035,6 +2035,7 @@ async function initializeServices() {
         {
           liveStreamEventStore,
           liveStreamStateService,
+          terminalService,
         },
         {
           prefix: 'session-live-streams',

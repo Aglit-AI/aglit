@@ -998,10 +998,16 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
     const unsubscribe = activeTerminalService.addStreamSubscriber(
       terminalId,
       terminalId, // sessionId same as terminalId for standalone terminals
-      (chunk: string) => {
+      payload => {
         // Send chunk as SSE event
         try {
-          res.write(`data: ${JSON.stringify({ type: 'data', data: chunk })}\n\n`);
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'data',
+              data: payload.chunk,
+              sequence: payload.sequence,
+            })}\n\n`
+          );
         } catch (error) {
           console.warn(`⚠️ [Setup] Failed to write terminal chunk to SSE stream:`, error);
         }
@@ -1021,6 +1027,32 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
   console.log('🔧 [Setup] Registering terminal stream route: GET /terminal/:terminalId/stream');
   router.get('/terminal/:terminalId/stream', terminalStreamHandler);
   registerRoute('GET', '/terminal/:terminalId/stream', terminalStreamHandler);
+
+  const getTerminalHistoryHandler = async (req: Request, res: Response) => {
+    const { terminalId } = req.params;
+    if (!terminalId) {
+      res.status(400).json({ success: false, error: 'terminalId is required' });
+      return;
+    }
+
+    const activeTerminalService = getTerminalServiceOrRespond(res);
+    if (!activeTerminalService) {
+      return;
+    }
+
+    try {
+      const record = await activeTerminalService.getTerminalHistoryRecord(
+        terminalId,
+        typeof req.query.sessionId === 'string' ? req.query.sessionId : terminalId
+      );
+      res.json({ success: true, data: record });
+    } catch (error) {
+      console.error('❌ [Setup] Failed to load terminal history:', error);
+      res.status(500).json({ success: false, error: 'Failed to load terminal history' });
+    }
+  };
+  router.get('/terminal/:terminalId/history', getTerminalHistoryHandler);
+  registerRoute('GET', '/terminal/:terminalId/history', getTerminalHistoryHandler);
 
   // Terminal input endpoint
   const terminalInputHandler = async (req: Request, res: Response) => {
