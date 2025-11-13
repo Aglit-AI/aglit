@@ -843,6 +843,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           const autoStartDesktopStream = enableAppStreamFlag;
           let browserStreamAutoStarted = false;
           let completionDetails: { exitCode: number; duration: number } | null = null;
+          let agentRequestedStop = false;
+          let agentRequestedStopReason: string | null = null;
           let sessionFinalizationPromise: Promise<void> | null = null;
           let toolErrorAbortTimer: NodeJS.Timeout | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
@@ -986,9 +988,33 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           };
 
           // Function to check if all conditions are met to send complete event
+          const ensureCompletionDetails = () => {
+            if (!completionDetails) {
+              completionDetails = {
+                exitCode: agentRequestedStop ? -1 : 0,
+                duration: Date.now() - startTime,
+              };
+            }
+          };
+
           const checkAndSendSessionStop = async () => {
-            if (!finished || !completionDetails) {
-              return; // CLI hasn't exited yet
+            const hasAgentStop = agentRequestedStop;
+            const hasProcessCompleted = finished && completionDetails;
+
+            if (!hasAgentStop && !hasProcessCompleted) {
+              return;
+            }
+
+            ensureCompletionDetails();
+
+            if (!finished) {
+              finished = true;
+              try {
+                invocationHandle.kill('SIGTERM');
+              } catch (killError) {
+                verboseLog('⚠️ [ProviderInvocationRouter] Failed to kill invocation on stop request', killError);
+              }
+              cleanupResources();
             }
 
             const pendingApprovals =
@@ -1002,14 +1028,14 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const hasDesktopStreamWaiting = false;
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
-            if (!hasPendingApproval && !hasDesktopStreamWaiting) {
+            if ((hasAgentStop || !hasPendingApproval) && !hasDesktopStreamWaiting) {
               console.log(
                 `🛑 [ProviderInvocationRouter] Session ${actualSessionId} completed, stopping all streams (desktop count: ${activeDesktopStreamCount})`
               );
               try {
                 await Promise.all([
-                  stopDesktopStream('session_complete'),
-                  stopAppStream('session_complete'),
+                stopDesktopStream('session_complete'),
+                stopAppStream('session_complete'),
                 ]);
                 console.log(
                   `✅ [ProviderInvocationRouter] All streams stopped for session ${actualSessionId}`
@@ -1052,12 +1078,21 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               );
 
               // Mark session as completed in registry
+              const finalCompletionDetails = completionDetails as {
+                exitCode: number;
+                duration: number;
+              };
+
+              const stopReason =
+                (agentRequestedStop && agentRequestedStopReason) ||
+                (finalCompletionDetails.exitCode === 0 ? 'completed' : 'failed');
+
               safeWrite({
                 type: 'session_stop',
-                reason: completionDetails.exitCode === 0 ? 'completed' : 'failed',
-                success: completionDetails.exitCode === 0,
-                exitCode: completionDetails.exitCode,
-                duration: completionDetails.duration,
+                reason: stopReason,
+                success: finalCompletionDetails.exitCode === 0,
+                exitCode: finalCompletionDetails.exitCode,
+                duration: finalCompletionDetails.duration,
                 sessionId: actualSessionId,
                 agentId,
                 status: 'ended',
@@ -1547,8 +1582,21 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                     typeof (event as any)?.reason === 'string'
                       ? ((event as any).reason as string)
                       : 'session_stop';
+                  agentRequestedStop = true;
+                  agentRequestedStopReason = stopReason;
                   void stopDesktopStream(stopReason);
                   void stopAppStream(stopReason);
+                  if (!finished) {
+                    try {
+                      invocationHandle.kill('SIGTERM');
+                    } catch (killError) {
+                      verboseLog(
+                        '⚠️ [ProviderInvocationRouter] Failed to kill invocation after agent stop request',
+                        killError
+                      );
+                    }
+                  }
+                  checkAndSendSessionStop();
                 }
               }
             } catch (writeError) {
@@ -3671,10 +3719,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               // Keep SSE connection alive - don't call res.end()
               // Connection will stay open for approval events from MCP stdio server
               // checkAndSendSessionStop() will be called when approval completes
-            } else {
-              // All conditions met - send complete immediately
-              await checkAndSendSessionStop();
             }
+
+            await checkAndSendSessionStop();
 
             resolve();
           });

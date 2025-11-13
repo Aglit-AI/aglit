@@ -127,6 +127,7 @@ export class DesktopCapturerService {
   private healthLoggerInterval: NodeJS.Timeout | null = null;
 
   private getSourcesQueue: Promise<any> = Promise.resolve();
+  private cliCaptureQueue: Promise<void> = Promise.resolve();
 
   constructor() {
     try {
@@ -162,6 +163,24 @@ export class DesktopCapturerService {
 
     this.getSourcesQueue = this.getSourcesQueue.then(executeGetSources, executeGetSources);
     return this.getSourcesQueue;
+  }
+
+  private enqueueCliCapture<T>(label: string, task: () => Promise<T>): Promise<T> {
+    const runTask = async () => {
+      verboseLog(`📸 [DesktopCapturerService] CLI queue start → ${label}`);
+      try {
+        return await task();
+      } finally {
+        verboseLog(`✅ [DesktopCapturerService] CLI queue end → ${label}`);
+      }
+    };
+
+    const queued = this.cliCaptureQueue.then(runTask, runTask);
+    this.cliCaptureQueue = queued.then(
+      () => undefined,
+      () => undefined
+    );
+    return queued;
   }
 
   /**
@@ -1690,41 +1709,44 @@ export class DesktopCapturerService {
 
     const tmpPath = this.buildTempCapturePath();
     const commandLabel = `screencapture ${args.join(' ')} ${tmpPath}`;
-    const startTime = Date.now();
+    const executeCapture = async (): Promise<Buffer> => {
+      const startTime = Date.now();
+      try {
+        verboseLog(`📸 [DesktopCapturerService] Executing ${commandLabel}`);
+        await execFileAsync('screencapture', [...args, tmpPath], {
+          timeout: CLI_CAPTURE_TIMEOUT_MS,
+          maxBuffer: 1024 * 128,
+        });
+        const buffer = await fs.readFile(tmpPath);
+        if (!buffer || buffer.length === 0) {
+          throw new Error('screencapture produced an empty buffer');
+        }
+        return buffer;
+      } catch (error) {
+        const elapsedMs = Date.now() - startTime;
+        const screenRecordingStatus = this.getScreenRecordingStatus();
+        console.error('❌ [DesktopCapturerService] screencapture command failed', {
+          args,
+          tmpPath,
+          elapsedMs,
+          screenRecordingStatus,
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
 
-    try {
-      verboseLog(`📸 [DesktopCapturerService] Executing ${commandLabel}`);
-      await execFileAsync('screencapture', [...args, tmpPath], {
-        timeout: CLI_CAPTURE_TIMEOUT_MS,
-        maxBuffer: 1024 * 128,
-      });
-      const buffer = await fs.readFile(tmpPath);
-      if (!buffer || buffer.length === 0) {
-        throw new Error('screencapture produced an empty buffer');
+        if (error && typeof error === 'object') {
+          (error as Record<string, any>).cliArgs = args;
+          (error as Record<string, any>).cliTmpPath = tmpPath;
+          (error as Record<string, any>).cliElapsedMs = elapsedMs;
+          (error as Record<string, any>).screenRecordingStatus = screenRecordingStatus;
+        }
+
+        throw error;
+      } finally {
+        await fs.rm(tmpPath, { force: true }).catch(() => undefined);
       }
-      return buffer;
-    } catch (error) {
-      const elapsedMs = Date.now() - startTime;
-      const screenRecordingStatus = this.getScreenRecordingStatus();
-      console.error('❌ [DesktopCapturerService] screencapture command failed', {
-        args,
-        tmpPath,
-        elapsedMs,
-        screenRecordingStatus,
-        errorMessage: error instanceof Error ? error.message : String(error),
-      });
+    };
 
-      if (error && typeof error === 'object') {
-        (error as Record<string, any>).cliArgs = args;
-        (error as Record<string, any>).cliTmpPath = tmpPath;
-        (error as Record<string, any>).cliElapsedMs = elapsedMs;
-        (error as Record<string, any>).screenRecordingStatus = screenRecordingStatus;
-      }
-
-      throw error;
-    } finally {
-      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    }
+    return this.enqueueCliCapture(commandLabel, executeCapture);
   }
 
   private resolveNumericWindowIdFromAny(
