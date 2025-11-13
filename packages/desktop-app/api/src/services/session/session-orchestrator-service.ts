@@ -890,6 +890,14 @@ export class SessionOrchestratorService {
       PWD: cwd,
     };
 
+    const nodeBinaryDir = path.dirname(nodeExecutable);
+    if (nodeBinaryDir && nodeBinaryDir.length > 0) {
+      const existingPathEntries = (hostEnv.PATH || '').split(path.delimiter).filter(Boolean);
+      if (!existingPathEntries.includes(nodeBinaryDir)) {
+        hostEnv.PATH = [nodeBinaryDir, ...existingPathEntries].filter(Boolean).join(path.delimiter);
+      }
+    }
+
     const providerEnv = adapter.buildEnvironment({
       sessionPath,
       sessionId,

@@ -580,13 +580,33 @@ function SessionViewerLiveStreamWindowComponent({
   }, [fallbackStatusMessage]);
 
   const currentAction = useMemo(() => {
+    const describeAction = (actionObj: Record<string, unknown> | null) => {
+      if (!actionObj) {
+        return null;
+      }
+      const type = typeof actionObj.type === 'string' ? (actionObj.type as string) : 'action';
+      const description =
+        typeof actionObj.description === 'string'
+          ? (actionObj.description as string)
+          : type;
+      return {
+        type,
+        description,
+        coordinates: actionObj.coordinates as any,
+      };
+    };
+
+    const latestAction = actions.length > 0
+      ? (actions[actions.length - 1] as Record<string, unknown>)
+      : null;
+
     if (!currentFrame) {
-      return statusFallbackAction;
+      return describeAction(latestAction) ?? statusFallbackAction;
     }
     if (actions.length === 0) {
       return statusFallbackAction;
     }
-    let closestAction = null;
+    let closestAction: Record<string, unknown> | null = null;
     let minTimeDiff = Infinity;
     for (const action of actions) {
       if (!action || typeof action !== 'object') continue;
@@ -603,13 +623,9 @@ function SessionViewerLiveStreamWindowComponent({
     }
     // Increased tolerance from 2000ms to 5000ms to catch actions that happen slightly before/after frame capture
     if (closestAction && minTimeDiff < 5000) {
-      return {
-        type: closestAction.type as string,
-        description: closestAction.description as string,
-        coordinates: closestAction.coordinates as any,
-      };
+      return describeAction(closestAction);
     }
-    if (statusFallbackAction && !closestAction) {
+    if (!closestAction) {
       return statusFallbackAction;
     }
     return null;

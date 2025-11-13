@@ -150,7 +150,11 @@ export class CodexAdapter implements ProviderAdapter {
 
   buildConfig(params: ConfigParams): string {
     const serverName = this.generateServerName(params.agentId);
-    const escapedProject = params.projectPath.replace(/"/g, '\\"');
+    const escapeTomlString = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const escapedProject = escapeTomlString(params.projectPath);
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const escapedNodeExecutable = escapeTomlString(nodeExecutable);
+    const escapedCommandPath = escapeTomlString(params.commandPath);
     const summaryComment = params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY
       ? '# Terminal profile summary\n' +
         params.env.AGLIT_TERMINAL_PROFILE_SUMMARY.split('\n')
@@ -172,8 +176,8 @@ experimental_use_exec_command_tool = false
 experimental_use_unified_exec_tool = false
 
 [mcp_servers."${serverName}"]
-command = "node"
-args = ["${params.commandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
+command = "${escapedNodeExecutable}"
+args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
 
 [mcp_servers."${serverName}".env]
 ${envSection}

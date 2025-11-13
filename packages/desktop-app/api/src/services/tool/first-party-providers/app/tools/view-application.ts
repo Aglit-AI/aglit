@@ -146,6 +146,8 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         };
       }> = [];
       const failures: Array<{ windowId: number; title: string; reason: string }> = [];
+      let usedCachedScreenshot = false;
+      let cachedScreenshotMetadata: { screenshotPath?: string; timestamp?: string; windowTitle?: string; appName?: string } | null = null;
 
       for (const [index, window] of prioritizedWindows.entries()) {
         try {
@@ -201,6 +203,53 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       }
 
       if (captures.length === 0) {
+        cachedScreenshotMetadata = await this.readLatestScreenshotMetadata(context);
+        if (cachedScreenshotMetadata?.screenshotPath) {
+          const fallbackBounds =
+            prioritizedWindows[0]?.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
+          const fallbackWindowIdRaw = prioritizedWindows[0]?.id;
+          const fallbackWindowId =
+            typeof fallbackWindowIdRaw === 'number' && Number.isFinite(fallbackWindowIdRaw)
+              ? fallbackWindowIdRaw
+              : Date.now();
+          const fallbackTitle =
+            cachedScreenshotMetadata.windowTitle ||
+            prioritizedWindows[0]?.title ||
+            appName ||
+            'Cached window';
+          const fallbackFilename =
+            cachedScreenshotMetadata.screenshotPath.split('/').pop() || 'cached-screenshot.webp';
+          const fallbackExt = fallbackFilename.split('.').pop()?.toLowerCase();
+          const fallbackFormat: 'webp' | 'png' | 'jpg' =
+            fallbackExt === 'png'
+              ? 'png'
+              : fallbackExt === 'jpg' || fallbackExt === 'jpeg'
+                ? 'jpg'
+                : 'webp';
+
+          captures.push({
+            windowId: fallbackWindowId,
+            title: fallbackTitle,
+            isFrontmost: false,
+            bounds: fallbackBounds,
+            screenshot: {
+              outputPath: cachedScreenshotMetadata.screenshotPath,
+              filename: fallbackFilename,
+              format: fallbackFormat,
+              windowTitle: fallbackTitle,
+              appName: cachedScreenshotMetadata.appName ?? appName,
+              bundleId,
+              windowId: fallbackWindowId,
+              bounds: fallbackBounds,
+              isFrontmost: false,
+              screenshotPath: cachedScreenshotMetadata.screenshotPath,
+            },
+          });
+          usedCachedScreenshot = true;
+        }
+      }
+
+      if (captures.length === 0) {
         await this.markAppStreamError(
           context,
           bundleId,
@@ -217,6 +266,17 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       }
 
       const summaryLines: string[] = [];
+
+      if (usedCachedScreenshot) {
+        summaryLines.push('⚠️ Live capture failed. Showing cached screenshot instead.');
+        if (cachedScreenshotMetadata?.timestamp) {
+          summaryLines.push(`Cached at: ${cachedScreenshotMetadata.timestamp}`);
+        }
+        if (failures.length > 0) {
+          summaryLines.push(`Last capture error: ${failures[0].reason}`);
+        }
+        summaryLines.push('');
+      }
 
       summaryLines.push(
         `Captured ${captures.length} window${captures.length === 1 ? '' : 's'} for ${appName}.`
@@ -274,6 +334,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         timestamp: new Date().toISOString(),
         desktopAppleBundleId: bundleId,
         latestScreenshot: captures[0]?.screenshot.screenshotPath,
+        cachedScreenshot: usedCachedScreenshot,
       };
 
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);

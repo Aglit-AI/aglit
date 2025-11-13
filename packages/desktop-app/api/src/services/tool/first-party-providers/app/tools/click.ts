@@ -4,7 +4,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { DesktopService } from '../../../../core/desktop-service';
-import { ClickType, DisplayInfo } from '../../desktop/types';
+import { ClickType, DesktopWindow, DisplayInfo } from '../../desktop/types';
 import {
   buildClickResourceLink,
   ClickAnnotationInput,
@@ -16,6 +16,8 @@ import { LiveStreamActionService } from '../../../../live-stream/live-stream-act
  * Click tool - clicks at specific coordinates on the desktop
  */
 export class AppClickTool extends BaseDesktopTool {
+  private static readonly CAPTURE_TIMEOUT_MS = 4000;
+
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
@@ -274,24 +276,7 @@ export class AppClickTool extends BaseDesktopTool {
 
       type WindowCapture = Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>>;
       type DisplayCapture = Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>>;
-
-      let preClickCapture: WindowCapture | null = null;
-      if (targetWindow) {
-        try {
-          preClickCapture = await this.captureWindowScreenshot(targetWindow, context, {
-            appName,
-            bundleId,
-            recordLatest: false,
-          });
-        } catch (error: any) {
-          console.warn(
-            `⚠️  [AppClick] Failed to capture pre-click screenshot for window ${targetWindow.id}:`,
-            error?.message || error
-          );
-        }
-      }
-
-      const preDisplayCapture = await this.captureDisplayContainingPoint(context, screenX, screenY);
+      const captureWarnings: string[] = [];
 
       // Focus window and perform click WITHOUT focus preservation
       // (focus preservation was causing immediate screen switches that broke live stream capture)
@@ -370,37 +355,49 @@ export class AppClickTool extends BaseDesktopTool {
       const method = this.desktopService.getAutomationMethod();
       console.log(`✅ [AppClick] Click performed using ${method}`);
 
-      let screenshot: WindowCapture | null = null;
-      if (targetWindow) {
-        try {
-          screenshot = await this.captureWindowScreenshot(targetWindow, context, {
-            appName,
-            bundleId,
-            recordLatest: true,
-          });
-        } catch (error: any) {
-          console.warn(
-            `⚠️  [AppClick] Failed to capture targeted window ${targetWindow.id}:`,
-            error?.message || error
-          );
-        }
-      }
+      const windowCapturePromise: Promise<WindowCapture | null> = targetWindow
+        ? this.captureWindowWithGrace(
+            targetWindow,
+            context,
+            {
+              appName,
+              bundleId,
+              recordLatest: true,
+            },
+            captureWarnings,
+            'after'
+          )
+        : Promise.resolve(null);
 
-      let screenshotSource: WindowCapture | DisplayCapture | null = null;
+      const displayCapturePromise: Promise<DisplayCapture | null> = this.withTimeout(
+        () => this.captureDisplayContainingPoint(context, screenX, screenY),
+        AppClickTool.CAPTURE_TIMEOUT_MS,
+        `Display capture timed out after ${AppClickTool.CAPTURE_TIMEOUT_MS}ms`
+      ).catch(error => {
+        if (this.isRecoverableCaptureError(error)) {
+          const message = error instanceof Error ? error.message : String(error);
+          captureWarnings.push(message);
+          console.warn(`⚠️  [AppClick] ${message}`);
+          return null;
+        }
+        throw error;
+      });
+
+      let [screenshot, postDisplayCapture] = await Promise.all([
+        windowCapturePromise,
+        displayCapturePromise,
+      ]);
 
       if (!screenshot) {
-        screenshot = await this.captureApplicationScreenshot(bundleId, context, {
+        screenshot = await this.captureApplicationScreenshotWithGrace(
+          bundleId,
+          context,
           appName,
-        });
+          captureWarnings
+        );
       }
-      screenshotSource = screenshot;
 
-      const postDisplayCapture = await this.captureDisplayContainingPoint(
-        context,
-        screenX,
-        screenY
-      );
-
+      let screenshotSource: WindowCapture | DisplayCapture | null = screenshot;
       if (!screenshotSource) {
         screenshotSource = postDisplayCapture;
       }
@@ -480,9 +477,9 @@ export class AppClickTool extends BaseDesktopTool {
       );
 
       const screenshotEntries = this.buildScreenshotEntries({
-        preWindowCapture: preClickCapture,
+        preWindowCapture: null,
         postWindowCapture: screenshot,
-        preDisplayCapture,
+        preDisplayCapture: null,
         postDisplayCapture,
         bundleId,
         appName,
@@ -497,7 +494,7 @@ export class AppClickTool extends BaseDesktopTool {
         return result;
       }
 
-      const mergedContent = Array.isArray(result.content)
+      let mergedContent = Array.isArray(result.content)
         ? [...result.content, ...screenshotEntries]
         : screenshotEntries;
 
@@ -517,10 +514,30 @@ export class AppClickTool extends BaseDesktopTool {
           }
         : result._meta;
 
+      if (captureWarnings.length > 0) {
+        const warningText =
+          '⚠️  Some screenshots were unavailable:\n' +
+          captureWarnings.map(message => `- ${message}`).join('\n');
+        mergedContent = [
+          ...mergedContent,
+          {
+            type: 'text',
+            text: warningText,
+          },
+        ];
+      }
+
       const finalResult = {
         ...result,
         content: mergedContent,
-        _meta: mergedMeta,
+        _meta: {
+          ...mergedMeta,
+          ...(captureWarnings.length
+            ? {
+                captureWarnings,
+              }
+            : {}),
+        },
       };
 
       // Annotate both app and desktop live streams with the click action
@@ -852,5 +869,112 @@ export class AppClickTool extends BaseDesktopTool {
       }
     }
     return displays.find(display => display.primary) ?? displays[0] ?? null;
+  }
+
+  private async captureWindowWithGrace(
+    window: DesktopWindow,
+    context: ToolExecutionContext | undefined,
+    options: { appName: string; bundleId: string; recordLatest?: boolean },
+    warnings: string[],
+    phase: 'before' | 'after'
+  ): Promise<Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>> | null> {
+    const timeoutMs = AppClickTool.CAPTURE_TIMEOUT_MS;
+    const timeoutMessage = `${phase} window capture timed out after ${timeoutMs}ms`;
+    try {
+      return await this.withTimeout(
+        () =>
+          this.captureWindowScreenshot(window, context, {
+            appName: options.appName,
+            bundleId: options.bundleId,
+            recordLatest: options.recordLatest ?? false,
+          }),
+        timeoutMs,
+        timeoutMessage
+      );
+    } catch (error) {
+      if (this.isRecoverableCaptureError(error)) {
+        const message = error instanceof Error ? error.message : String(error);
+        warnings.push(message);
+        console.warn(`⚠️  [AppClick] ${message}`);
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  private async captureApplicationScreenshotWithGrace(
+    bundleId: string,
+    context: ToolExecutionContext | undefined,
+    appName: string,
+    warnings: string[]
+  ): Promise<Awaited<ReturnType<AppClickTool['captureApplicationScreenshot']>> | null> {
+    const timeoutMs = AppClickTool.CAPTURE_TIMEOUT_MS;
+    const timeoutMessage = `Application capture timed out after ${timeoutMs}ms`;
+    try {
+      return await this.withTimeout(
+        () =>
+          this.captureApplicationScreenshot(bundleId, context, {
+            appName,
+          }),
+        timeoutMs,
+        timeoutMessage
+      );
+    } catch (error) {
+      if (this.isRecoverableCaptureError(error)) {
+        const message = error instanceof Error ? error.message : String(error);
+        warnings.push(message);
+        console.warn(`⚠️  [AppClick] ${message}`);
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  private isRecoverableCaptureError(error: unknown): boolean {
+    if (!(error instanceof Error) || !error.message) {
+      return false;
+    }
+    const message = error.message.toLowerCase();
+    return (
+      message.includes('thumbnail is empty') ||
+      message.includes('screen recording permission') ||
+      message.includes('timed out') ||
+      message.includes('could not create image from display') ||
+      message.includes('failed to capture window') ||
+      message.includes('failed to capture display')
+    );
+  }
+
+  private async withTimeout<T>(
+    fn: () => Promise<T>,
+    timeoutMs: number,
+    timeoutMessage: string
+  ): Promise<T> {
+    const wrapped = fn().then<
+      | { ok: true; value: T }
+      | { ok: false; error: Error }
+    >(
+      value => ({ ok: true, value }),
+      error => ({
+        ok: false,
+        error: error instanceof Error ? error : new Error(String(error)),
+      })
+    );
+
+    let timer: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<{ ok: false; error: Error }>(resolve => {
+      timer = setTimeout(() => resolve({ ok: false, error: new Error(timeoutMessage) }), timeoutMs);
+    });
+
+    const result = await Promise.race([wrapped, timeoutPromise]);
+    if (timer) {
+      clearTimeout(timer);
+    }
+
+    if (!result.ok) {
+      throw result.error;
+    }
+
+    return result.value;
   }
 }
