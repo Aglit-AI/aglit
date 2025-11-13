@@ -3565,7 +3565,7 @@ This README is generated once per session and provides guidance for analyzing te
         ? session.terminalId.trim()
         : sessionId) ?? sessionId;
     const streamId = sanitizeStreamId(terminalKey);
-    const streamName = this.terminalDisplayNames.get(session.terminalId) ?? 'Terminal';
+    const streamName = this.ensureTerminalDisplayName(session);
 
     return { agentId, sessionId, streamId, streamName };
   }
@@ -4184,6 +4184,31 @@ This README is generated once per session and provides guidance for analyzing te
     this.latestTerminalBySession.set(resolvedSessionId, session.terminalId);
     this.sessionIdByTerminal.set(session.terminalId, resolvedSessionId);
     this.refreshTerminalDisplayNames(resolvedSessionId);
+  }
+
+  private ensureTerminalDisplayName(session: TerminalSession): string {
+    const sessionId = session.sessionId?.trim();
+    if (!sessionId) {
+      return 'Terminal';
+    }
+
+    const cached = this.terminalDisplayNames.get(session.terminalId);
+    if (cached) {
+      return cached;
+    }
+
+    let terminals = this.terminalsBySession.get(sessionId);
+    if (!terminals) {
+      terminals = new Set();
+      this.terminalsBySession.set(sessionId, terminals);
+    }
+
+    if (!terminals.has(session.terminalId)) {
+      terminals.add(session.terminalId);
+    }
+
+    this.refreshTerminalDisplayNames(sessionId);
+    return this.terminalDisplayNames.get(session.terminalId) ?? 'Terminal';
   }
 
   private unregisterTerminalForSession(session: TerminalSession): void {

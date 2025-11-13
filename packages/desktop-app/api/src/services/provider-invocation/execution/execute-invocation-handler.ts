@@ -3713,26 +3713,28 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 })),
               });
 
-              safeWrite({
-                type: 'session_paused',
-                sessionId: actualSessionId,
-                agentId,
-                exitCode: effectiveExitCode,
-                duration,
-                pendingApprovals: pendingApprovals.map(p => ({
-                  toolExecutionId: p.toolExecutionId,
-                  toolName: p.toolName,
-                })),
-              });
+            safeWrite({
+              type: 'session_paused',
+              sessionId: actualSessionId,
+              agentId,
+              exitCode: effectiveExitCode,
+              duration,
+              pendingApprovals: pendingApprovals.map(p => ({
+                toolExecutionId: p.toolExecutionId,
+                toolName: p.toolName,
+              })),
+            });
 
-              // Keep SSE connection alive - don't call res.end()
-              // Connection will stay open for approval events from MCP stdio server
-              // checkAndSendSessionStop() will be called when approval completes
-            }
-
-            await checkAndSendSessionStop();
-
+            // Keep SSE connection alive - don't call res.end()
+            // Connection will stay open for approval events from MCP stdio server
+            // checkAndSendSessionStop() will be called when approval completes
             resolve();
+            return;
+          }
+
+          await checkAndSendSessionStop();
+
+          resolve();
           });
 
           // Handle process errors

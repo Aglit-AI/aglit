@@ -25,6 +25,7 @@ import { BrowserProfileService, type BrowserProfile } from '../profile/browser-p
 import { DesktopService } from './desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
+import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);

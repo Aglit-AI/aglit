@@ -51,6 +51,18 @@ const extractLiveStreamIdFromPath = (path?: string | null): string | null => {
   return match ? match[1] : null;
 };
 
+const deriveLatestFrameThumbnailPath = (path?: string | null): string | undefined => {
+  if (typeof path !== 'string' || path.trim().length === 0) {
+    return undefined;
+  }
+  const match = path.match(/^(.*\/live-streams\/[^/]+)\/frames\/frame-\d+\.(\w+)(\?.*)?$/i);
+  if (!match) {
+    return undefined;
+  }
+  const [, prefix, extension, suffix = ''] = match;
+  return `${prefix}/latest.${extension}${suffix}`;
+};
+
 function formatRelativeTime(dateString: string): string {
   const date = new Date(dateString);
   const now = new Date();
@@ -169,6 +181,13 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               const endTime: string | undefined = session.endedAt || session.endTime;
               const currentUrl: string = session.currentUrl || session.url || 'https://google.com';
 
+              const rawThumbnailPath =
+                typeof session.thumbnailPath === 'string' ? session.thumbnailPath : undefined;
+              const derivedThumbnailPath =
+                deriveLatestFrameThumbnailPath(rawThumbnailPath) ??
+                deriveLatestFrameThumbnailPath(
+                  typeof session.recordingPath === 'string' ? session.recordingPath : undefined
+                );
               return {
                 id: session.sessionId || session.id,
                 status,
@@ -186,8 +205,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                 duration: formatDuration(startTime, endTime, isActive),
                 recordingPath:
                   typeof session.recordingPath === 'string' ? session.recordingPath : undefined,
-                thumbnailPath:
-                  typeof session.thumbnailPath === 'string' ? session.thumbnailPath : undefined,
+                thumbnailPath: derivedThumbnailPath ?? rawThumbnailPath,
                 streamId: typeof session.streamId === 'string' ? session.streamId : undefined,
               };
             });

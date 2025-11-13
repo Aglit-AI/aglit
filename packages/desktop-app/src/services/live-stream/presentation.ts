@@ -277,8 +277,12 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const baseTitle = DEFAULT_TITLE_BY_TYPE[entry.streamType] ?? 'Session';
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
-  const hasCustomTitle = rawTitle.length > 0 && rawTitle !== baseTitle;
-  const effectiveTitle = rawTitle || baseTitle;
+  const metadataStreamLabel =
+    effectiveMediaMetadataRecord && typeof effectiveMediaMetadataRecord.streamLabel === 'string'
+      ? effectiveMediaMetadataRecord.streamLabel.trim()
+      : '';
+  const effectiveTitle = rawTitle || metadataStreamLabel || baseTitle;
+  const hasCustomTitle = Boolean(rawTitle || metadataStreamLabel);
   const formattedTitle = formatStreamTitle(
     effectiveTitle,
     entry.streamType,
