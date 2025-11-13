@@ -143,17 +143,29 @@ Usage:
       const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
       const originalLines = normalizedOriginal.length === 0 ? [] : normalizedOriginal.split('\n');
       const totalLines = originalLines.length || (normalizedOriginal.length === 0 ? 0 : 1);
-      if (totalLines === 0) {
-        throw new Error('File is empty. Use file_write instead of line replacement.');
-      }
 
       const { startLine, endLine } = this.resolveLineRange(args, totalLines);
       const startIndex = startLine - 1;
       const endIndex = endLine - 1;
 
-      const before = originalLines.slice(0, startIndex);
-      const replaced = originalLines.slice(startIndex, endIndex + 1);
-      const after = originalLines.slice(endIndex + 1);
+      const workingLines = [...originalLines];
+      if (workingLines.length === 0 && normalizedOriginal.length === 0) {
+        // Allow updates on empty files by padding to requested range
+        workingLines.push('');
+      }
+      if (startLine - 1 > workingLines.length) {
+        const gap = startLine - 1 - workingLines.length;
+        if (gap > 0) {
+          workingLines.push(...new Array(gap).fill(''));
+        }
+      }
+      if (endLine > workingLines.length) {
+        workingLines.push(...new Array(endLine - workingLines.length).fill(''));
+      }
+
+      const before = workingLines.slice(0, startIndex);
+      const replaced = workingLines.slice(startIndex, endIndex + 1);
+      const after = workingLines.slice(endIndex + 1);
 
       const replacementNormalized = args.content.replace(/\r\n/g, '\n');
       const replacementLines =
@@ -294,10 +306,6 @@ Usage:
     if (endLine < startLine) {
       throw new Error('end_line must be greater than or equal to start_line.');
     }
-    if (endLine > totalLines) {
-      throw new Error(`Line range ${startLine}-${endLine} exceeds file length (${totalLines} lines).`);
-    }
-
     return { startLine, endLine };
   }
 

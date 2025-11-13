@@ -1459,6 +1459,30 @@ function SessionViewerLiveStreamWindowComponent({
       );
     }
 
+    const previewFrameCandidate =
+      typeof mergedMetadataRecord?.previewFramePath === 'string'
+        ? (mergedMetadataRecord.previewFramePath as string)
+        : typeof baseMetadataRecord?.previewFramePath === 'string'
+          ? (baseMetadataRecord.previewFramePath as string)
+          : undefined;
+    if (previewFrameCandidate) {
+      pushCandidate(
+        previewFrameCandidate,
+        typeof mergedMetadataRecord?.previewFrameThumbnail === 'string'
+          ? (mergedMetadataRecord.previewFrameThumbnail as string)
+          : typeof baseMetadataRecord?.previewFrameThumbnail === 'string'
+            ? (baseMetadataRecord.previewFrameThumbnail as string)
+            : undefined,
+        typeof mergedMetadataRecord?.previewCapturedAt === 'number'
+          ? (mergedMetadataRecord.previewCapturedAt as number)
+          : typeof baseMetadataRecord?.previewCapturedAt === 'number'
+            ? (baseMetadataRecord.previewCapturedAt as number)
+            : undefined,
+        undefined,
+        mergedMetadataRecord ?? baseMetadataRecord ?? null
+      );
+    }
+
     if (baseMetadataRecord && Array.isArray(baseMetadataRecord.recordingHistory)) {
       for (const item of baseMetadataRecord.recordingHistory as Array<Record<string, unknown>>) {
         pushCandidate(
