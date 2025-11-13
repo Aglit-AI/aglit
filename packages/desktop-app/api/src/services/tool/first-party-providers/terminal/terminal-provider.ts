@@ -371,7 +371,7 @@ export class TerminalProvider {
 - Build tools and development workflows
 - File manipulation and data processing
 - System administration tasks
-- Package manager operations (npm, pip, brew, etc.)
+- Package manager operations (npm, pip, winget, apt, etc.)
 - Podman and containerization commands
 - Database operations via CLI tools
 

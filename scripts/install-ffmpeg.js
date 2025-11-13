@@ -8,19 +8,11 @@
  */
 
 const { exec } = require('child_process');
+const fs = require('fs');
 const os = require('os');
+const path = require('path');
 
-// Import Homebrew installer for macOS dependency management
-let ensureHomebrew;
-try {
-  const homebrewInstallerPath = require('path').join(__dirname, 'install-homebrew.js');
-  if (require('fs').existsSync(homebrewInstallerPath)) {
-    ({ ensureHomebrew } = require(homebrewInstallerPath));
-  }
-} catch (error) {
-  // Homebrew installer may not exist in some builds
-  ensureHomebrew = null;
-}
+const INSTALL_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
 
 class FFmpegInstaller {
   constructor(options = {}) {
@@ -39,6 +31,50 @@ class FFmpegInstaller {
 
   warn(message) {
     console.warn(`${this.logPrefix} ${message}`);
+  }
+
+  async addToPath(directory) {
+    if (this.platform === 'win32') {
+      return;
+    }
+
+    const shell = process.env.SHELL || '/bin/bash';
+    const isZsh = shell.includes('zsh');
+    const configFile = isZsh ? '.zshrc' : '.bashrc';
+    const configPath = path.join(os.homedir(), configFile);
+    const entry = `export PATH="${directory}:$PATH" # Added by Aglit AI Desktop`;
+
+    try {
+      const current = await fs.promises.readFile(configPath, 'utf-8').catch(() => '');
+      if (current.includes(directory)) {
+        return;
+      }
+      await fs.promises.appendFile(configPath, `\n${entry}\n`);
+      this.log(`Added ${directory} to PATH via ~/${configFile}`);
+    } catch (error) {
+      this.warn(`Unable to update PATH automatically: ${error.message}`);
+    }
+  }
+
+  async installFromBundledBinary() {
+    try {
+      const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
+      const binaryName = this.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+      const targetPath = path.join(INSTALL_DIR, binaryName);
+
+      await fs.promises.mkdir(INSTALL_DIR, { recursive: true });
+      await fs.promises.copyFile(ffmpegInstaller.path, targetPath);
+      if (this.platform !== 'win32') {
+        await fs.promises.chmod(targetPath, 0o755);
+      }
+
+      await this.addToPath(INSTALL_DIR);
+      this.log(`FFmpeg ${ffmpegInstaller.version} installed to ${targetPath}`);
+      return true;
+    } catch (error) {
+      this.warn(`Bundled FFmpeg installer unavailable: ${error.message || error}`);
+      return false;
+    }
   }
 
   runCommand(command, options = {}) {
@@ -93,57 +129,17 @@ class FFmpegInstaller {
   }
 
   async installOnMac() {
-    if (typeof ensureHomebrew === 'function') {
-      const homebrewReady = await ensureHomebrew({ logPrefix: `${this.logPrefix}:homebrew` });
-      if (!homebrewReady) {
-        this.warn('Homebrew installation declined; unable to install FFmpeg automatically.');
-        return false;
-      }
-    } else {
-      this.warn('Homebrew helper unavailable; attempting to install FFmpeg with existing Homebrew.');
-    }
-
-    // First try to fix any existing FFmpeg issues
-    this.log('🔧 Checking for existing FFmpeg installation...');
-    const existingCheck = await this.runCommand('ffmpeg -version', { allowFail: true, quiet: true });
-    if (existingCheck.code !== 0 && existingCheck.stderr.includes('Library not loaded')) {
-      this.log('🔄 Fixing broken FFmpeg installation...');
-      // Reinstall libvmaf and ffmpeg to fix dependency issues
-      const fixResult = await this.runCommand('brew reinstall libvmaf ffmpeg', { allowFail: true });
-      if (fixResult.code === 0) {
-        return true;
-      }
-    }
-
-    // Install or reinstall FFmpeg
-    const result = await this.runCommand('brew install ffmpeg', { allowFail: true });
-    if (result.code === 0) {
+    if (await this.installFromBundledBinary()) {
       return true;
     }
 
-    const combined = `${result.stdout}\n${result.stderr}`;
-    if (/already installed/i.test(combined)) {
-      this.log('FFmpeg already installed via Homebrew.');
-      return true;
-    }
-
-    this.warn('Homebrew installation of FFmpeg failed.');
+    this.warn('Automatic FFmpeg installation failed. Download binaries from https://evermeet.cx/ffmpeg/ and place them in ~/.aglit-ai/bin.');
     return false;
   }
 
   async installOnWindows() {
-    // Try chocolatey first
-    if (await this.commandExists('choco')) {
-      const result = await this.runCommand('choco install -y ffmpeg', { allowFail: true });
-      if (result.code === 0) {
-        return true;
-      }
-
-      const combined = `${result.stdout}\n${result.stderr}`;
-      if (/already installed/i.test(combined)) {
-        this.log('FFmpeg already installed via Chocolatey.');
-        return true;
-      }
+    if (await this.installFromBundledBinary()) {
+      return true;
     }
 
     // Try winget
@@ -160,12 +156,30 @@ class FFmpegInstaller {
       }
     }
 
+    // Fallback to Chocolatey
+    if (await this.commandExists('choco')) {
+      const result = await this.runCommand('choco install -y ffmpeg', { allowFail: true });
+      if (result.code === 0) {
+        return true;
+      }
+
+      const combined = `${result.stdout}\n${result.stderr}`;
+      if (/already installed/i.test(combined)) {
+        this.log('FFmpeg already installed via Chocolatey.');
+        return true;
+      }
+    }
+
     this.warn('Automatic FFmpeg installation on Windows failed.');
     this.warn('Please install FFmpeg manually from https://ffmpeg.org/download.html');
     return false;
   }
 
   async installOnLinux() {
+    if (await this.installFromBundledBinary()) {
+      return true;
+    }
+
     const distroCommands = {
       debian: 'apt-get update && apt-get install -y ffmpeg',
       ubuntu: 'apt-get update && apt-get install -y ffmpeg',

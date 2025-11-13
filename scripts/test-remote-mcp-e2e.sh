@@ -345,7 +345,7 @@ main() {
 
 # Check dependencies
 if ! command -v jq &> /dev/null; then
-    log_error "jq is required but not installed. Install with: brew install jq"
+    log_error "jq is required but not installed. Install it from https://stedolan.github.io/jq/download/ or via your platform package manager."
     exit 1
 fi
 

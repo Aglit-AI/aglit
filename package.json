@@ -75,6 +75,7 @@
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@types/oauth2-server": "^3.0.18",
     "globby": "^15.0.0",
     "jose": "^6.1.0",

@@ -147,11 +147,7 @@ Ensure Python 3.8+ is installed:
 python3 --version
 ```
 
-On macOS, install via Homebrew:
-
-```bash
-brew install python3
-```
+On macOS, download the official installer from https://www.python.org/downloads/macos/ and run it (the dependency bootstrapper will also prompt you automatically).
 
 ### Permission errors
 

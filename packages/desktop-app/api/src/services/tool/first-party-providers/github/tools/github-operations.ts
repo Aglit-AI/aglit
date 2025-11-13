@@ -182,24 +182,11 @@ export class GitHubOperationsTool {
       if (operation !== 'check_auth') {
         const availability = await this.ghCli.checkAvailability();
         if (!availability.available || !availability.authenticated) {
-          const setupCommands = !availability.available
-            ? ['brew install gh', 'gh auth login --web']
-            : ['gh auth login --web'];
+          const setupCommands = !availability.available ? [] : ['gh auth login --web'];
 
           const setupInstructions = !availability.available
             ? `**Step 1: Install GitHub CLI**
-\`\`\`bash
-# On macOS with Homebrew
-brew install gh
-
-# On Ubuntu/Debian
-sudo apt install gh
-
-# On Windows with Chocolatey
-choco install gh
-
-# Or download from: https://cli.github.com
-\`\`\`
+Download the installer from https://cli.github.com or use your platform package manager (e.g., \`winget install GitHub.cli\`, \`choco install gh\`, or \`sudo apt install gh\`).
 
 **Step 2: Authenticate with GitHub**
 \`\`\`bash

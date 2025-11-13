@@ -3,13 +3,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
+const UTM_DOWNLOAD_URL = 'https://github.com/utmapp/UTM/releases/latest/download/UTM.dmg';
+
 export interface VirtualBoxInstallStatus {
   isInstalled: boolean;
   version?: string;
   installationPath?: string;
   needsInstallation: boolean;
   canAutoInstall: boolean;
-  installMethod?: 'homebrew' | 'direct-download' | 'bundled' | 'manual';
+  installMethod?: 'direct-download' | 'bundled' | 'manual';
   downloadUrl?: string;
 }
 
@@ -28,10 +30,16 @@ export class VirtualBoxInstaller {
   static async checkInstallationStatus(): Promise<VirtualBoxInstallStatus> {
     try {
       // Check if UTM.app exists
-      const utmAppPath = '/Applications/UTM.app';
-      const utmCtlPath = '/Applications/UTM.app/Contents/MacOS/utmctl';
+      const utmPaths = [
+        '/Applications/UTM.app',
+        path.join(os.homedir(), 'Applications', 'UTM.app')
+      ];
 
-      if (fs.existsSync(utmAppPath) && fs.existsSync(utmCtlPath)) {
+      const installedPath = utmPaths.find(candidate => fs.existsSync(candidate));
+      const utmAppPath = installedPath ?? utmPaths[0];
+      const utmCtlPath = path.join(utmAppPath, 'Contents', 'MacOS', 'utmctl');
+
+      if (installedPath && fs.existsSync(utmCtlPath)) {
         // Try to get UTM version
         let version = 'Unknown';
         try {
@@ -66,7 +74,7 @@ export class VirtualBoxInstaller {
         isInstalled: false,
         needsInstallation: true,
         canAutoInstall: process.platform === 'darwin',
-        installMethod: process.platform === 'darwin' ? 'homebrew' : 'manual',
+        installMethod: process.platform === 'darwin' ? 'direct-download' : 'manual',
         downloadUrl: 'https://mac.getutm.app/download'
       };
     } catch (error) {
@@ -76,77 +84,6 @@ export class VirtualBoxInstaller {
         canAutoInstall: false,
         installMethod: 'manual',
         downloadUrl: 'https://mac.getutm.app/download'
-      };
-    }
-  }
-
-  /**
-   * Check if Homebrew is available (macOS only)
-   */
-  static async isHomebrewAvailable(): Promise<boolean> {
-    if (process.platform !== 'darwin') return false;
-
-    try {
-      await execAsync('which brew');
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Install Homebrew on macOS
-   */
-  static async installHomebrew(
-    reportProgress: (progress: InstallationProgress) => void
-  ): Promise<{ success: boolean; error?: string }> {
-    if (process.platform !== 'darwin') {
-      return {
-        success: false,
-        error: 'Homebrew installation only supported on macOS'
-      };
-    }
-
-    try {
-      reportProgress({
-        stage: 'installing',
-        message: 'Installing package manager (Homebrew)...',
-        progress: 10
-      });
-
-      // Download and install Homebrew
-      // The official install script handles everything including sudo prompts
-      const installCommand = `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`;
-
-      reportProgress({
-        stage: 'installing',
-        message: 'Running Homebrew installer (may prompt for password)...',
-        progress: 30
-      });
-
-      await execAsync(installCommand, { timeout: 600000 }); // 10 minute timeout
-
-      reportProgress({
-        stage: 'verifying',
-        message: 'Verifying Homebrew installation...',
-        progress: 80
-      });
-
-      // Verify installation
-      if (await this.isHomebrewAvailable()) {
-        reportProgress({
-          stage: 'complete',
-          message: 'Homebrew installed successfully',
-          progress: 100
-        });
-        return { success: true };
-      } else {
-        throw new Error('Homebrew installation completed but brew command not found');
-      }
-    } catch (error: any) {
-      return {
-        success: false,
-        error: `Failed to install Homebrew: ${error.message}`
       };
     }
   }
@@ -235,43 +172,74 @@ export class VirtualBoxInstaller {
     }
   }
 
+  private static async downloadUtmDmg(): Promise<string> {
+    const dmgPath = path.join(os.tmpdir(), `UTM-${Date.now()}.dmg`);
+    await execAsync(`curl -L -o "${dmgPath}" "${UTM_DOWNLOAD_URL}"`, { timeout: 600000 });
+    return dmgPath;
+  }
+
+  private static async installUtmFromDmg(dmgPath: string): Promise<void> {
+    const mountPoint = path.join('/Volumes', `UTM-${Date.now()}`);
+
+    try {
+      await execAsync(`hdiutil attach "${dmgPath}" -mountpoint "${mountPoint}" -nobrowse -quiet`);
+      const sourceApp = path.join(mountPoint, 'UTM.app');
+      const systemTarget = '/Applications/UTM.app';
+      const userTargetDir = path.join(os.homedir(), 'Applications');
+      const userTarget = path.join(userTargetDir, 'UTM.app');
+
+      try {
+        if (fs.existsSync(systemTarget)) {
+          await execAsync(`rm -rf "${systemTarget}"`);
+        }
+        await execAsync(`cp -R "${sourceApp}" "${systemTarget}"`);
+      } catch (systemError) {
+        console.warn('[UTM Install] Failed to copy to /Applications, falling back to ~/Applications:', systemError);
+        await execAsync(`mkdir -p "${userTargetDir}"`);
+        if (fs.existsSync(userTarget)) {
+          await execAsync(`rm -rf "${userTarget}"`);
+        }
+        await execAsync(`cp -R "${sourceApp}" "${userTarget}"`);
+      }
+    } finally {
+      try {
+        await execAsync(`hdiutil detach "${mountPoint}" -quiet`);
+      } catch (error) {
+        console.warn('[UTM Install] Failed to detach disk image:', error);
+      }
+
+      try {
+        if (fs.existsSync(dmgPath)) {
+          fs.unlinkSync(dmgPath);
+        }
+      } catch (error) {
+        console.warn('[UTM Install] Failed to delete dmg:', error);
+      }
+    }
+  }
+
   /**
-   * Install UTM on macOS using Homebrew (auto-installs Homebrew if needed)
+   * Install UTM on macOS by downloading the official disk image
    */
   private static async installUTMOnMacOS(
     reportProgress: (progress: InstallationProgress) => void
   ): Promise<{ success: boolean; error?: string }> {
-    // Check if Homebrew is available, install if needed
-    if (!(await this.isHomebrewAvailable())) {
+    try {
       reportProgress({
         stage: 'downloading',
-        message: 'Package manager not found, installing Homebrew first...',
-        progress: 5
+        message: 'Downloading UTM disk image...',
+        progress: 10
       });
 
-      const homebrewResult = await this.installHomebrew(reportProgress);
-      if (!homebrewResult.success) {
-        reportProgress({
-          stage: 'error',
-          message: 'Failed to install package manager. Please install UTM manually.',
-          error: `Homebrew installation failed: ${homebrewResult.error}. Download UTM from: https://mac.getutm.app/download`
-        });
-        return {
-          success: false,
-          error: `Failed to install Homebrew: ${homebrewResult.error}. Please install UTM manually from: https://mac.getutm.app/download`
-        };
-      }
-    }
+      const dmgPath = await this.downloadUtmDmg();
 
-    // Now install UTM via Homebrew
-    reportProgress({
-      stage: 'installing',
-      message: 'Installing UTM via package manager...',
-      progress: 50
-    });
+      reportProgress({
+        stage: 'installing',
+        message: 'Installing UTM (may prompt for password)...',
+        progress: 50
+      });
 
-    try {
-      await execAsync('brew install --cask utm', { timeout: 300000 }); // 5 minute timeout
+      await this.installUtmFromDmg(dmgPath);
 
       reportProgress({
         stage: 'verifying',
@@ -279,7 +247,6 @@ export class VirtualBoxInstaller {
         progress: 90
       });
 
-      // Verify installation
       const status = await this.checkInstallationStatus();
       if (status.isInstalled) {
         reportProgress({
@@ -288,21 +255,19 @@ export class VirtualBoxInstaller {
           progress: 100
         });
         return { success: true };
-      } else {
-        throw new Error('Installation completed but UTM not found');
       }
-    } catch (error: any) {
-      console.warn('UTM installation via Homebrew failed:', error.message);
 
-      // Fall back to manual instructions
+      throw new Error('Installation completed but UTM not found');
+    } catch (error: any) {
       reportProgress({
         stage: 'error',
         message: 'UTM installation failed. Please install manually.',
-        error: 'Please download UTM from: https://mac.getutm.app/download'
+        error: 'Download UTM from https://mac.getutm.app/download and copy it to /Applications'
       });
+
       return {
         success: false,
-        error: `UTM installation failed: ${error.message}. Please download from: https://mac.getutm.app/download`
+        error: `UTM installation failed: ${error.message}`
       };
     }
   }
