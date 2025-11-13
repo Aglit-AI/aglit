@@ -240,28 +240,28 @@ export function useTerminalStream({
 
   const [content, setContent] = useState<string>(initialContent ?? '');
   const [status, setStatus] = useState<TerminalStreamStatus>('running');
+  const lastSequenceRef = useRef<number>(0);
+  const historyHydratedRef = useRef(false);
 
   useEffect(() => {
     setContent(initialContent ?? '');
     setStatus('running');
+    lastSequenceRef.current = 0;
+    historyHydratedRef.current = false;
   }, [sessionId, streamId, initialContent]);
 
   useEffect(() => {
     if (!enabled) {
       setContent(initialContent ?? '');
       setStatus('running');
-      return;
+      lastSequenceRef.current = 0;
+      historyHydratedRef.current = false;
     }
+  }, [enabled, initialContent]);
 
-    const nextText =
-      liveStreamEntry && liveStreamEntry.media?.kind === 'text'
-        ? (liveStreamEntry.media.text ?? '')
-        : null;
-
-    if (typeof nextText === 'string') {
-      setContent(prev => (prev === nextText ? prev : nextText));
-    } else if (!liveStreamEntry && typeof initialContent === 'string') {
-      setContent(prev => (prev === initialContent ? prev : initialContent));
+  useEffect(() => {
+    if (!enabled) {
+      return;
     }
 
     if (liveStreamEntry) {
@@ -273,7 +273,37 @@ export function useTerminalStream({
             : 'running';
       setStatus(prev => (prev === nextStatus ? prev : nextStatus));
     }
-  }, [enabled, liveStreamEntry, initialContent]);
+  }, [enabled, liveStreamEntry]);
+
+  useEffect(() => {
+    if (!enabled || historyHydratedRef.current) {
+      return;
+    }
+
+    const nextText =
+      liveStreamEntry && liveStreamEntry.media?.kind === 'text'
+        ? (liveStreamEntry.media.text ?? '')
+        : null;
+
+    if (typeof nextText === 'string' && nextText.length > 0) {
+      setContent(prev => (prev === nextText ? prev : nextText));
+
+      const metadataSequence = (() => {
+        const metadata = liveStreamEntry?.media?.metadata;
+        if (metadata && typeof metadata === 'object') {
+          const candidate = (metadata as Record<string, unknown>).terminalSequence;
+          if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+            return candidate;
+          }
+        }
+        return undefined;
+      })();
+
+      if (metadataSequence !== undefined) {
+        lastSequenceRef.current = metadataSequence;
+      }
+    }
+  }, [enabled, liveStreamEntry]);
 
   const lastChunk = chunkSnapshot?.chunk ?? null;
   const lastChunkRevision = chunkSnapshot?.revision ?? 0;
@@ -363,6 +393,52 @@ export function useTerminalStream({
     [postUserInputMessage, privacyMode]
   );
 
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    if (!sessionId || !resolvedTerminalSessionId || !resolvedAgentId) {
+      return;
+    }
+
+    let cancelled = false;
+
+    void apiClient
+      .call({
+        method: 'GET',
+        path: '/session-live-streams/:agentId/:sessionId/terminals/:terminalId/history',
+        params: {
+          agentId: resolvedAgentId,
+          sessionId,
+          terminalId: resolvedTerminalSessionId,
+        },
+      })
+      .then(response => {
+        if (cancelled) {
+          return;
+        }
+        const record = (response as { data?: { content?: string; sequence?: number } })?.data;
+        if (record && typeof record.content === 'string') {
+          historyHydratedRef.current = true;
+          setContent(record.content);
+          if (typeof record.sequence === 'number' && Number.isFinite(record.sequence)) {
+            lastSequenceRef.current = record.sequence;
+          }
+        } else {
+          historyHydratedRef.current = true;
+        }
+      })
+      .catch(error => {
+        if (!cancelled) {
+          console.warn('[TerminalStream] Failed to hydrate terminal history:', error);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiClient, enabled, resolvedAgentId, resolvedTerminalSessionId, sessionId]);
+
   const sendInput = useCallback(
     (data: string) => {
       if (!data || !resolvedTerminalSessionId) {
@@ -431,6 +507,31 @@ export function useTerminalStream({
     },
     [resolvedTerminalSessionId]
   );
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    if (!chunkSnapshot?.chunk || chunkSnapshot.chunk.length === 0) {
+      return;
+    }
+
+    const chunkSequence =
+      typeof chunkSnapshot.sequence === 'number' && Number.isFinite(chunkSnapshot.sequence)
+        ? chunkSnapshot.sequence
+        : undefined;
+
+    if (chunkSequence !== undefined) {
+      if (chunkSequence <= lastSequenceRef.current) {
+        return;
+      }
+      lastSequenceRef.current = chunkSequence;
+    } else {
+      lastSequenceRef.current += 1;
+    }
+
+    setContent(prev => prev + chunkSnapshot.chunk);
+  }, [chunkSnapshot?.chunk, chunkSnapshot?.revision, enabled]);
 
   return {
     content,
