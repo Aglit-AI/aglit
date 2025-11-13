@@ -675,13 +675,24 @@ export function SessionLiveStreamPreview({
   }, [displayCard.thumbnailPath, imageMedia?.metadata, mediaMetadata, primaryRecording?.thumbnail]);
 
   const recordingPreviewSrc = useMemo(() => {
-    if (primaryRecording?.thumbnail) {
-      return primaryRecording.thumbnail;
+    const first =
+      primaryRecording && typeof primaryRecording.thumbnail === 'string'
+        ? primaryRecording.thumbnail
+        : undefined;
+    const second =
+      primaryRecording && typeof primaryRecording.src === 'string'
+        ? primaryRecording.src
+        : undefined;
+    const candidates = [first, second, fallbackThumbnailSrc];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.includes('/frames/frame-')) {
+        return candidate.replace(/\/frames\/frame-\d+\.(\w+)(.*)?$/i, '/latest.$1$2');
+      }
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate;
+      }
     }
-    if (primaryRecording?.src) {
-      return primaryRecording.src;
-    }
-    return fallbackThumbnailSrc ?? null;
+    return null;
   }, [fallbackThumbnailSrc, primaryRecording?.src, primaryRecording?.thumbnail]);
 
   const resolvedImageSrc = useMemo(() => {
@@ -693,6 +704,9 @@ export function SessionLiveStreamPreview({
     }
     if (imageMedia?.src) {
       return imageMedia.src;
+    }
+    if (recordingPreviewSrc) {
+      return recordingPreviewSrc;
     }
     return fallbackThumbnailSrc ?? null;
   }, [
