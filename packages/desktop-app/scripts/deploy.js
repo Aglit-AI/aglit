@@ -172,13 +172,17 @@ Automated release created from manual deployment.
   // Upload installer files
   if (fs.existsSync(releaseDir)) {
     const files = fs.readdirSync(releaseDir);
-    const installerFiles = files.filter(
-      file =>
-        file.endsWith('.dmg') ||
-        file.endsWith('.exe') ||
-        file.endsWith('.AppImage') ||
-        file.endsWith('.yml') // Auto-updater files
-    );
+    const installerFiles = files.filter(file => {
+      const lower = file.toLowerCase();
+      return (
+        lower.endsWith('.dmg') ||
+        lower.endsWith('.zip') ||
+        lower.endsWith('.zip.blockmap') ||
+        lower.endsWith('.exe') ||
+        lower.endsWith('.appimage') ||
+        lower.endsWith('.yml')
+      );
+    });
 
     for (const file of installerFiles) {
       const filePath = path.join(releaseDir, file);

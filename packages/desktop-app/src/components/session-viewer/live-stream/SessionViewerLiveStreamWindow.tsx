@@ -3,6 +3,7 @@ import {
   type WheelEvent as ReactWheelEvent,
   memo,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -151,12 +152,13 @@ const stripTruncationNotice = (value: string | null | undefined): string => {
 };
 
 function SessionViewerLiveStreamWindowComponent({
-  stream,
+  stream: streamProp,
   onDismiss,
   onMinimize,
   onClose,
   formatRelativeTime,
 }: SessionViewerLiveStreamWindowProps) {
+  const stream = useDeferredValue(streamProp);
   // Log stream prop at entry point
   console.log('[SessionViewerLiveStreamWindow] Component rendered with stream prop', {
     streamId: stream.streamId,
@@ -501,11 +503,24 @@ function SessionViewerLiveStreamWindowComponent({
     }
   }
 
-  const actionHistory =
+  const actionHistoryRaw =
     mediaMetadata && typeof mediaMetadata === 'object'
       ? (mediaMetadata as Record<string, unknown>).actionHistory
       : null;
-  const actions = Array.isArray(actionHistory) ? actionHistory : [];
+  const metadataLastAction =
+    mediaMetadata && typeof mediaMetadata === 'object'
+      ? (mediaMetadata as Record<string, unknown>).lastAction
+      : null;
+
+  const actions = useMemo(() => {
+    if (Array.isArray(actionHistoryRaw) && actionHistoryRaw.length > 0) {
+      return actionHistoryRaw;
+    }
+    if (metadataLastAction && typeof metadataLastAction === 'object') {
+      return [metadataLastAction as Record<string, unknown>];
+    }
+    return [];
+  }, [actionHistoryRaw, metadataLastAction]);
 
   // Debug: Log action history for app streams
   useEffect(() => {
@@ -548,16 +563,38 @@ function SessionViewerLiveStreamWindowComponent({
     return resolveSessionAssetSrc([currentFrame.path]);
   }, [currentFrame]);
 
-  const currentAction = useMemo(() => {
-    if (!currentFrame || actions.length === 0) {
+  const fallbackStatusMessage =
+    mediaMetadata && typeof mediaMetadata === 'object'
+      ? ((mediaMetadata as Record<string, unknown>).statusMessage as string | undefined) ?? null
+      : null;
+
+  const statusFallbackAction = useMemo(() => {
+    if (!fallbackStatusMessage) {
       return null;
+    }
+    return {
+      type: 'status',
+      description: fallbackStatusMessage,
+      coordinates: null,
+    } as { type: string; description: string; coordinates: any };
+  }, [fallbackStatusMessage]);
+
+  const currentAction = useMemo(() => {
+    if (!currentFrame) {
+      return statusFallbackAction;
+    }
+    if (actions.length === 0) {
+      return statusFallbackAction;
     }
     let closestAction = null;
     let minTimeDiff = Infinity;
     for (const action of actions) {
       if (!action || typeof action !== 'object') continue;
       const actionObj = action as Record<string, unknown>;
-      const actionTimestamp = actionObj.timestamp as number;
+      const actionTimestamp = Number(actionObj.timestamp);
+      if (!Number.isFinite(actionTimestamp)) {
+        continue;
+      }
       const timeDiff = Math.abs(actionTimestamp - currentFrame.timestamp);
       if (timeDiff < minTimeDiff) {
         minTimeDiff = timeDiff;
@@ -572,8 +609,11 @@ function SessionViewerLiveStreamWindowComponent({
         coordinates: closestAction.coordinates as any,
       };
     }
+    if (statusFallbackAction && !closestAction) {
+      return statusFallbackAction;
+    }
     return null;
-  }, [currentFrame, actions]);
+  }, [actions, currentFrame, statusFallbackAction]);
 
   useEffect(() => {
     if (!isInteractiveStream) {

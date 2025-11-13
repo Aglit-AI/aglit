@@ -2,6 +2,7 @@ import {
   type MouseEvent,
   type ReactNode,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -154,14 +155,13 @@ export function SessionLiveStreamPreview({
   canMoveForward = false,
   canMoveBackward = false,
 }: LiveStreamPreviewProps) {
-  const liveStreams = useSessionStreamingStore(state => state.liveStreams);
-  const liveEntry = useMemo(
-    () => liveStreams[sessionId]?.[streamId] ?? null,
-    [liveStreams, sessionId, streamId]
+  const liveEntry = useSessionStreamingStore(
+    useCallback(state => state.liveStreams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
+  const deferredLiveEntry = useDeferredValue(liveEntry);
   const liveCard = useMemo(
-    () => (liveEntry ? mapLiveStreamEntryToScreenCard(liveEntry) : null),
-    [liveEntry]
+    () => (deferredLiveEntry ? mapLiveStreamEntryToScreenCard(deferredLiveEntry) : null),
+    [deferredLiveEntry]
   );
 
   const fallbackCard: SessionScreenCard = useMemo(() => {
@@ -169,26 +169,26 @@ export function SessionLiveStreamPreview({
       return initialCard;
     }
 
-    const status = streamStatusToCardStatus(liveEntry?.status ?? 'running');
-    const kind = streamTypeToKind(liveEntry?.streamType ?? null);
+    const status = streamStatusToCardStatus(deferredLiveEntry?.status ?? 'running');
+    const kind = streamTypeToKind(deferredLiveEntry?.streamType ?? null);
     return {
       id: streamId,
       streamId,
       sessionId,
-      title: liveEntry?.title ?? 'Live Stream',
+      title: deferredLiveEntry?.title ?? 'Live Stream',
       kind,
       status,
-      timestamp: new Date(liveEntry?.updatedAt ?? Date.now()),
+      timestamp: new Date(deferredLiveEntry?.updatedAt ?? Date.now()),
       description: null,
       media: liveCard?.media,
-      isLive: liveEntry?.status === 'running',
-      lastUpdatedAt: liveEntry?.updatedAt,
-      interaction: liveEntry?.interaction ?? null,
-      recording: liveEntry?.recording ?? null,
-      recordingPath: liveEntry?.recordingPath ?? undefined,
-      thumbnailPath: liveEntry?.thumbnailPath ?? undefined,
+      isLive: deferredLiveEntry?.status === 'running',
+      lastUpdatedAt: deferredLiveEntry?.updatedAt,
+      interaction: deferredLiveEntry?.interaction ?? null,
+      recording: deferredLiveEntry?.recording ?? null,
+      recordingPath: deferredLiveEntry?.recordingPath ?? undefined,
+      thumbnailPath: deferredLiveEntry?.thumbnailPath ?? undefined,
     } as SessionScreenCard;
-  }, [initialCard, liveEntry, liveCard?.media, sessionId, streamId]);
+  }, [initialCard, deferredLiveEntry, liveCard?.media, sessionId, streamId]);
 
   const displayCard = liveCard ?? fallbackCard;
   const effectiveMedia = displayCard.media ?? null;

@@ -1326,7 +1326,7 @@ const performStateUpdate = () => {
     for (const [sessionId, entry] of Object.entries(activeSessions)) {
       if (entry.status === 'ended') {
         nextEnded[sessionId] = true;
-      } else if (entry.status === 'active' || entry.status === 'running' || entry.status === 'stopped') {
+      } else if (entry.status === 'active' || entry.status === 'stopped') {
         if (nextEnded[sessionId]) {
           delete nextEnded[sessionId];
         }
