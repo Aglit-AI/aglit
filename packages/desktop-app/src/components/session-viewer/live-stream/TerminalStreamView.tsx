@@ -5,7 +5,6 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
 
-import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 
 type TerminalStreamVariant = 'full' | 'compact';
 

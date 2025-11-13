@@ -302,6 +302,12 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         try {
           const windows = await this.desktopService.getWindows(resolvedBundleId);
           for (const window of windows) {
+            // Skip windows without IDs (defensive check)
+            if (!window.id) {
+              console.warn(`⚠️ [AppOpenApplication] Skipping window with no ID`);
+              continue;
+            }
+            
             const streamId = deriveDesktopStreamId(context.sessionId, {
               bundleId: resolvedBundleId,
               windowId: window.id,

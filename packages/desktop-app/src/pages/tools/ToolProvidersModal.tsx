@@ -101,16 +101,30 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const loadProviders = async () => {
     try {
       setLoading(true);
+      console.log('🔍 [ToolProvidersModal] Loading MCP providers...');
       const response = await call({
         method: 'GET',
         path: '/tool-providers',
       });
 
+      console.log('📋 [ToolProvidersModal] Provider response:', {
+        success: response.success,
+        providerCount: response.providers?.length || 0,
+        providers: response.providers?.map((p: any) => ({
+          id: p.id,
+          name: p.name,
+          status: p.status,
+          toolCount: p.tools?.length || 0,
+        })),
+      });
+
       if (response.success) {
         setProviders(response.providers);
+      } else {
+        console.error('❌ [ToolProvidersModal] Failed to load providers:', response.error);
       }
     } catch (error) {
-      console.error('Failed to load tool providers:', error);
+      console.error('❌ [ToolProvidersModal] Error loading tool providers:', error);
     } finally {
       setLoading(false);
     }
@@ -123,11 +137,18 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         path: '/tool-providers/status/summary',
       });
 
+      console.log('📊 [ToolProvidersModal] Status response:', {
+        success: response.success,
+        summary: response.summary,
+      });
+
       if (response.success) {
         setStatus(response.summary);
+      } else {
+        console.error('❌ [ToolProvidersModal] Failed to load status:', response.error);
       }
     } catch (error) {
-      console.error('Failed to load provider status:', error);
+      console.error('❌ [ToolProvidersModal] Error loading provider status:', error);
     }
   };
 

@@ -21,7 +21,7 @@ export interface LiveStreamSessionInteractivity {
 
 interface CreateSessionInteractivityParams {
   sessionId: string;
-  agentId?: string;
+  agentId: string;
   browserService?: BrowserService;
   desktopCapturerService?: DesktopCapturerService;
   desktopService?: DesktopService;
@@ -66,9 +66,11 @@ export class LiveStreamInteractivityService {
     const streamRegistry = new InvocationStreamRegistry();
 
     const browserController = createBrowserStreamController({
+      agentId,
       sessionId,
       streamRegistry,
       browserService,
+      liveStreamStateService,
       browserFrameThrottle,
       clearFrameThrottle,
       enqueueFrameEmission,
@@ -76,8 +78,8 @@ export class LiveStreamInteractivityService {
     });
 
     const desktopController = createDesktopStreamController({
-      sessionId,
       agentId,
+      sessionId,
       streamRegistry,
       desktopCapturerService,
       desktopService,
@@ -92,8 +94,8 @@ export class LiveStreamInteractivityService {
     });
 
     const appController = createAppStreamController({
-      sessionId,
       agentId,
+      sessionId,
       streamRegistry,
       desktopCapturerService,
       desktopService,

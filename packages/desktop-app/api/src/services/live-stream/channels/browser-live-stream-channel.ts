@@ -32,20 +32,39 @@ export class BrowserLiveStreamChannel implements LiveStreamChannel {
     const timestamp = this.resolveTimestamp(data);
 
     if (eventType === 'browser_stream_frame') {
-      const frameData = typeof data.frame === 'string' ? data.frame : null;
+      const frameData = this.resolveFrameData(data);
       if (!frameData) {
         return null;
       }
 
-      const format = this.resolveFormat(data);
-      const frame = this.buildImageFrame(format, frameData);
+      // If frame is a session asset path, create a media object for proper rendering
+      let frameMedia: LiveStreamEvent['media'] | undefined = undefined;
+      if (frameData.startsWith('aglit-session://')) {
+        const formatValue = typeof data.format === 'string' ? data.format.trim() : '';
+        const mimeType = formatValue
+          ? formatValue.startsWith('image/') || formatValue.startsWith('video/')
+            ? formatValue
+            : `image/${formatValue}`
+          : 'image/jpeg';
+
+        frameMedia = {
+          kind: 'image',
+          path: frameData,
+          mimeType,
+          label: streamName,
+          metadata: data.metadata && typeof data.metadata === 'object'
+            ? (data.metadata as Record<string, unknown>)
+            : null,
+        };
+      }
 
       return {
         type: eventType,
         streamId,
         streamName,
-        frame,
+        frame: frameData,
         timestamp,
+        ...(frameMedia ? { media: frameMedia } : {}),
       };
     }
 
@@ -152,6 +171,22 @@ export class BrowserLiveStreamChannel implements LiveStreamChannel {
       return rawFormat;
     }
     return `image/${rawFormat}`;
+  }
+
+  private resolveFrameData(payload: Record<string, unknown>): string | null {
+    const rawFrame = typeof payload.frame === 'string' ? payload.frame : null;
+    if (!rawFrame) {
+      return null;
+    }
+
+    // If frame is already a session asset path, return it as-is
+    if (rawFrame.startsWith('aglit-session://')) {
+      return rawFrame;
+    }
+
+    // Otherwise treat as base64 and build data URI
+    const format = this.resolveFormat(payload);
+    return this.buildImageFrame(format, rawFrame);
   }
 
   private buildImageFrame(format: string, base64: string): string {

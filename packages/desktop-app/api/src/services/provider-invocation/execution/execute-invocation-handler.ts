@@ -1003,11 +1003,17 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
+              console.log(
+                `🛑 [ProviderInvocationRouter] Session ${actualSessionId} completed, stopping all streams (desktop count: ${activeDesktopStreamCount})`
+              );
               try {
                 await Promise.all([
                   stopDesktopStream('session_complete'),
                   stopAppStream('session_complete'),
                 ]);
+                console.log(
+                  `✅ [ProviderInvocationRouter] All streams stopped for session ${actualSessionId}`
+                );
               } catch (streamStopError) {
                 console.warn(
                   `⚠️ [ProviderInvocationRouter] Failed to stop streams during session completion for ${actualSessionId}:`,

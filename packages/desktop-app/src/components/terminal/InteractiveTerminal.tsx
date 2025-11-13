@@ -4,6 +4,7 @@ import { RefreshCcw, Terminal } from 'lucide-react';
 
 import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
 import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
+import { useStandaloneTerminalStream } from './useStandaloneTerminalStream';
 
 export type TerminalStreamStatus = 'running' | 'ended' | 'completed' | 'error';
 
@@ -81,7 +82,7 @@ export function InteractiveTerminal({
 
   const sessionId = session?.sessionId ?? '';
   const streamId = session?.streamId ?? '';
-  const terminalSessionId = session?.terminalSessionId ?? sessionId;
+  const terminalId = session?.terminalSessionId ?? sessionId;
 
   const resolvedMetadata = useMemo<Record<string, unknown> | null>(() => {
     const base: Record<string, unknown> = metadata && typeof metadata === 'object' ? { ...metadata } : {};
@@ -93,16 +94,29 @@ export function InteractiveTerminal({
     return Object.keys(base).length > 0 ? base : null;
   }, [metadata, session?.agentId, explicitAgentId]);
 
-  const terminalState = useTerminalStream({
+  // Detect if this is a standalone terminal (no agent ID)
+  const isStandalone = !session?.agentId && !explicitAgentId;
+
+  // Use standalone stream for terminals without agent tracking
+  const standaloneState = useStandaloneTerminalStream({
+    terminalId: isStandalone ? terminalId : null,
+    enabled: isStandalone && Boolean(session),
+  });
+
+  // Use regular stream for agent-tracked terminals
+  const regularState = useTerminalStream({
     sessionId,
     streamId,
-    terminalSessionId,
+    terminalSessionId: terminalId,
     title,
     metadata: resolvedMetadata ?? undefined,
-    enabled: Boolean(session),
+    enabled: !isStandalone && Boolean(session),
     skipStoreUpdate: inline,
     agentId: session?.agentId ?? explicitAgentId ?? undefined,
   });
+
+  // Select the appropriate state based on terminal type
+  const terminalState = isStandalone ? standaloneState : regularState;
 
   useEffect(() => {
     if (onStatusChange && session) {

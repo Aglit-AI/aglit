@@ -294,16 +294,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionProvider(provider);
       setSessionModel(model);
       setSessionAgentId(AGLIT_ASSISTANT_ID);
-      const defaultMessage = applyRootAgentContext(
+      applyRootAgentContext(
         ROOT_AGENT_CONTEXT_IDS.taskBuilder,
         taskBuilderDefaultPhrase
       );
-      setSessionInitialMessage(defaultMessage);
+      setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
-      console.log('openBuildTaskDialog', { agentId: AGLIT_ASSISTANT_ID, defaultMessage });
+      console.log('openBuildTaskDialog', { agentId: AGLIT_ASSISTANT_ID });
     } catch (error) {
       console.error('❌ [HomePage] Failed to open task builder:', error);
       setSessionProvider(preferredProviderRef.current);
@@ -318,11 +318,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionProvider(provider);
       setSessionModel(model);
       setSessionAgentId(AGLIT_ASSISTANT_ID);
-      const defaultPhrase = applyRootAgentContext(
+      applyRootAgentContext(
         ROOT_AGENT_CONTEXT_IDS.agentBuilder,
         agentBuilderDefaultPhrase
       );
-      setSessionInitialMessage(defaultPhrase);
+      setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
@@ -352,13 +352,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       }
 
       setSessionAgentId(AGLIT_ASSISTANT_ID);
-      const defaultMessage = applyRootAgentContext(contextId, 'Help me build a tool');
+      applyRootAgentContext(contextId, 'Help me build a tool');
       setSessionInitialSession(null);
-      setSessionInitialMessage(defaultMessage || 'Help me build a tool');
+      setSessionInitialMessage('');
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
-      console.log('handleToolBuilderSelection', { type, contextId, defaultMessage });
+      console.log('handleToolBuilderSelection', { type, contextId });
     },
     [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider]
   );

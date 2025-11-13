@@ -171,6 +171,7 @@ export interface LiveStreamEntry {
   interaction?: StreamInteractionDefinition | null;
   media: LiveStreamMedia;
   fileHistory?: FileStreamHistoryEntry[];
+  url?: string;
 }
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;

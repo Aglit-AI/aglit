@@ -230,6 +230,12 @@ Usage:
         `✅ [FileUpdateTool:${executionId}] Updated lines ${startLine}-${endLine} in ${absolutePath}`
       );
 
+      // Flush terminal session backlog to ensure persistence after file update
+      const session = terminalService.getSession(terminalId);
+      if (session) {
+        await terminalService.flushSessionBacklog(session);
+      }
+
       return augmentResultWithTerminalHistory(
         result,
         sessionId,

@@ -25,7 +25,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     },
     {
       phrase:
-        'Find the 5 cutest San Francisco cats on Google Search. Download those images and make me a cat-tastic website called the Cats of San Francisco. Use the Cloudflared CLI to create a tunnel that I can share to everyone.',
+        'Find the 5 cutest San Francisco cats on Google Search. Download those images and make me a cat-tastic website called the Cats of San Francisco. Use the Cloudflared CLI to create a tunnel that I can share to everyone. You MUST use the Google images.',
     },
     {
       phrase:

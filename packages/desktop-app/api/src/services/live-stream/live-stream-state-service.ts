@@ -339,6 +339,7 @@ export class LiveStreamStateService {
       type?: string;
       interaction?: StreamInteractionDefinition | null;
       recording?: SnapshotRecordingInfo | null;
+      url?: string;
     }
   ): void {
     try {
@@ -460,6 +461,7 @@ export class LiveStreamStateService {
         interaction: StreamInteractionDefinition | null;
         recording: SnapshotRecordingInfo | null;
         fileHistory?: FileStreamHistoryEntry[];
+        url?: string;
       } = {
         streamId: normalizedStreamId,
         streamType: incomingStreamType,
@@ -481,6 +483,7 @@ export class LiveStreamStateService {
           const normalizedHistory = normalizeFileHistoryEntries(existing.fileHistory);
           return normalizedHistory.length > 0 ? normalizedHistory : undefined;
         })(),
+        ...(update.url ? { url: update.url } : {}),
       };
 
       if (

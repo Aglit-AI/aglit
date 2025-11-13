@@ -352,7 +352,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         },
       };
 
-      // Annotate the app live stream with the view action
+      // Annotate both app and desktop live streams with the view action
       // Annotate even if captures failed, so the tool action appears in frame history
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
@@ -364,9 +364,26 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           // Annotate windows - use captures if successful, otherwise use prioritizedWindows
           const windowsToAnnotate = captures.length > 0 ? captures : prioritizedWindows;
 
+          // Get displays once for all windows
+          let displays: any[] = [];
+          try {
+            displays = await this.desktopService.getDisplays();
+          } catch (error) {
+            console.warn('⚠️ [AppViewApplication] Failed to get displays:', error);
+          }
+
+          const annotatedDisplays = new Set<string>();
+
           for (const window of windowsToAnnotate) {
             const windowId = 'windowId' in window ? window.windowId : window.id;
-            const streamId = deriveDesktopStreamId(context.sessionId, {
+            
+            // Skip if no windowId (defensive check)
+            if (!windowId) {
+              console.warn(`⚠️ [AppViewApplication] Skipping window with no ID`);
+              continue;
+            }
+            
+            const appStreamId = deriveDesktopStreamId(context.sessionId, {
               bundleId,
               windowId: windowId,
               metadata: finalResult._meta,
@@ -381,12 +398,50 @@ export class AppViewApplicationTool extends BaseDesktopTool {
               },
             };
 
+            // Annotate the app stream
             await liveStreamActionService.annotateLiveStreamWithAction(
               context.agentId,
               context.sessionId,
-              streamId,
+              appStreamId,
               annotationResult
             );
+
+            // Also annotate the desktop stream (for desktop full screen view)
+            // Find which display contains the window's center point
+            const windowBounds = window.bounds;
+            if (windowBounds && displays.length > 0) {
+              const centerX = windowBounds.x + windowBounds.width / 2;
+              const centerY = windowBounds.y + windowBounds.height / 2;
+
+              for (const display of displays) {
+                const bounds = display.bounds;
+                if (
+                  centerX >= bounds.x &&
+                  centerX < bounds.x + bounds.width &&
+                  centerY >= bounds.y &&
+                  centerY < bounds.y + bounds.height
+                ) {
+                  // Only annotate each display once (avoid duplicates for multiple windows on same display)
+                  if (!annotatedDisplays.has(display.id)) {
+                    annotatedDisplays.add(display.id);
+                    const desktopStreamId = deriveDesktopStreamId(context.sessionId, {
+                      displayId: display.id,
+                      metadata: finalResult._meta,
+                    });
+                    await liveStreamActionService.annotateLiveStreamWithAction(
+                      context.agentId,
+                      context.sessionId,
+                      desktopStreamId,
+                      annotationResult
+                    );
+                    console.log(
+                      `✅ [AppViewApplication] Annotated desktop stream ${desktopStreamId} for display ${display.id}`
+                    );
+                  }
+                  break;
+                }
+              }
+            }
           }
         } catch (error: any) {
           console.warn(

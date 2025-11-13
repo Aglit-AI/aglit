@@ -87,6 +87,7 @@ export interface SessionScreenCard {
   recording?: LiveStreamRecordingInfo | null;
   agentId?: string | null;
   fileHistory?: FileStreamHistoryEntry[];
+  url?: string; // Current URL (for browser streams)
 }
 
 interface ToolActivityPanelProps {

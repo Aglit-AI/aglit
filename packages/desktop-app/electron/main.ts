@@ -2,6 +2,7 @@ import { exec, spawnSync } from 'child_process';
 import { randomBytes, randomInt } from 'crypto';
 import * as dotenv from 'dotenv';
 import log from 'electron-log/main';
+import type { WebContents } from 'electron';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -148,6 +149,140 @@ try {
     logInitError
   );
 }
+
+const rendererConsoleLevelMap: Record<number, 'info' | 'warn' | 'error'> = {
+  0: 'info', // console.log / console.info
+  1: 'warn', // console.warn
+  2: 'error', // console.error
+  3: 'error',
+};
+
+const parseBoolEnv = (value: string | undefined, defaultValue = false): boolean => {
+  if (typeof value !== 'string') {
+    return defaultValue;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return defaultValue;
+  }
+
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+  return defaultValue;
+};
+
+const shouldForwardRendererConsole = parseBoolEnv(
+  process.env.AGLIT_RENDERER_CONSOLE_FORWARDING,
+  false
+);
+const rendererConsoleFilter = (process.env.AGLIT_RENDERER_CONSOLE_FILTER || '').trim();
+const rendererConsoleRateLimit = Math.max(
+  1,
+  parseInt(process.env.AGLIT_RENDERER_CONSOLE_RATE_LIMIT ?? '200', 10) || 200
+);
+const rendererConsoleRateWindowMs = Math.max(
+  500,
+  parseInt(process.env.AGLIT_RENDERER_CONSOLE_RATE_WINDOW_MS ?? '5000', 10) || 5000
+);
+
+type RendererRateWindow = {
+  count: number;
+  windowStart: number;
+  notified: boolean;
+};
+
+const rendererRateWindows = new Map<string, RendererRateWindow>();
+
+const attachWebContentsConsoleLogging = (webContents: WebContents | undefined, label: string) => {
+  if (!shouldForwardRendererConsole) {
+    return;
+  }
+
+  if (!webContents) {
+    return;
+  }
+
+  const shouldLogMessage = (): boolean => {
+    const now = Date.now();
+    const window = rendererRateWindows.get(label) ?? {
+      count: 0,
+      windowStart: now,
+      notified: false,
+    };
+
+    if (now - window.windowStart > rendererConsoleRateWindowMs) {
+      window.windowStart = now;
+      window.count = 0;
+      window.notified = false;
+    }
+
+    if (window.count >= rendererConsoleRateLimit) {
+      if (!window.notified) {
+        log.warn(
+          `[Renderer:${label}] rate limit reached (${rendererConsoleRateLimit} msgs/${rendererConsoleRateWindowMs}ms).` +
+            ' Additional logs suppressed.'
+        );
+        window.notified = true;
+      }
+      rendererRateWindows.set(label, window);
+      return false;
+    }
+
+    window.count += 1;
+    rendererRateWindows.set(label, window);
+    return true;
+  };
+
+  const consoleHandler = (
+    _event: any,
+    level: number,
+    message: string,
+    line: number,
+    sourceId: string
+  ) => {
+    if (rendererConsoleFilter && !message.includes(rendererConsoleFilter)) {
+      return;
+    }
+
+    if (!shouldLogMessage()) {
+      return;
+    }
+
+    const resolvedLevel = rendererConsoleLevelMap[level] ?? 'info';
+    const scopedMessage = `[Renderer:${label}] ${message}${
+      sourceId ? ` (${sourceId}:${line || 0})` : ''
+    }`;
+
+    try {
+      const loggerFn = (log as any)[resolvedLevel] ?? log.info;
+      loggerFn.call(log, scopedMessage);
+    } catch {
+      log.info(scopedMessage);
+    }
+  };
+
+  const processGoneHandler = (_event: any, details: Record<string, unknown>) => {
+    log.warn(`[Renderer:${label}] render process gone`, details);
+  };
+
+  const cleanup = () => {
+    try {
+      webContents.removeListener('console-message', consoleHandler);
+      webContents.removeListener('render-process-gone', processGoneHandler);
+    } catch (error) {
+      log.warn(`[Renderer:${label}] failed to remove console listeners`, error);
+    }
+  };
+
+  webContents.on('console-message', consoleHandler);
+  webContents.on('render-process-gone', processGoneHandler);
+  webContents.once('destroyed', cleanup);
+};
 
 // Import API services and routers from the centralized API package
 import {
@@ -2257,6 +2392,10 @@ async function initializeServices() {
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
       validateAndMountRouter('/public', publicApiRouter, 'Public API');
       validateAndMountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');
+      // Mount setup routes before the broader /system router so the specific
+      // /system/setup paths aren't swallowed by the generic handler.
+      validateAndMountRouter('/system/setup', setupRouter, 'Setup');
+      validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       validateAndMountRouter(
@@ -2267,8 +2406,6 @@ async function initializeServices() {
 
       // Note: /chat route is now handled by the separate Remote Access Server on port 49118
 
-      validateAndMountRouter('/system/setup', setupRouter, 'Setup');
-      validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
@@ -3215,6 +3352,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       additionalArguments: ['--enable-features=ElectronSerialChooser,ElectronWebUSB'],
     },
   });
+
+  attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
 
   // Create application menu
   const template: any = [

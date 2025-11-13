@@ -8,14 +8,17 @@ import {
 } from '../utils/stream-throttle';
 import { BrowserStreamState, InvocationStreamRegistry } from './stream-registry';
 import { compressFrameIfNeeded } from './stream-controller-utils';
+import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
 
 const SESSION_READY_TIMEOUT_MS = 15_000;
 const SESSION_READY_POLL_INTERVAL_MS = 100;
 
 export interface BrowserStreamControllerDeps {
+  agentId: string;
   sessionId: string;
   streamRegistry: InvocationStreamRegistry;
   browserService?: BrowserService;
+  liveStreamStateService: LiveStreamStateService;
   browserFrameThrottle: Map<string, FrameThrottleState>;
   clearFrameThrottle: (map: Map<string, FrameThrottleState>, key: string) => void;
   enqueueFrameEmission: (
@@ -39,9 +42,11 @@ export const createBrowserStreamController = (
   deps: BrowserStreamControllerDeps
 ): BrowserStreamController => {
   const {
+    agentId,
     sessionId,
     streamRegistry,
     browserService,
+    liveStreamStateService,
     browserFrameThrottle,
     clearFrameThrottle,
     enqueueFrameEmission,
@@ -49,6 +54,7 @@ export const createBrowserStreamController = (
   } = deps;
 
   const browserThrottleKey = `${sessionId}:browser`;
+  const lastFramePersistTimestamp = new Map<string, number>();
 
   const startBrowserStream = async (
     toolEventData: any,
@@ -142,6 +148,21 @@ export const createBrowserStreamController = (
 
     try {
       let frameSequence = 0;
+      const session = browserService.getSession(sessionId);
+      const browserId = session?.browserId || 'unknown';
+      const streamId = `${sessionId}:browser:${browserId}`;
+
+      // Get viewport size from browser page (defaults to 1920x1080 if not available)
+      let viewportWidth = 1920;
+      let viewportHeight = 1080;
+      if (session?.page) {
+        const viewport = session.page.viewportSize();
+        if (viewport) {
+          viewportWidth = viewport.width;
+          viewportHeight = viewport.height;
+        }
+      }
+
       const unsubscribe = await browserService.startScreencast(
         sessionId,
         frame => {
@@ -151,26 +172,100 @@ export const createBrowserStreamController = (
             ...(focusRequested ? { focus: true } : {}),
             sequence: ++frameSequence,
             receivedAt,
+            previewFramePath: undefined as string | undefined,
+            previewFrameLocalPath: undefined as string | undefined,
           };
 
           const emit = async () => {
             const sentAt = Date.now();
+
+            // Get current URL from browser page
+            let currentUrl: string | undefined;
+            try {
+              const browserSession = browserService?.getSession(sessionId);
+              if (browserSession?.page) {
+                currentUrl = browserSession.page.url();
+              }
+            } catch (urlError) {
+              // URL retrieval failed, continue without it
+            }
+
             const payloadMetadata = {
               ...metadata,
               sentAt,
               delayMs: Math.max(0, sentAt - receivedAt),
+              ...(currentUrl ? { url: currentUrl } : {}),
             };
 
-            // Compress frame if needed to prevent SSE fragmentation
-            const { frameData, format } = await compressFrameIfNeeded(frame.data, frame.format);
+            // Persist frame to disk (every 1s) instead of sending base64
+            if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
+              const now = Date.now();
+              const lastPersist = lastFramePersistTimestamp.get(streamId) ?? 0;
+              if (now - lastPersist >= 1000) {
+                try {
+                  const persisted = liveStreamStateService.persistFrameAsset(
+                    agentId,
+                    sessionId,
+                    streamId,
+                    frame.format,
+                    frame.data
+                  );
+                  if (persisted) {
+                    lastFramePersistTimestamp.set(streamId, now);
+                    payloadMetadata.previewFramePath = persisted.path;
+                    payloadMetadata.previewFrameLocalPath = persisted.localPath;
+
+                    // Update state snapshot with frame path and URL
+                    try {
+                      liveStreamStateService.persistLiveStreamSnapshot(
+                        agentId,
+                        sessionId,
+                        streamId,
+                        {
+                          streamType: 'browser',
+                          title: toolLabel,
+                          status: 'running',
+                          updatedAt: now,
+                          ...(currentUrl ? { url: currentUrl } : {}),
+                          media: {
+                            kind: 'image',
+                            path: persisted.path,
+                            mimeType: persisted.mimeType,
+                            label: toolLabel,
+                            metadata: {
+                              ...payloadMetadata,
+                              previewCapturedAt: now,
+                            },
+                          },
+                        }
+                      );
+                    } catch (snapshotError) {
+                      console.warn(
+                        `⚠️ [BrowserStreamController] Failed to update snapshot for ${streamId}:`,
+                        snapshotError
+                      );
+                    }
+                  }
+                } catch (persistError) {
+                  console.warn(
+                    `⚠️ [BrowserStreamController] Failed to persist preview frame for ${streamId}:`,
+                    persistError
+                  );
+                }
+              }
+            }
+
+            // Send frame path instead of inline data to avoid SSE size limits
+            const framePath = payloadMetadata.previewFramePath;
 
             safeWrite({
               type: 'browser_stream_frame',
               data: {
                 sessionId,
+                streamId,
                 toolName: toolLabel,
-                format,
-                frame: frameData,
+                format: frame.format,
+                frame: framePath || null,
                 metadata: payloadMetadata,
                 ...(focusRequested ? { focus: true } : {}),
               },
@@ -181,8 +276,10 @@ export const createBrowserStreamController = (
         },
         {
           format: 'jpeg',
-          quality: frameQuality,
+          quality: 60,
           everyNthFrame: frameSampleRate,
+          maxWidth: viewportWidth,
+          maxHeight: viewportHeight,
         }
       );
 

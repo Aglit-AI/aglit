@@ -838,7 +838,20 @@ function SessionViewerLiveStreamWindowComponent({
   }, [isDesktopStream, mediaMetadata]);
 
   const detectedBrowserUrl = useMemo(() => {
-    if (!isBrowserVideoStream || !mediaMetadata) {
+    if (!isBrowserVideoStream) {
+      return null;
+    }
+
+    // Check top-level stream.url first (from snapshot)
+    if (typeof stream.url === 'string' && stream.url.trim().length > 0) {
+      const trimmed = stream.url.trim();
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+        return trimmed;
+      }
+    }
+
+    // Fall back to media metadata
+    if (!mediaMetadata) {
       return null;
     }
 
@@ -891,7 +904,7 @@ function SessionViewerLiveStreamWindowComponent({
     });
 
     return typeof resolved === 'string' ? resolved.trim() : null;
-  }, [isBrowserVideoStream, mediaMetadata]);
+  }, [isBrowserVideoStream, mediaMetadata, stream.url]);
 
   const terminalSessionId = useMemo(() => {
     if (!isTerminalStream) {
@@ -3157,13 +3170,23 @@ function SessionViewerLiveStreamWindowComponent({
                     const frameSrc = resolveSessionAssetSrc([frame.path]);
                     const isActive = idx === currentFrameIndex;
 
-                    // Find action for this frame
+                    // Find action for this frame (increased tolerance to 5s)
                     const frameAction = actions.find((action: any) => {
                       if (!action || typeof action !== 'object') return false;
                       const actionTimestamp = action.timestamp as number;
                       const timeDiff = Math.abs(actionTimestamp - frame.timestamp);
-                      return timeDiff < 2000;
+                      return timeDiff < 5000;
                     });
+
+                    // Format timestamp as HH:MM:SS.mmm
+                    const formatTimestamp = (ts: number) => {
+                      const date = new Date(ts);
+                      const hours = String(date.getHours()).padStart(2, '0');
+                      const minutes = String(date.getMinutes()).padStart(2, '0');
+                      const seconds = String(date.getSeconds()).padStart(2, '0');
+                      const ms = String(date.getMilliseconds()).padStart(3, '0')[0]; // First digit only
+                      return `${hours}:${minutes}:${seconds}.${ms}`;
+                    };
 
                     return (
                       <div
@@ -3175,6 +3198,10 @@ function SessionViewerLiveStreamWindowComponent({
                             : 'opacity-60 hover:opacity-100 hover:scale-105'
                         }`}
                       >
+                        {/* Timestamp above thumbnail */}
+                        <div className="text-center text-[9px] text-slate-400 mb-0.5 font-mono">
+                          {formatTimestamp(frame.timestamp)}
+                        </div>
                         <div className="relative">
                           <img
                             src={frameSrc}
@@ -3182,13 +3209,15 @@ function SessionViewerLiveStreamWindowComponent({
                             className="h-20 w-32 object-cover rounded border border-slate-700"
                             draggable={false}
                           />
-                          {frameAction && (
-                            <div className="absolute bottom-1 left-1 right-1 bg-slate-900/90 px-1 py-0.5 text-[10px] text-slate-200 truncate rounded">
-                              {(frameAction as any).description}
-                            </div>
-                          )}
                         </div>
-                        <div className="text-center text-[10px] text-slate-400 mt-1">{idx + 1}</div>
+                        {/* Action description below thumbnail */}
+                        {frameAction ? (
+                          <div className="text-center text-[9px] text-sky-400 mt-0.5 px-1 truncate max-w-[128px]">
+                            {(frameAction as any).description}
+                          </div>
+                        ) : (
+                          <div className="h-[14px]" />
+                        )}
                       </div>
                     );
                   })}

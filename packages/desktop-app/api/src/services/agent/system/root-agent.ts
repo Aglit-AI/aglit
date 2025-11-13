@@ -192,11 +192,11 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['create', 'tool_builder_mcp'],
   },
   {
-    phrase: 'Set up an MCP integration so agents can read product specs from Notion.',
+    phrase: 'Set up an MCP integration so agents can read product specs from Notion. Use https://mcp.notion.com/mcp',
     tags: ['create', 'tool_builder_mcp'],
   },
   {
-    phrase: 'Connect the Notion MCP server so agents can search meeting notes.',
+    phrase: 'Connect the Notion MCP server so agents can search meeting notes. Use https://mcp.notion.com/mcp',
     tags: ['update', 'tool_builder_mcp'],
   },
   {

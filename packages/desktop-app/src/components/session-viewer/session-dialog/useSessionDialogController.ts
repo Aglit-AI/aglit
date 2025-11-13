@@ -629,6 +629,59 @@ const buildConversationFromEvents = (
           isExecuting: false,
         };
         toolExecutions.push(baseRecord);
+
+        // Handle auto-open URLs (e.g., OAuth flows)
+        try {
+          const resultData =
+            event.result && typeof event.result === 'object' && !Array.isArray(event.result)
+              ? (event.result as Record<string, unknown>)
+              : null;
+
+          // Check for autoOpenUrl in _meta
+          const autoOpenUrl =
+            resultData?._meta &&
+            typeof resultData._meta === 'object' &&
+            'autoOpenUrl' in resultData._meta &&
+            typeof resultData._meta.autoOpenUrl === 'string'
+              ? resultData._meta.autoOpenUrl
+              : null;
+
+          if (autoOpenUrl) {
+            console.log('🔗 [SessionDialogController] Auto-opening URL:', autoOpenUrl);
+            window.open(autoOpenUrl, '_blank');
+          } else {
+            // Also check content array for resource items with autoOpen flag
+            const content = Array.isArray(resultData?.content) ? resultData.content : [];
+            for (const item of content) {
+              if (
+                item &&
+                typeof item === 'object' &&
+                'type' in item &&
+                item.type === 'resource' &&
+                'resource' in item &&
+                item.resource &&
+                typeof item.resource === 'object' &&
+                'uri' in item.resource &&
+                typeof item.resource.uri === 'string'
+              ) {
+                const itemMeta =
+                  '_meta' in item && item._meta && typeof item._meta === 'object'
+                    ? item._meta
+                    : null;
+                const shouldAutoOpen =
+                  itemMeta && 'autoOpen' in itemMeta && itemMeta.autoOpen === true;
+
+                if (shouldAutoOpen) {
+                  console.log('🔗 [SessionDialogController] Auto-opening resource URL:', item.resource.uri);
+                  window.open(item.resource.uri, '_blank');
+                }
+              }
+            }
+          }
+        } catch (autoOpenError) {
+          console.error('❌ [SessionDialogController] Error handling auto-open URL:', autoOpenError);
+        }
+
         break;
       }
       case 'tool_snapshot': {
