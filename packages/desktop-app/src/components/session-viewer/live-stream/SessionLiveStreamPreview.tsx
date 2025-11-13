@@ -155,6 +155,8 @@ export function SessionLiveStreamPreview({
   canMoveForward = false,
   canMoveBackward = false,
 }: LiveStreamPreviewProps) {
+  const previewHeightPx = appearance === 'compact' ? 180 : 260;
+  const previewBodyHeightPx = Math.max(appearance === 'compact' ? 120 : 180, previewHeightPx - 44);
   const liveEntry = useSessionStreamingStore(
     useCallback(state => state.liveStreams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
@@ -517,7 +519,7 @@ export function SessionLiveStreamPreview({
         typeof b.turnIndex === 'number' &&
         a.turnIndex !== b.turnIndex
       ) {
-        return a.turnIndex - b.turnIndex;
+        return b.turnIndex - a.turnIndex;
       }
       const aTime = a.updatedAt ?? 0;
       const bTime = b.updatedAt ?? 0;
@@ -615,8 +617,7 @@ export function SessionLiveStreamPreview({
     };
   }, [recordingAvailable, streamFinished, pollAttempts]);
 
-  const primaryRecording =
-    recordingOptions.length > 0 ? recordingOptions[recordingOptions.length - 1] : null;
+  const primaryRecording = recordingOptions.length > 0 ? recordingOptions[0] : null;
   const primaryRecordingIsVideo = useMemo(
     () => isVideoAssetSource(primaryRecording?.src ?? primaryRecording?.id ?? null),
     [primaryRecording?.id, primaryRecording?.src]
@@ -673,7 +674,34 @@ export function SessionLiveStreamPreview({
     return null;
   }, [displayCard.thumbnailPath, imageMedia?.metadata, mediaMetadata, primaryRecording?.thumbnail]);
 
-  const resolvedImageSrc = imageOverrideSrc ?? (imageMedia ? imageMedia.src : null);
+  const recordingPreviewSrc = useMemo(() => {
+    if (primaryRecording?.thumbnail) {
+      return primaryRecording.thumbnail;
+    }
+    if (primaryRecording?.src) {
+      return primaryRecording.src;
+    }
+    return fallbackThumbnailSrc ?? null;
+  }, [fallbackThumbnailSrc, primaryRecording?.src, primaryRecording?.thumbnail]);
+
+  const resolvedImageSrc = useMemo(() => {
+    if (imageOverrideSrc) {
+      return imageOverrideSrc;
+    }
+    if (streamFinished && recordingPreviewSrc) {
+      return recordingPreviewSrc;
+    }
+    if (imageMedia?.src) {
+      return imageMedia.src;
+    }
+    return fallbackThumbnailSrc ?? null;
+  }, [
+    fallbackThumbnailSrc,
+    imageMedia?.src,
+    imageOverrideSrc,
+    recordingPreviewSrc,
+    streamFinished,
+  ]);
 
   // Show last good image if current image fails to load
   const imageSrcToShow = useMemo(
@@ -736,18 +764,20 @@ export function SessionLiveStreamPreview({
   }, [annotationMetadata]);
 
   const renderMediaShell = useCallback(
-    (child: ReactNode, options?: { scrollable?: boolean; className?: string }) => (
+    (child: ReactNode, options?: { scrollable?: boolean; className?: string; bodyHeight?: number }) => (
       <div className={`relative flex-1 min-h-0 w-full p-1 ${options?.className ?? ''}`}>
         <div
           className={
             options?.scrollable
               ? 'h-full w-full overflow-auto rounded-xl bg-[#030915]'
-              : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-[#030915]'
+              : 'flex h-full w-full items-center justify-center rounded-xl bg-[#030915]'
           }
         >
           <div
             className={
-              options?.scrollable ? 'h-full w-full' : 'flex w-full items-center justify-center'
+              options?.scrollable
+                ? 'h-full w-full'
+                : 'flex h-full w-full items-center justify-center'
             }
           >
             {child}
@@ -1120,11 +1150,11 @@ export function SessionLiveStreamPreview({
               // Frame-based playback - show the image thumbnail
               if (imageSrcToShow) {
                 return renderMediaShell(
-                  <div className="relative w-full">
+                  <div className="relative flex h-full w-full items-center justify-center">
                     <img
                       src={imageSrcToShow}
                       alt={imageMedia?.label ?? 'Browser stream preview'}
-                      className="max-h-full w-auto max-w-full rounded-lg object-contain transition-opacity duration-150"
+                      className="h-full w-full rounded-lg object-contain transition-opacity duration-150"
                       onError={handleImageError}
                       onLoad={() => handleImageLoad(imageSrcToShow)}
                     />

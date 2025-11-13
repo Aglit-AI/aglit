@@ -835,7 +835,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           let finished = false;
           const spawnReadyTimeout: NodeJS.Timeout | null = null;
           let assistantOutput = ''; // Accumulate assistant response for logging
-          let clientDisconnected = false;
+          let primaryResponseClosed = false;
+          let primaryWriteFailed = false;
           let terminationTimeout: NodeJS.Timeout | null = null;
           let childExitCode: number | null = null;
           let childExitSignal: NodeJS.Signals | null = null;
@@ -843,6 +844,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           const autoStartDesktopStream = enableAppStreamFlag;
           let browserStreamAutoStarted = false;
           let completionDetails: { exitCode: number; duration: number } | null = null;
+          let sessionStopDispatched = false;
           let agentRequestedStop = false;
           let agentRequestedStopReason: string | null = null;
           let sessionFinalizationPromise: Promise<void> | null = null;
@@ -852,11 +854,34 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           // Always use actualSessionId as registry key to match emitEventToSession lookup
           const registryStreamId = actualSessionId;
 
+          const flushPendingThrottle = (state: FrameThrottleState | undefined) => {
+            if (!state?.pending) {
+              return;
+            }
+            const pendingEmit = state.pending;
+            state.pending = null;
+            try {
+              const result = pendingEmit();
+              if (result && typeof (result as Promise<unknown>).then === 'function') {
+                (result as Promise<unknown>).catch(error => {
+                  console.error('❌ [FrameEmission] Error flushing pending frame:', error);
+                });
+              }
+            } catch (error) {
+              console.error('❌ [FrameEmission] Error flushing pending frame:', error);
+            }
+          };
+
           const clearFrameThrottle = (map: Map<string, FrameThrottleState>, sessionKey: string) => {
             const state = map.get(sessionKey);
-            if (state?.timeout) {
-              clearTimeout(state.timeout);
+            if (!state) {
+              return;
             }
+            if (state.timeout) {
+              clearTimeout(state.timeout);
+              state.timeout = null;
+            }
+            flushPendingThrottle(state);
             map.delete(sessionKey);
           };
 
@@ -998,6 +1023,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           };
 
           const checkAndSendSessionStop = async () => {
+            if (sessionStopDispatched) {
+              return;
+            }
             const hasAgentStop = agentRequestedStop;
             const hasProcessCompleted = finished && completionDetails;
 
@@ -1116,6 +1144,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 }
               }
 
+              sessionStopDispatched = true;
+
               if (!res.writableEnded) {
                 res.end();
               }
@@ -1204,10 +1234,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             event: Record<string, unknown>,
             options: { skipDispatch?: boolean } = {}
           ) => {
-            if (clientDisconnected || res.writableEnded) {
-              return;
-            }
-
             try {
               const now = Date.now();
               const extractTimestamp = (value: unknown): number | null => {
@@ -1305,7 +1331,19 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 );
               }
 
-              res.write(`data: ${JSON.stringify(event)}\n\n`);
+              if (!primaryResponseClosed && !res.writableEnded) {
+                try {
+                  res.write(`data: ${JSON.stringify(event)}\n\n`);
+                } catch (writeError) {
+                  primaryResponseClosed = true;
+                  if (!primaryWriteFailed) {
+                    primaryWriteFailed = true;
+                    console.warn(
+                      '⚠️ [ProviderInvocationRouter] Primary response stream closed; continuing session via SSE subscribers.'
+                    );
+                  }
+                }
+              }
 
               // Broadcast to subscribers (e.g., per-session SSE endpoints)
               // Use broadcastToSubscribers to avoid infinite loop (safeWrite IS the primary writeEvent)
@@ -1831,7 +1869,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           };
 
           const requestAbortDueToToolError = (toolName?: string) => {
-            if (finished || clientDisconnected || toolErrorAbortTimer) {
+            if (finished || toolErrorAbortTimer) {
               return;
             }
             console.warn(
@@ -1841,7 +1879,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             );
             toolErrorAbortTimer = setTimeout(() => {
               toolErrorAbortTimer = null;
-              if (finished || clientDisconnected) {
+              if (finished) {
                 return;
               }
               terminateChild('SIGTERM');
@@ -1872,26 +1910,14 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           });
 
           const handleClientDisconnect = () => {
-            if (clientDisconnected) {
+            if (primaryResponseClosed) {
               return;
             }
 
-            clientDisconnected = true;
-
-            // NOTE: We do NOT stop browser/desktop/terminal streams when client disconnects
-            // Streams should continue running so they can be reconnected when the dialog reopens
-            // This allows users to close/reopen sessions without losing live stream updates
-
-            if (finished) {
-              return;
-            }
-
+            primaryResponseClosed = true;
             verboseLog(
-              '🛑 [ProviderInvocationRouter] Client disconnected from one-shot stream; terminating CLI process'
+              '⚠️ [ProviderInvocationRouter] Primary response stream disconnected; continuing session in background'
             );
-            terminateChild('SIGTERM');
-
-            scheduleForceKill('disconnect');
           };
 
           req.on('aborted', handleClientDisconnect);
@@ -3626,23 +3652,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             finished = true;
 
-            if (clientDisconnected) {
-              const preparationPromise = startSessionReplayFinalization();
-              if (preparationPromise) {
-                try {
-                  await preparationPromise;
-                } catch {
-                  // Errors already logged inside startSessionReplayFinalization()
-                }
-              }
-              verboseLog(
-                `🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`
-              );
-              await finalizeQueuedMessage('failed');
-              resolve();
-              return;
-            }
-
             const effectiveExitCode = childExitCode ?? code ?? 0;
 
             // Store completion details for checkAndSendComplete
@@ -3737,15 +3746,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             console.error('❌ [ProviderInvocationRouter] Process error:', error);
 
-            if (!clientDisconnected) {
-              safeWrite({
-                type: 'error',
-                error: error.message,
-              });
+            safeWrite({
+              type: 'error',
+              error: error.message,
+            });
 
-              if (!res.writableEnded) {
-                res.end();
-              }
+            if (!primaryResponseClosed && !res.writableEnded) {
+              res.end();
             }
 
             startSessionReplayFinalization();

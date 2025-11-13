@@ -96,7 +96,7 @@ interface DesktopClickRequest extends DesktopInteractionContext {
   bundleId: string;
   x: number;
   y: number;
-  clickType?: 'left' | 'right' | 'double';
+  clickType?: 'left' | 'right' | 'double' | 'touchpad_expand';
   streamId?: string | null;
 }
 

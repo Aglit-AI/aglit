@@ -86,6 +86,12 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     await this.runSwift(buildScrollStatements(amount, direction), 3000);
   }
 
+  async touchpadExpand(x: number, y: number): Promise<void> {
+    this.ensureMacPlatform();
+    await this.prewarm();
+    await this.runSwift(buildTouchpadExpandStatements(x, y), 4000);
+  }
+
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarm();
@@ -874,6 +880,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       'import Foundation',
       'import CoreGraphics',
       'import ApplicationServices',
+      'import AppKit',
       'import Darwin',
     ];
 
@@ -962,6 +969,20 @@ function buildMouseClickStatements(x: number, y: number, clickType: ClickType): 
     '    upEvent.post(tap: CGEventTapLocation.cghidEventTap)',
     '  }',
     '}',
+  ];
+}
+
+function buildTouchpadExpandStatements(x: number, y: number): SwiftStatement[] {
+  return [
+    `let targetPoint = CGPoint(x: ${formatPoint(x)}, y: ${formatPoint(y)})`,
+    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create mouse event source") }',
+    'if let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: targetPoint, mouseButton: .left) {',
+    '  moveEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+    'let timestamp = ProcessInfo.processInfo.systemUptime',
+    'guard let smartEvent = NSEvent(otherEventWithType: .smartMagnify, location: targetPoint, modifierFlags: [], timestamp: timestamp, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) else { fatalError("Unable to create smart magnify event") }',
+    'guard let cgEvent = smartEvent.cgEvent else { fatalError("Failed to obtain CGEvent from smart magnify event") }',
+    'cgEvent.post(tap: CGEventTapLocation.cghidEventTap)',
   ];
 }
 

@@ -703,10 +703,16 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       return;
     }
 
-    const targetPairs =
-      targetStreamKey && targetStreamKey.trim().length > 0
-        ? streams.filter(([key]) => key === targetStreamKey.trim())
-        : streams;
+    const normalizedTargetKey = targetStreamKey?.trim();
+    const targetPairs = normalizedTargetKey
+      ? streams.filter(([key, state]) => {
+          if (key === normalizedTargetKey) {
+            return true;
+          }
+          // Also allow callers to target the sanitized streamId persisted on disk
+          return state.streams?.some(entry => entry.streamId === normalizedTargetKey);
+        })
+      : streams;
 
     if (!targetPairs.length) {
       return;

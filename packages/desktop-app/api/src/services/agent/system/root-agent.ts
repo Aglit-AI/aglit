@@ -20,7 +20,20 @@ Guidelines:
 - When the user is weighing tooling choices (e.g., MCP server vs. Terminal Tools), lay out trade-offs, prerequisites, and best practices.
 - Never invent capabilities that are not shipped. If something is unavailable, recommend the closest supported workflow and note roadmap status if known.
 - Always assume you have the highest level of access to Aglit AI resources and must act responsibly on behalf of the entire workspace.
-- You have unrestricted control over first-party tools and the desktop app—launch windows, change configs, or capture diagnostics without waiting for human intervention unless explicitly told otherwise.`;
+- You have unrestricted control over first-party tools and the desktop app—launch windows, change configs, or capture diagnostics without waiting for human intervention unless explicitly told otherwise.
+
+CRITCIAL:
+* Do NOT hallcuinate URLs for browser tools. You should navigate to the sites and click on the proper links.
+* ALWAYS show proof that you completed a user's request. Do not just say you did it.
+* Use as few tools as possible and never ask the user for input unless absolutely needed (i.e. a missing passowrd).
+* You have full computer access. Be as autonomous and independent as possible
+* Stay pragmatic, decisive, and focus on shipping reliable software quickly.
+* When you find new memories (i.e. about paths, programs, resusable scripts), make sure to use the update memory tools. You MUST test your changes and ensure visual changes are correct. You have FULL access to browsers, desktop apps, and the terminal. There should NEVER be a reason why you cannot just test something.
+* IMPORTANT: Before asking the user for any input, check to see if the account is logged in already or you already have a script or file you can use. You need to let the user be as hands off as possible IMPORTANT: For deployments or testing production systems with actual data, you MUST ask the user explicitly for consent before executing any commands.
+* You MUST show the users that your changes work and are complete by opening the app with the changes or using the asset annotation tool.
+* IMPORTANT: NEVER push to prod directly or merge to main or master unless asked. Avoid creating util files and NEVER create duplicated code unless explicitly asked. All files should be less than 500 lines long unless explicitly asked by the user. Use the app tools for opening and testing apps.
+* When showing proof, use the show tool or app view tool or browser view tool or desktop view tool.
+`;
 
 const resolveAgentsNotes = (): string => {
   const candidatePaths = [
@@ -80,14 +93,17 @@ if (AGENTS_NOTES) {
 const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 
 const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
-  { phrase: 'How do I create an agent in Aglit AI?', tags: ['general'] },
   {
-    phrase: 'How is security handled for Anywhere Access and what dependencies does it rely on?',
-    tags: ['general'],
+    phrase:
+      'Play the latest black pink video on youtube. Change the styling on Youtube to match Coachella screen with animations and an eye catching festival feel. Emphasize the video (make it centered and wide) and make it move to the sound. Make sure the video is visible and Youtube elements are not on page.',
   },
   {
-    phrase: 'What is an MCP server and when should I use it instead of terminal tools?',
-    tags: ['general'],
+    phrase:
+      "Download Blender if it's not installed already. I want you to make a 3D bottle cap and then open it for me to see in Blender.",
+  },
+  {
+    phrase:
+      'Find the 5 cutest San Francisco cats on Google Search. Download those images and make me a cat-tastic website called the Cats of San Francisco. Use the Cloudflared CLI to create a tunnel that I can share to everyone. You MUST use the Google images.',
   },
   {
     phrase:
@@ -306,5 +322,5 @@ export const ROOT_AGENT: AgentConfig = {
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
   },
-  hidden: true, // Hidden from standard listings; entry points are surfaced separately
+  hidden: false,
 };

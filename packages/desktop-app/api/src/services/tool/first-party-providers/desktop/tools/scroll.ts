@@ -1,0 +1,158 @@
+import { CallToolResult } from '@aglit-ai/types';
+
+import { BaseDesktopTool } from '../base-desktop-tool';
+import { DesktopService } from '../../../../core/desktop-service';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+
+type ScrollDirection = 'up' | 'down' | 'left' | 'right';
+
+/**
+ * Desktop scroll tool - scrolls anywhere on the desktop using absolute coordinates
+ */
+export class DesktopScrollTool extends BaseDesktopTool {
+  constructor(desktopService: DesktopService) {
+    super(desktopService);
+  }
+
+  get id(): string {
+    return '1p_desktop_scroll';
+  }
+
+  get name(): string {
+    return '1p_desktop_scroll';
+  }
+
+  get description(): string {
+    return 'Scroll anywhere on the desktop. Useful for panning long documents, image viewers, or canvas surfaces when no specific app context is required.';
+  }
+
+  get shortDescription(): string {
+    return 'Desktop scroll';
+  }
+
+  get categories(): string[] {
+    return DESKTOP_CATEGORIES;
+  }
+
+  get providerId(): string {
+    return 'desktop';
+  }
+
+  get autoExecute(): boolean {
+    return true;
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        direction: {
+          type: 'string',
+          enum: ['up', 'down', 'left', 'right'],
+          description: 'Direction to scroll',
+        },
+        amount: {
+          type: 'number',
+          description: 'Amount to scroll in pixels (default: 100, range: 1-1000)',
+          default: 100,
+          minimum: 1,
+          maximum: 1000,
+        },
+        x: {
+          type: 'number',
+          description:
+            'Optional X coordinate where the scroll should originate (defaults to current cursor position)',
+        },
+        y: {
+          type: 'number',
+          description:
+            'Optional Y coordinate where the scroll should originate (defaults to current cursor position)',
+        },
+      },
+      required: ['direction'],
+    };
+  }
+
+  validateArgs(args: any): void {
+    if (!args.direction || !['up', 'down', 'left', 'right'].includes(args.direction)) {
+      throw new Error('direction must be one of: up, down, left, right');
+    }
+
+    if (args.amount !== undefined) {
+      if (typeof args.amount !== 'number' || args.amount < 1 || args.amount > 1000) {
+        throw new Error('amount must be a number between 1 and 1000 pixels');
+      }
+    }
+
+    if (args.x !== undefined && (typeof args.x !== 'number' || args.x < 0)) {
+      throw new Error('x must be a non-negative number');
+    }
+
+    if (args.y !== undefined && (typeof args.y !== 'number' || args.y < 0)) {
+      throw new Error('y must be a non-negative number');
+    }
+  }
+
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    try {
+      this.desktopService.checkPlatformSupported();
+      this.validateArgs(args);
+
+      const direction = args.direction as ScrollDirection;
+      const amount: number = typeof args.amount === 'number' ? args.amount : 100;
+      const x = typeof args.x === 'number' ? args.x : undefined;
+      const y = typeof args.y === 'number' ? args.y : undefined;
+
+      if (x !== undefined && y !== undefined) {
+        const validation = await this.desktopService.validateCoordinates(x, y);
+        if (!validation.valid) {
+          return this.formatErrorResult(
+            `Invalid coordinates: ${validation.reason || ERROR_MESSAGES.INVALID_COORDINATES}`,
+            { direction, amount, x, y, validation }
+          );
+        }
+
+        await this.desktopService.moveCursor(x, y);
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+
+      await this.desktopService.scroll(amount, direction);
+      const method = this.desktopService.getAutomationMethod();
+      const locationSummary =
+        x !== undefined && y !== undefined ? `at (${Math.round(x)}, ${Math.round(y)})` : 'at cursor';
+
+      const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
+
+      return this.formatSuccessResult(
+        `Scrolled ${direction} by ${amount}px ${locationSummary}\n\n` +
+          `**Direction:** ${direction}\n` +
+          `**Amount:** ${amount}px\n` +
+          `**Location:** ${locationSummary}\n` +
+          `**Method:** ${method}`,
+        {
+          direction,
+          amount,
+          x,
+          y,
+          method,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          action: 'scroll',
+          direction,
+          amount,
+          source,
+        }
+      );
+    } catch (error: any) {
+      console.error('❌ [DesktopScroll] Error performing scroll:', error);
+      return this.formatErrorResult(error?.message || 'Scroll operation failed', {
+        direction: args?.direction,
+        amount: args?.amount,
+        x: args?.x,
+        y: args?.y,
+      });
+    }
+  }
+}

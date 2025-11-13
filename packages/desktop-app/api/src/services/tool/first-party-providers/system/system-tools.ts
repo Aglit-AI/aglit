@@ -51,35 +51,6 @@ export class SystemToolsProvider {
     ].map(tool => this.toProviderTool(tool));
 
     const tools: ProviderTool[] = [
-      {
-        id: '1p_system_get_system_prompt',
-        name: '1p_system_get_system_prompt',
-        displayName: 'Get System Prompt',
-        description:
-          'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST unless you already did so earlier in the session!!!',
-        shortDescription: 'Get agent system prompt and context',
-        categories: ['System'],
-        providerId: '1p',
-        providerType: '1p',
-        providerName: 'system',
-        requiresAuth: false,
-        autoExecute: true,
-        inputSchema: {
-          type: 'object',
-          properties: {},
-          required: [],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            systemPrompt: { type: 'string', description: 'The current system prompt' },
-            sessionId: {
-              type: 'string',
-              description: 'The current session ID for this conversation',
-            },
-          },
-        },
-      },
       ...memoryTools,
       {
         id: this.speakTool.id,

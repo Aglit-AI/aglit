@@ -81,6 +81,10 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const scrollDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const inputDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const lastChunkRevisionRef = useRef<number>(0);
+  const interactiveRef = useRef(interactive);
+  const latestOnInputRef = useRef<typeof onInput>(onInput);
+  const latestOnReadyRef = useRef<typeof onReady>(onReady);
+  const latestOnResizeRef = useRef<typeof onResize>(onResize);
 
   const isCompact = variant === 'compact';
   const memoizedContent = useMemo(() => content, [content]);
@@ -106,6 +110,22 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   }, [className, isCompact]);
 
   useEffect(() => {
+    interactiveRef.current = interactive;
+  }, [interactive]);
+
+  useEffect(() => {
+    latestOnInputRef.current = onInput;
+  }, [onInput]);
+
+  useEffect(() => {
+    latestOnReadyRef.current = onReady;
+  }, [onReady]);
+
+  useEffect(() => {
+    latestOnResizeRef.current = onResize;
+  }, [onResize]);
+
+  useEffect(() => {
     if (!containerRef.current) {
       return;
     }
@@ -114,8 +134,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
 
     const terminal = new Terminal({
       convertEol: true,
-      disableStdin: !interactive,
-      cursorBlink: interactive,
+      disableStdin: !interactiveRef.current,
+      cursorBlink: Boolean(interactiveRef.current),
       scrollback: 100000,
       fontSize: isCompact ? 11 : 13,
       fontFamily:
@@ -134,7 +154,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       // Ignore fit errors on first paint
     }
 
-    if (interactive) {
+    if (interactiveRef.current) {
       terminal.focus();
     }
 
@@ -142,8 +162,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     fitAddonRef.current = fitAddon;
 
     const emitResize = () => {
-      if (onResize && terminalRef.current) {
-        onResize({
+      if (latestOnResizeRef.current && terminalRef.current) {
+        latestOnResizeRef.current({
           cols: terminalRef.current.cols,
           rows: terminalRef.current.rows,
         });
@@ -180,18 +200,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       autoScrollRef.current = position >= maxScroll - 10;
     });
 
-    if (interactive && onInput) {
-      inputDisposableRef.current = terminal.onData(data => {
-        try {
-          onInput(data);
-        } catch (error) {
-          console.error('[TerminalStreamView] Failed to send terminal input:', error);
-        }
-      });
-    }
-
     const handleFocusRequest = () => {
-      if (interactive) {
+      if (interactiveRef.current) {
         terminal.focus();
       }
     };
@@ -199,9 +209,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     containerNode.addEventListener('mousedown', handleFocusRequest);
     containerNode.addEventListener('touchstart', handleFocusRequest);
 
-    if (onReady) {
-      onReady(terminal, fitAddon);
-    }
+    latestOnReadyRef.current?.(terminal, fitAddon);
 
     emitResize();
 
@@ -228,13 +236,39 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       terminalRef.current = null;
       terminal.dispose();
     };
-  }, [variant, interactive, onInput, onReady, onResize, resolvedStreamId]);
+  }, [variant, resolvedStreamId, isCompact]);
 
   useEffect(() => {
     if (interactive && terminalRef.current) {
       terminalRef.current.focus();
     }
   }, [interactive]);
+
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    inputDisposableRef.current?.dispose();
+    inputDisposableRef.current = null;
+
+    if (!terminal || !interactive || !latestOnInputRef.current) {
+      return;
+    }
+
+    const disposable = terminal.onData(data => {
+      try {
+        latestOnInputRef.current?.(data);
+      } catch (error) {
+        console.error('[TerminalStreamView] Failed to send terminal input:', error);
+      }
+    });
+    inputDisposableRef.current = disposable;
+
+    return () => {
+      if (inputDisposableRef.current === disposable) {
+        inputDisposableRef.current = null;
+      }
+      disposable.dispose();
+    };
+  }, [interactive, onInput]);
 
   useEffect(() => {
     autoScrollRef.current = autoScroll;

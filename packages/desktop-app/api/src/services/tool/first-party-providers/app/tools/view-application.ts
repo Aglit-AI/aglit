@@ -19,7 +19,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture the current window of a macOS application by bundle ID and return a screenshot reference for verification. Also shows a live stream of the app for the user to see (recommended to use for viewing any application).';
+    return 'Capture the current window of a macOS application by bundle ID and return a screenshot reference for verification. Also shows a live stream of the app for the user to see (recommended to use for viewing any application). ⚠️ This streams base64 imagery into the transcript and eats a lot of tokens—only invoke it when visual inspection is unavoidable and prefer structured tools like `1p_app_accessibility_tree` (or other accessibility metadata) for layout/state checks.';
   }
 
   get shortDescription(): string {

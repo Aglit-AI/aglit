@@ -432,8 +432,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [agents]);
 
   const featuredAgents = useMemo(
-    () => agents.filter(agent => !agent?.categories?.includes('System')),
-    [agents]
+    () =>
+      agents.filter(
+        agent => agent.id === AGLIT_ASSISTANT_ID || !agent?.categories?.includes('System')
+      ),
+    [AGLIT_ASSISTANT_ID, agents]
   );
 
   useEffect(() => {

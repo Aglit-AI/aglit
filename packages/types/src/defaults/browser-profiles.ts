@@ -78,6 +78,9 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
       metadata: {
         categories: ['Default'],
       },
+      sessionOptions: {
+        sharedProfileData: true,
+      },
     },
   }
 ] as const;
