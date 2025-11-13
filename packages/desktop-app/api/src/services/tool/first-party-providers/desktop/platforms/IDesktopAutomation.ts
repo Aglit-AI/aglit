@@ -42,6 +42,11 @@ export interface IDesktopAutomation {
   scroll(amount: number, direction: 'up' | 'down' | 'left' | 'right'): Promise<void>;
 
   /**
+   * Optional: trigger touchpad expand/smart zoom gesture at coordinates
+   */
+  touchpadExpand?(x: number, y: number): Promise<void>;
+
+  /**
    * Drag from one point to another
    */
   drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void>;

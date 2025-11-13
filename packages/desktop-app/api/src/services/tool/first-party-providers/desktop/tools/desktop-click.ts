@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-service';
-import { ClickType, DisplayInfo } from '../types';
+import { ClickType, ClickActionType, DisplayInfo } from '../types';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
@@ -10,6 +10,8 @@ import {
   ClickAnnotationInput,
   ClickPhase,
 } from '../../../../../utils/click-annotation';
+
+const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
 export class DesktopClickTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
@@ -77,8 +79,9 @@ export class DesktopClickTool extends BaseDesktopTool {
         },
         clickType: {
           type: 'string',
-          enum: ['left', 'right', 'double'],
-          description: 'Mouse button to use (default: left).',
+          enum: CLICK_TYPE_VALUES,
+          description:
+            'Mouse button to use (default: left). Use "touchpad_expand" for macOS smart zoom gesture.',
           default: 'left',
         },
         moveCursorFirst: {
@@ -100,8 +103,8 @@ export class DesktopClickTool extends BaseDesktopTool {
       throw new Error('coordinateSystem must be either "screen" or "display"');
     }
 
-    if (args.clickType && !['left', 'right', 'double'].includes(args.clickType)) {
-      throw new Error('clickType must be one of: left, right, double');
+    if (args.clickType && !CLICK_TYPE_VALUES.includes(args.clickType)) {
+      throw new Error('clickType must be one of: left, right, double, touchpad_expand');
     }
 
     if (args.displayId !== undefined && typeof args.displayId !== 'number') {
@@ -144,7 +147,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       args.coordinateSystem === 'display' ? 'display' : 'screen';
     const inputX = args.x;
     const inputY = args.y;
-    const clickType: ClickType = args.clickType || 'left';
+    const clickType: ClickActionType = (args.clickType as ClickActionType) || 'left';
     const moveCursorFirst = args.moveCursorFirst !== false;
 
     let screenX = inputX;
@@ -238,9 +241,16 @@ export class DesktopClickTool extends BaseDesktopTool {
       await new Promise(resolve => setTimeout(resolve, 30));
     }
 
-    await this.desktopService.click(screenX, screenY, clickType);
-    const method = this.desktopService.getAutomationMethod();
-    console.log(`✅ [DesktopClick] Click executed using ${method}`);
+    let method: string;
+    if (clickType === 'touchpad_expand') {
+      await this.desktopService.touchpadExpand(screenX, screenY);
+      method = 'touchpad_expand';
+      console.log('✅ [DesktopClick] Touchpad expand gesture executed');
+    } else {
+      await this.desktopService.click(screenX, screenY, clickType);
+      method = this.desktopService.getAutomationMethod();
+      console.log(`✅ [DesktopClick] Click executed using ${method}`);
+    }
 
     let postClickCapture: DisplayCapture | null = null;
     if (captureDisplay) {
@@ -267,7 +277,9 @@ export class DesktopClickTool extends BaseDesktopTool {
     };
 
     const summaryLines = [
-      `Desktop click performed using ${clickType} button`,
+      clickType === 'touchpad_expand'
+        ? 'Desktop touchpad expand gesture executed'
+        : `Desktop click performed using ${clickType} button`,
       `**Screen coordinates:** (${screenX}, ${screenY})`,
       `**Coordinate system:** ${coordinateSystem}`,
       `**Method:** ${method}`,

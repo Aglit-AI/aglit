@@ -277,6 +277,7 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const baseTitle = DEFAULT_TITLE_BY_TYPE[entry.streamType] ?? 'Session';
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
+  const hasCustomTitle = rawTitle.length > 0 && rawTitle !== baseTitle;
   const effectiveTitle = rawTitle || baseTitle;
   const formattedTitle = formatStreamTitle(
     effectiveTitle,
@@ -285,7 +286,9 @@ export const mapLiveStreamEntryToScreenCard = (
   );
 
   const terminalTurnLabel =
-    entry.streamType === 'terminal' && effectiveMediaMetadataRecord
+    entry.streamType === 'terminal' &&
+    effectiveMediaMetadataRecord &&
+    !hasCustomTitle
       ? (() => {
           const rawTurnLabel = effectiveMediaMetadataRecord.turnLabel;
           return typeof rawTurnLabel === 'string' && rawTurnLabel.trim().length > 0

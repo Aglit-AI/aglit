@@ -27,6 +27,7 @@ export const createDesktopServiceMock = (): DesktopServiceMock => {
     click: jest.fn(async () => true),
     type: jest.fn(async () => true),
     scroll: jest.fn(async () => true),
+    touchpadExpand: jest.fn(async () => true),
     drag: jest.fn(async () => true),
     checkMacOS: jest.fn(() => undefined),
     captureDesktopScreenshot: jest.fn(async () => null),

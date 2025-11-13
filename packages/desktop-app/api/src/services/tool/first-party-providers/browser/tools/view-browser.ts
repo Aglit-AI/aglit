@@ -23,7 +23,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Capture a screenshot of the current browser page and return it as a base64 encoded image. Use this to view the current state of the browser for verification or debugging. Screenshots are automatically converted to WebP format to reduce file size.';
+    return 'Capture a screenshot of the current browser page and return it as a base64 encoded image. Use this to view the current state of the browser for verification or debugging. Screenshots are automatically converted to WebP format to reduce file size. ⚠️ This embeds large base64 payloads in the conversation and quickly burns tokens—only call it when absolutely necessary and prefer `1p_browser_execute_javascript` (or other DOM/JS tooling) whenever you just need page structure or text.';
   }
 
   get shortDescription(): string {

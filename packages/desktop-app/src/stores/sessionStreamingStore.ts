@@ -383,12 +383,14 @@ const mergeMetadata = (
   return Object.keys(next).length > 0 ? next : null;
 };
 
+const sanitizeTerminalText = (value: string): string => value.replace(/[\u0000\u007F]/g, '');
+
 const appendTerminalText = (previous: string, addition: string): string => {
   if (!addition) {
     return previous;
   }
 
-  const normalizedAddition = addition.replace(/\u0000/g, '');
+  const normalizedAddition = sanitizeTerminalText(addition);
   if (!normalizedAddition) {
     return previous;
   }
@@ -1227,6 +1229,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         if (!normalizedId) {
           return {};
         }
+        const sanitizedChunk = sanitizeTerminalText(chunk);
+        if (!sanitizedChunk) {
+          return {};
+        }
         const existingSession = state.terminalChunks[sessionId] ?? {};
         const sessionChunks = Object.keys(existingSession).length > 0 ? { ...existingSession } : {};
         const previous = sessionChunks[normalizedId];
@@ -1249,7 +1255,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
             : (previousSequence ?? 0) + 1;
 
         sessionChunks[normalizedId] = {
-          chunk,
+          chunk: sanitizedChunk,
           revision: (previous?.revision ?? 0) + 1,
           timestamp: Date.now(),
           sequence: assignedSequence,

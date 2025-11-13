@@ -49,6 +49,7 @@ export const useConsoleErrorToast = () => {
         "GET /subscriptions/status IPC failed: Error invoking remote method 'api': Error: HTTP 401: Authentication required",
         "GET /subscriptions/receipts IPC failed: Error invoking remote method 'api': Error: HTTP 401: Authentication required",
         'Session not found: ',
+        'xterm.js: Parsing error',
       ];
 
       if (skipPatterns.some(pattern => message.includes(pattern))) {

@@ -35,12 +35,21 @@ interface SessionHistoryEntry {
   isActive?: boolean;
   recordingPath?: string;
   thumbnailPath?: string;
+  streamId?: string;
 }
 
 interface SessionHistoryTabProps {
   item: BrowserProfile;
   onProfileStateChange?: () => void | Promise<void>;
 }
+
+const extractLiveStreamIdFromPath = (path?: string | null): string | null => {
+  if (typeof path !== 'string' || path.trim().length === 0) {
+    return null;
+  }
+  const match = path.match(/live-streams\/([^/]+)/i);
+  return match ? match[1] : null;
+};
 
 function formatRelativeTime(dateString: string): string {
   const date = new Date(dateString);
@@ -179,6 +188,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                   typeof session.recordingPath === 'string' ? session.recordingPath : undefined,
                 thumbnailPath:
                   typeof session.thumbnailPath === 'string' ? session.thumbnailPath : undefined,
+                streamId: typeof session.streamId === 'string' ? session.streamId : undefined,
               };
             });
 
@@ -401,6 +411,11 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                       ? resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath
                       : null;
                     const hasRecording = Boolean(session.recordingPath);
+                    const derivedStreamId =
+                      session.streamId ??
+                      extractLiveStreamIdFromPath(session.recordingPath) ??
+                      extractLiveStreamIdFromPath(session.thumbnailPath) ??
+                      `${session.id}-browser`;
                     const streamCard: SessionScreenCard | null = hasRecording
                       ? {
                           id: `${session.id}-browser-preview`,
@@ -421,7 +436,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                                 label: session.url,
                               }
                             : undefined,
-                          streamId: 'browser',
+                          streamId: derivedStreamId,
                           sessionId: session.id,
                           recordingPath: session.recordingPath ?? undefined,
                           thumbnailPath: session.thumbnailPath ?? undefined,
@@ -474,12 +489,14 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                             </div>
                             {thumbnailUrl ? (
                               <div className="pt-2">
-                                <img
-                                  src={thumbnailUrl}
-                                  alt="Session thumbnail"
-                                  className="h-20 w-36 rounded-lg border border-neutral-200/70 object-cover dark:border-neutral-700/70"
-                                  loading="lazy"
-                                />
+                                <div className="flex h-20 w-36 items-center justify-center rounded-lg border border-neutral-200/70 bg-black/70 p-1 dark:border-neutral-700/70">
+                                  <img
+                                    src={thumbnailUrl}
+                                    alt="Session thumbnail"
+                                    className="max-h-full max-w-full object-contain"
+                                    loading="lazy"
+                                  />
+                                </div>
                               </div>
                             ) : null}
                           </div>
