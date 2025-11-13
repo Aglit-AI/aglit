@@ -76,12 +76,16 @@ function resolveBundledNodeExecutable(): string | null {
   return null;
 }
 
-const HOMEBREW_BIN_CANDIDATES = ['/opt/homebrew/bin', '/usr/local/bin'];
+const DEFAULT_BIN_CANDIDATES = [
+  '/usr/local/bin',
+  path.join(os.homedir(), '.aglit-ai', 'bin'),
+  path.join(os.homedir(), '.local', 'bin'),
+];
 const USER_BIN_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
 
 const buildExecutableCandidates = (binaryName: string, extras: string[] = []): string[] => {
   const candidates = new Set<string>();
-  for (const prefix of HOMEBREW_BIN_CANDIDATES) {
+  for (const prefix of DEFAULT_BIN_CANDIDATES) {
     candidates.add(path.join(prefix, binaryName));
   }
   extras.forEach(extra => {
@@ -104,10 +108,7 @@ async function checkSystemDependency(
     }
   };
 
-  appendPath('/opt/homebrew/bin');
-  appendPath('/usr/local/bin');
-  appendPath(path.join(os.homedir(), '.aglit-ai', 'bin'));
-  appendPath(path.join(os.homedir(), '.local', 'bin'));
+  DEFAULT_BIN_CANDIDATES.forEach(candidate => appendPath(candidate));
 
   try {
     const nodeRuntimeDir = path.dirname(PathManager.getNodeExecutablePath());
@@ -181,14 +182,18 @@ interface SystemDependency {
 function buildDependencyBootstrapScript(options: {
   nodeExecutable: string | null;
   bundledNodeExecutable: string | null;
-  homebrewInstaller: string | null;
+  cloudflaredInstaller: string | null;
+  ffmpegInstaller: string | null;
+  pythonInstaller: string | null;
   whisperInstaller: string | null;
   piperInstaller: string | null;
   runtimeInstaller: string | null;
 }): string {
   const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
   const bundledNodeEscaped = options.bundledNodeExecutable?.replace(/"/g, '\\"') ?? '';
-  const homebrewInstallerEscaped = options.homebrewInstaller?.replace(/"/g, '\\"') ?? '';
+  const cloudflaredInstallerEscaped = options.cloudflaredInstaller?.replace(/"/g, '\\"') ?? '';
+  const ffmpegInstallerEscaped = options.ffmpegInstaller?.replace(/"/g, '\\"') ?? '';
+  const pythonInstallerEscaped = options.pythonInstaller?.replace(/"/g, '\\"') ?? '';
   const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
   const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
   const runtimeInstallerEscaped = options.runtimeInstaller?.replace(/"/g, '\\"') ?? '';
@@ -204,7 +209,9 @@ ARCH_NAME="$(uname -m)"
 PREFERRED_NODE_BIN="${nodeExecEscaped}"
 NODE_BIN="$PREFERRED_NODE_BIN"
 BUNDLED_NODE_BIN="${bundledNodeEscaped}"
-HOMEBREW_INSTALLER="${homebrewInstallerEscaped}"
+CLOUDFLARED_INSTALLER="${cloudflaredInstallerEscaped}"
+FFMPEG_INSTALLER="${ffmpegInstallerEscaped}"
+PYTHON_INSTALLER="${pythonInstallerEscaped}"
 WHISPER_INSTALLER="${whisperInstallerEscaped}"
 PIPER_INSTALLER="${piperInstallerEscaped}"
 RUNTIME_INSTALLER="${runtimeInstallerEscaped}"
@@ -264,41 +271,6 @@ function select_node() {
 
 select_node
 
-if [[ "$OS_NAME" == "Darwin" ]]; then
-  BREW_BIN="$(command -v brew || true)"
-  HOMEBREW_PREFIX="/opt/homebrew"
-  if [[ "$ARCH_NAME" != "arm64" ]]; then
-    HOMEBREW_PREFIX="/usr/local"
-  fi
-
-  if [[ -z "$BREW_BIN" ]]; then
-    if [[ -n "$NODE_BIN" && -n "$HOMEBREW_INSTALLER" && -f "$HOMEBREW_INSTALLER" ]]; then
-      run_command "Installing Homebrew" "$NODE_BIN" "$HOMEBREW_INSTALLER" || warn "Homebrew installer exited with non-zero status."
-      BREW_BIN="$(command -v brew || true)"
-      if [[ -z "$BREW_BIN" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
-        BREW_BIN="$HOMEBREW_PREFIX/bin/brew"
-      fi
-    else
-      section "Installing Homebrew"
-      NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || warn "Homebrew installer exited with non-zero status."
-      BREW_BIN="$(command -v brew || true)"
-      if [[ -z "$BREW_BIN" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
-        BREW_BIN="$HOMEBREW_PREFIX/bin/brew"
-      fi
-    fi
-  else
-    info "Homebrew already installed ($BREW_BIN)"
-  fi
-
-  if [[ -n "$BREW_BIN" ]]; then
-    eval "$("$BREW_BIN" shellenv)"
-  else
-    warn "Homebrew installation failed; dependencies may require manual installation."
-  fi
-else
-  info "Homebrew setup skipped (non-macOS platform: $OS_NAME)"
-fi
-
 if [[ -z "$NODE_BIN" ]]; then
   warn "Node executable not available; Whisper/Piper installers may need to be run manually."
 else
@@ -319,32 +291,6 @@ else
   select_node
 fi
 
-function ensure_brew_package() {
-  local pkg="$1"
-  if [[ -n "$BREW_BIN" ]]; then
-    if "$BREW_BIN" list --versions "$pkg" >/dev/null 2>&1; then
-      info "$pkg already installed"
-    else
-      run_command "Installing $pkg" "$BREW_BIN" install "$pkg" || warn "Failed to install $pkg via Homebrew"
-    fi
-  else
-    warn "Unable to install $pkg automatically (Homebrew missing)"
-  fi
-}
-
-function ensure_brew_cask() {
-  local cask="$1"
-  if [[ -n "$BREW_BIN" ]]; then
-    if "$BREW_BIN" list --cask --versions "$cask" >/dev/null 2>&1; then
-      info "$cask already installed"
-    else
-      run_command "Installing $cask" "$BREW_BIN" install --cask "$cask" || warn "Failed to install $cask via Homebrew"
-    fi
-  else
-    warn "Unable to install $cask automatically (Homebrew missing)"
-  fi
-}
-
 function ensure_binary() {
   local label="$1"
   local binary="$2"
@@ -355,12 +301,29 @@ function ensure_binary() {
   return 1
 }
 
-section "Checking Homebrew"
-if [[ -n "$BREW_BIN" ]]; then
-  success "Homebrew ready at $BREW_BIN"
-else
-  warn "Homebrew unavailable; please install manually from https://brew.sh"
-fi
+function run_node_installer() {
+  local label="$1"
+  local installer="$2"
+  if [[ -z "$NODE_BIN" ]]; then
+    warn "$label installer requires Node, but Node was not found."
+    return 1
+  fi
+  if [[ -z "$installer" || ! -f "$installer" ]]; then
+    warn "$label installer unavailable; run it manually from Settings → Dependencies."
+    return 1
+  fi
+  run_command "Installing $label" "$NODE_BIN" "$installer"
+}
+
+function python_available() {
+  if command -v python3 >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v python >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
 
 section "Ensuring command line tools"
 if ! xcode-select -p >/dev/null 2>&1; then
@@ -371,14 +334,14 @@ fi
 
 section "Ensuring Node & npm (provides npx)"
 if ! ensure_binary "node" "node"; then
-  ensure_brew_package node
+  warn "Node.js not found. Install the LTS release from https://nodejs.org/en/download and re-run this script."
 else
   success "Node already available"
 fi
 
 section "Ensuring npx"
 if ! ensure_binary "npx" "npx"; then
-  ensure_brew_package node
+  warn "npx not found. Install Node.js from https://nodejs.org/en/download."
 else
   success "npx already available"
 fi
@@ -387,21 +350,52 @@ section "Ensuring Google Chrome"
 if [[ -d "/Applications/Google Chrome.app" || -d "$HOME/Applications/Google Chrome.app" ]]; then
   success "Google Chrome already installed"
 else
-  ensure_brew_cask google-chrome || warn "Install Google Chrome from https://www.google.com/chrome/ if needed."
+  warn "Google Chrome missing. Download from https://www.google.com/chrome/ and install it."
 fi
 
 section "Ensuring Cloudflared"
 if ! ensure_binary "cloudflared" "cloudflared"; then
-  ensure_brew_package cloudflared || warn "Install cloudflared manually via https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation"
+  if run_node_installer "Cloudflared" "$CLOUDFLARED_INSTALLER"; then
+    if ensure_binary "cloudflared" "cloudflared"; then
+      success "Cloudflared installed"
+    else
+      warn "Cloudflared installer ran but validation failed. Install manually via https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation"
+    fi
+  else
+    warn "Install cloudflared manually via https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation"
+  fi
 else
   success "Cloudflared already available"
 fi
 
 section "Ensuring FFmpeg"
 if ! ensure_binary "ffmpeg" "ffmpeg"; then
-  ensure_brew_package ffmpeg || warn "Install FFmpeg manually via https://ffmpeg.org/download.html"
+  if run_node_installer "FFmpeg" "$FFMPEG_INSTALLER"; then
+    if ensure_binary "ffmpeg" "ffmpeg"; then
+      success "FFmpeg installed"
+    else
+      warn "FFmpeg installer ran but validation failed. Install manually from https://ffmpeg.org/download.html"
+    fi
+  else
+    warn "Install FFmpeg manually via https://ffmpeg.org/download.html"
+  fi
 else
   success "FFmpeg already available"
+fi
+
+section "Ensuring Python 3"
+if python_available; then
+  success "Python already available"
+else
+  if run_node_installer "Python 3" "$PYTHON_INSTALLER"; then
+    if python_available; then
+      success "Python installed"
+    else
+      warn "Python installer ran but command still missing. Download the macOS installer from https://www.python.org/downloads/."
+    fi
+  else
+    warn "Install Python manually from https://www.python.org/downloads/."
+  fi
 fi
 
 section "Ensuring OpenAI Whisper"
@@ -454,15 +448,6 @@ exec "$SHELL" -l
 
 async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
   const dependencies = [
-    {
-      id: 'homebrew',
-      name: 'Homebrew',
-      description: 'Package manager used to install supporting tools',
-      checkCommand: 'command -v brew',
-      installerScript: 'install-homebrew.js',
-      required: os.platform() === 'darwin',
-      fallbackPaths: buildExecutableCandidates('brew'),
-    },
     {
       id: 'node',
       name: 'Node.js (includes npm/npx)',
@@ -606,7 +591,9 @@ function ensureBootstrapScript(): string {
   const scriptContent = buildDependencyBootstrapScript({
     nodeExecutable,
     bundledNodeExecutable: resolveBundledNodeExecutable(),
-    homebrewInstaller: resolveInstallerScript('install-homebrew.js'),
+    cloudflaredInstaller: resolveInstallerScript('install-cloudflared.js'),
+    ffmpegInstaller: resolveInstallerScript('install-ffmpeg.js'),
+    pythonInstaller: resolveInstallerScript('install-python.js'),
     whisperInstaller: resolveInstallerScript('install-whisper.js'),
     piperInstaller: resolveInstallerScript('setup-python-deps.js'),
     runtimeInstaller: resolveInstallerScript('install-runtime.js'),
@@ -897,9 +884,12 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         command: `bash "${scriptPath}"`,
         workingDirectory: path.dirname(scriptPath),
         environment: {
-          PATH: ['/opt/homebrew/bin', '/usr/local/bin', process.env.PATH ?? ''].join(
-            path.delimiter
-          ),
+          PATH: [
+            path.join(os.homedir(), '.aglit-ai', 'bin'),
+            path.join(os.homedir(), '.local', 'bin'),
+            '/usr/local/bin',
+            process.env.PATH ?? '',
+          ].join(path.delimiter),
         },
         prefaceLines: [],
       });
@@ -1150,9 +1140,12 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         return;
       }
 
-      const envPath = ['/opt/homebrew/bin', '/usr/local/bin', process.env.PATH ?? ''].join(
-        path.delimiter
-      );
+      const envPath = [
+        path.join(os.homedir(), '.aglit-ai', 'bin'),
+        path.join(os.homedir(), '.local', 'bin'),
+        '/usr/local/bin',
+        process.env.PATH ?? '',
+      ].join(path.delimiter);
 
       const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
         terminalService,
