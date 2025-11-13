@@ -4316,6 +4316,10 @@ export function useSessionDialogController({
             );
           }
         }
+        if (event.pendingApprovals && event.pendingApprovals.length > 0) {
+          setPendingToolApproval(prev => prev); // keep state, but stop spinner
+          setLoading(false);
+        }
         return;
       }
 

@@ -785,6 +785,10 @@ function buildTimelineItems(
       if (existingTools.length > 0) {
         existingTools.forEach(existingTool => {
           if (!existingTool) return;
+          const idKey =
+            typeof existingTool.id === 'string' && existingTool.id.trim().length > 0
+              ? `id:${existingTool.id.trim()}`
+              : null;
           const toolName =
             typeof existingTool.toolName === 'string' ? existingTool.toolName : 'tool';
           const timestampMs =
@@ -801,7 +805,8 @@ function buildTimelineItems(
             existingTool.arguments && typeof existingTool.arguments === 'object'
               ? JSON.stringify(existingTool.arguments)
               : '';
-          addedToolKeys.add(`${toolName}-${roundedTimestamp}-${argsKey}`);
+          const derivedKey = `${toolName}-${roundedTimestamp}-${argsKey}`;
+          addedToolKeys.add(idKey ?? derivedKey);
         });
       }
       const messageEntry: SessionTimelineItem = {
@@ -842,12 +847,14 @@ function buildTimelineItems(
     } else if (item.type === 'tool') {
       const execution = item.data as ToolExecutionRecord;
 
-      // Create a more robust deduplication key using toolName and approximate timestamp
-      // Round timestamp to nearest second to catch near-duplicate executions
       const timestampMs = new Date(execution.timestamp).getTime();
       const roundedTimestamp = Math.floor(timestampMs / 1000);
       const argsKey = execution.arguments ? JSON.stringify(execution.arguments) : '';
-      const toolKey = `${execution.toolName}-${roundedTimestamp}-${argsKey}`;
+      const derivedKey = `${execution.toolName}-${roundedTimestamp}-${argsKey}`;
+      const toolKey =
+        typeof execution.id === 'string' && execution.id.trim().length > 0
+          ? `id:${execution.id.trim()}`
+          : derivedKey;
 
       // Skip if this tool has already been added to a message
       if (addedToolKeys.has(toolKey)) {
