@@ -343,5 +343,6 @@ export const mapLiveStreamEntryToScreenCard = (
       Array.isArray(entry.fileHistory) && entry.fileHistory.length > 0
         ? entry.fileHistory
         : undefined,
+    url: typeof entry.url === 'string' ? entry.url : undefined,
   };
 };

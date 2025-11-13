@@ -2456,6 +2456,70 @@ This README is generated once per session and provides guidance for analyzing te
     return `terminal-${randomUUID()}`;
   }
 
+  /**
+   * Create a standalone terminal session without agent/session tracking
+   * Used for simple terminal use cases like provider login
+   */
+  createStandaloneTerminal(options?: {
+    command?: string;
+    workingDirectory?: string;
+    environment?: Record<string, string>;
+  }): { terminalId: string; streamId: string } {
+    const terminalId = this.generateTerminalId();
+    const sessionId = terminalId; // Use same ID for simplicity
+    const streamId = sanitizeStreamId(terminalId);
+
+    const workingDirectory = options?.workingDirectory || os.homedir();
+    const environmentVariables = options?.environment || {};
+
+    // Filter out undefined values from process.env
+    const cleanEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (typeof value === 'string') {
+        cleanEnv[key] = value;
+      }
+    }
+
+    // Create minimal terminal session
+    const session: TerminalSession = {
+      terminalId,
+      sessionId,
+      workingDirectory,
+      executionMode: 'unrestricted',
+      commandHistory: [],
+      eventHistory: [],
+      environmentVariables: {
+        ...cleanEnv,
+        ...environmentVariables,
+      },
+      createdAt: new Date(),
+      lastActivity: new Date(),
+      isActive: true,
+      shell: process.env.SHELL || '/bin/bash',
+      headless: true,
+      allowedReadDirectories: [workingDirectory, os.homedir()],
+      allowedWriteDirectories: [workingDirectory, os.homedir()],
+      allowedCommands: ['*'], // Allow all commands for standalone terminals
+      ptyBacklog: '',
+      streamSubscribers: new Map(),
+      pendingOperations: 0,
+      streamParser: new TerminalStreamParser(sessionId, terminalId),
+      privacyMode: 'private', // Don't persist standalone terminal sessions
+    };
+
+    // Store session
+    this.sessions.set(terminalId, session);
+    this.sessionIdByTerminal.set(terminalId, sessionId);
+
+    // Initialize PTY
+    const autoRunCommand = options?.command;
+    this.ensurePty(session, autoRunCommand ? { autoRunCommand } : undefined);
+
+    console.log(`🚀 [TerminalService] Created standalone terminal: ${terminalId}`);
+
+    return { terminalId, streamId };
+  }
+
   async openVisibleTerminal(
     terminalId: string,
     options?: { displayName?: string; autoRunCommand?: string }
@@ -2555,16 +2619,10 @@ This README is generated once per session and provides guidance for analyzing te
           output = session.ptyBacklog.slice(previousLength).trimEnd();
         }
 
-        const entry = await this.addToTerminalBuffer(terminalId, input, output);
-        if (entry) {
-          await this.processTerminalChunk(session, output, entry.id);
-          const flushEvents = session.streamParser.flush(entry.id);
-          if (flushEvents.length) {
-            await this.recordTerminalEvents(session, flushEvents);
-          }
-          session.activeCommandEntryId = undefined;
-          session.streamParser.setLastCommand(undefined);
-        }
+        // PTY path: onData handler already captures all output and broadcasts to frontend
+        // No need to call addToTerminalBuffer here as PTY automatically handles everything
+        // Just flush the backlog for persistence after tool execution
+        await this.flushSessionBacklog(session);
 
         return {
           output,
@@ -2637,6 +2695,9 @@ This README is generated once per session and provides guidance for analyzing te
           session.activeCommandEntryId = undefined;
           session.streamParser.setLastCommand(undefined);
         }
+
+        // Flush backlog to ensure persistence after tool execution
+        await this.flushSessionBacklog(session);
 
         return {
           output,
@@ -2736,6 +2797,9 @@ This README is generated once per session and provides guidance for analyzing te
           session.streamParser.setLastCommand(undefined);
         }
 
+        // Flush backlog to ensure persistence after tool execution
+        await this.flushSessionBacklog(session);
+
         return {
           output,
           duration: Date.now() - startTime,
@@ -2803,6 +2867,11 @@ This README is generated once per session and provides guidance for analyzing te
             }
             session.activeCommandEntryId = undefined;
             session.streamParser.setLastCommand(undefined);
+          }
+
+          // Flush backlog to ensure persistence after tool execution
+          if (session) {
+            await this.flushSessionBacklog(session);
           }
 
           resolve({
@@ -3029,9 +3098,14 @@ This README is generated once per session and provides guidance for analyzing te
     session.streamSubscribers = session.streamSubscribers || new Map();
 
     pty.onData(data => {
-      this.appendToBacklog(session, data);
+      // Normalize once and pass to both methods to avoid duplicate processing
+      const normalized = this.normalizeTerminalChunk(data);
+      if (!normalized) {
+        return;
+      }
+      this.appendToBacklog(session, normalized, true);
       session.lastActivity = new Date();
-      this.broadcastToSubscribers(session, data);
+      this.broadcastToSubscribers(session, normalized, true);
     });
 
     pty.onExit(event => {
@@ -3064,8 +3138,13 @@ This README is generated once per session and provides guidance for analyzing te
       session.streamSubscribers = new Map();
     }
 
-    this.appendToBacklog(session, chunk);
-    this.broadcastToSubscribers(session, chunk);
+    // Normalize once to avoid duplicate processing
+    const normalized = this.normalizeTerminalChunk(chunk);
+    if (!normalized) {
+      return;
+    }
+    this.appendToBacklog(session, normalized, true);
+    this.broadcastToSubscribers(session, normalized, true);
   }
 
   private scheduleBacklogPersist(session: TerminalSession): void {
@@ -3119,14 +3198,18 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
-  private async flushSessionBacklog(session: TerminalSession): Promise<void> {
+  /**
+   * Flush the session backlog to disk immediately.
+   * This is called after terminal tool executions to ensure persistence even if the app crashes.
+   */
+  async flushSessionBacklog(session: TerminalSession): Promise<void> {
     this.clearBacklogTimer(session);
     const shouldPersist =
       (session.backlogDirty ?? false) || (session.ptyBacklog && session.ptyBacklog.length > 0);
-    session.backlogDirty = false;
     if (!shouldPersist) {
       return;
     }
+    session.backlogDirty = false;
     await this.persistSessionBacklog(session);
   }
 
@@ -3249,8 +3332,8 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
-  private appendToBacklog(session: TerminalSession, chunk: string) {
-    const normalized = this.normalizeTerminalChunk(chunk);
+  private appendToBacklog(session: TerminalSession, chunk: string, alreadyNormalized = false) {
+    const normalized = alreadyNormalized ? chunk : this.normalizeTerminalChunk(chunk);
     if (!normalized) {
       return;
     }
@@ -3258,11 +3341,10 @@ This README is generated once per session and provides guidance for analyzing te
       -TerminalService.MAX_PTY_BACKLOG_CHARS
     );
     this.scheduleBacklogPersist(session);
-    void this.processTerminalChunk(session, normalized);
   }
 
-  private broadcastToSubscribers(session: TerminalSession, chunk: string) {
-    const normalized = this.normalizeTerminalChunk(chunk);
+  private broadcastToSubscribers(session: TerminalSession, chunk: string, alreadyNormalized = false) {
+    const normalized = alreadyNormalized ? chunk : this.normalizeTerminalChunk(chunk);
     if (!normalized) {
       return;
     }

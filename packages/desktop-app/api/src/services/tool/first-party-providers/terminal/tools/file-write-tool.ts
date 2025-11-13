@@ -171,6 +171,12 @@ Usage:
 
       console.log(`✅ [FileWriteTool:${executionId}] Wrote ${bytesWritten} bytes to ${absolutePath}`);
 
+      // Flush terminal session backlog to ensure persistence after file write
+      const session = terminalService.getSession(terminalId);
+      if (session) {
+        await terminalService.flushSessionBacklog(session);
+      }
+
       return augmentResultWithTerminalHistory(
         result,
         sessionId,

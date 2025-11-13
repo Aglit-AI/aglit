@@ -1884,7 +1884,12 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const orderedStreamCards = useMemo(() => {
     if (streamOrder.length === 0) {
-      return streamCards;
+      // Sort by most recent activity when no manual order is set
+      return [...streamCards].sort((a, b) => {
+        const aTime = a.lastUpdatedAt ?? a.timestamp?.getTime() ?? 0;
+        const bTime = b.lastUpdatedAt ?? b.timestamp?.getTime() ?? 0;
+        return bTime - aTime; // Most recent first
+      });
     }
     const orderMap = new Map(streamOrder.map((id, index) => [id, index]));
     return [...streamCards].sort((a, b) => {

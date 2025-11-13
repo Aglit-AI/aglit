@@ -44,7 +44,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     const task = (async () => {
-      await this.ensureAccessibilityEnabled();
+      // Removed ensureAccessibilityEnabled() - it only checks permission without requesting it
+      // Let ensureSystemEventsActive() run, which will trigger the permission dialog
       await this.ensureSystemEventsActive();
     })();
 

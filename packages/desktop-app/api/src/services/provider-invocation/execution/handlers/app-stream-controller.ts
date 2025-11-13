@@ -651,13 +651,24 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
   };
 
   const stopAppStream = async (reason?: string, targetStreamKey?: string | null): Promise<void> => {
+    console.log(
+      `🛑 [AppStreamController] stopAppStream called for session ${sessionId}`,
+      { reason, targetStreamKey }
+    );
+
     const streams = streamRegistry
       .listDesktopStreamStates(sessionId)
       .filter((pair): pair is [string, AppStreamState] => {
         return pair[1].streamKind === 'app';
       });
 
+    console.log(
+      `🛑 [AppStreamController] Found ${streams.length} app stream(s) to stop:`,
+      streams.map(([key]) => key)
+    );
+
     if (!streams.length) {
+      console.log(`⚠️ [AppStreamController] No app streams found to stop for session ${sessionId}`);
       return;
     }
 
