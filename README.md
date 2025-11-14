@@ -367,7 +367,7 @@ All commits should follow these conventions to maintain a clear and consistent h
 
 <body (optional)>
 
-Co-Authored-By: aglit-ai <232724787+aglit-ai@users.noreply.github.com>
+Co-Authored-By: aglit-assistant <244052252+aglit-assistant@users.noreply.github.com>
 ```
 
 ### Commit Types
@@ -386,7 +386,7 @@ Co-Authored-By: aglit-ai <232724787+aglit-ai@users.noreply.github.com>
 
 1. **Subject line**: Clear, concise description (50 chars or less)
 2. **Body**: Detailed explanation with bullet points for multiple changes
-3. **Co-author**: Always include aglit-ai as co-author (not Claude)
+3. **Co-author**: Always include aglit-assistant as co-author (not Claude)
 4. **Present tense**: Use "add feature" not "added feature"
 5. **Be specific**: Avoid vague messages like "Checkpoint" or "Fixes"
 
@@ -400,7 +400,7 @@ feat: add desktop capture streaming for macOS apps
 - Add pattern-based app detection for Calendar, Mail, Messages
 - Stream frames via SSE to support real-time window monitoring
 
-Co-Authored-By: aglit-ai <232724787+aglit-ai@users.noreply.github.com>
+Co-Authored-By: aglit-assistant <244052252+aglit-assistant@users.noreply.github.com>
 ```
 
 ```
@@ -410,7 +410,7 @@ fix: prevent terminal session closure during pending operations
 - Throw error if closeSession() called with operations in flight
 - Prevents race conditions and data loss in terminal service
 
-Co-Authored-By: aglit-ai <232724787+aglit-ai@users.noreply.github.com>
+Co-Authored-By: aglit-assistant <244052252+aglit-assistant@users.noreply.github.com>
 ```
 
 **Bad:**
