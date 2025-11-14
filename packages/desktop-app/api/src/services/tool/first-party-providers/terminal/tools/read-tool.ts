@@ -7,16 +7,14 @@ import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 import {
-  createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
   formatFileSize,
   inferMimeTypeFromPath,
-  inferTextFormatFromPath,
   isBinaryFilePath,
   normalizeInputPath,
-  persistFilePreviewAsset,
   resolveAbsoluteFilePath,
 } from './file-tool-utils';
+import { sessionFileMirrorService } from '../../../../utils/session-file-mirror-service';
 
 interface ReadArgs {
   file_path: string;
@@ -36,7 +34,7 @@ export class ReadTool {
     return `Read a file completely without truncation.
 Usage:
 - Provide the absolute or relative path to the file (resolves relative paths using the last terminal session).
-- Use this whenever you must inspect screenshots or other artifacts saved to disk. In general though, prefer to use the execute javascript tool for browser or accessibility tree parsing for desktop/app. Binary files (PNG/JPEG/PDF, etc.) are automatically base64-encoded so you can quote the data even if you cannot open the image inline. You should generally brefer to use javascript to understand the browser or the accessibilty tree for apps and desktop as reading a screenshot uses a lot of tokens and isn't as reliable.
+- Use this whenever you must inspect screenshots or other artifacts saved to disk. It mirrors the target into the session files workspace (\`~/.aglit-ai/agents/<agent>/sessions/<session>/files/...\`) so you can open/edit it from the sandbox using your provider's native file tools. In general, prefer JavaScript/Accessibility inspectors for structure and rely on mirrored captures only when pixels are required.
 - Supports aglit-session paths—pass the resolved on-disk path (e.g., from ~/.aglit-ai/session-assets/...).`;
   }
 
@@ -170,126 +168,58 @@ Usage:
       const fileSizeLabel = formatFileSize(stats.size);
       const displayName = path.basename(filePath) || displayPath;
 
-      const summaryContent = {
-        type: 'text' as const,
-        text: `Read file: ${displayPath}${isBinary ? ' (binary preview attached)' : ''}`,
-      };
-      const content: CallToolResult['content'] = [summaryContent];
-
-      let assetEvent: Record<string, unknown> | null = null;
-
-      if (isBinary) {
-        const buffer = fs.readFileSync(filePath);
-        content.push(await this.buildBinaryContent(buffer, filePath));
-
-        let previewLink: string | undefined;
-        let sessionAssetUri: string | undefined;
-        let sharedPath: string | undefined;
-
-        try {
-          const persisted = await persistFilePreviewAsset({
-            sourcePath: filePath,
-            agentId,
-            sessionId,
-          });
-          sessionAssetUri = persisted.sessionAssetUri;
-          sharedPath = persisted.sharedPath;
-          previewLink = sessionAssetUri ?? sharedPath;
-        } catch (copyError) {
-          console.warn('⚠️ [ReadTool] Failed to persist file preview asset:', copyError);
-        }
-
-        const mimeType = inferMimeTypeFromPath(filePath);
-
-        if (previewLink) {
-          content.push({
-            type: 'resource_link',
-            name: displayName,
-            uri: previewLink,
-            description: `Open ${displayName}`,
-            _meta: {
-              sessionAssetUri,
-              sharedPath,
-              mimeType,
-            },
-          });
-        }
-
-        const previewMetadata: Record<string, unknown> = {
-          filePath,
-          fileSize: stats.size,
-          sessionAssetUri,
-          sharedPath,
-          mimeType,
-          agentId,
-          sessionId,
-          operation: 'file_read',
-          previewUri: previewLink,
-          preferPreviewEmbed: !mimeType.startsWith('image/') && !mimeType.startsWith('video/'),
-          fileName: displayName,
-        };
-
-        if (previewLink && mimeType.startsWith('video/')) {
-          assetEvent = {
-            title: displayName,
-            status: 'ended',
-            message: `Read ${displayName} (${fileSizeLabel})`,
-            media: {
-              kind: 'video',
-              path: previewLink,
-              mimeType,
-              label: displayName,
-              metadata: previewMetadata,
-            },
-          };
-        } else if (previewLink && mimeType.startsWith('image/')) {
-          assetEvent = {
-            title: displayName,
-            status: 'ended',
-            message: `Read ${displayName} (${fileSizeLabel})`,
-            media: {
-              kind: 'image',
-              path: previewLink,
-              mimeType,
-              label: displayName,
-              metadata: previewMetadata,
-            },
-          };
-        } else if (previewLink) {
-          assetEvent = {
-            title: displayName,
-            status: 'ended',
-            message: `Preview ready (${fileSizeLabel})`,
-            media: {
-              kind: 'text',
-              text: `Preview ready – ${displayName}`,
-              metadata: previewMetadata,
-            },
-          };
-        }
-      } else {
-        const fileContents = fs.readFileSync(filePath, 'utf-8');
-        const formatHint = inferTextFormatFromPath(filePath);
-
-        content.push({
-          type: 'text',
-          text: fileContents,
-        });
-
-        assetEvent = createTextAssetEventMetadata({
-          filePath,
-          message: `Preview ready (${fileSizeLabel})`,
-          content: fileContents,
-          format: formatHint,
-          metadata: {
-            fileSize: stats.size,
-            operation: 'file_read',
-            agentId,
-            sessionId,
-          },
-          title: displayName,
-        });
+      const mirrorInfo = sessionFileMirrorService.mirrorFile(filePath, context);
+      if (!mirrorInfo) {
+        throw new Error('Failed to mirror file into session workspace.');
       }
+      const mirrorUri = mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath;
+
+      const summaryLines = [
+        `Read file: ${displayPath}${isBinary ? ' (binary)' : ''}`,
+        `Size: ${fileSizeLabel}`,
+        `Session mirror: ${mirrorInfo.sessionRelativePath}`,
+        'Use your built-in file tool to open or edit the mirrored file inside the sandbox.',
+      ];
+
+      const content: CallToolResult['content'] = [
+        {
+          type: 'text',
+          text: summaryLines.join('\n'),
+        },
+      ];
+
+      content.push({
+        type: 'resource_link',
+        name: displayName,
+        uri: mirrorUri,
+        description: `Session mirror for ${displayName}`,
+        _meta: {
+          sessionRelativePath: mirrorInfo.sessionRelativePath,
+          sessionUri: mirrorInfo.sessionUri,
+        },
+      });
+
+      const assetMetadata = {
+        fileSize: stats.size,
+        operation: 'file_read',
+        agentId,
+        sessionId,
+        sessionRelativePath: mirrorInfo.sessionRelativePath,
+        sessionUri: mirrorInfo.sessionUri,
+      };
+
+      const assetEvent: Record<string, unknown> = {
+        title: displayName,
+        status: 'ended',
+        message: `Mirror ready (${fileSizeLabel})`,
+        media: {
+          kind: 'file',
+          path: mirrorUri,
+          mimeType: inferMimeTypeFromPath(filePath),
+          label: displayName,
+          metadata: assetMetadata,
+        },
+      };
 
       const baseResult: CallToolResult = {
         content,
@@ -302,7 +232,12 @@ Usage:
           command: `read ${displayPath}`,
           isBinary,
           streamLabel: displayName,
-          assetEvent: assetEvent ?? undefined,
+          assetEvent,
+          mirror: {
+            sessionRelativePath: mirrorInfo.sessionRelativePath,
+            sessionUri: mirrorInfo.sessionUri,
+            mirroredPath: mirrorInfo.mirroredPath,
+          },
         },
       };
 
@@ -349,37 +284,5 @@ Usage:
       return suffix ? `~${suffix}` : '~';
     }
     return filePath;
-  }
-
-
-  private async convertToWebP(buffer: Buffer): Promise<Buffer> {
-    const sharp = require('sharp');
-    return await sharp(buffer).webp({ quality: 100 }).toBuffer();
-  }
-
-  private async buildBinaryContent(buffer: Buffer, filePath: string): Promise<CallToolResult['content'][number]> {
-    let mimeType = inferMimeTypeFromPath(filePath);
-    let finalBuffer = buffer;
-
-    // For images >4MB, convert to WebP (full quality)
-    const SIZE_THRESHOLD = 4 * 1024 * 1024; // 4MB
-    const isImage = mimeType?.startsWith('image/');
-
-    if (isImage && buffer.length > SIZE_THRESHOLD) {
-      try {
-        console.log(`🔄 [ReadTool] Converting large image (${(buffer.length / 1024 / 1024).toFixed(2)}MB) to WebP`);
-        finalBuffer = await this.convertToWebP(buffer);
-        mimeType = 'image/webp';
-        console.log(`✅ [ReadTool] Compressed to ${(finalBuffer.length / 1024 / 1024).toFixed(2)}MB`);
-      } catch (error) {
-        console.warn('⚠️ [ReadTool] WebP conversion failed, using original:', error);
-      }
-    }
-
-    return {
-      type: 'image',
-      data: finalBuffer.toString('base64'),
-      mimeType,
-    };
   }
 }

@@ -13,6 +13,9 @@ import {
 import { DesktopService } from '../../../../core/desktop-service';
 
 const textProcessor = new PTYTextProcessor();
+const ANSI_ESCAPE_REGEX =
+  /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+const stripAnsi = (value: string): string => value.replace(ANSI_ESCAPE_REGEX, '');
 
 export class TypeTool {
   // Accept DesktopService for backwards compatibility (unused today).
@@ -146,19 +149,34 @@ Terminal-specific tips:
       }
 
       const waitForOutput = processedInput.includes('\n') || processedInput.includes('\r');
-      const result = await terminalService.sendInput(
+      const sendResult = await terminalService.sendInput(
         resolvedTerminalId,
         processedInput,
         waitForOutput,
         resolvedSessionId
       );
       const refreshedSession = terminalService.getSession(resolvedTerminalId);
+      const normalizedOutput =
+        waitForOutput && typeof sendResult.output === 'string'
+          ? stripAnsi(sendResult.output).trimEnd()
+          : '';
+
+      let outputSection = '';
+      if (waitForOutput) {
+        if (normalizedOutput.length > 0) {
+          outputSection = `\n\n**Command Output**\n\`\`\`\n${normalizedOutput}\n\`\`\``;
+        } else {
+          outputSection =
+            '\n\n_No output captured yet—check the terminal live stream or run `1p_terminal_view_terminal` for the latest buffer._';
+        }
+      }
+
       const message = `**Input Sent to Terminal**
 
 Session: \`${resolvedSessionId}\`
 Terminal: \`${resolvedTerminalId}\`
 Input: \`${rawText}\`
-Duration: ${result.duration}ms
+Duration: ${sendResult.duration}ms${outputSection}
 
 Live output continues in the terminal stream. Use \`view_terminal\` if you need the latest buffer.`;
 
@@ -175,7 +193,7 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
           terminalId: resolvedTerminalId,
           input: rawText,
           processedInput,
-          executionTime: result.duration,
+          executionTime: sendResult.duration,
           waitForOutput,
           inputLength: processedInput.length,
         },
@@ -189,12 +207,22 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
         };
       }
 
-      return augmentResultWithTerminalHistory(
+      const augmented = augmentResultWithTerminalHistory(
         response,
         resolvedSessionId,
         resolvedTerminalId,
         session.agentId
       );
+
+      const targetMeta = augmented._meta ?? {};
+      targetMeta.terminal = {
+        ...(targetMeta.terminal ?? {}),
+        lastOutputPreview: normalizedOutput || null,
+        lastOutputLength: normalizedOutput.length,
+      };
+      augmented._meta = targetMeta;
+
+      return augmented;
     } catch (error: any) {
       return {
         content: [

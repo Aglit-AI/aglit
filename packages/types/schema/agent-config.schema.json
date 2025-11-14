@@ -100,6 +100,11 @@
       "type": "string",
       "format": "date-time",
       "description": "ISO timestamp when the agent was last updated."
+    },
+    "toolTimeoutSeconds": {
+      "type": ["number", "null"],
+      "description": "Maximum time (in seconds) a tool is allowed to run before it is aborted. Leave null for no limit.",
+      "minimum": 0
     }
   },
   "required": [
@@ -127,6 +132,11 @@
         "securitySettings": {
           "type": "object",
           "description": "Extra flags or security controls specific to the tool."
+        },
+        "timeoutSeconds": {
+          "type": ["number", "null"],
+          "description": "Override the timeout for this tool in seconds. Leave null for no limit.",
+          "minimum": 0
         }
       }
     },

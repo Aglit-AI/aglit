@@ -26,6 +26,18 @@ This file is the quick-reference guide I keep up-to-date for local testing and v
 
 - **Never resize screenshots.** Coordinates in downstream tools assume pixel-perfect parity with the original capture. If an image exceeds the 5 MB upload limit, adjust encoding/compression only—do not scale width/height under any circumstance.
 
+## Mirrored Artifact Workflow
+
+- `1p_terminal_read` now mirrors the requested file under `~/.aglit-ai/agents/<agent>/sessions/<session>/files/...` and returns an `aglit-session://` URI. After running it, open/edit the mirrored file with your provider’s native tools (Claude **Read**, Codex built-ins) instead of asking users to paste contents.
+- Browser/app/desktop “view” tools also emit files rather than base64. Their `resource_link` output is already safe to open with your built-in viewer—don’t re-run `1p_terminal_read` on those paths unless something failed.
+- If a mirror fails to materialize, check for lingering `files/` symlinks under the session folder and clear them before rerunning the tool.
+
+## Codex Crash Debug Checklist
+
+- Every invocation now writes `codex-cli.log` inside the session directory. When Codex exit codes are `1` with no diagnostics, inspect that log first.
+- Ensure `CODEX_LOG_LEVEL=debug` is present in the session env. The adapter sets it automatically, but confirm via `session-config.json` if stdout still looks empty.
+- Look for truncated tool results: the server now clamps MCP responses ≥1 KB. If the log mentions truncation, drill into the mirrored files referenced in the tool output to read the full payload.
+
 ## Live Stream Architecture Primer
 
 - **Capture path:** tool providers emit `LiveStreamEvent`s (browser/desktop/service-specific) which flow into `LiveStreamStateService`. Frames are persisted under `~/.aglit-ai/agents/<agent>/sessions/<session>/live-streams/<stream>/frames`.
@@ -36,9 +48,9 @@ This file is the quick-reference guide I keep up-to-date for local testing and v
 
 ## Tool Timeout Guardrails
 
-- The API-level tool runner hard-caps executions at 10 s; browser and terminal helpers **must** return before that window closes.
-- If an operation needs extra processing (e.g. saving captures, writing artifacts), queue it asynchronously or batch work so the user-visible result is ready within the 10 s budget.
-- Never bump the global timeout to paper over slow code—optimize the tool instead, or move heavy lifting into background captures.
+- The API-level tool runner now allows up to **5 minutes (300 s)** per tool execution. Use the time wisely, but prefer to finish sooner when possible.
+- Browser and terminal helpers should still stream intermediate output so the UI doesn’t sit idle; if a step takes >1 minute, emit progress updates.
+- For background work (e.g., saving captures, large downloads) keep the user-visible portion under the limit and push post-processing into async flows.
 - Keep an eye on `tests/ipc/browser-service-network.test.ts`; it covers the per-request capture path and will flag regressions when we refactor persistence.
 
 ## VM Execution Bridge (Host ↔ UTM)

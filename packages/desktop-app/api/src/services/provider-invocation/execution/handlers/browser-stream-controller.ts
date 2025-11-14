@@ -1,4 +1,5 @@
 import { BrowserService } from '../../../core/browser-service';
+import { deriveBrowserStreamId } from '../utils/tool-event-utils';
 import {
   BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS,
   BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS,
@@ -111,9 +112,18 @@ export const createBrowserStreamController = (
       frameQuality,
     });
 
+    const requestedBrowserId =
+      typeof metadataRecord.browserId === 'string' && metadataRecord.browserId.trim().length > 0
+        ? metadataRecord.browserId.trim()
+        : undefined;
+    let streamId = deriveBrowserStreamId(sessionId, {
+      browserId: requestedBrowserId,
+    });
+
     streamRegistry.setBrowserStream(sessionId, {
       stop: async () => {},
       toolName: toolLabel,
+      streamId,
     });
 
     const ensureSessionReady = async (): Promise<boolean> => {
@@ -149,8 +159,8 @@ export const createBrowserStreamController = (
     try {
       let frameSequence = 0;
       const session = browserService.getSession(sessionId);
-      const browserId = session?.browserId || 'unknown';
-      const streamId = `${sessionId}:browser`;
+      const browserId = session?.browserId || 'default';
+      streamId = deriveBrowserStreamId(sessionId, { browserId });
 
       // Get viewport size from browser page (defaults to 1920x1080 if not available)
       let viewportWidth = 1920;
@@ -183,10 +193,7 @@ export const createBrowserStreamController = (
             // Get current URL from browser page
             let currentUrl: string | undefined;
             try {
-              const browserSession = browserService?.getSession(sessionId);
-              if (browserSession?.page) {
-                currentUrl = browserSession.page.url();
-              }
+              currentUrl = browserService?.getDisplayUrlForSession(sessionId);
             } catch (urlError) {
               // URL retrieval failed, continue without it
             }
@@ -292,12 +299,14 @@ export const createBrowserStreamController = (
       streamRegistry.setBrowserStream(sessionId, {
         stop: unsubscribe,
         toolName: toolLabel,
+        streamId,
       });
 
       safeWrite({
         type: 'browser_stream_begin',
         data: {
           sessionId,
+          streamId,
           toolName: toolLabel,
           focus: focusRequested,
         },
@@ -331,6 +340,7 @@ export const createBrowserStreamController = (
       type: 'browser_stream_end',
       data: {
         sessionId,
+        streamId: activeStream.streamId ?? null,
         toolName: activeStream.toolName ?? null,
         reason: reason ?? null,
         message: exitMessage,

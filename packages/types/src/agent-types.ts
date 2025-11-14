@@ -144,6 +144,9 @@ export interface AgentToolContext extends AgentToolSettings {
     name: string;
   }>;
 
+  // Override timeout for this tool (seconds); null/undefined inherits agent/global
+  timeoutSeconds?: number | null;
+
   // Aglit-specific tool safety controls
   x_aglit_ai_requires_approval?: boolean;
   x_aglit_ai_tool_reason?: boolean | string;
@@ -215,8 +218,11 @@ export interface AgentConfig
 
   /** Supporting resources associated with this agent. */
   assets?: AgentAsset[];
-  /** Maximum time (in seconds) a tool is allowed to run before it is aborted. Defaults to 10 seconds when not set. */
-  toolTimeoutSeconds?: number;
+  /**
+   * Maximum time (in seconds) a tool is allowed to run before it is aborted.
+   * Use null for no limit, or omit to inherit the global default.
+   */
+  toolTimeoutSeconds?: number | null;
 
   /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;

@@ -3,6 +3,7 @@ import { container, inject, injectable } from 'tsyringe';
 
 import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
+import { deriveBrowserStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
@@ -460,7 +461,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       if (context?.agentId && context?.sessionId && browserId) {
         try {
           const liveStreamActionService = container.resolve(LiveStreamActionService);
-          const streamId = `${context.sessionId}:browser:${browserId}`;
+          const streamId = deriveBrowserStreamId(context.sessionId, { browserId });
           await liveStreamActionService.annotateLiveStreamWithAction(
             context.agentId,
             context.sessionId,

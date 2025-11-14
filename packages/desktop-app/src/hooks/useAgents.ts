@@ -161,7 +161,7 @@ export function useUpdateAgentTools() {
       agentId: string,
       toolIds: string[],
       toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {},
-      options?: { toolTimeoutSeconds?: number }
+      options?: { toolTimeoutSeconds?: number | null }
     ): Promise<AgentConfig> => {
       try {
         setLoading(true);

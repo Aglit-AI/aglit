@@ -73,9 +73,13 @@ export class LiveStreamEventStore {
     const key = this.cacheKey(agentId, sessionId);
     this.eventCache.delete(key);
     const logPath = this.getEventLogPath(agentId, sessionId, { ensureParent: false });
+    const legacyPath = this.getLegacyEventLogPath(agentId, sessionId);
     try {
       if (fs.existsSync(logPath)) {
         fs.unlinkSync(logPath);
+      }
+      if (legacyPath !== logPath && fs.existsSync(legacyPath)) {
+        fs.unlinkSync(legacyPath);
       }
     } catch (error) {
       console.warn(
@@ -94,20 +98,77 @@ export class LiveStreamEventStore {
     sessionId: string,
     options: { ensureParent?: boolean } = { ensureParent: true }
   ): string {
-    const segments = ['agents', agentId, 'sessions', sessionId, 'live-stream', 'events.jsonl'];
     const ensureParent = options.ensureParent !== false;
+    const segments = ['agents', agentId, 'sessions', sessionId, 'live-streams', 'events.jsonl'];
     const fullPath = this.storageManager.getFullFilePath(segments, {
       ensureParent,
     });
 
     if (ensureParent) {
+      this.migrateLegacyEventLog(agentId, sessionId, fullPath);
       const parentDir = path.dirname(fullPath);
       if (!fs.existsSync(parentDir)) {
         fs.mkdirSync(parentDir, { recursive: true });
       }
+      return fullPath;
+    }
+
+    if (fs.existsSync(fullPath)) {
+      return fullPath;
+    }
+
+    const legacyPath = this.getLegacyEventLogPath(agentId, sessionId);
+    if (fs.existsSync(legacyPath)) {
+      return legacyPath;
     }
 
     return fullPath;
+  }
+
+  private getLegacyEventLogPath(agentId: string, sessionId: string): string {
+    return this.storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, 'live-stream', 'events.jsonl'],
+      { ensureParent: false }
+    );
+  }
+
+  private migrateLegacyEventLog(agentId: string, sessionId: string, targetPath: string): void {
+    const legacyPath = this.getLegacyEventLogPath(agentId, sessionId);
+    if (!fs.existsSync(legacyPath)) {
+      return;
+    }
+
+    try {
+      const parentDir = path.dirname(targetPath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
+      }
+
+      if (!fs.existsSync(targetPath)) {
+        fs.renameSync(legacyPath, targetPath);
+      } else {
+        const legacyContent = fs.readFileSync(legacyPath);
+        if (legacyContent.length > 0) {
+          fs.appendFileSync(targetPath, legacyContent);
+        }
+        fs.rmSync(legacyPath, { force: true });
+      }
+
+      const legacyDir = path.dirname(legacyPath);
+      try {
+        const remaining = fs.readdirSync(legacyDir);
+        if (remaining.length === 0) {
+          fs.rmdirSync(legacyDir);
+        }
+      } catch {
+        // Best-effort cleanup
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamEventStore] Failed to migrate legacy event log for ${agentId}/${sessionId}:`,
+        error
+      );
+    }
   }
 
   private async enqueueWrite(filePath: string, data: string): Promise<void> {

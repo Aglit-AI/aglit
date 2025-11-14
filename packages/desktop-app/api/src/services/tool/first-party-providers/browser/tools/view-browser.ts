@@ -1,12 +1,14 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import * as fs from 'fs/promises';
+import * as path from 'path';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
+import { sessionFileMirrorService } from '../../../../utils/session-file-mirror-service';
 
 /**
- * View browser tool - captures browser screenshot with base64 encoding
+ * View browser tool - captures browser screenshot and mirrors it into the session files workspace
  */
 @injectable()
 export class ViewBrowserTool extends BaseBrowserTool {
@@ -23,7 +25,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Capture a screenshot of the current browser page and return it as a base64 encoded image. Use this to view the current state of the browser for verification or debugging. Screenshots are automatically converted to WebP format to reduce file size. ⚠️ This embeds large base64 payloads in the conversation and quickly burns tokens—only call it when absolutely necessary and prefer `1p_browser_execute_javascript` (or other DOM/JS tooling) whenever you just need page structure or text.';
+    return 'Capture a screenshot of the current browser page and mirror it into the session files workspace for verification or debugging. ⚠️ Screenshots are no longer inlined as base64—open the mirrored file with your provider\'s native viewer, and prefer `1p_browser_execute_javascript` (or other DOM/JS tooling) when page structure or text is enough.';
   }
 
   get shortDescription(): string {
@@ -117,60 +119,59 @@ export class ViewBrowserTool extends BaseBrowserTool {
       const title = await session.page.title();
       const currentUrl = session.page.url();
 
-      // Read screenshot and convert to base64
-      const buffer = await fs.readFile(screenshotPath);
-      const base64 = buffer.toString('base64');
-      const mimeType = 'image/webp';
-
       console.log(`✅ [ViewBrowser] Screenshot captured successfully`);
 
-      const content: any[] = [
+      const mirrorInfo = sessionFileMirrorService.mirrorFile(screenshotPath, context, {
+        subdirectory: path.join('browser', 'screenshots'),
+      });
+
+      if (!mirrorInfo) {
+        throw new Error('Failed to mirror browser screenshot into session workspace.');
+      }
+
+      let fileSizeLabel = 'unknown size';
+      try {
+        const stats = await fs.stat(screenshotPath);
+        const kilobytes = stats.size / 1024;
+        fileSizeLabel = `${kilobytes.toFixed(1)} KB`;
+      } catch {
+        // Best effort only
+      }
+
+      const mirrorUri = mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath;
+      const summary = [
+        `📸 Browser screenshot captured`,
+        `URL: ${currentUrl}`,
+        `Title: ${title}`,
+        `Browser ID: ${browserId}`,
+        `Session: ${sessionId}`,
+        `Session mirror: ${mirrorInfo.sessionRelativePath} (${fileSizeLabel})`,
+        'Use your built-in viewer or tooling to open the mirrored file inside the sandbox.',
+      ].join('\n');
+
+      const content: CallToolResult['content'] = [
         {
           type: 'text',
-          text: `📸 **Browser Screenshot Captured**
-
-**Page Details**:
-- **URL**: ${currentUrl}
-- **Title**: ${title}
-- **Browser ID**: ${browserId}
-- **Session**: ${sessionId}
-
-Screenshot attached below (WebP format for reduced file size).`,
+          text: summary,
         },
-        // Add image content with base64 data (for Claude to see)
         {
-          type: 'image',
-          mimeType,
-          data: base64,
+          type: 'resource_link',
+          name: title || 'Browser Screenshot',
           description: `${title} - ${currentUrl}`,
+          uri: mirrorUri,
           _meta: {
+            'x-type-subtype': 'image',
             source: 'browser_view',
             screenshotPath,
             sessionId,
             browserId,
             url: currentUrl,
             title,
+            sessionRelativePath: mirrorInfo.sessionRelativePath,
+            sessionUri: mirrorInfo.sessionUri,
           },
         },
       ];
-
-      // Add resource_link with data URI (for UI to render in tool dialog)
-      const dataUri = `data:${mimeType};base64,${base64}`;
-      content.push({
-        type: 'resource_link',
-        name: title || 'Browser Screenshot',
-        description: `${title} - ${currentUrl}`,
-        uri: dataUri,
-        _meta: {
-          'x-type-subtype': 'image',
-          source: 'browser_view',
-          screenshotPath,
-          sessionId,
-          browserId,
-          url: currentUrl,
-          title,
-        },
-      });
 
       const result: CallToolResult = {
         content,
@@ -182,6 +183,11 @@ Screenshot attached below (WebP format for reduced file size).`,
           url: currentUrl,
           title,
           screenshotPath,
+          mirror: {
+            sessionRelativePath: mirrorInfo.sessionRelativePath,
+            sessionUri: mirrorInfo.sessionUri,
+            mirroredPath: mirrorInfo.mirroredPath,
+          },
         },
       };
 

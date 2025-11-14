@@ -1,6 +1,7 @@
 export interface BrowserStreamState {
   stop: () => Promise<void>;
   toolName?: string | null;
+  streamId?: string | null;
 }
 
 export interface BrowserConsoleStreamState {

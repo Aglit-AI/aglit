@@ -6,54 +6,10 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
-import fs from 'fs';
 import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
-import os from 'os';
-import path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
-
-const PERSISTED_GEOIP_DIR = process.env.AGLIT_GEOIP_DATA_DIR ?? path.join(os.homedir(), '.aglit-ai', 'geoip');
-const BUNDLED_GEOIP_DIR = path.join(
-  path.dirname(require.resolve('geoip-lite/package.json')),
-  'data'
-);
-
-const ensureGeoIpDataDir = (): string => {
-  try {
-    fs.mkdirSync(PERSISTED_GEOIP_DIR, { recursive: true });
-  } catch (error) {
-    console.warn('⚠️ [RemoteSessionService] Unable to create GeoIP data directory:', error);
-  }
-
-  const preferredDir = process.env.GEODATADIR ?? PERSISTED_GEOIP_DIR;
-  const hasCountryFile = fs.existsSync(path.join(preferredDir, 'geoip-country.dat'));
-  const resolved = hasCountryFile ? preferredDir : BUNDLED_GEOIP_DIR;
-
-  if (!hasCountryFile) {
-    console.warn(
-      '⚠️ [RemoteSessionService] GeoIP data missing at %s, defaulting to bundled dataset.',
-      preferredDir
-    );
-  }
-
-  process.env.GEODATADIR = resolved;
-  (global as any).geodatadir = resolved;
-  return resolved;
-};
-
-const resolvedGeoIpDir = ensureGeoIpDataDir();
-let geoip: typeof import('geoip-lite');
-try {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  geoip = require('geoip-lite');
-} catch (error) {
-  console.warn('⚠️ [RemoteSessionService] GeoIP database unavailable at', resolvedGeoIpDir, error);
-  geoip = {
-    lookup: () => null,
-  } as unknown as typeof import('geoip-lite');
-}
 
 const PRIVATE_IPV4_PREFIXES = ['10.', '127.', '169.254.', '192.168.'];
 
@@ -788,49 +744,24 @@ export class RemoteSessionService {
       return null;
     }
 
-    try {
-      const result = geoip.lookup(normalized);
-      if (!result || !Array.isArray(result.ll) || result.ll.length < 2) {
-        return null;
-      }
-
-      const [latitude, longitude] = result.ll;
-      if (typeof latitude !== 'number' || typeof longitude !== 'number') {
-        return null;
-      }
-
-      return {
-        city: result.city ?? null,
-        region: result.region ?? null,
-        country: result.country ?? null,
-        latitude,
-        longitude,
-        timezone: result.timezone ?? null,
-        accuracyRadiusKm: typeof result.area === 'number' ? result.area : null,
-        lookupSource: 'geoip-lite',
-        resolvedAt: this.now(),
-      };
-    } catch (error) {
-      console.warn('⚠️ [RemoteSessionService] Failed to resolve IP geolocation:', error);
-      return null;
-    }
+    return null;
   }
 
   private applyIpMetadata(session: StoredSession, candidateIp?: string | null): void {
     const normalized = this.normalizeIpAddress(candidateIp);
     if (normalized && normalized !== session.ipAddress) {
       session.ipAddress = normalized;
-      session.location = this.lookupLocationForIp(normalized);
+      session.location = null;
       return;
     }
 
     if (normalized && !session.location) {
-      session.location = this.lookupLocationForIp(normalized);
+      session.location = null;
       return;
     }
 
     if (!normalized && !session.location && session.ipAddress) {
-      session.location = this.lookupLocationForIp(session.ipAddress);
+      session.location = null;
     }
   }
 

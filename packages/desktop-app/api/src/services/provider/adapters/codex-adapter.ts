@@ -319,10 +319,17 @@ const CODEX_DIAGNOSTIC_CONTINUATION_REGEX =
   /^(?:Caused by:|Stack backtrace:|\d+:|\d+\s+-|\s*at\s+)/i;
 
 export const createCodexDiagnosticFilter = () => {
+  const disableFilter =
+    (process.env.CODEX_LOG_LEVEL ?? process.env.AGLIT_FORCE_CODEX_DIAGNOSTICS ?? '')
+      .toLowerCase()
+      .includes('debug');
   let suppressingDiagnostics = false;
 
   return {
     shouldSkip(line: string): boolean {
+      if (disableFilter) {
+        return false;
+      }
       const trimmed = line.trim();
       if (trimmed.length === 0) {
         suppressingDiagnostics = false;

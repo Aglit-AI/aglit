@@ -27,13 +27,12 @@ interface ToolsTabProps {
   requireReason: boolean;
   onRequireApprovalChange: (value: boolean) => void;
   onRequireReasonChange: (value: boolean) => void;
-  toolTimeoutSeconds: number;
-  onToolTimeoutChange: (value: number) => void;
+  toolTimeoutSeconds: number | null;
+  onToolTimeoutChange: (value: number | null) => void;
 }
 
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
-const MAX_TOOL_TIMEOUT_SECONDS = 120;
-const DEFAULT_TOOL_TIMEOUT_SECONDS = 30;
+const MAX_TOOL_TIMEOUT_SECONDS = 1800; // 30 minutes
 
 export function ToolsTab({
   item,
@@ -61,7 +60,7 @@ export function ToolsTab({
   const handleTimeoutInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const rawValue = event.target.value;
     if (rawValue === '') {
-      onToolTimeoutChange(MIN_TOOL_TIMEOUT_SECONDS);
+      onToolTimeoutChange(null);
       return;
     }
     const parsed = Number(rawValue);
@@ -190,7 +189,7 @@ export function ToolsTab({
                       min={MIN_TOOL_TIMEOUT_SECONDS}
                       max={MAX_TOOL_TIMEOUT_SECONDS}
                       step={1}
-                      value={toolTimeoutSeconds}
+                      value={toolTimeoutSeconds ?? ''}
                       onChange={handleTimeoutInputChange}
                       className="w-20 rounded-md border border-neutral-300 px-2 py-1 text-sm text-neutral-900 shadow-sm transition focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-500 dark:focus:ring-neutral-400"
                     />
@@ -200,12 +199,12 @@ export function ToolsTab({
                   </div>
                 </div>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Allowed range: {MIN_TOOL_TIMEOUT_SECONDS}–{MAX_TOOL_TIMEOUT_SECONDS} seconds.
+                  Leave blank for no limit. Otherwise choose {MIN_TOOL_TIMEOUT_SECONDS}–
+                  {MAX_TOOL_TIMEOUT_SECONDS} seconds.
                 </p>
                 {isSystemAgent ? (
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Overrides here update the bundled default; leave blank to keep the standard{' '}
-                    {DEFAULT_TOOL_TIMEOUT_SECONDS}s limit.
+                    System agents use these values as their shipping defaults. Blank means infinite.
                   </p>
                 ) : null}
               </div>
