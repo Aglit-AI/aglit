@@ -10,7 +10,8 @@ const toolIdMapping = {
   // System tools
   'get_system_prompt': '1p_system_get_system_prompt',
   'conversation_complete': '1p_system_submit_evaluation',
-  'delegate': '1p_system_delegate',
+  'delegate': '1p_system_create_chat',
+  'create_chat': '1p_system_create_chat',
   'submit_evaluation': '1p_system_submit_evaluation',
 
   // Browser tools

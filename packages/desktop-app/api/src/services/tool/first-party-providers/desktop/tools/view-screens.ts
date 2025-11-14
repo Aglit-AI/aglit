@@ -200,7 +200,10 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             );
           }
         } catch (error: any) {
-          console.warn(`⚠️ [DesktopViewScreensTool] Failed to annotate live stream:`, error?.message || error);
+          console.warn(
+            `⚠️ [DesktopViewScreensTool] Failed to annotate live stream:`,
+            error?.message || error
+          );
         }
       }
 
@@ -267,6 +270,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       );
       if (screenshotRef) {
         lines.push(`- Screenshot: \`${screenshotRef}\``);
+        lines.push('  ℹ️ Use 1p_terminal_read to inspect this display (≤100KB per file).');
       }
       lines.push('');
     }
@@ -346,7 +350,10 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           );
         }
       } catch (error: any) {
-        console.warn(`⚠️ [DesktopViewScreensTool] Failed to annotate live stream:`, error?.message || error);
+        console.warn(
+          `⚠️ [DesktopViewScreensTool] Failed to annotate live stream:`,
+          error?.message || error
+        );
       }
     }
 
@@ -393,7 +400,10 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
 
     const resourceUri = resolvedSessionAsset ?? params.screenshotPath;
     if (resourceUri) {
-      const fallbackMime = inferMimeType(params.format ?? undefined, params.screenshotPath ?? undefined);
+      const fallbackMime = inferMimeType(
+        params.format ?? undefined,
+        params.screenshotPath ?? undefined
+      );
       const resourcePayload = imageContent
         ? {
             uri: resourceUri,

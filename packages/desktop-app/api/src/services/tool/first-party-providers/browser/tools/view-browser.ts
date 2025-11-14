@@ -135,9 +135,8 @@ export class ViewBrowserTool extends BaseBrowserTool {
 
       const screenshotExt = path.extname(screenshotPath).replace('.', '').toLowerCase();
       const mimeType = FORMAT_MIME_TYPE[screenshotExt] ?? 'image/webp';
-      const imageBuffer = await fs.readFile(screenshotPath);
-      const imageBase64 = imageBuffer.toString('base64');
       const sessionAssetUri = this.browserService.toSessionAssetUri(screenshotPath);
+      const resourceUri = sessionAssetUri ?? screenshotPath;
 
       const summary = [
         `📸 Browser screenshot captured`,
@@ -146,6 +145,9 @@ export class ViewBrowserTool extends BaseBrowserTool {
         `Browser ID: ${browserId}`,
         `Session: ${sessionId}`,
         `Size: ${fileSizeLabel}`,
+        resourceUri ? `File: ${resourceUri}` : 'File: (not available)',
+        '',
+        `Use 1p_terminal_read to inspect this screenshot (files must be ≤100KB).`,
       ].join('\n');
 
       const screenshotMeta = {
@@ -162,26 +164,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
           type: 'text',
           text: summary,
         },
-        {
-          type: 'image',
-          data: imageBase64,
-          mimeType,
-          _meta: screenshotMeta,
-        },
       ];
-
-      if (sessionAssetUri || screenshotPath) {
-        const resourceUri = sessionAssetUri ?? screenshotPath;
-        content.push({
-          type: 'resource',
-          resource: {
-            uri: resourceUri,
-            blob: imageBase64,
-            mimeType,
-          },
-          _meta: screenshotMeta,
-        });
-      }
 
       const result: CallToolResult = {
         content,

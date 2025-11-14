@@ -1,25 +1,35 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { AgentConfig, CallToolResult } from '@aglit-ai/types';
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { container } from 'tsyringe';
+
+import { AgentManagementService } from '../../../../agent/agent-management-service';
+import {
+  ProviderInvocationHandle,
+  SessionOrchestratorService,
+} from '../../../../session/session-orchestrator-service';
 import { TerminalService } from '../../../../core/terminal-service';
+import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 import {
-  createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
   formatFileSize,
   inferMimeTypeFromPath,
   inferTextFormatFromPath,
   isBinaryFilePath,
   normalizeInputPath,
-  persistFilePreviewAsset,
   resolveAbsoluteFilePath,
 } from './file-tool-utils';
 
+const MAX_EMBED_BYTES = 100 * 1024; // 100 KB hard cap per earlier guidance
+
 interface ReadArgs {
   file_path: string;
+  query: string;
   terminal_id?: string;
 }
 
@@ -33,15 +43,11 @@ export class ReadTool {
   }
 
   get description(): string {
-    return `Read a file completely without truncation.
-Usage:
-- Provide the absolute or relative path to the file (resolves relative paths using the last terminal session).
-- Use this whenever you must inspect screenshots or other artifacts saved to disk. In general though, prefer to use the execute javascript tool for browser or accessibility tree parsing for desktop/app. Binary files (PNG/JPEG/PDF, etc.) are automatically base64-encoded so you can quote the data even if you cannot open the image inline. You should generally brefer to use javascript to understand the browser or the accessibilty tree for apps and desktop as reading a screenshot uses a lot of tokens and isn't as reliable.
-- Supports aglit-session paths—pass the resolved on-disk path (e.g., from ~/.aglit-ai/session-assets/...).`;
+    return `Ask the active agent a question about a file by embedding its full contents (≤100KB) directly into a temporary provider invocation. Pass the file path plus a query describing what you need. Avoid this tool unless absolutely necessary—prefer DOM/JS parsing, accessibility-tree helpers, or native viewers before embedding raw files (especially when they’re ≲1KB).`;
   }
 
   get shortDescription(): string {
-    return 'Read file contents completely (terminal output truncated)';
+    return 'Ask a question about a file (≤100KB)';
   }
 
   get categories(): string[] {
@@ -60,13 +66,17 @@ Usage:
           type: 'string',
           description: 'Absolute or relative path to the file to read.',
         },
+        query: {
+          type: 'string',
+          description: 'Question or instructions for the agent when analyzing this file.',
+        },
         terminal_id: {
           type: 'string',
           description:
             'Target a specific terminal session for working directory resolution. If omitted, uses the most recently opened terminal.',
         },
       },
-      required: ['file_path'],
+      required: ['file_path', 'query'],
     };
   }
 
@@ -76,6 +86,9 @@ Usage:
     }
     if (typeof args.file_path !== 'string' || !args.file_path.trim()) {
       throw new Error('file_path is required and must be a non-empty string.');
+    }
+    if (typeof args.query !== 'string' || !args.query.trim()) {
+      throw new Error('query is required and must be a non-empty string.');
     }
   }
 
@@ -111,13 +124,20 @@ Usage:
       sessionId = ensuredSessionId;
       resolvedTerminalId = terminalId;
 
-      const agentId = context?.agentId?.trim() || 'default';
+      const agentId = context?.agentId?.trim();
+      if (!agentId) {
+        throw new Error('Agent context is required to analyze files.');
+      }
       const normalizedInputPath = normalizeInputPath(args.file_path);
       if (!normalizedInputPath) {
         throw new Error('file_path cannot be empty after normalization.');
       }
 
-      const resolvedFilePath = resolveAbsoluteFilePath(normalizedInputPath, terminalService, terminalId);
+      const resolvedFilePath = resolveAbsoluteFilePath(
+        normalizedInputPath,
+        terminalService,
+        terminalId
+      );
       const displayPath = this.toDisplayPath(resolvedFilePath);
       lastResolvedPath = resolvedFilePath;
       lastDisplayPath = displayPath;
@@ -165,134 +185,55 @@ Usage:
         };
       }
 
-      // Detect if file is binary
-      const isBinary = isBinaryFilePath(filePath);
-      const fileSizeLabel = formatFileSize(stats.size);
-      const displayName = path.basename(filePath) || displayPath;
-
-      const summaryContent = {
-        type: 'text' as const,
-        text: `Read file: ${displayPath}${isBinary ? ' (binary preview attached)' : ''}`,
-      };
-      const content: CallToolResult['content'] = [summaryContent];
-
-      let assetEvent: Record<string, unknown> | null = null;
-
-      if (isBinary) {
-        const buffer = fs.readFileSync(filePath);
-        content.push(await this.buildBinaryContent(buffer, filePath));
-
-        let previewLink: string | undefined;
-        let sessionAssetUri: string | undefined;
-        let sharedPath: string | undefined;
-
-        try {
-          const persisted = await persistFilePreviewAsset({
-            sourcePath: filePath,
-            agentId,
-            sessionId,
-          });
-          sessionAssetUri = persisted.sessionAssetUri;
-          sharedPath = persisted.sharedPath;
-          previewLink = sessionAssetUri ?? sharedPath;
-        } catch (copyError) {
-          console.warn('⚠️ [ReadTool] Failed to persist file preview asset:', copyError);
-        }
-
-        const mimeType = inferMimeTypeFromPath(filePath);
-
-        if (previewLink) {
-          content.push({
-            type: 'resource_link',
-            name: displayName,
-            uri: previewLink,
-            description: `Open ${displayName}`,
-            _meta: {
-              sessionAssetUri,
-              sharedPath,
-              mimeType,
-            },
-          });
-        }
-
-        const previewMetadata: Record<string, unknown> = {
-          filePath,
-          fileSize: stats.size,
-          sessionAssetUri,
-          sharedPath,
-          mimeType,
-          agentId,
-          sessionId,
-          operation: 'file_read',
-          previewUri: previewLink,
-          preferPreviewEmbed: !mimeType.startsWith('image/') && !mimeType.startsWith('video/'),
-          fileName: displayName,
-        };
-
-        if (previewLink && mimeType.startsWith('video/')) {
-          assetEvent = {
-            title: displayName,
-            status: 'ended',
-            message: `Read ${displayName} (${fileSizeLabel})`,
-            media: {
-              kind: 'video',
-              path: previewLink,
-              mimeType,
-              label: displayName,
-              metadata: previewMetadata,
-            },
-          };
-        } else if (previewLink && mimeType.startsWith('image/')) {
-          assetEvent = {
-            title: displayName,
-            status: 'ended',
-            message: `Read ${displayName} (${fileSizeLabel})`,
-            media: {
-              kind: 'image',
-              path: previewLink,
-              mimeType,
-              label: displayName,
-              metadata: previewMetadata,
-            },
-          };
-        } else if (previewLink) {
-          assetEvent = {
-            title: displayName,
-            status: 'ended',
-            message: `Preview ready (${fileSizeLabel})`,
-            media: {
-              kind: 'text',
-              text: `Preview ready – ${displayName}`,
-              metadata: previewMetadata,
-            },
-          };
-        }
-      } else {
-        const fileContents = fs.readFileSync(filePath, 'utf-8');
-        const formatHint = inferTextFormatFromPath(filePath);
-
-        content.push({
-          type: 'text',
-          text: fileContents,
-        });
-
-        assetEvent = createTextAssetEventMetadata({
-          filePath,
-          message: `Preview ready (${fileSizeLabel})`,
-          content: fileContents,
-          format: formatHint,
-          metadata: {
-            fileSize: stats.size,
-            operation: 'file_read',
-            agentId,
-            sessionId,
-          },
-          title: displayName,
-        });
+      if (stats.size > MAX_EMBED_BYTES) {
+        throw new Error(
+          `${displayPath} is ${formatFileSize(stats.size)}. Split the file or ask for a smaller excerpt (≤${formatFileSize(MAX_EMBED_BYTES)}).`
+        );
       }
 
+      const agentConfig = await this.getAgentManagementService().getAgent(agentId);
+      if (!agentConfig) {
+        throw new Error(`Agent '${agentId}' is not registered.`);
+      }
+
+      const provider = this.resolveProvider(agentConfig.provider);
+      const sessionPath = this.ensureSessionPath(agentId, sessionId);
+
+      const isBinary = isBinaryFilePath(filePath);
+      const buffer = fs.readFileSync(filePath);
+      const textContent = !isBinary ? buffer.toString('utf-8') : undefined;
+      const base64Content = isBinary ? buffer.toString('base64') : undefined;
+      const prompt = this.buildPrompt({
+        query: args.query.trim(),
+        displayPath,
+        filePath,
+        mimeType: inferMimeTypeFromPath(filePath),
+        formatHint: inferTextFormatFromPath(filePath),
+        isBinary,
+        sizeLabel: formatFileSize(stats.size),
+        sizeBytes: stats.size,
+        textContent,
+        base64Content,
+      });
+
+      const answer = await this.invokeProvider({
+        provider,
+        agentId,
+        sessionId,
+        sessionPath,
+        prompt,
+        agentConfig,
+      });
+
+      console.log(`✅ [ReadTool:${executionId}] Successfully analyzed file: ${filePath}`);
+
       const baseResult: CallToolResult = {
-        content,
+        content: [
+          {
+            type: 'text',
+            text: answer,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
@@ -300,13 +241,9 @@ Usage:
           filePath: displayPath,
           hostFilePath: filePath,
           command: `read ${displayPath}`,
-          isBinary,
-          streamLabel: displayName,
-          assetEvent: assetEvent ?? undefined,
+          answer,
         },
       };
-
-      console.log(`✅ [ReadTool:${executionId}] Successfully read file: ${filePath}`);
 
       return augmentResultWithTerminalHistory(
         baseResult,
@@ -317,7 +254,9 @@ Usage:
       );
     } catch (error: any) {
       console.error(`❌ [ReadTool:${executionId}] Error reading file:`, error);
-      const fallbackPath = lastDisplayPath ?? (typeof args.file_path === 'string' ? args.file_path : String(args.file_path ?? ''));
+      const fallbackPath =
+        lastDisplayPath ??
+        (typeof args.file_path === 'string' ? args.file_path : String(args.file_path ?? ''));
 
       return {
         content: [
@@ -338,7 +277,6 @@ Usage:
     }
   }
 
-
   private toDisplayPath(filePath: string): string {
     if (!filePath) {
       return filePath;
@@ -351,35 +289,231 @@ Usage:
     return filePath;
   }
 
-
-  private async convertToWebP(buffer: Buffer): Promise<Buffer> {
-    const sharp = require('sharp');
-    return await sharp(buffer).webp({ quality: 100 }).toBuffer();
+  private getAgentManagementService(): AgentManagementService {
+    if (!this.agentService) {
+      this.agentService = container.resolve('AgentManagementService') as AgentManagementService;
+    }
+    return this.agentService;
   }
 
-  private async buildBinaryContent(buffer: Buffer, filePath: string): Promise<CallToolResult['content'][number]> {
-    let mimeType = inferMimeTypeFromPath(filePath);
-    let finalBuffer = buffer;
+  private getSessionOrchestratorService(): SessionOrchestratorService {
+    if (!this.orchestratorService) {
+      this.orchestratorService = container.resolve(SessionOrchestratorService);
+    }
+    return this.orchestratorService;
+  }
 
-    // For images >4MB, convert to WebP (full quality)
-    const SIZE_THRESHOLD = 4 * 1024 * 1024; // 4MB
-    const isImage = mimeType?.startsWith('image/');
+  private ensureSessionPath(agentId: string, sessionId: string): string {
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+    fs.mkdirSync(sessionPath, { recursive: true });
+    return sessionPath;
+  }
 
-    if (isImage && buffer.length > SIZE_THRESHOLD) {
-      try {
-        console.log(`🔄 [ReadTool] Converting large image (${(buffer.length / 1024 / 1024).toFixed(2)}MB) to WebP`);
-        finalBuffer = await this.convertToWebP(buffer);
-        mimeType = 'image/webp';
-        console.log(`✅ [ReadTool] Compressed to ${(finalBuffer.length / 1024 / 1024).toFixed(2)}MB`);
-      } catch (error) {
-        console.warn('⚠️ [ReadTool] WebP conversion failed, using original:', error);
-      }
+  private resolveProvider(candidate?: string | null): 'claude' | 'codex' {
+    const normalized = typeof candidate === 'string' ? candidate.trim().toLowerCase() : '';
+    return normalized === 'codex' ? 'codex' : 'claude';
+  }
+
+  private buildPrompt(params: {
+    query: string;
+    displayPath: string;
+    filePath: string;
+    mimeType?: string;
+    formatHint?: string;
+    isBinary: boolean;
+    sizeLabel: string;
+    sizeBytes: number;
+    textContent?: string;
+    base64Content?: string;
+  }): string {
+    const sections: string[] = [];
+    sections.push(
+      'You are being invoked via `1p_terminal_read`. Use the embedded file contents below to answer the user query. ' +
+        'If the information is insufficient, explicitly say so.'
+    );
+    sections.push(`User query:\n${params.query}`);
+    sections.push(
+      [
+        'File info:',
+        `• Path: ${params.displayPath}`,
+        `• Size: ${params.sizeLabel} (${params.sizeBytes} bytes)`,
+        params.mimeType ? `• MIME: ${params.mimeType}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    );
+
+    if (params.isBinary) {
+      sections.push('Binary file provided as base64 (do not ignore – decode mentally as needed):');
+      sections.push(params.base64Content ?? '(no data)');
+    } else {
+      const fence = params.formatHint || 'text';
+      sections.push(
+        `File contents:\n\n\u0060\u0060\u0060${fence}\n${params.textContent ?? ''}\n\u0060\u0060\u0060`
+      );
     }
 
-    return {
-      type: 'image',
-      data: finalBuffer.toString('base64'),
-      mimeType,
-    };
+    sections.push('Respond directly to the user query using only this file.');
+    return sections.join('\n\n');
   }
+
+  private async invokeProvider(options: {
+    provider: 'claude' | 'codex';
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    prompt: string;
+    agentConfig: AgentConfig;
+  }): Promise<string> {
+    const orchestrator = this.getSessionOrchestratorService();
+    const handle = await orchestrator.startInvocation({
+      provider: options.provider,
+      agentId: options.agentId,
+      sessionId: options.sessionId,
+      sessionPath: options.sessionPath,
+      prompt: options.prompt,
+      workingDirectory: options.sessionPath,
+      agentConfig: options.agentConfig,
+    });
+
+    try {
+      return await this.captureAssistantResponse(handle);
+    } finally {
+      try {
+        await handle.cleanup();
+      } catch (error) {
+        console.warn('⚠️ [ReadTool] Failed to cleanup provider invocation:', error);
+      }
+    }
+  }
+
+  private captureAssistantResponse(handle: ProviderInvocationHandle): Promise<string> {
+    return new Promise((resolve, reject) => {
+      let stdoutBuffer = '';
+      let lastAssistantMessage = '';
+
+      const processChunk = (chunk: string | Buffer) => {
+        stdoutBuffer += chunk.toString();
+        let newlineIndex = stdoutBuffer.indexOf('\n');
+        while (newlineIndex !== -1) {
+          const line = stdoutBuffer.slice(0, newlineIndex);
+          stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+          const latest = this.extractAssistantLine(line);
+          if (latest) {
+            lastAssistantMessage = latest;
+          }
+          newlineIndex = stdoutBuffer.indexOf('\n');
+        }
+      };
+
+      const handleStdout = (chunk: string | Buffer) => processChunk(chunk);
+      const handleStderr = (chunk: string | Buffer) => {
+        const message = chunk.toString();
+        if (message.trim().length > 0) {
+          console.warn('[ReadTool] provider stderr:', message.trim());
+        }
+      };
+
+      const detachListeners = () => {
+        (handle.stdout as EventEmitter | undefined)?.removeListener('data', handleStdout);
+        (handle.stderr as EventEmitter | undefined)?.removeListener('data', handleStderr);
+      };
+
+      (handle.stdout as EventEmitter | undefined)?.on('data', handleStdout);
+      (handle.stderr as EventEmitter | undefined)?.on('data', handleStderr);
+
+      handle.onError(error => {
+        detachListeners();
+        reject(error);
+      });
+
+      handle.onExit((code, signal) => {
+        if (stdoutBuffer.trim().length > 0) {
+          const latest = this.extractAssistantLine(stdoutBuffer);
+          if (latest) {
+            lastAssistantMessage = latest;
+          }
+          stdoutBuffer = '';
+        }
+        detachListeners();
+
+        if (code !== 0) {
+          reject(
+            new Error(
+              `Provider exited with code ${code ?? 'unknown'}${signal ? ` (${signal})` : ''}`
+            )
+          );
+          return;
+        }
+
+        if (!lastAssistantMessage) {
+          reject(new Error('Provider finished without returning any assistant response.'));
+          return;
+        }
+
+        resolve(lastAssistantMessage.trim());
+      });
+    });
+  }
+
+  private extractAssistantLine(line: string): string | null {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(trimmed);
+      const segments: string[] = [];
+
+      const push = (value?: unknown) => {
+        if (typeof value === 'string' && value.trim().length > 0) {
+          segments.push(value.trim());
+        }
+      };
+
+      push(parsed.text);
+      push(parsed.completion);
+      push(parsed.response);
+      push(parsed.answer);
+      push(parsed.delta);
+
+      if (Array.isArray(parsed.output)) {
+        parsed.output.forEach((item: any) => {
+          if (typeof item === 'string') {
+            push(item);
+          } else if (item && typeof item.text === 'string') {
+            push(item.text);
+          }
+        });
+      }
+
+      if (Array.isArray(parsed.content)) {
+        parsed.content.forEach((entry: any) => {
+          if (typeof entry === 'string') {
+            push(entry);
+          } else if (entry && typeof entry.text === 'string') {
+            push(entry.text);
+          }
+        });
+      }
+
+      if (segments.length > 0) {
+        return segments.join('\n');
+      }
+    } catch {
+      // ignore non-JSON lines
+    }
+
+    return null;
+  }
+
+  private agentService?: AgentManagementService;
+  private orchestratorService?: SessionOrchestratorService;
 }

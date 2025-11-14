@@ -134,9 +134,10 @@ export class AgentManagementService {
     toolId?: string
   ): number | null {
     if (toolId && agentConfig?.toolIdToAgentSpecificToolContext) {
-      const perToolSeconds = this.normalizeTimeoutSeconds(
-        agentConfig.toolIdToAgentSpecificToolContext[toolId]?.timeoutSeconds
-      );
+      const toolContext = agentConfig.toolIdToAgentSpecificToolContext[toolId] as
+        | (AgentToolContext & { timeoutSeconds?: number | null })
+        | undefined;
+      const perToolSeconds = this.normalizeTimeoutSeconds(toolContext?.timeoutSeconds);
       if (perToolSeconds !== undefined) {
         return perToolSeconds === null ? null : perToolSeconds * 1000;
       }
@@ -333,9 +334,7 @@ export class AgentManagementService {
       verboseLog(
         `✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from storage`
       );
-      verboseLog(
-        `✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`
-      );
+      verboseLog(`✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`);
 
       await this.storageManager.delete('agents', 'deleted-defaults').catch(() => {
         /* Backwards compatibility cleanup */
@@ -356,9 +355,7 @@ export class AgentManagementService {
 
       // Save to storage
       await this.storageManager.put('agents', 'list', agentsArray);
-      verboseLog(
-        `💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to storage`
-      );
+      verboseLog(`💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to storage`);
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to save agents to storage:', error);
     }
@@ -1342,7 +1339,7 @@ export class AgentManagementService {
 
     if (agentConfig.toolTimeoutSeconds !== undefined) {
       if (agentConfig.toolTimeoutSeconds === null) {
-        agentConfig.toolTimeoutSeconds = null;
+        // Null means "inherit defaults" – leave as-is
       } else if (
         typeof agentConfig.toolTimeoutSeconds !== 'number' ||
         Number.isNaN(agentConfig.toolTimeoutSeconds)
@@ -1418,7 +1415,10 @@ export class AgentManagementService {
     let toolExecutionIdForNonStreaming: string | null = null;
     let toolStartTimeMs = 0;
     let emitToolEventFn:
-      | ((eventType: 'tool_start' | 'tool_complete' | 'tool_error', data: Record<string, unknown>) => void)
+      | ((
+          eventType: 'tool_start' | 'tool_complete' | 'tool_error',
+          data: Record<string, unknown>
+        ) => void)
       | null = null;
     let baseMetadataForNonStreaming: Record<string, unknown> | null = null;
     const agentId = req.params.agentId;
@@ -1723,9 +1723,7 @@ export class AgentManagementService {
           res.write(`data: ${JSON.stringify(pausedActionEvent)}\n\n`);
 
           // Don't end the response - keep SSE connection alive for desktop streams and approval resolution
-          verboseLog(
-            '⏸️ [AgentManagementService] SSE connection kept alive for approval workflow'
-          );
+          verboseLog('⏸️ [AgentManagementService] SSE connection kept alive for approval workflow');
           return;
         }
 
@@ -1777,7 +1775,7 @@ export class AgentManagementService {
                   };
                   res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
                 }
-              }
+              },
             }
           );
 
@@ -1963,7 +1961,9 @@ export class AgentManagementService {
           timeoutPromise = new Promise<CallToolResult>((_, reject) => {
             timeoutHandle = setTimeout(() => {
               const errorMessage = `Tool execution timed out after ${timeoutLabel}`;
-              console.error(`⏱️  [AgentManagementService] Tool timeout: ${toolName} (${timeoutLabel})`);
+              console.error(
+                `⏱️  [AgentManagementService] Tool timeout: ${toolName} (${timeoutLabel})`
+              );
               reject(new Error(errorMessage));
             }, toolTimeoutMs);
           });

@@ -1,6 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
-import * as fs from 'fs/promises';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
@@ -33,23 +32,6 @@ const inferMimeType = (format?: string | null, filePath?: string): string => {
     }
   }
   return DEFAULT_MIME_TYPE;
-};
-
-const readScreenshotAsImageContent = async (
-  screenshotPath: string,
-  format?: string | null
-): Promise<{ data: string; mimeType: string } | null> => {
-  try {
-    const buffer = await fs.readFile(screenshotPath);
-    const mimeType = inferMimeType(format, screenshotPath);
-    return {
-      data: buffer.toString('base64'),
-      mimeType,
-    };
-  } catch (error) {
-    console.warn(`⚠️ [AppViewApplication] Failed to read screenshot ${screenshotPath}:`, error);
-    return null;
-  }
 };
 
 export class AppViewApplicationTool extends BaseDesktopTool {
@@ -278,6 +260,9 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           `Bounds → x:${bounds.x}, y:${bounds.y}, width:${bounds.width}, height:${bounds.height}`
         );
         summaryLines.push(`Screenshot → \`${screenshotRef}\``);
+        summaryLines.push(
+          `ℹ️ Use 1p_terminal_read to inspect this window's screenshot (files must be ≤100KB).`
+        );
         summaryLines.push('');
       }
 
@@ -329,10 +314,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         }
 
         const sessionAssetUri = this.toSessionAssetUri(screenshotPath);
-        const imageContent = await readScreenshotAsImageContent(
-          screenshotPath,
-          capture.screenshot?.format
-        );
+        const resourceUri = sessionAssetUri ?? screenshotPath;
 
         const sharedMeta = {
           desktopAppleBundleId: bundleId,
@@ -343,38 +325,10 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           bounds: capture.bounds,
           screenshotPath,
           sessionAssetUri,
+          resourceUri,
         } as Record<string, unknown>;
 
-        if (imageContent) {
-          content.push({
-            type: 'image',
-            data: imageContent.data,
-            mimeType: imageContent.mimeType,
-            _meta: sharedMeta,
-          });
-        }
-
-        if (sessionAssetUri || screenshotPath) {
-          const resourceUri = sessionAssetUri ?? screenshotPath;
-          const fallbackMime = inferMimeType(capture.screenshot?.format, screenshotPath);
-          const resourcePayload = imageContent
-            ? {
-                uri: resourceUri,
-                blob: imageContent.data,
-                mimeType: imageContent.mimeType,
-              }
-            : {
-                uri: resourceUri,
-                text: 'Screenshot persisted to session assets.',
-                mimeType: fallbackMime,
-              };
-
-          content.push({
-            type: 'resource',
-            resource: resourcePayload,
-            _meta: sharedMeta,
-          });
-        }
+        // content already includes text instructions referencing screenshot path
       }
 
       const finalResult = {

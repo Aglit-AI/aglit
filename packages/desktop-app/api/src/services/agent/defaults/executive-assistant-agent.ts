@@ -19,7 +19,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     },
     {
       phrase:
-        'Summarize my events this week and check my calendar today for free time. Text Brian asking if he’d be down for coffee during any of those times. Set a reminder to follow up later if he doesn\'t respond.',
+        "Summarize my events this week and check my calendar today for free time. Text Brian asking if he’d be down for coffee during any of those times. Set a reminder to follow up later if he doesn't respond.",
     },
   ],
   securityConfig: {
@@ -49,7 +49,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     '1p_app_select_menu',
 
     // Asset reference
-    "1p_asset_annotate_asset",
+    '1p_asset_annotate_asset',
 
     // Memory tools
     '1p_system_list_memories',
@@ -118,7 +118,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
 
     // '1p_system_get_system_prompt',
     //   '1p_system_submit_evaluation',
-    '1p_system_delegate',
+    '1p_system_create_chat',
     SUGGEST_FOLLOW_UP_TOOL_ID,
   ] as ToolId[],
 };
