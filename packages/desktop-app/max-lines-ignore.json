@@ -24,7 +24,7 @@
   "api/src/services/core/warm-session-manager.ts",
   "api/src/services/profile/browser-profile-service.ts",
   "api/src/services/profile/terminal-profile-service.ts",
-  "api/src/services/provider-invocation/execution/execute-invocation-handler.ts",
+  "api/src/services/provider/execute-invocation-handler.ts",
   "api/src/services/provider/adapters/claude-adapter.ts",
   "api/src/services/session/session-orchestrator-service.ts",
   "api/src/services/remote/dynamic-client-registry.ts",

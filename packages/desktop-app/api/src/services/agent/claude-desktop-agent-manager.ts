@@ -39,14 +39,17 @@ export class ClaudeDesktopAgentManager {
     console.log('🔧 [Claude Manager] Initializing MCP servers...');
     const agents = await this.agentService.getAllAgents();
 
-    console.log('🔧 [Claude Manager] Found agents:', agents.map(a => ({ id: a.id, name: a.name })));
+    console.log(
+      '🔧 [Claude Manager] Found agents:',
+      agents.map(a => ({ id: a.id, name: a.name }))
+    );
 
     agents.forEach((agent, index) => {
       const serverInfo: MCPServerProcess = {
         agentId: agent.id,
         port: this.basePort, // All agents use the same backend port
         process: null,
-        name: agent.name || agent.id
+        name: agent.name || agent.id,
       };
 
       this.mcpServers.set(agent.id, serverInfo);
@@ -65,7 +68,7 @@ export class ClaudeDesktopAgentManager {
       return {
         success: false,
         message: 'Claude Desktop auto-restart is only supported on macOS',
-        error: 'Unsupported platform'
+        error: 'Unsupported platform',
       };
     }
 
@@ -75,7 +78,7 @@ export class ClaudeDesktopAgentManager {
     const methods = [
       { name: 'applescript' as const, method: this.tryAppleScriptRestart.bind(this) },
       { name: 'process' as const, method: this.tryProcessRestart.bind(this) },
-      { name: 'shell' as const, method: this.tryShellRestart.bind(this) }
+      { name: 'shell' as const, method: this.tryShellRestart.bind(this) },
     ];
 
     for (const { name, method } of methods) {
@@ -83,11 +86,13 @@ export class ClaudeDesktopAgentManager {
         console.log(`🔄 [Claude Manager] Trying ${name} method...`);
         const success = await method();
         if (success) {
-          console.log(`✅ [Claude Manager] Successfully restarted Claude Desktop using ${name} method`);
+          console.log(
+            `✅ [Claude Manager] Successfully restarted Claude Desktop using ${name} method`
+          );
           return {
             success: true,
             method: name,
-            message: `Claude Desktop restarted successfully using ${name} method`
+            message: `Claude Desktop restarted successfully using ${name} method`,
           };
         }
       } catch (error) {
@@ -100,7 +105,7 @@ export class ClaudeDesktopAgentManager {
     return {
       success: false,
       message: 'Failed to restart Claude Desktop automatically. Please restart manually.',
-      error: 'All restart methods failed'
+      error: 'All restart methods failed',
     };
   }
 
@@ -111,7 +116,9 @@ export class ClaudeDesktopAgentManager {
   private async tryAppleScriptRestart(): Promise<boolean> {
     try {
       // First, check if Claude is running
-      const { stdout: runningCheck } = await execAsync(`osascript -e 'tell application "System Events" to (name of processes) contains "Claude"'`);
+      const { stdout: runningCheck } = await execAsync(
+        `osascript -e 'tell application "System Events" to (name of processes) contains "Claude"'`
+      );
       const isRunning = runningCheck.trim() === 'true';
 
       if (isRunning) {
@@ -129,7 +136,9 @@ export class ClaudeDesktopAgentManager {
 
       // Wait a moment and verify it started
       await this.sleep(2000);
-      const { stdout: startCheck } = await execAsync(`osascript -e 'tell application "System Events" to (name of processes) contains "Claude"'`);
+      const { stdout: startCheck } = await execAsync(
+        `osascript -e 'tell application "System Events" to (name of processes) contains "Claude"'`
+      );
       const didStart = startCheck.trim() === 'true';
 
       return didStart;
@@ -146,15 +155,19 @@ export class ClaudeDesktopAgentManager {
   private async tryProcessRestart(): Promise<boolean> {
     try {
       // Find Claude Desktop processes
-      const { stdout } = await execAsync(`ps aux | grep -i "Claude.app/Contents/MacOS/Claude" | grep -v grep`);
+      const { stdout } = await execAsync(
+        `ps aux | grep -i "Claude.app/Contents/MacOS/Claude" | grep -v grep`
+      );
 
       if (stdout.trim()) {
         // Extract PIDs
         const lines = stdout.trim().split('\n');
-        const pids = lines.map(line => {
-          const parts = line.trim().split(/\s+/);
-          return parts[1]; // PID is second column
-        }).filter(pid => pid && !isNaN(parseInt(pid)));
+        const pids = lines
+          .map(line => {
+            const parts = line.trim().split(/\s+/);
+            return parts[1]; // PID is second column
+          })
+          .filter(pid => pid && !isNaN(parseInt(pid)));
 
         if (pids.length > 0) {
           console.log(`🔄 [Claude Manager] Found Claude processes: ${pids.join(', ')}`);
@@ -190,9 +203,10 @@ export class ClaudeDesktopAgentManager {
 
       // Wait and verify it started
       await this.sleep(2000);
-      const { stdout: checkResult } = await execAsync(`ps aux | grep -i "Claude.app/Contents/MacOS/Claude" | grep -v grep`);
+      const { stdout: checkResult } = await execAsync(
+        `ps aux | grep -i "Claude.app/Contents/MacOS/Claude" | grep -v grep`
+      );
       return checkResult.trim().length > 0;
-
     } catch (error) {
       console.error('Process restart failed:', error);
       return false;
@@ -218,9 +232,10 @@ export class ClaudeDesktopAgentManager {
 
       // Wait and verify it started
       await this.sleep(3000);
-      const { stdout } = await execAsync(`ps aux | grep -i "Claude.app/Contents/MacOS/Claude" | grep -v grep`);
+      const { stdout } = await execAsync(
+        `ps aux | grep -i "Claude.app/Contents/MacOS/Claude" | grep -v grep`
+      );
       return stdout.trim().length > 0;
-
     } catch (error) {
       console.error('Shell restart failed:', error);
       return false;
@@ -236,7 +251,9 @@ export class ClaudeDesktopAgentManager {
         return false;
       }
 
-      const { stdout } = await execAsync(`osascript -e 'tell application "System Events" to (name of processes) contains "Claude"'`);
+      const { stdout } = await execAsync(
+        `osascript -e 'tell application "System Events" to (name of processes) contains "Claude"'`
+      );
       return stdout.trim() === 'true';
     } catch (error) {
       console.error('Failed to check Claude Desktop status:', error);
@@ -258,12 +275,15 @@ export class ClaudeDesktopAgentManager {
     }
 
     const config = {
-      mcpServers: {} as any
+      mcpServers: {} as any,
     };
 
     console.log('🔧 [Claude Manager] Generating config:', {
       mcpServersCount: this.mcpServers.size,
-      serverEntries: Array.from(this.mcpServers.entries()).map(([id, info]) => ({ id, name: info.name }))
+      serverEntries: Array.from(this.mcpServers.entries()).map(([id, info]) => ({
+        id,
+        name: info.name,
+      })),
     });
 
     for (const [agentId, serverInfo] of this.mcpServers) {
@@ -271,10 +291,10 @@ export class ClaudeDesktopAgentManager {
         command: PathManager.getNodeExecutablePath(),
         args: [
           PathManager.getMCPStandalonePath(), // Use absolute path instead of relative
-          "--agent-id",
-          agentId
+          '--agent-id',
+          agentId,
         ],
-        env: PathManager.createEnvironmentWithPath()
+        env: PathManager.createEnvironmentWithPath(),
       };
 
       config.mcpServers[serverInfo.name] = serverConfig;
@@ -286,10 +306,12 @@ export class ClaudeDesktopAgentManager {
     return config;
   }
 
-
   async writeClaudeDesktopConfig(): Promise<string> {
     const config = await this.generateClaudeDesktopConfig();
-    const configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+    const configPath = path.join(
+      os.homedir(),
+      'Library/Application Support/Claude/claude_desktop_config.json'
+    );
     const nextConfigContent = JSON.stringify(config, null, 2);
 
     let existingContent: string | null = null;
@@ -322,9 +344,13 @@ export class ClaudeDesktopAgentManager {
       } catch (error) {
         if (configurationChanged) {
           // Config doesn't exist or can't be read - that's okay for first-time setup
-          console.log('ℹ️ [Claude Manager] No existing config found to backup (this is normal for first-time setup)');
+          console.log(
+            'ℹ️ [Claude Manager] No existing config found to backup (this is normal for first-time setup)'
+          );
         } else {
-          console.log('ℹ️ [Claude Manager] Config unchanged and original not accessible; skipping write.');
+          console.log(
+            'ℹ️ [Claude Manager] Config unchanged and original not accessible; skipping write.'
+          );
           return configPath;
         }
       }
@@ -336,16 +362,19 @@ export class ClaudeDesktopAgentManager {
       await fs.writeFile(configPath, nextConfigContent);
 
       console.log('✅ [Claude Manager] Claude Desktop configuration written to:', configPath);
-      console.log('ℹ️ [Claude Manager] All previous MCP servers have been replaced with Aglit agents');
+      console.log(
+        'ℹ️ [Claude Manager] All previous MCP servers have been replaced with Aglit agents'
+      );
       return configPath;
-
     } catch (error) {
       console.error('❌ [Claude Manager] Failed to write Claude Desktop config:', error);
       throw error;
     }
   }
 
-  async getMCPServerStatus(): Promise<Array<{agentId: string, name: string, port: number, running: boolean}>> {
+  async getMCPServerStatus(): Promise<
+    Array<{ agentId: string; name: string; port: number; running: boolean }>
+  > {
     // Ensure MCP servers are initialized
     if (this.mcpServers.size === 0) {
       await this.initializeMCPServers();
@@ -355,22 +384,27 @@ export class ClaudeDesktopAgentManager {
       agentId,
       name: info.name,
       port: info.port,
-      running: !!info.process
+      running: !!info.process,
     }));
   }
 
-  async restoreBackup(backupFilename: string): Promise<{ success: boolean; message: string; error?: string }> {
+  async restoreBackup(
+    backupFilename: string
+  ): Promise<{ success: boolean; message: string; error?: string }> {
     try {
       const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'claude-desktop');
       const backupPath = path.join(backupDir, backupFilename);
-      const configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+      const configPath = path.join(
+        os.homedir(),
+        'Library/Application Support/Claude/claude_desktop_config.json'
+      );
 
       // Security check
       if (backupFilename.includes('..') || backupFilename.includes('/')) {
         return {
           success: false,
           message: 'Invalid backup filename',
-          error: 'Security: path traversal detected'
+          error: 'Security: path traversal detected',
         };
       }
 
@@ -381,7 +415,7 @@ export class ClaudeDesktopAgentManager {
         return {
           success: false,
           message: 'Backup file not found',
-          error: `Backup ${backupFilename} does not exist`
+          error: `Backup ${backupFilename} does not exist`,
         };
       }
 
@@ -403,19 +437,15 @@ export class ClaudeDesktopAgentManager {
 
       return {
         success: true,
-        message: `Backup restored successfully from ${backupFilename}`
+        message: `Backup restored successfully from ${backupFilename}`,
       };
     } catch (error) {
       console.error('❌ [Claude Manager] Failed to restore backup:', error);
       return {
         success: false,
         message: 'Failed to restore backup',
-        error: error instanceof Error ? error.message : 'Unknown error'
+        error: error instanceof Error ? error.message : 'Unknown error',
       };
     }
   }
 }
-
-// Export singleton instance - disabled for now due to circular dependency with AgentManagementService
-// TODO: Implement proper dependency injection for ClaudeDesktopManager
-// export const claudeDesktopManager = new ClaudeDesktopManager();
