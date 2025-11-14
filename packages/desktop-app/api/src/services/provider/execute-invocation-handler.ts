@@ -12,20 +12,20 @@ import { LiveStreamInteractivityService } from '../live-stream/live-stream-inter
 import { LiveStreamStateService } from '../live-stream/live-stream-state-service';
 import { ChatContextBuilder } from '../session/chat-context-builder';
 import {
-    CodexMcpToolStartInfo,
-    CodexToolExecutionState,
-    computeArgumentsHash,
-    createCodexDiagnosticFilter,
-    extractFinalCodexMessage,
-    stripAnsi,
+  CodexMcpToolStartInfo,
+  CodexToolExecutionState,
+  computeArgumentsHash,
+  createCodexDiagnosticFilter,
+  extractFinalCodexMessage,
+  stripAnsi,
 } from './adapters/codex-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { FrameThrottleState } from './utils/stream-throttle';
 import {
-    isAppToolEvent,
-    isBrowserToolEvent,
-    isDesktopToolEvent,
-    resolveToolIdentifier,
+  isAppToolEvent,
+  isBrowserToolEvent,
+  isDesktopToolEvent,
+  resolveToolIdentifier,
 } from './utils/tool-event-utils';
 
 import { PathManager } from '../../utils/path-manager';
@@ -41,13 +41,13 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal-service';
 import { SessionReplayService } from '../live-stream/session-replay-service';
 import {
-    broadcastToSubscribers,
-    getActiveProviderInvocations,
-    getProviderInvocationEntry,
-    ProviderInvocationHandle,
-    registerProviderInvocation,
-    SessionOrchestratorService,
-    unregisterProviderInvocation,
+  broadcastToSubscribers,
+  getActiveProviderInvocations,
+  getProviderInvocationEntry,
+  ProviderInvocationHandle,
+  registerProviderInvocation,
+  SessionOrchestratorService,
+  unregisterProviderInvocation,
 } from '../session/session-orchestrator-service';
 import { SessionQueueService } from '../session/session-queue-service';
 import { emitEventToSession } from './provider-invocation-service';
@@ -57,14 +57,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 
-const DEFAULT_TOOL_RESPONSE_LIMIT_BYTES = 2048;
-const TOOL_RESPONSE_BYTE_LIMIT = (() => {
-  const raw = parseInt(process.env.AGLIT_TOOL_RESPONSE_LIMIT ?? '', 10);
-  if (Number.isFinite(raw) && raw > 0) {
-    return raw;
-  }
-  return DEFAULT_TOOL_RESPONSE_LIMIT_BYTES;
-})();
+// Legacy global output clamps removed; individual tools manage their own payload sizes.
 
 export interface ExecuteInvocationHandlerDependencies {
   agentManagementService: AgentManagementService;
@@ -1082,7 +1075,10 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               try {
                 invocationHandle.kill('SIGTERM');
               } catch (killError) {
-                verboseLog('⚠️ [ProviderInvocationRouter] Failed to kill invocation on stop request', killError);
+                verboseLog(
+                  '⚠️ [ProviderInvocationRouter] Failed to kill invocation on stop request',
+                  killError
+                );
               }
               cleanupResources();
             }
@@ -1099,14 +1095,15 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if ((hasAgentStop || !hasPendingApproval) && !hasDesktopStreamWaiting) {
-              const completionCauseLabel = sessionCompletionCause ?? (hasAgentStop ? 'agent_stop' : 'provider_exit');
+              const completionCauseLabel =
+                sessionCompletionCause ?? (hasAgentStop ? 'agent_stop' : 'provider_exit');
               console.log(
                 `🛑 [ProviderInvocationRouter] Session ${actualSessionId} completed, stopping all streams (desktop count: ${activeDesktopStreamCount}, cause: ${completionCauseLabel}, pendingApproval: ${hasPendingApproval})`
               );
               try {
                 await Promise.all([
-                stopDesktopStream('session_complete'),
-                stopAppStream('session_complete'),
+                  stopDesktopStream('session_complete'),
+                  stopAppStream('session_complete'),
                 ]);
                 console.log(
                   `✅ [ProviderInvocationRouter] All streams stopped for session ${actualSessionId}`
@@ -2165,11 +2162,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             const resultPayload = toolData.response || toolData.result;
             const isError = toolData.isError || false;
-            const {
-              payload: limitedResultPayload,
-              truncated: responseTruncated,
-              originalSizeBytes: originalResponseBytes,
-            } = clampToolResponsePayload(resultPayload);
+            const limitedResultPayload = resultPayload;
 
             const completionMetadata: Record<string, unknown> = {
               ...(toolExecutions[resolvedIndex]?.metadata || {}),
@@ -2186,13 +2179,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             if (isTerminalTool) {
               completionMetadata.isTerminalStream = true;
             }
-            if (responseTruncated) {
-              completionMetadata.truncatedResponseBytes = originalResponseBytes;
-              verboseLog(
-                `⚠️ [ProviderInvocationRouter] Truncated tool response for ${toolName} (${originalResponseBytes} bytes > ${TOOL_RESPONSE_BYTE_LIMIT})`
-              );
-            }
-
             toolExecutions[resolvedIndex] = {
               ...toolExecutions[resolvedIndex],
               toolName,
@@ -2653,11 +2639,11 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const mimeType =
               (typeof resourceItem.mimeType === 'string' && resourceItem.mimeType) || 'image/png';
 
-    const imageItem = {
-      type: 'image',
-      mimeType,
-      data: base64,
-      description:
+            const imageItem = {
+              type: 'image',
+              mimeType,
+              data: base64,
+              description:
                 (typeof resourceItem.description === 'string' && resourceItem.description) ||
                 'Browser Screenshot',
               _meta: {
@@ -2667,92 +2653,11 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               },
             };
 
-    content.push(imageItem);
-    response.content = content;
-  };
+            content.push(imageItem);
+            response.content = content;
+          };
 
-  const clampToolResponsePayload = (
-    payload: any
-  ): { payload: any; truncated: boolean; originalSizeBytes?: number } => {
-    if (payload === undefined || payload === null) {
-      return { payload, truncated: false };
-    }
-
-    if (!TOOL_RESPONSE_BYTE_LIMIT || TOOL_RESPONSE_BYTE_LIMIT <= 0) {
-      return { payload, truncated: false };
-    }
-
-    const isStringPayload = typeof payload === 'string';
-    let serialized: string;
-    try {
-      serialized = isStringPayload ? payload : JSON.stringify(payload);
-    } catch {
-      return { payload, truncated: false };
-    }
-
-    const byteLength = Buffer.byteLength(serialized, 'utf8');
-    if (byteLength <= TOOL_RESPONSE_BYTE_LIMIT) {
-      return { payload, truncated: false };
-    }
-
-    if (isStringPayload) {
-      const truncatedText = serialized.slice(0, Math.max(TOOL_RESPONSE_BYTE_LIMIT - 1, 0));
-      const message = `${truncatedText}…\n\n[truncated: ${byteLength} bytes > ${TOOL_RESPONSE_BYTE_LIMIT}-byte limit]`;
-      return {
-        payload: message,
-        truncated: true,
-        originalSizeBytes: byteLength,
-      };
-    }
-
-    const preservedContent: any[] = [];
-    const previewBudget = Math.max(
-      256,
-      Math.min(byteLength, Math.floor(TOOL_RESPONSE_BYTE_LIMIT / 2))
-    );
-    const previewSnippet = serialized.slice(0, previewBudget);
-    const previewText =
-      previewSnippet + (byteLength > previewBudget ? '…' : '');
-    preservedContent.push({
-      type: 'text',
-      text: `Preview (${previewBudget} of ${byteLength} bytes):\n${previewText}`,
-    });
-    if (Array.isArray(payload.content)) {
-      for (const item of payload.content) {
-        if (preservedContent.length >= 4) {
-          break;
-        }
-        if (item && typeof item === 'object' && item.type === 'resource_link') {
-          preservedContent.push(item);
-        }
-      }
-    }
-
-    preservedContent.push({
-      type: 'text',
-      text: `Original tool output was ${byteLength} bytes and exceeded the ${TOOL_RESPONSE_BYTE_LIMIT}-byte limit. Use the mirrored files above or rerun a narrower command to inspect the full contents.`,
-    });
-
-    const truncatedPayload = {
-      isError: Boolean(payload?.isError),
-      content: preservedContent,
-      _meta: {
-        ...(payload?._meta || {}),
-        truncated: true,
-        originalSizeBytes: byteLength,
-        responseLimitBytes: TOOL_RESPONSE_BYTE_LIMIT,
-        previewBytes: previewBudget,
-      },
-    };
-
-    return {
-      payload: truncatedPayload,
-      truncated: true,
-      originalSizeBytes: byteLength,
-    };
-  };
-
-  const finalizeCodexTool = (toolState: CodexToolExecutionState | null, rawResult: any) => {
+          const finalizeCodexTool = (toolState: CodexToolExecutionState | null, rawResult: any) => {
             if (!toolState) return;
 
             try {
@@ -3876,28 +3781,28 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 })),
               });
 
-            safeWrite({
-              type: 'session_paused',
-              sessionId: actualSessionId,
-              agentId,
-              exitCode: effectiveExitCode,
-              duration,
-              pendingApprovals: pendingApprovals.map(p => ({
-                toolExecutionId: p.toolExecutionId,
-                toolName: p.toolName,
-              })),
-            });
+              safeWrite({
+                type: 'session_paused',
+                sessionId: actualSessionId,
+                agentId,
+                exitCode: effectiveExitCode,
+                duration,
+                pendingApprovals: pendingApprovals.map(p => ({
+                  toolExecutionId: p.toolExecutionId,
+                  toolName: p.toolName,
+                })),
+              });
 
-            // Keep SSE connection alive - don't call res.end()
-            // Connection will stay open for approval events from MCP stdio server
-            // checkAndSendSessionStop() will be called when approval completes
+              // Keep SSE connection alive - don't call res.end()
+              // Connection will stay open for approval events from MCP stdio server
+              // checkAndSendSessionStop() will be called when approval completes
+              resolve();
+              return;
+            }
+
+            await checkAndSendSessionStop();
+
             resolve();
-            return;
-          }
-
-          await checkAndSendSessionStop();
-
-          resolve();
           });
 
           // Handle process errors

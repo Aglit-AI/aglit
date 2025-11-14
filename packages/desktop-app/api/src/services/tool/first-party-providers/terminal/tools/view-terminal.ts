@@ -13,8 +13,14 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { promisify } from 'util';
 import type { TerminalEvent } from '../terminal-events';
 
+const MAX_TERMINAL_OUTPUT_CHARS = 1024; // limit terminal snapshots to ~1KB to keep responses lightweight
+
 const storageManager = new FileStorageManager();
 const execAsync = promisify(exec);
+const MAX_TERMINAL_OUTPUT_LABEL =
+  MAX_TERMINAL_OUTPUT_CHARS >= 1024
+    ? `${Math.round(MAX_TERMINAL_OUTPUT_CHARS / 1024)}KB`
+    : `${MAX_TERMINAL_OUTPUT_CHARS} chars`;
 
 const formatTerminalEvent = (event: TerminalEvent): string | null => {
   if (!event || !event.text) {
@@ -182,7 +188,13 @@ Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`
         };
       }
 
-      return this.captureTerminalOutput(terminalService, session, resolvedSessionId, terminalId, context);
+      return this.captureTerminalOutput(
+        terminalService,
+        session,
+        resolvedSessionId,
+        terminalId,
+        context
+      );
     } catch (error: any) {
       console.error(`❌ [ViewTerminalTool] Error:`, error);
 
@@ -331,7 +343,12 @@ The headless stream remains the source of truth. Please recreate the session wit
         },
       };
 
-      return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
+      return augmentResultWithTerminalHistory(
+        baseResult,
+        sessionId,
+        session.terminalId,
+        session.agentId
+      );
     }
 
     const events = session.eventHistory ?? [];
@@ -404,10 +421,11 @@ The headless stream remains the source of truth. Please recreate the session wit
     if (!hasNewOutput && history.length === 0) {
       const backlogSnapshot = (await loadBacklogSnapshot())?.trimEnd() ?? '';
       const backlogHasMeaningfulOutput =
-        backlogSnapshot.length > 0 && (backlogSnapshot.includes('\n') || backlogSnapshot.length > 120);
+        backlogSnapshot.length > 0 &&
+        (backlogSnapshot.includes('\n') || backlogSnapshot.length > 120);
 
       if (backlogHasMeaningfulOutput) {
-        const maxChars = 4000;
+        const maxChars = MAX_TERMINAL_OUTPUT_CHARS;
         const terminalBuffer =
           backlogSnapshot.length > maxChars
             ? '...\n' + backlogSnapshot.slice(-maxChars)
@@ -428,7 +446,7 @@ Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
 Working Directory: \`${session.workingDirectory}\`
 
 The live command history was unavailable, so the persisted backlog has been replayed instead${
-                isTruncated ? ' (last 4K chars).' : '.'
+                isTruncated ? ` (last ${MAX_TERMINAL_OUTPUT_LABEL}).` : '.'
               }
 
 \`\`\`
@@ -484,7 +502,12 @@ Use \`terminal_type\` to send input (include \\n for Enter), or call \`terminal_
         },
       };
 
-      return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
+      return augmentResultWithTerminalHistory(
+        baseResult,
+        sessionId,
+        session.terminalId,
+        session.agentId
+      );
     }
 
     if (!hasNewOutput) {
@@ -522,7 +545,12 @@ Run another command or wait for more output before calling \`view_terminal\` aga
         },
       };
 
-      return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
+      return augmentResultWithTerminalHistory(
+        baseResult,
+        sessionId,
+        session.terminalId,
+        session.agentId
+      );
     }
 
     const bufferSource = newEventSegments.length > 0 ? 'events' : 'command-history';
@@ -537,7 +565,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
     session.lastViewTimestamp = viewTimestamp;
 
     const fullTerminalBuffer = newSegments.join('\n').trimEnd();
-    const maxChars = 4000;
+    const maxChars = MAX_TERMINAL_OUTPUT_CHARS;
     const terminalBuffer =
       fullTerminalBuffer.length > maxChars
         ? '...\n' + fullTerminalBuffer.slice(-maxChars)
@@ -555,7 +583,7 @@ Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
 Working Directory: \`${session.workingDirectory}\`
 
 **${isFirstView ? 'Full Terminal Buffer' : 'New Output Since Last View'}**${
-            isTruncated ? ' - last 4K chars' : ''
+            isTruncated ? ` - last ${MAX_TERMINAL_OUTPUT_LABEL}` : ''
           } _(source: ${bufferSource})_:
 
 \`\`\`
@@ -587,15 +615,18 @@ ${terminalBuffer || '(terminal is empty)'}
       },
     };
 
-    return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
+    return augmentResultWithTerminalHistory(
+      baseResult,
+      sessionId,
+      session.terminalId,
+      session.agentId
+    );
   }
 
   /**
    * Capture a screenshot of the terminal window if in visible mode
    */
-  private async captureTerminalScreenshot(
-    context?: ToolExecutionContext
-  ): Promise<{
+  private async captureTerminalScreenshot(context?: ToolExecutionContext): Promise<{
     fileUri: string;
     sessionAssetUri?: string;
     sharedPath?: string;
