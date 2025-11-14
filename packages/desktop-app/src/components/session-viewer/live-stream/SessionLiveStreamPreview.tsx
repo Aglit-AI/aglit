@@ -218,6 +218,46 @@ export function SessionLiveStreamPreview({
     (effectiveMedia && 'metadata' in effectiveMedia
       ? (effectiveMedia.metadata as Record<string, unknown> | null)
       : null) ?? null;
+  const filePreviewUri = useMemo(() => {
+    if (displayCard.kind !== 'file' || !mediaMetadata) {
+      return null;
+    }
+    const candidates: Array<string | null | undefined> = [];
+    const previewUriCandidate = mediaMetadata['previewUri'];
+    if (typeof previewUriCandidate === 'string' && previewUriCandidate.trim().length > 0) {
+      candidates.push(previewUriCandidate);
+    }
+    const sessionAssetUriCandidate = mediaMetadata['sessionAssetUri'];
+    if (
+      typeof sessionAssetUriCandidate === 'string' &&
+      sessionAssetUriCandidate.trim().length > 0
+    ) {
+      candidates.push(sessionAssetUriCandidate);
+    }
+    const sharedPathCandidate = mediaMetadata['sharedPath'];
+    if (typeof sharedPathCandidate === 'string' && sharedPathCandidate.trim().length > 0) {
+      candidates.push(sharedPathCandidate);
+    }
+    if (candidates.length === 0) {
+      return null;
+    }
+    const resolved = resolveSessionAssetSrc(candidates);
+    return resolved ?? candidates.find(candidate => typeof candidate === 'string' && candidate.length > 0) ?? null;
+  }, [displayCard.kind, mediaMetadata]);
+  const filePreviewMimeType =
+    displayCard.kind === 'file' && mediaMetadata && typeof mediaMetadata['mimeType'] === 'string'
+      ? (mediaMetadata['mimeType'] as string)
+      : null;
+  const filePreviewDisplayName =
+    displayCard.kind === 'file' && mediaMetadata && typeof mediaMetadata['fileName'] === 'string'
+      ? ((mediaMetadata['fileName'] as string) || displayCard.title)
+      : displayCard.title;
+  const preferFilePreviewEmbed = Boolean(
+    displayCard.kind === 'file' &&
+      filePreviewUri &&
+      mediaMetadata &&
+      mediaMetadata['preferPreviewEmbed'] === true
+  );
   const liveMediaMetadata =
     liveEntry && 'media' in liveEntry && liveEntry?.media && 'metadata' in liveEntry.media
       ? ((liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
@@ -1160,6 +1200,73 @@ export function SessionLiveStreamPreview({
                 !isFrameBasedStream
               ) {
                 return renderAssetPlaceholder('Generating desktop replay…');
+              }
+              if (displayCard.kind === 'file' && filePreviewUri && preferFilePreviewEmbed) {
+                const normalizedMime = (filePreviewMimeType || '').toLowerCase();
+                if (normalizedMime.startsWith('image/')) {
+                  return renderMediaShell(
+                    <div className="relative flex h-full w-full items-center justify-center">
+                      <img
+                        src={filePreviewUri}
+                        alt={filePreviewDisplayName}
+                        className="h-full w-full rounded-lg object-contain transition-opacity duration-150"
+                        onError={handleImageError}
+                        onLoad={() => handleImageLoad(filePreviewUri)}
+                      />
+                    </div>
+                  );
+                }
+                if (normalizedMime.startsWith('video/')) {
+                  return renderMediaShell(
+                    <video
+                      src={filePreviewUri}
+                      className="h-full w-full rounded-lg object-contain"
+                      controls
+                    />
+                  );
+                }
+                if (normalizedMime === 'application/pdf') {
+                  return renderMediaShell(
+                    <iframe
+                      src={filePreviewUri}
+                      title={filePreviewDisplayName}
+                      className="h-full w-full rounded-lg border-0"
+                    />
+                  );
+                }
+                return renderMediaShell(
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-slate-200">
+                    <span>Preview available for {filePreviewDisplayName}.</span>
+                    <a
+                      href={filePreviewUri}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-full border border-slate-700/70 bg-slate-800/70 px-4 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90"
+                    >
+                      Open File
+                    </a>
+                  </div>
+                );
+              }
+              if (
+                displayCard.kind === 'file' &&
+                filePreviewUri &&
+                !preferFilePreviewEmbed &&
+                !isText
+              ) {
+                return renderMediaShell(
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-slate-200">
+                    <span>Preview ready for {filePreviewDisplayName}.</span>
+                    <a
+                      href={filePreviewUri}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-full border border-slate-700/70 bg-slate-800/70 px-4 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90"
+                    >
+                      Download
+                    </a>
+                  </div>
+                );
               }
               // Frame-based playback - show the image thumbnail
               if (imageSrcToShow) {

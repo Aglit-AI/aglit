@@ -86,6 +86,25 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamEntry['streamType']>([
   'image_annotation',
 ]);
 
+const SCREEN_CAPTURE_ERROR_PATTERNS = [
+  'screenshot capture failed',
+  'screen capture failed',
+  'window capture failed',
+  'failed to capture window',
+  'failed to capture display',
+  'thumbnail is empty',
+  'could not create image from window',
+  'could not create image from display',
+];
+
+const isCaptureFailureMessage = (value?: string | null): boolean => {
+  if (!value || typeof value !== 'string') {
+    return false;
+  }
+  const normalized = value.toLowerCase();
+  return SCREEN_CAPTURE_ERROR_PATTERNS.some(pattern => normalized.includes(pattern));
+};
+
 const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
   browser: 'Browser',
   app: 'App',
@@ -210,20 +229,26 @@ export const mapLiveStreamEntryToScreenCard = (
       entry.media?.kind === 'text' &&
       typeof entry.media.text === 'string' &&
       entry.media.text.trim().length > 0;
-    const hasMetadataStatusMessage =
+    const metadataStatusMessage =
       entry.media?.kind === 'text' &&
       typeof entry.media.metadata === 'object' &&
       entry.media.metadata !== null &&
-      typeof (entry.media.metadata as Record<string, unknown>).statusMessage === 'string' &&
-      ((entry.media.metadata as Record<string, unknown>).statusMessage as string).trim().length > 0;
+      typeof (entry.media.metadata as Record<string, unknown>).statusMessage === 'string'
+        ? ((entry.media.metadata as Record<string, unknown>).statusMessage as string)
+        : null;
+    const hasMetadataStatusMessage = Boolean(
+      metadataStatusMessage && metadataStatusMessage.trim().length > 0 && !isCaptureFailureMessage(metadataStatusMessage)
+    );
 
     // Filter out error-only streams (e.g., "Screenshot capture failed")
-    const isErrorStream =
-      entry.media?.kind === 'text' &&
-      typeof entry.media.text === 'string' &&
-      (entry.media.text.includes('Screenshot capture failed') ||
-        entry.media.text.includes('capture failed') ||
-        entry.media.text.includes('Unable to generate'));
+    const mediaText =
+      entry.media?.kind === 'text' && typeof entry.media.text === 'string'
+        ? entry.media.text
+        : null;
+    const isErrorStream = Boolean(
+      (mediaText && isCaptureFailureMessage(mediaText)) ||
+        (metadataStatusMessage && isCaptureFailureMessage(metadataStatusMessage))
+    );
 
     if (!hasNonTextMedia && !hasRecordingAsset && !hasTextContent && !hasMetadataStatusMessage) {
       return null;
@@ -255,10 +280,13 @@ export const mapLiveStreamEntryToScreenCard = (
       ? entry.createdAt
       : (entry.updatedAt ?? Date.now());
   const timestamp = new Date(createdAt);
-  const statusMessage =
+  const rawStatusMessage =
     effectiveMediaMetadataRecord && typeof effectiveMediaMetadataRecord.statusMessage === 'string'
       ? (effectiveMediaMetadataRecord.statusMessage as string)
       : null;
+  const statusMessage = rawStatusMessage && !isCaptureFailureMessage(rawStatusMessage)
+    ? rawStatusMessage
+    : null;
 
   const fallbackThumbnailFromMedia =
     entry.media?.kind === 'video' && entry.media?.metadata?.thumbnailPath

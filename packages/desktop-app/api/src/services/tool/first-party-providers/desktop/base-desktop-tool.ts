@@ -10,7 +10,6 @@ import { promisify } from 'util';
 import { DesktopService } from '../../../core/desktop-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import {
-  readLatestScreenshotMetadata,
   resolveSessionDirectories,
   writeLatestScreenshotMetadata,
   SessionDirectoryInfo,
@@ -79,69 +78,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       return;
     }
     await writeLatestScreenshotMetadata(dirs, metadata);
-  }
-
-  protected async readLatestScreenshotMetadata(
-    context?: ToolExecutionContext
-  ): Promise<LatestScreenshotMetadata | null> {
-    const dirs = this.resolveSessionDirectories(context);
-    if (!dirs) {
-      return null;
-    }
-    return readLatestScreenshotMetadata(dirs);
-  }
-
-  public async augmentWithScreenshotHint(
-    result: CallToolResult,
-    context?: ToolExecutionContext,
-    options?: { bundleId?: string; appName?: string }
-  ): Promise<CallToolResult> {
-    const metadata = await this.readLatestScreenshotMetadata(context);
-    if (!metadata) {
-      return result;
-    }
-
-    const screenshotPath =
-      typeof metadata.screenshotPath === 'string' ? metadata.screenshotPath : undefined;
-    if (!screenshotPath) {
-      return result;
-    }
-
-    const existingContent = Array.isArray(result.content) ? [...result.content] : [];
-    const alreadyIncluded = existingContent.some(
-      entry => typeof entry?.text === 'string' && entry.text.includes('Latest Desktop Screenshot')
-    );
-    if (alreadyIncluded) {
-      return result;
-    }
-
-    const lines: string[] = [];
-    lines.push('📸 **Latest Desktop Screenshot Available**');
-    lines.push(`• Screenshot path: \`${screenshotPath}\``);
-    if (metadata.timestamp) {
-      lines.push(`• Captured: ${metadata.timestamp}`);
-    }
-    if (options?.appName) {
-      lines.push(`• Application: ${options.appName}`);
-    }
-    if (options?.bundleId) {
-      lines.push(`• Bundle ID: ${options.bundleId}`);
-    }
-    lines.push('');
-    lines.push(
-      'Review this screenshot to understand the current UI state before taking further actions.'
-    );
-
-    existingContent.push({
-      type: 'text',
-      text: lines.join('\n'),
-      mimeType: 'text/markdown',
-    });
-
-    return {
-      ...result,
-      content: existingContent,
-    };
   }
 
   /**

@@ -1,15 +1,10 @@
 import { CallToolResult } from '@aglit-ai/types';
-import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
-import {
-  buildClickResourceLink,
-  ClickAnnotationInput,
-  ClickPhase,
-} from '../../../../../utils/click-annotation';
 import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
+import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 
 /**
  * Click tool - clicks on elements and provides page overview
@@ -129,8 +124,6 @@ export class ClickTool extends BaseBrowserTool {
         `🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId}, browserId: ${browserId})`
       );
 
-      const beforeCapture = await this.captureBrowserClickScreenshot(sessionId);
-
       // Perform the coordinate-based click
       const clickResult = await this.browserService.clickAtCoordinates(sessionId, args.x, args.y);
 
@@ -163,10 +156,11 @@ Title: ${title}
 URL: ${currentUrl}
 Browser ID: ${browserId}
 
-Data captured:
-- Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
+Monitoring:
 - Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
 - Network requests: captured via tracing
+
+Need a fresh screenshot? Run \`1p_browser_view\` to capture the current page.
 
 Session: ${metadata.sessionId}`;
 
@@ -213,49 +207,24 @@ Session: ${metadata.sessionId}`;
           // Essential paths only
           paths: {
             sessionPath: metadata.paths.session.sessionPath,
-            screenshotPath: metadata.screenshotPath,
             consoleLogsPath: metadata.consoleLogsPath,
             networkRequestsPath: metadata.networkRequestsPath,
-            pageMetadataPath: metadata.paths.session.pageMetadataPath,
+            pageHtmlPath:
+              metadata.paths.session.pageHtmlPath ?? metadata.paths.capture?.indexHtmlPath,
           },
           ...metadataRecord,
         },
       };
-
-      const afterCapture = await this.captureBrowserClickScreenshot(sessionId);
-
-      const viewportSize = this.resolveViewportSize(session, metadata);
-      const screenshotEntries = this.buildBrowserScreenshotEntries({
-        captures: [
-          ...(beforeCapture ? [{ ...beforeCapture, phase: 'before' as ClickPhase }] : []),
-          ...(afterCapture ? [{ ...afterCapture, phase: 'after' as ClickPhase }] : []),
-        ],
-        frameSize: viewportSize,
-        coordinates: { x: args.x, y: args.y },
-        browserId,
-        url: currentUrl,
-        title,
-      });
-
-      let finalResult = result;
-      if (screenshotEntries.length > 0) {
-        const mergedMeta = {
-          ...(result._meta ?? {}),
-          screenshotAnnotations: [
-            ...((Array.isArray((result._meta as any)?.screenshotAnnotations)
-              ? ((result._meta as any).screenshotAnnotations as any[])
-              : []) ?? []),
-            ...screenshotEntries.map(entry => entry._meta),
-          ],
-        };
-
-        finalResult = {
-          ...result,
-          content: [...result.content, ...screenshotEntries],
-          _meta: mergedMeta,
-        };
-      }
-
+      const annotation = this.buildClickAnnotation(metadata, { x: args.x, y: args.y });
+      const finalResult = annotation
+        ? {
+            ...result,
+            _meta: {
+              ...(result._meta ?? {}),
+              annotation,
+            },
+          }
+        : result;
       // Annotate the browser live stream with the click action
       if (context?.agentId && context?.sessionId && browserId) {
         try {
@@ -301,120 +270,34 @@ Session: ${metadata.sessionId}`;
     }
   }
 
-  private async captureBrowserClickScreenshot(
-    sessionId: string
-  ): Promise<{ uri: string; hostPath: string } | null> {
-    try {
-      const screenshotPath = await this.browserService.captureScreenshot(sessionId);
-      if (!screenshotPath) {
-        return null;
-      }
-      const sessionAssetUri =
-        this.browserService.toSessionAssetUri(screenshotPath) ?? screenshotPath;
-      return {
-        uri: sessionAssetUri,
-        hostPath: screenshotPath,
-      };
-    } catch (error) {
-      console.warn('⚠️ [BrowserClick] Failed to capture screenshot for click annotation:', error);
-      return null;
-    }
-  }
 
-  private resolveViewportSize(
-    session: any,
-    metadata?: Record<string, any> | null
-  ): { width: number; height: number } | null {
-    const metadataViewport = metadata?.pageOverview?.page?.viewport;
-    if (
-      metadataViewport &&
-      Number.isFinite(metadataViewport.width) &&
-      Number.isFinite(metadataViewport.height)
-    ) {
-      return {
-        width: metadataViewport.width,
-        height: metadataViewport.height,
-      };
-    }
 
-    const pageViewport =
-      typeof session.page.viewport === 'function' ? session.page.viewport() : null;
-    if (
-      pageViewport &&
-      Number.isFinite(pageViewport.width) &&
-      Number.isFinite(pageViewport.height)
-    ) {
-      return {
-        width: pageViewport.width,
-        height: pageViewport.height,
-      };
-    }
 
-    return null;
-  }
 
-  private buildBrowserScreenshotEntries(options: {
-    captures: Array<{ uri: string; hostPath: string; phase: ClickPhase }>;
-    frameSize: { width: number; height: number } | null;
-    coordinates: { x: number; y: number };
-    browserId: string;
-    url?: string;
-    title?: string;
-  }): Array<{
-    type: 'resource_link';
-    name: string;
-    description: string;
-    uri: string;
-    _meta: Record<string, unknown>;
-  }> {
-    if (!options.captures.length) {
-      return [];
-    }
-
-    const annotationInput = this.deriveBrowserAnnotationInput(
-      options.frameSize,
-      options.coordinates
-    );
-
-    return options.captures.map(capture =>
-      buildClickResourceLink({
-        name: `${capture.phase === 'before' ? 'Before' : 'After'} browser click`,
-        description: `${capture.phase === 'before' ? 'Captured before' : 'Captured after'} clicking at (${options.coordinates.x}, ${options.coordinates.y})`,
-        uri: capture.uri,
-        sessionAssetUri: capture.uri,
-        screenshotPath: capture.uri,
-        clickPhase: capture.phase,
-        coordinateSystem: 'viewport',
-        screenCoordinates: options.coordinates,
-        annotationInput: annotationInput ?? undefined,
-        annotationLabel: 'Browser click',
-        annotationText: `Click at (${options.coordinates.x}, ${options.coordinates.y})`,
-        annotationId: `${options.browserId}:${capture.phase}:${Date.now()}`,
-        metadata: {
-          browserId: options.browserId,
-          url: options.url,
-          pageTitle: options.title,
-          hostPath: capture.hostPath,
-          toolName: this.id,
-        },
-      })
-    );
-  }
-
-  private deriveBrowserAnnotationInput(
-    frameSize: { width: number; height: number } | null,
+  private buildClickAnnotation(
+    metadata: Record<string, any> | null | undefined,
     coordinates: { x: number; y: number }
-  ): ClickAnnotationInput | null {
-    if (!frameSize || frameSize.width <= 0 || frameSize.height <= 0) {
+  ) {
+    const viewport = metadata?.pageOverview?.page?.viewport;
+    if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height)) {
       return null;
     }
 
-    const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-    return {
-      frameWidth: frameSize.width,
-      frameHeight: frameSize.height,
-      pointX: clamp(coordinates.x, 0, frameSize.width),
-      pointY: clamp(coordinates.y, 0, frameSize.height),
-    };
+    const annotation = createClickAnnotationMetadata({
+      frameWidth: viewport.width,
+      frameHeight: viewport.height,
+      pointX: coordinates.x,
+      pointY: coordinates.y,
+      label: 'Browser click',
+      text: `Click at (${coordinates.x}, ${coordinates.y})`,
+    });
+
+    return annotation
+      ? {
+          annotationId: `browser-click-${Date.now()}`,
+          ...annotation,
+        }
+      : null;
   }
+
 }

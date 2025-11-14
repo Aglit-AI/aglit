@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   RemoteClientSession,
+  RemoteSessionLocation,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
-import { RefreshCcw, Smartphone } from 'lucide-react';
+import { Laptop, MapPin, RefreshCcw, Smartphone, Tablet } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import {
@@ -55,6 +56,108 @@ const InfoRow = ({ label, value }: { label: string; value: React.ReactNode }) =>
   </div>
 );
 
+const regionDisplayNames =
+  typeof Intl.DisplayNames !== 'undefined'
+    ? new Intl.DisplayNames(undefined, { type: 'region' })
+    : null;
+
+const formatCountryName = (countryCode?: string | null): string | null => {
+  if (!countryCode) {
+    return null;
+  }
+  const normalized = countryCode.trim().toUpperCase();
+  if (!normalized) {
+    return null;
+  }
+  try {
+    return regionDisplayNames?.of(normalized) ?? normalized;
+  } catch {
+    return normalized;
+  }
+};
+
+const formatLocationLabel = (location?: RemoteSessionLocation | null): string => {
+  if (!location) {
+    return 'Unknown location';
+  }
+  const parts = [location.city, location.region, formatCountryName(location.country)]
+    .filter(part => typeof part === 'string' && part.trim().length > 0)
+    .map(part => part!.trim());
+  if (parts.length > 0) {
+    return parts.join(', ');
+  }
+  return formatCountryName(location.country) ?? 'Unknown location';
+};
+
+const hasLocationCoordinates = (location?: RemoteSessionLocation | null): boolean => {
+  return typeof location?.latitude === 'number' && typeof location?.longitude === 'number';
+};
+
+const buildOsmTileUrl = (latitude: number, longitude: number, zoom: number): string => {
+  const latRad = (latitude * Math.PI) / 180;
+  const n = 2 ** zoom;
+  const rawX = ((longitude + 180) / 360) * n;
+  const rawY =
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+  const x = Math.min(Math.max(Math.floor(rawX), 0), n - 1);
+  const y = Math.min(Math.max(Math.floor(rawY), 0), n - 1);
+  return `https://tile.openstreetmap.org/${zoom}/${x}/${y}.png`;
+};
+
+const SessionLocationMap = ({ location }: { location: RemoteSessionLocation }) => {
+  const [mapFailed, setMapFailed] = useState(false);
+
+  if (!hasLocationCoordinates(location)) {
+    return null;
+  }
+  const latitude = location.latitude!;
+  const longitude = location.longitude!;
+  const zoom = location.accuracyRadiusKm && location.accuracyRadiusKm < 50 ? 6 : 4;
+  const mapUrl = buildOsmTileUrl(latitude, longitude, zoom);
+
+  if (mapFailed) {
+    return (
+      <div className="rounded-2xl border border-blue-500/30 bg-blue-500/5 px-4 py-6 text-sm text-blue-100/80">
+        Map tiles couldn’t load (offline or blocked). Showing city text only.
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-blue-500/30 bg-blue-500/5">
+      <img
+        src={mapUrl}
+        alt={`Map showing device near ${formatLocationLabel(location)}`}
+        className="h-64 w-full object-cover"
+        loading="lazy"
+        onError={() => setMapFailed(true)}
+      />
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div className="flex flex-col items-center gap-1">
+          <span className="h-4 w-4 rounded-full border-2 border-white bg-red-500 shadow-lg" />
+          <span className="text-[10px] font-semibold uppercase tracking-[0.3em] text-white drop-shadow">
+            {formatLocationLabel(location)}
+          </span>
+        </div>
+      </div>
+      <div className="border-t border-blue-500/20 bg-blue-950/30 px-4 py-2 text-[10px] uppercase tracking-[0.3em] text-blue-200/60">
+        Map tiles © OpenStreetMap contributors
+      </div>
+    </div>
+  );
+};
+
+const resolveDeviceIcon = (session: RemoteClientSession) => {
+  const ua = `${session.userAgent ?? ''} ${session.userAgentSummary ?? ''}`.toLowerCase();
+  if (ua.includes('ipad') || ua.includes('tablet')) {
+    return <Tablet className="h-5 w-5" />;
+  }
+  if (ua.includes('iphone') || ua.includes('android') || ua.includes('mobile')) {
+    return <Smartphone className="h-5 w-5" />;
+  }
+  return <Laptop className="h-5 w-5" />;
+};
+
 const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
   item,
   formatDateTime,
@@ -64,61 +167,44 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
   cancellingChallengeId,
 }) => {
   const session = item.session;
-  const activityRows = [
-    { label: 'Device name', value: session.deviceLabel || 'Unnamed device' },
-    { label: 'User email', value: session.userEmail || '—' },
-    {
-      label: 'Last accessed',
-      value: formatDateTime(session.lastAccessedAt || session.createdAt),
-    },
-    { label: 'Session created', value: formatDateTime(session.createdAt) },
-    { label: 'Session ID', value: session.sessionId },
-    { label: 'Status', value: session.status === 'active' ? 'Active' : session.status },
-  ];
-
-  const securityRows = [
-    { label: 'Two-factor required', value: twoFactorRequired ? 'Yes' : 'No' },
-    {
-      label: 'Current IP',
-      value: session.ipAddress && session.ipAddress.trim().length > 0 ? session.ipAddress : '—',
-    },
-    {
-      label: 'User agent',
-      value:
-        session.userAgentSummary ??
-        (session.userAgent && session.userAgent.trim().length > 0 ? session.userAgent : '—'),
-    },
-  ];
-
+  const locationLabel = formatLocationLabel(session.location);
+  const locationHasCoordinates = hasLocationCoordinates(session.location);
   const deviceChallenges = challenges.filter(
     challenge => challenge.deviceFingerprint === session.deviceFingerprint
   );
 
   return (
     <div className="space-y-6 py-6">
-      <DetailSectionCard title="Session activity">
-        <div className="grid gap-4 sm:grid-cols-2">
-          {activityRows.map(row => (
-            <InfoRow key={row.label} label={row.label} value={row.value} />
-          ))}
+      <DetailSectionCard
+        title="Device location"
+        description="Approximate city for this device based on the last known IP."
+      >
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 text-lg font-semibold text-blue-100">
+            <MapPin className="h-5 w-5 text-blue-300" />
+            <span>{locationLabel}</span>
+          </div>
+          {session.ipAddress ? (
+            <p className="text-xs text-neutral-400">
+              Last IP {session.ipAddress} · Last active {formatDateTime(session.lastAccessedAt ?? session.createdAt)}
+            </p>
+          ) : null}
+          {locationHasCoordinates && session.location ? (
+            <SessionLocationMap location={session.location} />
+          ) : (
+            <div className="rounded-2xl border border-dashed border-blue-500/30 bg-blue-500/5 px-4 py-5 text-sm text-blue-100/70">
+              <p>We can’t render a map yet because the IP was private or missing.</p>
+              <p className="text-[11px] uppercase tracking-[0.3em] text-blue-200/80 mt-2">
+                Location refreshes when the device reconnects from a public network.
+              </p>
+            </div>
+          )}
+          <div className="text-[11px] text-neutral-500">
+            {session.location?.resolvedAt
+              ? `Location updated ${formatDateTime(session.location.resolvedAt)}`
+              : 'Location updates after the device connects again.'}
+          </div>
         </div>
-      </DetailSectionCard>
-
-      <DetailSectionCard title="Security" description="Session security posture and client details.">
-        <div className="grid gap-4 sm:grid-cols-2">
-          {securityRows.map(row => (
-            <InfoRow key={row.label} label={row.label} value={row.value} />
-          ))}
-        </div>
-        {twoFactorRequired ? (
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            New sessions require a one-time 2FA code before they can access the API.
-          </p>
-        ) : (
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            Two-factor verification is disabled. Remote devices connect without prompting for a code.
-          </p>
-        )}
       </DetailSectionCard>
 
       {deviceChallenges.length > 0 && (
@@ -158,6 +244,14 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
           </ul>
         </DetailSectionCard>
       )}
+
+      {!twoFactorRequired ? (
+        <DetailSectionCard title="Two-factor status">
+          <p className="text-xs text-neutral-500">
+            Two-factor verification is disabled. Remote devices connect without prompting for a code.
+          </p>
+        </DetailSectionCard>
+      ) : null}
     </div>
   );
 };
@@ -402,33 +496,42 @@ export function SecuritySessionsPage() {
   );
 
   const renderSessionListItem = useCallback(
-    (item: SessionListItem, isSelected: boolean, onClick: () => void) => (
-      <button
-        type="button"
-        onClick={onClick}
-        className={`w-full rounded-2xl border px-4 py-3 text-left transition ${
-          isSelected
-            ? 'border-blue-400/60 bg-blue-500/15 text-blue-100'
-            : 'border-transparent bg-transparent text-blue-100/80 hover:border-blue-400/30 hover:bg-blue-500/10'
-        }`}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <Smartphone className="h-4 w-4 text-blue-300" />
-              <span>{item.name}</span>
+    (item: SessionListItem, isSelected: boolean, onClick: () => void) => {
+      const lastActiveText = formatDateTime(item.session.lastAccessedAt ?? item.session.createdAt);
+      return (
+        <button
+          type="button"
+          onClick={onClick}
+          className={`w-full rounded-2xl border px-4 py-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+            isSelected
+              ? 'border-blue-400/70 bg-white/90 text-neutral-900 shadow-md dark:border-blue-500/60 dark:bg-neutral-900/80 dark:text-neutral-50'
+              : 'border-neutral-200/40 bg-white/40 text-neutral-700 hover:border-blue-200 hover:bg-white/70 dark:border-neutral-700/40 dark:bg-neutral-900/30 dark:text-neutral-200 dark:hover:border-blue-500/40'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                isSelected
+                  ? 'bg-blue-500/10 text-blue-500 dark:bg-blue-500/20 dark:text-blue-200'
+                  : 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-300'
+              }`}
+            >
+              {resolveDeviceIcon(item.session)}
             </div>
-            <p className="mt-1 text-[11px] uppercase tracking-[0.2em] text-blue-200/60">
-              Last active {formatDateTime(item.session.lastAccessedAt ?? item.session.createdAt)}
-            </p>
-            {item.session.userAgentSummary ? (
-              <p className="mt-1 text-xs text-blue-200/70">{item.session.userAgentSummary}</p>
-            ) : null}
+            <div className="min-w-0">
+              <p className="text-sm font-semibold leading-tight">{item.name}</p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">Last active {lastActiveText}</p>
+              {item.session.userAgentSummary ? (
+                <p className="mt-1 truncate text-xs text-neutral-500 dark:text-neutral-400">
+                  {item.session.userAgentSummary}
+                </p>
+              ) : null}
+            </div>
           </div>
-        </div>
-      </button>
-    ),
-    []
+        </button>
+      );
+    },
+    [formatDateTime]
   );
 
   const detailActions = useMemo<ActionConfig[]>(() => {

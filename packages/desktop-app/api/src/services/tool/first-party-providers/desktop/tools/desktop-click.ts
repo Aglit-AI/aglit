@@ -5,11 +5,8 @@ import { DesktopService } from '../../../../core/desktop-service';
 import { ClickType, ClickActionType, DisplayInfo } from '../types';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import {
-  buildClickResourceLink,
-  ClickAnnotationInput,
-  ClickPhase,
-} from '../../../../../utils/click-annotation';
+import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
+import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -221,20 +218,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       availableDisplays = await this.desktopService.getDisplays();
     }
 
-    type DisplayCapture = Awaited<ReturnType<DesktopClickTool['captureDisplayScreenshot']>>;
-
     const captureDisplay = targetDisplay ?? this.findDisplayForPoint(availableDisplays ?? [], screenX, screenY);
-
-    let preClickCapture: DisplayCapture | null = null;
-    if (captureDisplay) {
-      try {
-        preClickCapture = await this.captureDisplayScreenshot(captureDisplay, context, {
-          recordLatest: false,
-        });
-      } catch (error) {
-        console.warn('⚠️  [DesktopClick] Failed to capture pre-click display screenshot:', error);
-      }
-    }
 
     if (moveCursorFirst) {
       await this.desktopService.moveCursor(screenX, screenY);
@@ -250,17 +234,6 @@ export class DesktopClickTool extends BaseDesktopTool {
       await this.desktopService.click(screenX, screenY, clickType);
       method = this.desktopService.getAutomationMethod();
       console.log(`✅ [DesktopClick] Click executed using ${method}`);
-    }
-
-    let postClickCapture: DisplayCapture | null = null;
-    if (captureDisplay) {
-      try {
-        postClickCapture = await this.captureDisplayScreenshot(captureDisplay, context, {
-          recordLatest: true,
-        });
-      } catch (error) {
-        console.warn('⚠️  [DesktopClick] Failed to capture post-click display screenshot:', error);
-      }
     }
 
     const metadata = {
@@ -298,181 +271,66 @@ export class DesktopClickTool extends BaseDesktopTool {
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
     });
 
-    const screenshotEntries = this.buildDisplayScreenshotEntries({
-      preClickCapture,
-      postClickCapture,
-      display: captureDisplay,
-      coordinateSystem,
-      screenCoordinates: { x: screenX, y: screenY },
-      displayCoordinates:
-        coordinateSystem === 'display'
-          ? { x: inputX, y: inputY, displayId: captureDisplay?.id }
-          : undefined,
-      sessionId: context?.sessionId,
-    });
+    const annotation =
+      captureDisplay &&
+      this.buildDisplayAnnotation({
+        display: captureDisplay,
+        coordinateSystem,
+        screenCoordinates: { x: screenX, y: screenY },
+        displayCoordinates:
+          coordinateSystem === 'display'
+            ? { x: inputX, y: inputY }
+            : undefined,
+      });
 
-    if (screenshotEntries.length === 0) {
+    if (!annotation) {
       return result;
     }
 
-    const mergedMeta = {
-      ...(result._meta ?? {}),
-      screenshotAnnotations: [
-        ...((Array.isArray((result._meta as any)?.screenshotAnnotations)
-          ? ((result._meta as any).screenshotAnnotations as any[])
-          : []) ?? []),
-        ...screenshotEntries.map(entry => entry._meta),
-      ],
-    };
-
     return {
       ...result,
-      content: Array.isArray(result.content)
-        ? [...result.content, ...screenshotEntries]
-        : screenshotEntries,
-      _meta: mergedMeta,
+      _meta: {
+        ...(result._meta ?? {}),
+        annotation,
+      },
     };
   }
 
-  private buildDisplayScreenshotEntries(options: {
-    preClickCapture: Awaited<ReturnType<DesktopClickTool['captureDisplayScreenshot']>> | null;
-    postClickCapture: Awaited<ReturnType<DesktopClickTool['captureDisplayScreenshot']>> | null;
-    display: DisplayInfo | null;
-    coordinateSystem: 'screen' | 'display';
-    screenCoordinates: { x: number; y: number };
-    displayCoordinates?: { x: number; y: number; displayId?: number | string | null } | undefined;
-    sessionId?: string;
-  }): Array<{
-    type: 'resource_link';
-    name: string;
-    description: string;
-    uri: string;
-    _meta: Record<string, unknown>;
-  }> {
-    if (!options.display) {
-      return [];
-    }
-
-    const entries: Array<{
-      type: 'resource_link';
-      name: string;
-      description: string;
-      uri: string;
-      _meta: Record<string, unknown>;
-    }> = [];
-
-    const buildEntry = (
-      capture: Awaited<ReturnType<DesktopClickTool['captureDisplayScreenshot']>>,
-      phase: ClickPhase
-    ) => {
-      const { annotation, relative } = this.deriveDisplayAnnotation({
-        capture,
-        display: options.display!,
-        coordinateSystem: options.coordinateSystem,
-        screenCoordinates: options.screenCoordinates,
-        displayCoordinates: options.displayCoordinates,
-      });
-
-      const annotationId = [
-        options.sessionId ?? 'session',
-        options.display?.id ?? 'display',
-        phase,
-      ]
-        .filter(Boolean)
-        .join(':');
-
-      const sessionAssetUri = this.toSessionAssetUri(capture.screenshotPath) ?? capture.screenshotPath;
-      return buildClickResourceLink({
-        name: `${phase === 'before' ? 'Before' : 'After'} desktop click`,
-        description: `${phase === 'before' ? 'Captured before' : 'Captured after'} clicking at (${options.screenCoordinates.x}, ${options.screenCoordinates.y})`,
-        uri: sessionAssetUri,
-        sessionAssetUri,
-        screenshotPath: capture.screenshotPath,
-        clickPhase: phase,
-        coordinateSystem: options.coordinateSystem,
-        screenCoordinates: options.screenCoordinates,
-        displayCoordinates: options.displayCoordinates ?? undefined,
-        displayId: options.display?.id,
-        annotationInput: annotation ?? undefined,
-        annotationLabel: 'Desktop click',
-        annotationText: `Click at screen (${options.screenCoordinates.x}, ${options.screenCoordinates.y})`,
-        annotationId: `${annotationId}-${Date.now()}`,
-        metadata: {
-          displayId: options.display?.id,
-          toolName: this.id,
-          screenshotPhase: phase,
-        },
-        windowBounds: capture.bounds,
-        windowCoordinates: relative ?? undefined,
-      });
-    };
-
-    if (options.preClickCapture) {
-      entries.push(buildEntry(options.preClickCapture, 'before'));
-    }
-
-    if (options.postClickCapture) {
-      entries.push(buildEntry(options.postClickCapture, 'after'));
-    }
-
-    return entries;
-  }
-
-  private deriveDisplayAnnotation(options: {
-    capture: Awaited<ReturnType<DesktopClickTool['captureDisplayScreenshot']>>;
+  private buildDisplayAnnotation(options: {
     display: DisplayInfo;
     coordinateSystem: 'screen' | 'display';
     screenCoordinates: { x: number; y: number };
-    displayCoordinates?: { x: number; y: number; displayId?: number | string | null };
-  }): { annotation: ClickAnnotationInput | null; relative: { x: number; y: number } | null } {
-    const bounds = {
-      x: options.display.bounds.x,
-      y: options.display.bounds.y,
-      width: options.display.bounds.width,
-      height: options.display.bounds.height,
-    };
+    displayCoordinates?: { x: number; y: number } | undefined;
+  }): ClickAnnotationMetadata | null {
+    const bounds = options.display.bounds;
+    const relative =
+      options.coordinateSystem === 'display' && options.displayCoordinates
+        ? options.displayCoordinates
+        : {
+            x: options.screenCoordinates.x - bounds.x,
+            y: options.screenCoordinates.y - bounds.y,
+          };
 
-    const relative = (() => {
-      if (options.coordinateSystem === 'display' && options.displayCoordinates) {
-        return {
-          x: options.displayCoordinates.x,
-          y: options.displayCoordinates.y,
-        };
-      }
-
-      return this.computeRelativeDisplayCoordinates(options.screenCoordinates, bounds);
-    })();
-
-    if (!relative) {
-      return { annotation: null, relative: null };
+    if (
+      !relative ||
+      relative.x < 0 ||
+      relative.y < 0 ||
+      relative.x > bounds.width ||
+      relative.y > bounds.height
+    ) {
+      return null;
     }
 
-    return {
-      annotation: {
+    return (
+      createClickAnnotationMetadata({
         frameWidth: bounds.width,
         frameHeight: bounds.height,
         pointX: relative.x,
         pointY: relative.y,
-      },
-      relative,
-    };
-  }
-
-  private computeRelativeDisplayCoordinates(
-    screenCoordinates: { x: number; y: number },
-    bounds: { x: number; y: number; width: number; height: number }
-  ): { x: number; y: number } | null {
-    const relativeX = screenCoordinates.x - bounds.x;
-    const relativeY = screenCoordinates.y - bounds.y;
-    if (
-      relativeX < 0 ||
-      relativeY < 0 ||
-      relativeX > bounds.width ||
-      relativeY > bounds.height
-    ) {
-      return null;
-    }
-    return { x: relativeX, y: relativeY };
+        label: `Display ${options.display.id} click`,
+        text: `Click at (${options.screenCoordinates.x}, ${options.screenCoordinates.y})`,
+      }) ?? null
+    );
   }
 
   private findDisplayForPoint(

@@ -177,28 +177,11 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         });
       }
 
-      // Capture screenshot after bounds change
-      let screenshot = null;
-      try {
-        const updatedWindow = await this.desktopService.getWindowById(windowId, bundleId);
-        if (updatedWindow) {
-          screenshot = await this.captureWindowScreenshot(updatedWindow, context, {
-            appName,
-            bundleId,
-            recordLatest: true,
-          });
-        }
-      } catch (error: any) {
-        console.warn('⚠️ [SetWindowBounds] Failed to capture screenshot after resize:', error);
-      }
-
       const changedProps = [];
       if (args.x !== undefined) changedProps.push(`x: ${newBounds.x}`);
       if (args.y !== undefined) changedProps.push(`y: ${newBounds.y}`);
       if (args.width !== undefined) changedProps.push(`width: ${newBounds.width}`);
       if (args.height !== undefined) changedProps.push(`height: ${newBounds.height}`);
-
-      const screenshotPath = screenshot?.screenshotPath;
 
       const successSummary =
         `Window bounds updated for ${appName}` +
@@ -207,7 +190,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         `\n**Changes:** ${changedProps.join(', ')}` +
         `\n**New Bounds:** x:${newBounds.x}, y:${newBounds.y}, ${newBounds.width}×${newBounds.height}` +
         (ensureVisible ? '\n**Ensure Visible:** true' : '') +
-        (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : '');
+        `\n\nNeed a visual confirmation? Run \`1p_app_view\`.`;
 
       return this.formatSuccessResult(
         successSummary,
@@ -219,7 +202,6 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
           newBounds,
           ensureVisible,
           desktopAppleBundleId: bundleId,
-          screenshotPath,
         },
         {
           bundleId,

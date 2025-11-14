@@ -216,42 +216,6 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         });
       }
 
-      let screenshot = null;
-      if (bundleId) {
-        try {
-          if (windowId !== undefined) {
-            const window = await this.desktopService.getWindowById(windowId, bundleId);
-            if (window) {
-              screenshot = await this.captureWindowScreenshot(window, context, {
-                appName,
-                bundleId,
-                recordLatest: true,
-              });
-            }
-          }
-
-          if (!screenshot) {
-            screenshot = await this.captureApplicationScreenshot(bundleId, context, {
-              appName,
-            });
-          }
-        } catch (error: any) {
-          console.warn('⚠️ [AppMenuSelect] Failed to capture screenshot after menu selection:', error);
-        }
-      }
-
-      let menuBarCapture = null;
-      try {
-        menuBarCapture = await this.captureMenuBarRegion(context, {
-          height: menuBar === 'system' ? 160 : 120,
-        });
-      } catch (error: any) {
-        console.warn('⚠️ [AppMenuSelect] Failed to capture menu bar after selection:', error);
-      }
-
-      const screenshotPath = screenshot?.screenshotPath;
-      const menuBarPath = menuBarCapture?.screenshotPath;
-
       const successSummary =
         `Menu item selected in ${appName}` +
         `\n\n**Menu Path:** ${formattedPath}` +
@@ -261,8 +225,7 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         (windowId !== undefined ? `\n**Window ID:** ${windowId}` : '') +
         (includeHidden ? '\n**Include Hidden:** true' : '') +
         (!exactMatch ? '\n**Exact Match:** false' : '') +
-        (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : '') +
-        (menuBarPath ? `\n\n📍 Menu bar snapshot at \`${menuBarPath}\`` : '');
+        `\n\nNeed to inspect the UI? Run \`1p_app_view\`.`;
 
       return this.formatSuccessResult(
         successSummary,
@@ -276,15 +239,12 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
           includeHidden,
           exactMatch,
           desktopAppleBundleId: bundleId,
-          screenshotPath,
-          menuBarScreenshotPath: menuBarPath,
         },
         {
           bundleId,
           appName,
           menuBar,
           menuPath,
-          menuBarCapturePath: menuBarPath,
           action: 'menu-select',
         }
       );

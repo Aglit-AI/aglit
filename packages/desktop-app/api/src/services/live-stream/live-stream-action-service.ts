@@ -100,6 +100,11 @@ export class LiveStreamActionService {
     );
 
     const now = Date.now();
+    const annotationMetadata =
+      toolResult._meta?.annotation && typeof toolResult._meta.annotation === 'object'
+        ? toolResult._meta.annotation
+        : undefined;
+
     const actionData = {
       type: toolResult._meta.action,
       timestamp: now,
@@ -130,6 +135,7 @@ export class LiveStreamActionService {
           statusMessage: actionDescription,
           lastAction: actionData,
           actionHistory, // Store full history for frame scrubbing
+          ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
         },
       },
     });

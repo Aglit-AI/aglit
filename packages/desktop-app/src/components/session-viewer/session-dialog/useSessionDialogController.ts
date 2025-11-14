@@ -4316,8 +4316,8 @@ export function useSessionDialogController({
             );
           }
         }
-        if (event.pendingApprovals && event.pendingApprovals.length > 0) {
-          setPendingToolApproval(prev => prev); // keep state, but stop spinner
+        const pendingApprovals = (event as { pendingApprovals?: unknown }).pendingApprovals;
+        if (Array.isArray(pendingApprovals) && pendingApprovals.length > 0) {
           setLoading(false);
         }
         return;

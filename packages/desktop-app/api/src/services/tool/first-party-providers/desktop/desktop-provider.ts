@@ -168,23 +168,6 @@ export class DesktopProvider {
       // Execute the tool
       let result = await tool.execute(args, context);
 
-      if (tool instanceof BaseDesktopTool) {
-        const meta = (result?._meta as Record<string, unknown> | undefined) ?? {};
-        const bundleId =
-          (typeof tool.desktopAppleBundleId === 'string' && tool.desktopAppleBundleId) ||
-          (typeof meta.desktopAppleBundleId === 'string'
-            ? (meta.desktopAppleBundleId as string)
-            : undefined);
-        const appName = typeof meta.appName === 'string' ? (meta.appName as string) : undefined;
-
-        if (bundleId) {
-          result = await tool.augmentWithScreenshotHint(result, context, {
-            bundleId,
-            appName,
-          });
-        }
-      }
-
       return result;
     } catch (error) {
       console.error(`❌ [DesktopProvider] Error in ${toolName}:`, error);

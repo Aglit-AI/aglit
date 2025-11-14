@@ -2,7 +2,6 @@ import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
@@ -14,6 +13,7 @@ import {
   inferTextFormatFromPath,
   isBinaryFilePath,
   normalizeInputPath,
+  persistFilePreviewAsset,
   resolveAbsoluteFilePath,
 } from './file-tool-utils';
 
@@ -21,8 +21,6 @@ interface ShowFileArgs {
   file_path: string;
   terminal_id?: string;
 }
-
-const storageManager = new FileStorageManager();
 
 export class ShowFileTool {
   get name(): string {
@@ -131,11 +129,13 @@ Use this when you want the UI to surface a file preview (text or image) alongsid
     let screenshotPath: string | undefined;
 
     if (isBinaryFilePath(absolutePath)) {
-      const { sessionAssetUri, sharedPath, mimeType, mediaKind } = await this.persistBinaryPreview(
-        absolutePath,
+      const { sessionAssetUri, sharedPath } = await persistFilePreviewAsset({
+        sourcePath: absolutePath,
         agentId,
-        sessionId
-      );
+        sessionId,
+      });
+      const mimeType = inferMimeTypeFromPath(absolutePath);
+      const mediaKind = mimeType.startsWith('video') ? 'video' : 'image';
 
       const linkUri = sessionAssetUri ?? sharedPath;
       if (linkUri) {
@@ -157,18 +157,19 @@ Use this when you want the UI to surface a file preview (text or image) alongsid
         title: displayName,
         status: 'ended',
         message: `Preview ready (${fileSizeLabel})`,
-        media: {
-          kind: mediaKind,
-          path: linkUri ?? undefined,
-          mimeType,
-          label: displayName,
-          metadata: {
-            ...metadataBase,
-            sessionAssetUri,
-            sharedPath,
-            operation: 'file_show',
+          media: {
+            kind: mediaKind,
+            path: linkUri ?? undefined,
+            mimeType,
+            label: displayName,
+            metadata: {
+              ...metadataBase,
+              sessionAssetUri,
+              sharedPath,
+              mimeType,
+              operation: 'file_show',
+            },
           },
-        },
       };
     } else {
       const fileContents = fs.readFileSync(absolutePath, 'utf8');
@@ -214,74 +215,4 @@ Use this when you want the UI to surface a file preview (text or image) alongsid
     });
   }
 
-  private async persistBinaryPreview(
-    sourcePath: string,
-    agentId: string,
-    sessionId: string
-  ): Promise<{
-    sessionAssetUri?: string;
-    sharedPath?: string;
-    mimeType: string;
-    mediaKind: 'image' | 'video';
-  }> {
-    const ext = path.extname(sourcePath).toLowerCase();
-    const mimeType = inferMimeTypeFromPath(sourcePath);
-    const mediaKind = mimeType.startsWith('video') ? 'video' : 'image';
-
-    const targetDir = storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'terminal', 'shared-files'],
-      { ensureDirectory: true }
-    );
-
-    await fs.promises.mkdir(targetDir, { recursive: true });
-    const uniqueName = `${Date.now()}-${path.basename(sourcePath)}`;
-    const destination = path.join(targetDir, uniqueName);
-    await fs.promises.copyFile(sourcePath, destination);
-
-    const encodedAgent = encodeURIComponent(agentId);
-    const encodedSession = encodeURIComponent(sessionId);
-    const encodedName = encodeURIComponent(uniqueName);
-    const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/terminal/shared-files/${encodedName}`;
-    const sharedPath = `~/.aglit-ai/agents/${agentId}/sessions/${sessionId}/terminal/shared-files/${uniqueName}`;
-
-    console.log('[ShowFileTool] Copied asset for preview', {
-      sourcePath,
-      destination,
-      sessionAssetUri,
-    });
-
-    return {
-      sessionAssetUri,
-      sharedPath,
-      mimeType: mimeType || this.mimeTypeFromExtension(ext),
-      mediaKind,
-    };
-  }
-
-  private mimeTypeFromExtension(ext: string): string {
-    switch (ext) {
-      case '.jpg':
-      case '.jpeg':
-        return 'image/jpeg';
-      case '.png':
-        return 'image/png';
-      case '.gif':
-        return 'image/gif';
-      case '.bmp':
-        return 'image/bmp';
-      case '.webp':
-        return 'image/webp';
-      case '.svg':
-        return 'image/svg+xml';
-      case '.mp4':
-      case '.m4v':
-        return 'video/mp4';
-      case '.mov':
-        return 'video/quicktime';
-      case '.webm':
-        return 'video/webm';
-      default:
-        return 'application/octet-stream';
-    }
-  }
 }

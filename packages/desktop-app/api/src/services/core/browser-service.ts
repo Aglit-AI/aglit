@@ -100,6 +100,21 @@ export interface BrowserSession {
   selfAutomationAppId?: string;
 }
 
+export interface ManualCaptureArtifacts {
+  capturePath: string;
+  captureAssetPath?: string;
+  screenshotPath?: string | null;
+  screenshotAssetPath?: string;
+  consoleLogsPath?: string;
+  consoleLogsAssetPath?: string;
+  networkRequestsPath?: string;
+  networkRequestsAssetPath?: string;
+  userActionsPath?: string;
+  userActionsAssetPath?: string;
+  traceZipPath?: string | null;
+  traceZipAssetPath?: string;
+}
+
 interface ChromeProcessInfo {
   pid: number;
   debuggingPort?: number;
@@ -196,14 +211,14 @@ export interface BrowserSessionPathDetails {
   screenshotPath: string;
   networkRequestsPath: string;
   consoleLogsPath: string;
-  pageMetadataPath: string;
+  pageHtmlPath?: string;
   userActionsPath: string;
   hostPaths?: {
     sessionPath: string;
     screenshotPath: string;
     networkRequestsPath: string;
     consoleLogsPath: string;
-    pageMetadataPath: string;
+    pageHtmlPath?: string;
     userActionsPath: string;
   };
 }
@@ -214,7 +229,6 @@ export interface BrowserCapturePathDetails {
   indexHtmlPath: string;
   networkRequestsPath: string;
   consoleLogsPath: string;
-  pageMetadataPath: string;
   traceZipPath?: string;
   hostPaths?: {
     capturePath: string;
@@ -222,7 +236,6 @@ export interface BrowserCapturePathDetails {
     indexHtmlPath: string;
     networkRequestsPath: string;
     consoleLogsPath: string;
-    pageMetadataPath: string;
     traceZipPath?: string;
   };
 }
@@ -306,6 +319,7 @@ export class BrowserService {
   private static readonly MAX_NETWORK_FILES = 200; // Max network files to keep
 
   public static readonly TOOL_TIMEOUT_MS = 30000; // Hard ceiling for tool operations
+  public static readonly DEFAULT_NAVIGATION_TIMEOUT_MS = 15000;
   private static readonly SCREENSHOT_TIMEOUT_MS = 10000; // Abort screenshot capture if it stalls to keep tools responsive (increased from 5000ms)
   private static readonly WARMUP_FOCUS_DURATION_MS = 100; // Minimal delay to ensure page loads in view
   private static readonly POST_NAVIGATION_FOCUS_DELAY_MS = 0; // No delay - page just needs to be visible
@@ -323,6 +337,8 @@ export class BrowserService {
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
   private agentActiveSessions: Map<string, Map<string, string>> = new Map();
+  private manualCaptureSessions: Map<string, { startedAt: number; browserId: string }>
+    = new Map();
   private screencastSessions: Map<
     string,
     {
@@ -2787,10 +2803,45 @@ app.on('window-all-closed', () => {
 
       console.log(`🌐 [BrowserService] Navigating to: ${url}`);
 
-      await session.page.goto(url, {
-        waitUntil: 'domcontentloaded',
-        timeout: options.timeoutMs || 30000,
-      });
+      const navigationTimeout = Math.min(
+        typeof options.timeoutMs === 'number'
+          ? options.timeoutMs
+          : BrowserService.DEFAULT_NAVIGATION_TIMEOUT_MS,
+        BrowserService.TOOL_TIMEOUT_MS
+      );
+
+      const previousUrl = (() => {
+        try {
+          return session.page.url();
+        } catch {
+          return '';
+        }
+      })();
+
+      try {
+        await session.page.goto(url, {
+          waitUntil: 'commit',
+          timeout: navigationTimeout,
+        });
+      } catch (navError) {
+        const message = navError instanceof Error ? navError.message : String(navError);
+        const timedOut = /Timeout/i.test(message);
+        const currentUrlAfterError = (() => {
+          try {
+            return session.page.url();
+          } catch {
+            return '';
+          }
+        })();
+
+        if (timedOut && currentUrlAfterError && currentUrlAfterError !== previousUrl) {
+          console.warn(
+            `⚠️ [BrowserService] Navigation to ${url} hit timeout after ${navigationTimeout}ms; continuing with current page (${currentUrlAfterError}).`
+          );
+        } else {
+          throw navError;
+        }
+      }
 
       // Add post-navigation delay to ensure browser stays in focus for rendering/recording
       const postNavDelay = BrowserService.POST_NAVIGATION_FOCUS_DELAY_MS;
@@ -2958,6 +3009,44 @@ app.on('window-all-closed', () => {
     return { capturePath, traceZipPath };
   }
 
+  async startManualCaptureSession(sessionId: string): Promise<void> {
+    const session = this.requireSession(sessionId);
+    if (this.manualCaptureSessions.has(sessionId)) {
+      console.log(`ℹ️ [BrowserService] Manual capture already active for session ${sessionId}`);
+      return;
+    }
+    this.manualCaptureSessions.set(sessionId, {
+      startedAt: Date.now(),
+      browserId: session.browserId,
+    });
+    console.log(`🎬 [BrowserService] Manual capture started for session ${sessionId}`);
+  }
+
+  async completeManualCaptureSession(sessionId: string, url?: string): Promise<ManualCaptureArtifacts> {
+    if (!this.manualCaptureSessions.has(sessionId)) {
+      throw new Error(
+        'No manual capture is active for this browser session. Call 1p_browser_start_capture first.'
+      );
+    }
+    const session = this.requireSession(sessionId);
+    const { capturePath, traceZipPath } = await this.saveFullPageCapture(sessionId, url);
+
+    if (session.tracingSupported && session.tracingActive) {
+      try {
+        await this.takeTraceSnapshot(sessionId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to capture trace snapshot after manual capture for ${sessionId}:`,
+          error
+        );
+      }
+    }
+
+    const artifacts = await this.describeManualCaptureArtifacts(session, capturePath, traceZipPath);
+    this.manualCaptureSessions.delete(sessionId);
+    return artifacts;
+  }
+
   /**
    * Trigger background page capture (fire-and-forget)
    * Use this helper in browser tools after state-changing operations
@@ -2967,15 +3056,21 @@ app.on('window-all-closed', () => {
       try {
         const logPrefix = toolName ? `[${toolName}]` : '[BackgroundCapture]';
         console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
-        await this.saveFullPageCapture(sessionId, url);
-        const session = this.findSession(sessionId);
-        if (session?.tracingSupported && session.tracingActive) {
-          await this.takeTraceSnapshot(sessionId);
-        } else {
-          console.log(
-            `ℹ️ ${logPrefix} Tracing inactive for session ${sessionId}; skipping trace snapshot.`
-          );
-        }
+        const session = this.requireSession(sessionId);
+        const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+        const captureUrl = (() => {
+          if (typeof url === 'string' && url.trim().length > 0) {
+            return url.trim();
+          }
+          try {
+            const current = session.page.url();
+            return current && current.length > 0 ? current : 'about:blank';
+          } catch {
+            return 'about:blank';
+          }
+        })();
+
+        await this.saveCurrentPageData(session, sessionPath, captureUrl);
         console.log(`✅ ${logPrefix} Background capture completed`);
       } catch (error) {
         console.warn(`⚠️ ${toolName || 'BackgroundCapture'} Background capture failed:`, error);
@@ -6011,6 +6106,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Capture screenshot
       const screenshotPath = await this.captureScreenshot(session.sessionId, sessionPath);
 
+      await this.savePageHtmlSnapshot(session, path.join(sessionPath, 'index.html'));
+
       const metadata = {
         originalUrl: url,
         finalUrl: currentUrl,
@@ -6908,22 +7005,25 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const hostNetworkPath = path.join(sessionPath, 'network-requests');
     const hostConsolePath = path.join(sessionPath, 'console-logs.json');
-    const hostMetadataPath = path.join(sessionPath, 'page-metadata.json');
+    const hostHtmlCandidate = path.join(sessionPath, 'index.html');
+    const hostHtmlPath = fs.existsSync(hostHtmlCandidate) ? hostHtmlCandidate : undefined;
     const hostActionsPath = path.join(sessionPath, 'user-actions.json');
+
+    const sharedHtmlPath = hostHtmlPath ? this.toPreferredSharedPath(hostHtmlPath) : undefined;
 
     return {
       sessionPath: this.toPreferredSharedPath(sessionPath),
       screenshotPath: this.toPreferredSharedPath(hostScreenshotPath),
       networkRequestsPath: this.toPreferredSharedPath(hostNetworkPath),
       consoleLogsPath: this.toPreferredSharedPath(hostConsolePath),
-      pageMetadataPath: this.toPreferredSharedPath(hostMetadataPath),
+      pageHtmlPath: sharedHtmlPath,
       userActionsPath: this.toPreferredSharedPath(hostActionsPath),
       hostPaths: {
         sessionPath,
         screenshotPath: hostScreenshotPath,
         networkRequestsPath: hostNetworkPath,
         consoleLogsPath: hostConsolePath,
-        pageMetadataPath: hostMetadataPath,
+        ...(hostHtmlPath ? { pageHtmlPath: hostHtmlPath } : {}),
         userActionsPath: hostActionsPath,
       },
     };
@@ -6941,15 +7041,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const indexHost = path.join(hostCapturePath, 'index.html');
     const networkHost = path.join(hostCapturePath, 'network-requests');
     const consoleHost = path.join(hostCapturePath, 'console-logs.json');
-    const metadataHost = path.join(hostCapturePath, 'page-metadata.json');
-
     return {
       capturePath: this.toPreferredSharedPath(hostCapturePath),
       screenshotPath: this.toPreferredSharedPath(screenshotHost),
       indexHtmlPath: this.toPreferredSharedPath(indexHost),
       networkRequestsPath: this.toPreferredSharedPath(networkHost),
       consoleLogsPath: this.toPreferredSharedPath(consoleHost),
-      pageMetadataPath: this.toPreferredSharedPath(metadataHost),
       traceZipPath: hostTraceZipPath ? this.toPreferredSharedPath(hostTraceZipPath) : undefined,
       hostPaths: {
         capturePath: hostCapturePath,
@@ -6957,7 +7054,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         indexHtmlPath: indexHost,
         networkRequestsPath: networkHost,
         consoleLogsPath: consoleHost,
-        pageMetadataPath: metadataHost,
         traceZipPath: hostTraceZipPath ?? undefined,
       },
     };
@@ -7483,10 +7579,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
     }
 
-    const pageMetadataPath =
-      metadata.paths?.session?.pageMetadataPath ?? metadata.paths?.capture?.pageMetadataPath;
-    if (pageMetadataPath) {
-      lines.push(`Page Metadata at: ${pageMetadataPath}`);
+    const pageHtmlPath =
+      metadata.paths?.session?.pageHtmlPath ?? metadata.paths?.capture?.indexHtmlPath;
+    if (pageHtmlPath) {
+      lines.push(`Page HTML at: ${pageHtmlPath}`);
     }
 
     if (metadata.humanReadableContent) {
@@ -7513,8 +7609,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
     try {
       const targetCapturePath = capturePaths.hostPaths?.capturePath ?? capturePaths.capturePath;
       const targetHtmlPath = capturePaths.hostPaths?.indexHtmlPath ?? capturePaths.indexHtmlPath;
-      const targetMetadataPath =
-        capturePaths.hostPaths?.pageMetadataPath ?? capturePaths.pageMetadataPath;
+      const targetMetadataPath = targetCapturePath
+        ? path.join(targetCapturePath, 'page-metadata.json')
+        : undefined;
 
       await fs.promises.mkdir(targetCapturePath, { recursive: true });
 
@@ -7535,14 +7632,16 @@ Remember: This data persists until the browser session is closed. Use it to unde
         viewport: session.page.viewportSize(),
       };
 
-      try {
-        await fs.promises.writeFile(
-          targetMetadataPath,
-          JSON.stringify(metadataPayload, null, 2),
-          'utf-8'
-        );
-      } catch (error) {
-        console.warn(`⚠️ [BrowserService] Failed to write capture metadata: ${error}`);
+      if (targetMetadataPath) {
+        try {
+          await fs.promises.writeFile(
+            targetMetadataPath,
+            JSON.stringify(metadataPayload, null, 2),
+            'utf-8'
+          );
+        } catch (error) {
+          console.warn(`⚠️ [BrowserService] Failed to write capture metadata: ${error}`);
+        }
       }
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to ensure capture artifacts: ${error}`);
@@ -8068,11 +8167,24 @@ Remember: This data persists until the browser session is closed. Use it to unde
       this.saveCurrentConsoleLogs(session, sessionPath),
       this.saveUserActions(session, sessionPath),
       this.captureScreenshot(session.sessionId, sessionPath),
+      this.savePageHtmlSnapshot(session, path.join(sessionPath, 'index.html')),
     ]);
 
     console.log(
       `📄 [BrowserService] Saved current page data: console-logs.json, user-actions.json, screenshots, and refreshed network-requests/ artifacts.`
     );
+  }
+
+  private async savePageHtmlSnapshot(
+    session: BrowserSession,
+    targetFile: string
+  ): Promise<void> {
+    try {
+      const htmlContent = await session.page.content();
+      await fs.promises.writeFile(targetFile, htmlContent, 'utf-8');
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to save page HTML snapshot: ${error}`);
+    }
   }
 
   /**
@@ -8105,6 +8217,101 @@ Remember: This data persists until the browser session is closed. Use it to unde
     await this.generateClaudeAnalysisGuide(sessionPath);
 
     return { capturePath, traceZipPath };
+  }
+
+  private async describeManualCaptureArtifacts(
+    session: BrowserSession,
+    capturePath: string,
+    traceZipPath: string | null
+  ): Promise<ManualCaptureArtifacts> {
+    const exists = async (target: string | null | undefined): Promise<boolean> => {
+      if (!target) {
+        return false;
+      }
+      try {
+        await fs.promises.access(target, fs.constants.F_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const networkRequestsPath = path.join(capturePath, 'network-requests');
+    const consoleLogsPath = path.join(capturePath, 'console-logs.json');
+    const userActionsPath = path.join(capturePath, 'user-actions.json');
+
+    const screenshotPath = await this.findLatestScreenshotInCapture(capturePath);
+
+    const artifacts: ManualCaptureArtifacts = {
+      capturePath,
+      captureAssetPath: this.toSessionAssetUri(capturePath),
+      traceZipPath,
+      traceZipAssetPath: this.toSessionAssetUri(traceZipPath ?? undefined),
+    };
+
+    if (await exists(networkRequestsPath)) {
+      artifacts.networkRequestsPath = networkRequestsPath;
+      artifacts.networkRequestsAssetPath = this.toSessionAssetUri(networkRequestsPath);
+    }
+
+    if (await exists(consoleLogsPath)) {
+      artifacts.consoleLogsPath = consoleLogsPath;
+      artifacts.consoleLogsAssetPath = this.toSessionAssetUri(consoleLogsPath);
+    }
+
+    if (await exists(userActionsPath)) {
+      artifacts.userActionsPath = userActionsPath;
+      artifacts.userActionsAssetPath = this.toSessionAssetUri(userActionsPath);
+    }
+
+    if (await exists(screenshotPath)) {
+      artifacts.screenshotPath = screenshotPath;
+      artifacts.screenshotAssetPath = this.toSessionAssetUri(screenshotPath ?? undefined);
+    }
+
+    return artifacts;
+  }
+
+  private async findLatestScreenshotInCapture(capturePath: string): Promise<string | null> {
+    const screenshotsRoot = path.join(capturePath, 'screenshots');
+    try {
+      const domainFolders = await fs.promises.readdir(screenshotsRoot);
+      let latest: { path: string; mtime: number } | null = null;
+
+      for (const domain of domainFolders) {
+        const domainPath = path.join(screenshotsRoot, domain);
+        let domainStat: fs.Stats;
+        try {
+          domainStat = await fs.promises.stat(domainPath);
+        } catch {
+          continue;
+        }
+        if (!domainStat.isDirectory()) {
+          continue;
+        }
+
+        const files = await fs.promises.readdir(domainPath);
+        for (const file of files) {
+          const filePath = path.join(domainPath, file);
+          let fileStat: fs.Stats;
+          try {
+            fileStat = await fs.promises.stat(filePath);
+          } catch {
+            continue;
+          }
+          if (!fileStat.isFile()) {
+            continue;
+          }
+          if (!latest || fileStat.mtimeMs > latest.mtime) {
+            latest = { path: filePath, mtime: fileStat.mtimeMs };
+          }
+        }
+      }
+
+      return latest?.path ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -1,19 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { fileURLToPath, pathToFileURL } from 'url';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
 import type { BrowserToolMetadata } from '../../../core/browser-service';
 
-const SYNC_SCREENSHOT_TIMEOUT_MS = 3500;
-const SCREENSHOT_TIMEOUT_TOKEN = Symbol('browser-screenshot-timeout');
-
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
-type ResourceLinkContent = Extract<ToolContentItem, { type: 'resource_link' }>;
 
 interface BrowserResourceEntry {
   displayPath: string;
@@ -22,8 +14,7 @@ interface BrowserResourceEntry {
 
 interface BrowserResourceSummary {
   capture?: BrowserResourceEntry;
-  screenshot?: BrowserResourceEntry;
-  pageMetadata?: BrowserResourceEntry;
+  pageHtml?: BrowserResourceEntry;
   consoleLogs?: BrowserResourceEntry;
   userActions?: BrowserResourceEntry;
   networkRequests?: BrowserResourceEntry;
@@ -158,36 +149,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
     }
 
-    const describe = (label: string, entry?: BrowserResourceEntry) => {
-      if (!entry) {
-        return;
-      }
-      lines.push(`• ${label}: \`${entry.displayPath}\``);
-    };
-
-    describe('Capture folder', resources.capture);
-    describe('Screenshot', resources.screenshot);
-    describe('Page snapshot', resources.pageMetadata);
-    describe('Console logs', resources.consoleLogs);
-    describe('User actions', resources.userActions);
-    describe('Network requests', resources.networkRequests);
-    describe('Trace ZIP', resources.trace);
-
-    lines.push('');
-
-    const preview = metadataPreview?.trim();
-    if (preview && preview.length > 0) {
-      const MAX_PREVIEW = 2000;
-      const truncatedPreview =
-        preview.length > MAX_PREVIEW
-          ? `${preview.slice(0, MAX_PREVIEW)}\n… (truncated ${(
-              preview.length - MAX_PREVIEW
-            ).toLocaleString()} characters)`
-          : preview;
-      lines.push('**HTML Preview**', '```html', truncatedPreview, '```');
-    } else {
-      lines.push('_No HTML preview available._');
-    }
+    lines.push('Need a visual snapshot? Run `1p_browser_view` to capture one on demand.');
 
     return {
       message: lines.join('\n'),
@@ -225,16 +187,8 @@ export abstract class BaseBrowserTool extends BaseTool {
       )
     );
     assign(
-      'screenshot',
-      this.resolveResourcePath(
-        capturePaths?.screenshotPath,
-        meta.screenshotPath,
-        sessionPaths.screenshotPath
-      )
-    );
-    assign(
-      'pageMetadata',
-      this.resolveResourcePath(capturePaths?.pageMetadataPath, sessionPaths.pageMetadataPath)
+      'pageHtml',
+      this.resolveResourcePath(capturePaths?.indexHtmlPath, sessionPaths.pageHtmlPath)
     );
     assign(
       'consoleLogs',
@@ -245,15 +199,12 @@ export abstract class BaseBrowserTool extends BaseTool {
       )
     );
     assign('userActions', this.resolveResourcePath(sessionPaths.userActionsPath));
-    assign(
-      'networkRequests',
-      this.resolveResourcePath(
-        capturePaths?.networkRequestsPath,
-        meta.networkRequestsPath,
-        sessionPaths.networkRequestsPath
-      )
-    );
-    assign('trace', this.resolveResourcePath(capturePaths?.traceZipPath, meta.traceZipPath));
+    if (capturePaths?.networkRequestsPath) {
+      assign('networkRequests', this.resolveResourcePath(capturePaths.networkRequestsPath));
+    }
+    if (capturePaths?.traceZipPath || meta.traceZipPath) {
+      assign('trace', this.resolveResourcePath(capturePaths?.traceZipPath, meta.traceZipPath));
+    }
 
     return summary;
   }
@@ -311,12 +262,14 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
     }
 
-    return this.attachCaptureData(
+    const resultWithCapture = await this.attachCaptureData(
       runResult.result,
       captureData,
       originalContent,
       runResult.sessionId
     );
+
+    return this.stripScreenshotMetadata(resultWithCapture);
   }
 
   private async ensureConsoleStreamingForSessions(
@@ -400,32 +353,6 @@ export abstract class BaseBrowserTool extends BaseTool {
       const entry = entriesMap.get(id) ?? { sessionId: id };
       const captureUrl = captureUrls[index];
 
-      // Capture a lightweight screenshot synchronously so the response can include an image immediately.
-      if (!entry.capturePath) {
-        try {
-          const screenshotPromise = this.browserService.captureScreenshot(id);
-          const screenshotResult = await Promise.race([
-            screenshotPromise,
-            new Promise<symbol>(resolve =>
-              setTimeout(() => resolve(SCREENSHOT_TIMEOUT_TOKEN), SYNC_SCREENSHOT_TIMEOUT_MS)
-            ),
-          ]);
-
-          if (screenshotResult === SCREENSHOT_TIMEOUT_TOKEN) {
-            entry.captureError = entry.captureError ?? 'Screenshot capture timed out.';
-            void screenshotPromise.catch(() => undefined);
-          } else {
-            const screenshotPath = screenshotResult as string | null;
-            if (screenshotPath) {
-              entry.capturePath = path.dirname(screenshotPath);
-              entry.captureError = undefined;
-            }
-          }
-        } catch (error) {
-          entry.captureError = error instanceof Error ? error.message : String(error);
-        }
-      }
-
       // Kick off full capture + trace snapshot in the background to avoid blocking tool completion.
       try {
         this.browserService.triggerBackgroundCapture(id, captureUrl, this.constructor.name);
@@ -442,6 +369,65 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     return { entries: Array.from(entriesMap.values()) };
+  }
+
+  private stripScreenshotMetadata(result: CallToolResult): CallToolResult {
+    let sanitized = result;
+
+    if (result.metadata && typeof result.metadata === 'object') {
+      sanitized = {
+        ...sanitized,
+        metadata: this.removeScreenshotPaths(result.metadata as Record<string, unknown>, true),
+      };
+    }
+
+    if (result._meta && typeof result._meta === 'object') {
+      sanitized = {
+        ...sanitized,
+        _meta: this.removeScreenshotPaths(result._meta as Record<string, unknown>, false),
+      };
+    }
+
+    return sanitized;
+  }
+
+  private removeScreenshotPaths(
+    source: Record<string, unknown>,
+    includePathMetadata: boolean
+  ): Record<string, unknown> {
+    const clone: Record<string, unknown> = { ...source };
+
+    if ('screenshotPath' in clone) {
+      delete clone.screenshotPath;
+    }
+
+    if (clone.capture && typeof clone.capture === 'object' && clone.capture !== null) {
+      clone.capture = this.removeScreenshotPaths(
+        clone.capture as Record<string, unknown>,
+        includePathMetadata
+      );
+    }
+
+    if (clone.paths && typeof clone.paths === 'object' && clone.paths !== null) {
+      const paths = clone.paths as Record<string, unknown>;
+      const pathsClone: Record<string, unknown> = { ...paths };
+
+      const deleteSegmentScreenshot = (key: string) => {
+        const segment = pathsClone[key];
+        if (segment && typeof segment === 'object' && 'screenshotPath' in (segment as any)) {
+          const updated = { ...(segment as Record<string, unknown>) };
+          delete updated.screenshotPath;
+          pathsClone[key] = updated;
+        }
+      };
+
+      deleteSegmentScreenshot('session');
+      deleteSegmentScreenshot('capture');
+
+      clone.paths = pathsClone;
+    }
+
+    return clone;
   }
 
   private async attachCaptureData(
@@ -462,249 +448,14 @@ export abstract class BaseBrowserTool extends BaseTool {
       };
     }
 
-    const metaFlags = (updatedResult._meta as Record<string, unknown>) || {};
-    const includeScreenshot = metaFlags.suppressScreenshot !== true;
-
-    let screenshotContent: ResourceLinkContent | null = null;
-
-    if (includeScreenshot) {
-      const capturedLinks = await this.buildScreenshotContents(captureData);
-      if (capturedLinks.length > 0) {
-        screenshotContent = capturedLinks[0];
-      } else {
-        screenshotContent = await this.loadScreenshotFromMetadata(updatedResult);
-        if (!screenshotContent) {
-          screenshotContent = await this.captureFreshScreenshot(sessionIdentifier);
-        }
-      }
-    }
-
-    const finalContent: ToolContentItem[] = originalContent.length > 0 ? [...originalContent] : [];
-
-    if (screenshotContent) {
-      const screenshotItem = screenshotContent;
-      const hasEquivalentScreenshot = finalContent.some(item => {
-        if (!item || typeof item !== 'object' || item.type !== 'resource_link') {
-          return false;
-        }
-        const existingLink = item as ResourceLinkContent;
-        const existingMeta = existingLink._meta as Record<string, unknown> | undefined;
-        const candidateMeta = screenshotItem._meta as Record<string, unknown> | undefined;
-        const existingHost =
-          (existingMeta?.hostScreenshotPath as string) ??
-          (typeof existingMeta?.screenshotPath === 'string'
-            ? (existingMeta.screenshotPath as string)
-            : null);
-        const candidateHost =
-          (candidateMeta?.hostScreenshotPath as string) ??
-          (typeof candidateMeta?.screenshotPath === 'string'
-            ? (candidateMeta.screenshotPath as string)
-            : null);
-        if (existingHost && candidateHost && existingHost === candidateHost) {
-          return true;
-        }
-        return existingLink.uri === screenshotItem.uri;
-      });
-
-      if (!hasEquivalentScreenshot) {
-        finalContent.push(screenshotItem);
-      }
-    }
-
-    if (finalContent.length === 0) {
+    if (!originalContent.length) {
       return updatedResult;
     }
 
     return {
       ...updatedResult,
-      content: finalContent,
+      content: originalContent,
     };
-  }
-
-  private normalizeSessionIdentifiers(sessionIdentifier?: string | string[] | null): string[] {
-    if (!sessionIdentifier) {
-      return [];
-    }
-
-    if (Array.isArray(sessionIdentifier)) {
-      return sessionIdentifier.filter(
-        (value): value is string => typeof value === 'string' && value.trim().length > 0
-      );
-    }
-
-    if (typeof sessionIdentifier === 'string' && sessionIdentifier.trim().length > 0) {
-      return [sessionIdentifier];
-    }
-
-    return [];
-  }
-
-  private async captureFreshScreenshot(
-    sessionIdentifier?: string | string[] | null
-  ): Promise<ResourceLinkContent | null> {
-    const sessionIds = this.normalizeSessionIdentifiers(sessionIdentifier);
-    for (const sessionId of sessionIds) {
-      try {
-        const screenshotPath = await this.browserService.captureScreenshot(sessionId);
-        if (!screenshotPath) {
-          continue;
-        }
-        const content = await this.buildScreenshotContentFromPath(screenshotPath, sessionId);
-        if (content) {
-          return content;
-        }
-      } catch (error) {
-        console.warn('⚠️ [BaseBrowserTool] Failed to capture fresh screenshot:', error);
-      }
-    }
-    return null;
-  }
-
-  private async loadScreenshotFromMetadata(
-    result: CallToolResult
-  ): Promise<ResourceLinkContent | null> {
-    const candidates = this.collectScreenshotCandidatePaths(result);
-    if (candidates.length === 0) {
-      return null;
-    }
-
-    const sessionId = this.resolveSessionId(result);
-
-    for (const candidate of candidates) {
-      const content = await this.buildScreenshotContentFromPath(candidate, sessionId);
-      if (content) {
-        return content;
-      }
-    }
-
-    return null;
-  }
-
-  private collectScreenshotCandidatePaths(result: CallToolResult): string[] {
-    const candidates = new Set<string>();
-    const metadata = (result.metadata as any) || {};
-    const metaPaths = (metadata.paths as any) || {};
-    const metaCapture = (metadata.capture as any) || {};
-
-    this.addScreenshotCandidate(candidates, metadata.screenshotPath);
-    this.addScreenshotCandidate(candidates, metaPaths.screenshotPath);
-    this.addScreenshotCandidate(candidates, metaPaths.session?.screenshotPath);
-    this.addScreenshotCandidate(candidates, metaPaths.session?.sessionPath, true);
-    this.addScreenshotCandidate(candidates, metaCapture.capturePath, true);
-    if (Array.isArray(metaCapture.entries)) {
-      for (const entry of metaCapture.entries) {
-        this.addScreenshotCandidate(candidates, entry?.capturePath, true);
-      }
-    }
-
-    const meta = (result._meta as any) || {};
-    const metaPaths2 = (meta.paths as any) || {};
-    const metaCapture2 = (meta.capture as any) || {};
-
-    this.addScreenshotCandidate(candidates, meta.screenshotPath);
-    this.addScreenshotCandidate(candidates, metaPaths2.screenshotPath);
-    this.addScreenshotCandidate(candidates, metaPaths2.session?.screenshotPath);
-    this.addScreenshotCandidate(candidates, metaPaths2.session?.sessionPath, true);
-    this.addScreenshotCandidate(candidates, metaCapture2.capturePath, true);
-    if (Array.isArray(metaCapture2.entries)) {
-      for (const entry of metaCapture2.entries) {
-        this.addScreenshotCandidate(candidates, entry?.capturePath, true);
-      }
-    }
-
-    return Array.from(candidates);
-  }
-
-  private addScreenshotCandidate(
-    candidates: Set<string>,
-    value: unknown,
-    treatAsDirectory = false
-  ): void {
-    if (typeof value !== 'string') {
-      return;
-    }
-
-    const trimmed = value.trim();
-    if (!trimmed) {
-      return;
-    }
-
-    const normalized = trimmed.replace(/\\/g, '/');
-    candidates.add(normalized);
-
-    if (treatAsDirectory || !/\.(png|jpe?g|webp)$/i.test(normalized)) {
-      candidates.add(path.join(normalized, 'screenshot.png'));
-    }
-  }
-
-  private async buildScreenshotContentFromPath(
-    candidatePath: string,
-    sessionId?: string
-  ): Promise<ResourceLinkContent | null> {
-    const hostPath = this.resolveScreenshotCandidatePath(candidatePath);
-    if (!hostPath) {
-      return null;
-    }
-
-    try {
-      const stats = await fs.promises.stat(hostPath);
-      if (!stats.isFile()) {
-        return null;
-      }
-      await fs.promises.access(hostPath, fs.constants.R_OK);
-    } catch {
-      return null;
-    }
-
-    const fileUrl = pathToFileURL(hostPath).toString();
-    const sessionAssetUri = this.browserService.toSessionAssetUri(hostPath);
-    const sharedPath = this.browserService.toSharedPath(hostPath);
-    const label = sharedPath ?? path.basename(hostPath);
-
-    return {
-      type: 'resource_link',
-      name: 'Screenshot',
-      uri: sessionAssetUri ?? fileUrl,
-      mimeType: 'image/webp',
-      description: label,
-      _meta: {
-        sessionId,
-        screenshotPath: sharedPath ?? hostPath,
-        hostScreenshotPath: hostPath,
-        source: 'browser_auto_capture',
-        'x-type': 'image',
-        'x-type-subtype': 'image',
-      },
-    } as ResourceLinkContent;
-  }
-
-  private resolveScreenshotCandidatePath(candidatePath: string): string | null {
-    if (typeof candidatePath !== 'string') {
-      return null;
-    }
-
-    const trimmed = candidatePath.trim();
-    if (!trimmed) {
-      return null;
-    }
-
-    if (trimmed.startsWith('file://')) {
-      try {
-        return fileURLToPath(trimmed);
-      } catch {
-        return null;
-      }
-    }
-
-    if (trimmed === '~') {
-      return os.homedir();
-    }
-
-    if (/^~[\\/]/.test(trimmed)) {
-      return path.join(os.homedir(), trimmed.slice(2));
-    }
-
-    return trimmed;
   }
 
   private resolveSessionId(result: CallToolResult): string | undefined {
@@ -757,35 +508,4 @@ export abstract class BaseBrowserTool extends BaseTool {
     return captureMeta;
   }
 
-  private async buildScreenshotContents(
-    captureData?: BrowserToolCaptureData
-  ): Promise<ResourceLinkContent[]> {
-    if (!captureData || captureData.entries.length === 0) {
-      return [];
-    }
-
-    const seenPaths = new Set<string>();
-    const contents: ResourceLinkContent[] = [];
-
-    for (const entry of captureData.entries) {
-      if (!entry.capturePath) {
-        continue;
-      }
-
-      const screenshotPath = path.join(entry.capturePath, 'screenshot.webp');
-      if (seenPaths.has(screenshotPath)) {
-        continue;
-      }
-
-      const link = await this.buildScreenshotContentFromPath(screenshotPath, entry.sessionId);
-      if (!link) {
-        continue;
-      }
-
-      contents.push(link);
-      seenPaths.add(screenshotPath);
-    }
-
-    return contents;
-  }
 }

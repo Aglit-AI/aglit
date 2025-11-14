@@ -27,7 +27,6 @@ import {
   Download,
   Earth,
   Home,
-  Monitor,
   Puzzle,
   Settings,
   Shield,
@@ -553,7 +552,7 @@ export function Sidebar({
     },
   ];
 
-  const securityGroupViews: View[] = ['security-computer', 'security-sessions', 'browser', 'container'];
+  const securityGroupViews: View[] = ['security-sessions', 'browser', 'container'];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
   const [securityExpanded, setSecurityExpanded] = React.useState<boolean>(
     () => isSecuritySectionActive
@@ -572,10 +571,10 @@ export function Sidebar({
     title: string;
   }> = [
     {
-      view: 'security-computer',
-      label: 'Computer',
-      Icon: Monitor,
-      title: 'Use this computer for agent execution',
+      view: 'security-sessions',
+      label: 'Sessions',
+      Icon: Smartphone,
+      title: 'Active remote sessions and 2FA approvals',
     },
     {
       view: 'browser',
@@ -588,12 +587,6 @@ export function Sidebar({
       label: 'Containers',
       Icon: ContainerIcon,
       title: 'Managed terminal containers',
-    },
-    {
-      view: 'security-sessions',
-      label: 'Sessions',
-      Icon: Smartphone,
-      title: 'Active remote sessions and 2FA approvals',
     },
   ];
 
@@ -761,15 +754,15 @@ export function Sidebar({
               <button
                 onClick={() => {
                   if (collapsed) {
-                    // onNavigate?.('security-computer');
+                    // onNavigate?.('security-sessions');
                     return;
                   }
                   setSecurityExpanded(prev => !prev);
                   if (!securityExpanded && !isSecuritySectionActive) {
-                    // onNavigate?.('security-computer');
+                    // onNavigate?.('security-sessions');
                   }
                 }}
-                className={`${navButtonClass('security-computer', { manualActive: false })} hover:-translate-y-[1px]`}
+                className={`${navButtonClass('security-sessions', { manualActive: false })} hover:-translate-y-[1px]`}
                 title={collapsed ? 'Security' : undefined}
               >
                 <Shield

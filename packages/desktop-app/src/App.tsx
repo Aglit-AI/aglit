@@ -21,7 +21,6 @@ import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
-import { SecurityComputerPage } from './pages/security/SecurityComputerPage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import {
@@ -534,7 +533,7 @@ export default function App() {
   }, [handleSidebarClick]);
 
   const handleOpenSecuritySettings = useCallback(() => {
-    handleSidebarClick('security-computer');
+    handleSidebarClick('security-sessions');
   }, [handleSidebarClick]);
 
   const handleCancelNavigation = useCallback(() => {
@@ -582,7 +581,7 @@ export default function App() {
       return;
     }
 
-    if (currentView === 'security-computer' || currentView === 'security-sessions') {
+    if (currentView === 'security-sessions') {
       setVmHealthStatus('idle');
       setVmHealthMessage(null);
       return;
@@ -662,7 +661,6 @@ export default function App() {
   const showVmAlert =
     runInVm &&
     vmHealthStatus === 'unreachable' &&
-    currentView !== 'security-computer' &&
     currentView !== 'security-sessions';
 
   return (
@@ -724,8 +722,9 @@ export default function App() {
                           <div className="flex-1 space-y-1">
                             <p className="font-semibold">Could not connect to VM</p>
                             <p className="leading-relaxed text-red-100/90">
-                              Please ensure your VM is running, or open Security → Computer to switch back
-                              to <span className="font-medium">This Computer</span>.
+                              Please ensure your VM is running. Switching back to{' '}
+                              <span className="font-medium">This Computer</span> from Security settings is
+                              temporarily disabled while we stabilize desktop streaming.
                             </p>
                             {vmHealthMessage && (
                               <p className="text-xs text-red-100/70">{vmHealthMessage}</p>
@@ -738,7 +737,7 @@ export default function App() {
                             onClick={handleOpenSecuritySettings}
                             className="inline-flex items-center rounded-md border border-red-300/60 bg-red-800/40 px-3 py-1.5 text-xs font-medium text-red-50 transition-colors hover:bg-red-700/60"
                           >
-                            Open Security Settings
+                            Open Security Sessions
                           </button>
                         </div>
                       </div>
@@ -777,11 +776,6 @@ export default function App() {
                   {currentView === 'tools-mcps' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <McpToolsPage />
-                    </div>
-                  )}
-                  {currentView === 'security-computer' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <SecurityComputerPage />
                     </div>
                   )}
                   {currentView === 'security-sessions' && (

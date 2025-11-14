@@ -22,11 +22,30 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. This forks the browser profile and storage it has. If the user needs to persist a login, hint to the user to open the browser profile under the security tab and have the user login. This tool automatically captures:\n- Screenshot for visual analysis\n- Complete Playwright trace (network traffic, console logs, DOM snapshots, user actions)\n- Page HTML and metadata\n\nThe response includes paths to captured data:\n- `capturePath`: Directory containing all capture files\n- `screenshotPath`: Screenshot showing current page state  \n- `consoleLogsPath`: Browser console output (JSON file)\n- `traceZipPath`: Complete Playwright trace ZIP (when available)\n\nIMPORTANT: To extract network requests or other data from the page:\n1. Look for `trace-*.zip` files in the `capturePath` directory\n2. Use terminal commands to extract data: `unzip -p trace-*.zip trace.network | jq '.events[] | select(.method == \"GET\")'`\n3. The trace ZIP contains: network requests/responses, console logs, DOM snapshots, screenshots, and user action timeline\n4. This is more reliable than using execute_javascript to scrape the rendered page.";
+    return [
+      "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. This forks the browser profile and storage it has. If the user needs to persist a login, hint to the user to open the browser profile under the security tab and have the user login.",
+      '',
+      'This tool automatically captures:',
+      '- Complete Playwright trace (network traffic, console logs, DOM snapshots, user actions)',
+      '- Page HTML and metadata',
+      '',
+      'The response includes paths to captured data:',
+      '- capturePath: Directory containing all capture files',
+      '- consoleLogsPath: Browser console output (JSON file)',
+      '- traceZipPath: Complete Playwright trace ZIP (when available)',
+      '',
+      'Need to visually inspect the page? Run `1p_browser_view` to grab an on-demand screenshot so transcripts stay lean.',
+      '',
+      'IMPORTANT: To extract network requests or other data from the page:',
+      '1. Look for `trace-*.zip` files in the capturePath directory',
+      '2. Use terminal commands to extract data: `unzip -p trace-*.zip trace.network | jq \' .events[] | select(.method == \\"GET\\") \'`',
+      '3. The trace ZIP contains: network requests/responses, console logs, DOM snapshots, screenshots, and user action timeline',
+      '4. This is more reliable than using execute_javascript to scrape the rendered page.',
+    ].join('\n');
   }
 
   get shortDescription(): string {
-    return 'Navigate to websites and capture screenshots';
+    return 'Navigate to websites and collect traces';
   }
 
   get categories(): string[] {
@@ -59,6 +78,11 @@ export class NavigateTool extends BaseBrowserTool {
           description:
             'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
           default: 0,
+        },
+        start_capture: {
+          type: 'boolean',
+          description:
+            'When true, automatically begin a manual capture after navigation. Call 1p_browser_stop_capture later to collect artifacts.',
         },
       },
       required: ['url'],
@@ -106,7 +130,7 @@ export class NavigateTool extends BaseBrowserTool {
       sessionId = this.browserService.generateSessionId();
     }
 
-    const timeoutCap = BrowserService.TOOL_TIMEOUT_MS;
+    const timeoutCap = BrowserService.DEFAULT_NAVIGATION_TIMEOUT_MS;
     const timeoutMs =
       typeof args.timeout_ms === 'number'
         ? Math.max(1000, Math.min(args.timeout_ms, timeoutCap))
@@ -173,6 +197,11 @@ export class NavigateTool extends BaseBrowserTool {
         metadata.source = 'automation';
       }
 
+      const startCaptureRequested = args?.start_capture === true;
+      if (startCaptureRequested) {
+        await this.browserService.startManualCaptureSession(resolvedSessionId);
+      }
+
       const summary = this.buildBrowserActionSummary({
         actionLabel: 'Navigate',
         browserId,
@@ -186,11 +215,17 @@ export class NavigateTool extends BaseBrowserTool {
         ],
       });
 
+      let summaryMessage = summary.message;
+      if (startCaptureRequested) {
+        summaryMessage +=
+          '\n\n📸 Manual capture activated. Run 1p_browser_stop_capture when you want to collect the artifacts.';
+      }
+
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: summary.message,
+            text: summaryMessage,
           },
         ],
         isError: false,
@@ -198,6 +233,7 @@ export class NavigateTool extends BaseBrowserTool {
           browserId,
           url: navigationResult.url,
           title: navigationResult.title,
+          manualCaptureActive: startCaptureRequested || undefined,
           resources: summary.resources,
         },
         metadata: {
