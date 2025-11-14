@@ -1,9 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { container, inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 import { PlaywrightTextProcessor, TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
+import { deriveBrowserStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
 
 /**
  * Type tool - types text into input elements and provides page overview
@@ -206,7 +208,7 @@ Session: ${metadata.sessionId}`;
           url: currentUrl,
           title,
           timestamp: metadata.timestamp,
-          typedText: args.text,
+          text: args.text,
           typeResult,
           humanReadableContent: metadata.humanReadableContent,
           // Full page text for analysis tools
@@ -230,8 +232,42 @@ Session: ${metadata.sessionId}`;
         },
       };
 
+      const previewText =
+        typeof args.text === 'string'
+          ? args.text.length > 120
+            ? `${args.text.slice(0, 120)}…`
+            : args.text
+          : '';
+
+      const finalResult: CallToolResult = {
+        ...result,
+        _meta: {
+          ...(result._meta ?? {}),
+          annotation: {
+            type: 'type',
+            preview: previewText,
+            length: typeof args.text === 'string' ? args.text.length : 0,
+          },
+        },
+      };
+
+      if (context?.agentId && context?.sessionId && browserId) {
+        try {
+          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamId = deriveBrowserStreamId(context.sessionId, { browserId });
+          await liveStreamActionService.annotateLiveStreamWithAction(
+            context.agentId,
+            context.sessionId,
+            streamId,
+            finalResult
+          );
+        } catch (error) {
+          console.warn('⚠️  [BrowserType] Failed to annotate live stream:', error);
+        }
+      }
+
       return {
-        result,
+        result: finalResult,
         sessionId,
         captureUrl: currentUrl,
       };

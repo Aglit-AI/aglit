@@ -60,9 +60,27 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   ROOT_AGENT,
 ];
 
-const DEFAULT_TOOL_TIMEOUT_SECONDS = 30;
-const MIN_TOOL_TIMEOUT_SECONDS = 5;
-const MAX_TOOL_TIMEOUT_SECONDS = 120;
+const MIN_TOOL_TIMEOUT_SECONDS = 1;
+const MAX_TOOL_TIMEOUT_SECONDS = Number.POSITIVE_INFINITY;
+
+const parseDefaultToolTimeout = (raw?: string | null): number | null => {
+  if (!raw || !raw.trim()) {
+    return null;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'inf' || normalized === 'infinite' || normalized === 'infinity') {
+    return null;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return null;
+  }
+  return Math.round(parsed);
+};
+
+const GLOBAL_TOOL_TIMEOUT_SECONDS = parseDefaultToolTimeout(
+  process.env.AGLIT_DEFAULT_TOOL_TIMEOUT_SECONDS ?? null
+);
 
 const liveStreamStateCache: Map<string, Record<string, any>> = new Map();
 
@@ -89,6 +107,51 @@ export class AgentManagementService {
     });
 
     // Note: initializeAsync() must be called explicitly after construction
+  }
+
+  private normalizeTimeoutSeconds(value: unknown): number | null | undefined {
+    if (value === undefined) {
+      return undefined;
+    }
+    if (value === null) {
+      return null;
+    }
+    if (typeof value !== 'number' || Number.isNaN(value)) {
+      return undefined;
+    }
+    if (!Number.isFinite(value) || value <= 0) {
+      return null;
+    }
+    const rounded = Math.round(value);
+    if (rounded <= 0) {
+      return null;
+    }
+    return Math.max(MIN_TOOL_TIMEOUT_SECONDS, rounded);
+  }
+
+  private resolveToolTimeoutMillis(
+    agentConfig: AgentConfig | null | undefined,
+    toolId?: string
+  ): number | null {
+    if (toolId && agentConfig?.toolIdToAgentSpecificToolContext) {
+      const perToolSeconds = this.normalizeTimeoutSeconds(
+        agentConfig.toolIdToAgentSpecificToolContext[toolId]?.timeoutSeconds
+      );
+      if (perToolSeconds !== undefined) {
+        return perToolSeconds === null ? null : perToolSeconds * 1000;
+      }
+    }
+
+    const agentSeconds = this.normalizeTimeoutSeconds(agentConfig?.toolTimeoutSeconds);
+    if (agentSeconds !== undefined) {
+      return agentSeconds === null ? null : agentSeconds * 1000;
+    }
+
+    if (GLOBAL_TOOL_TIMEOUT_SECONDS === null) {
+      return null;
+    }
+
+    return GLOBAL_TOOL_TIMEOUT_SECONDS * 1000;
   }
 
   private normalizeAgentAssets(assets?: AgentAsset[] | null): AgentAsset[] {
@@ -135,18 +198,6 @@ export class AgentManagementService {
 
   setToolsProviderService(service: ToolsProviderService): void {
     this.toolsProviderService = service;
-  }
-
-  private resolveToolTimeoutSeconds(agentConfig: AgentConfig): number {
-    const configuredSeconds =
-      typeof agentConfig.toolTimeoutSeconds === 'number'
-        ? agentConfig.toolTimeoutSeconds
-        : DEFAULT_TOOL_TIMEOUT_SECONDS;
-    const roundedSeconds = Math.round(configuredSeconds);
-    return Math.min(
-      MAX_TOOL_TIMEOUT_SECONDS,
-      Math.max(MIN_TOOL_TIMEOUT_SECONDS, roundedSeconds)
-    );
   }
 
   private requireToolsProviderService(): ToolsProviderService {
@@ -1289,10 +1340,10 @@ export class AgentManagementService {
       }
     }
 
-    if (agentConfig.toolTimeoutSeconds === null) {
-      agentConfig.toolTimeoutSeconds = undefined;
-    } else if (agentConfig.toolTimeoutSeconds !== undefined) {
-      if (
+    if (agentConfig.toolTimeoutSeconds !== undefined) {
+      if (agentConfig.toolTimeoutSeconds === null) {
+        agentConfig.toolTimeoutSeconds = null;
+      } else if (
         typeof agentConfig.toolTimeoutSeconds !== 'number' ||
         Number.isNaN(agentConfig.toolTimeoutSeconds)
       ) {
@@ -1678,55 +1729,61 @@ export class AgentManagementService {
           return;
         }
 
-        const normalizedTimeoutSeconds = this.resolveToolTimeoutSeconds(agentConfig);
-        const toolTimeoutMs = normalizedTimeoutSeconds * 1000;
+        const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName);
+        const toolTimeoutSeconds =
+          toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
+        const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
         let timeoutHandle: NodeJS.Timeout | null = null;
-        const timeoutPromise = new Promise<CallToolResult>((_, reject) => {
-          timeoutHandle = setTimeout(() => {
-            reject(new Error(`Tool execution timed out after ${normalizedTimeoutSeconds}s`));
-          }, toolTimeoutMs);
-        });
+        let timeoutPromise: Promise<CallToolResult> | null = null;
+        if (toolTimeoutMs !== null) {
+          timeoutPromise = new Promise<CallToolResult>((_, reject) => {
+            timeoutHandle = setTimeout(() => {
+              reject(new Error(`Tool execution timed out after ${timeoutLabel}`));
+            }, toolTimeoutMs);
+          });
+        }
 
         verboseLog(
-          `🔧 [AgentManagementService] Starting streaming tool execution: ${toolName} (timeout: ${normalizedTimeoutSeconds}s)`
+          `🔧 [AgentManagementService] Starting streaming tool execution: ${toolName} (timeout: ${timeoutLabel})`
         );
 
         try {
           // Execute tool with streaming callback using typed method
-          const result = await Promise.race([
-            toolsProviderService.executeTool(
-              toolName, // Use toolName which is the full tool ID
-              args,
-              {
-                agentId,
-                toolContext: requestToolContext,
-                sessionId: requestSessionId,
-                timeoutMs: toolTimeoutMs,
-                streamUpdate: (type: string, data: any) => {
-                  const payload = { type, data };
-                  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+          const executePromise = toolsProviderService.executeTool(
+            toolName, // Use toolName which is the full tool ID
+            args,
+            {
+              agentId,
+              toolContext: requestToolContext,
+              sessionId: requestSessionId,
+              timeoutMs: toolTimeoutMs ?? undefined,
+              streamUpdate: (type: string, data: any) => {
+                const payload = { type, data };
+                res.write(`data: ${JSON.stringify(payload)}\n\n`);
 
-                  // Maintain backward-compatibility with MCP progress notifications when token supplied
-                  if (progressToken) {
-                    const progressNotification = {
-                      jsonrpc: '2.0',
-                      method: 'notifications/progress',
-                      params: {
-                        progressToken,
-                        progress:
-                          data?.progress ??
-                          ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
-                        total: data?.totalFiles || 100,
-                        message: data?.status || data?.message || `${type}: Processing...`,
-                      },
-                    };
-                    res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
-                  }
-                },
+                // Maintain backward-compatibility with MCP progress notifications when token supplied
+                if (progressToken) {
+                  const progressNotification = {
+                    jsonrpc: '2.0',
+                    method: 'notifications/progress',
+                    params: {
+                      progressToken,
+                      progress:
+                        data?.progress ??
+                        ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
+                      total: data?.totalFiles || 100,
+                      message: data?.status || data?.message || `${type}: Processing...`,
+                    },
+                  };
+                  res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
+                }
               }
-            ),
-            timeoutPromise,
-          ]);
+            }
+          );
+
+          const result = timeoutPromise
+            ? await Promise.race([executePromise, timeoutPromise])
+            : await executePromise;
 
           // Result should already be in MCP format
           const mcpResult: CallToolResult = result;
@@ -1838,10 +1895,12 @@ export class AgentManagementService {
         }
 
         // Non-streaming execution using typed method with agent-configured timeout
-        const normalizedTimeoutSeconds = this.resolveToolTimeoutSeconds(agentConfig);
-        const toolTimeoutMs = normalizedTimeoutSeconds * 1000;
+        const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName);
+        const toolTimeoutSeconds =
+          toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
+        const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
         verboseLog(
-          `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${normalizedTimeoutSeconds}s)`
+          `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${timeoutLabel})`
         );
 
         toolExecutionIdForNonStreaming = crypto.randomUUID();
@@ -1899,14 +1958,16 @@ export class AgentManagementService {
         }
 
         let timeoutHandle: NodeJS.Timeout | null = null;
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          timeoutHandle = setTimeout(() => {
-            console.error(
-              `⏱️  [AgentManagementService] Tool timeout: ${toolName} (${normalizedTimeoutSeconds}s)`
-            );
-            reject(new Error(`Tool execution timed out after ${normalizedTimeoutSeconds}s`));
-          }, toolTimeoutMs);
-        });
+        let timeoutPromise: Promise<CallToolResult> | null = null;
+        if (toolTimeoutMs !== null) {
+          timeoutPromise = new Promise<CallToolResult>((_, reject) => {
+            timeoutHandle = setTimeout(() => {
+              const errorMessage = `Tool execution timed out after ${timeoutLabel}`;
+              console.error(`⏱️  [AgentManagementService] Tool timeout: ${toolName} (${timeoutLabel})`);
+              reject(new Error(errorMessage));
+            }, toolTimeoutMs);
+          });
+        }
 
         let result: CallToolResult;
         try {
@@ -1914,21 +1975,21 @@ export class AgentManagementService {
             agentId,
             toolContext: requestToolContext,
             sessionId: requestSessionId,
-            timeoutMs: toolTimeoutMs,
+            timeoutMs: toolTimeoutMs ?? undefined,
           };
           console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
             toolName,
             contextAgentId: executionContext.agentId,
             contextSessionId: executionContext.sessionId,
           });
-          result = await Promise.race([
-            toolsProviderService.executeTool(
-              toolName, // Use toolName which is the full tool ID
-              args,
-              executionContext
-            ),
-            timeoutPromise,
-          ]);
+          const executionPromise = toolsProviderService.executeTool(
+            toolName, // Use toolName which is the full tool ID
+            args,
+            executionContext
+          );
+          result = timeoutPromise
+            ? await Promise.race([executionPromise, timeoutPromise])
+            : await executionPromise;
         } finally {
           if (timeoutHandle) {
             clearTimeout(timeoutHandle);
@@ -2556,10 +2617,10 @@ export class AgentManagementService {
       );
     }
 
-    const normalizedTimeoutSeconds = agentConfig
-      ? this.resolveToolTimeoutSeconds(agentConfig)
-      : DEFAULT_TOOL_TIMEOUT_SECONDS;
-    const toolTimeoutMs = normalizedTimeoutSeconds * 1000;
+    const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig ?? null, resolvedToolId);
+    const toolTimeoutSeconds =
+      toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
+    const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
 
     const pausedAction = toSessionPausedAction(entry);
 
@@ -2575,7 +2636,7 @@ export class AgentManagementService {
         toolName: resolvedToolId,
         hasSSEResponse: !!sseResponse,
         sseResponseWritableEnded: sseResponse?.writableEnded,
-        timeoutSeconds: normalizedTimeoutSeconds,
+        timeoutSeconds: toolTimeoutSeconds ?? null,
       }
     );
 
@@ -2583,25 +2644,28 @@ export class AgentManagementService {
     void (async () => {
       const toolStartTime = Date.now();
       let timeoutHandle: NodeJS.Timeout | null = null;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => {
-          console.error(
-            `⏱️  [AgentManagementService] Approved tool timed out: ${resolvedToolId} (${normalizedTimeoutSeconds}s)`
-          );
-          reject(new Error(`Tool execution timed out after ${normalizedTimeoutSeconds}s`));
-        }, toolTimeoutMs);
-      });
+      let timeoutPromise: Promise<CallToolResult> | null = null;
+      if (toolTimeoutMs !== null) {
+        timeoutPromise = new Promise<CallToolResult>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            console.error(
+              `⏱️  [AgentManagementService] Approved tool timed out: ${resolvedToolId} (${timeoutLabel})`
+            );
+            reject(new Error(`Tool execution timed out after ${timeoutLabel}`));
+          }, toolTimeoutMs);
+        });
+      }
 
       try {
-        const result = await Promise.race([
-          toolsProviderService.executeTool(resolvedToolId, toolArgs, {
-            agentId,
-            sessionId,
-            timeoutMs: toolTimeoutMs,
-            toolContext: { autoExecute: true },
-          }),
-          timeoutPromise,
-        ]);
+        const executionPromise = toolsProviderService.executeTool(resolvedToolId, toolArgs, {
+          agentId,
+          sessionId,
+          timeoutMs: toolTimeoutMs ?? undefined,
+          toolContext: { autoExecute: true },
+        });
+        const result = timeoutPromise
+          ? await Promise.race([executionPromise, timeoutPromise])
+          : await executionPromise;
 
         if (sessionPath) {
           await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath, {
@@ -2615,7 +2679,7 @@ export class AgentManagementService {
           toolExecutionId,
           toolName: resolvedToolId,
           durationMs: Date.now() - toolStartTime,
-          timeoutSeconds: normalizedTimeoutSeconds,
+          timeoutSeconds: toolTimeoutSeconds ?? null,
         });
 
         // Send result through SSE response if available

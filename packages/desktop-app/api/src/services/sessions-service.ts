@@ -817,8 +817,12 @@ ${toolsList}
     target: Record<string, SessionLiveStreamSnapshot>,
     sessionPath: string
   ): void {
-    const eventsPath = path.join(sessionPath, 'live-stream', 'events.jsonl');
-    if (!fs.existsSync(eventsPath)) {
+    const candidatePaths = [
+      path.join(sessionPath, 'live-streams', 'events.jsonl'),
+      path.join(sessionPath, 'live-stream', 'events.jsonl'),
+    ];
+    const eventsPath = candidatePaths.find(p => fs.existsSync(p));
+    if (!eventsPath) {
       return;
     }
 

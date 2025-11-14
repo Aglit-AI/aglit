@@ -1,11 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import * as fs from 'fs/promises';
+import * as path from 'path';
 
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
+import { sessionFileMirrorService } from '../../../../utils/session-file-mirror-service';
 
 export class DesktopViewScreensTool extends BaseDesktopTool {
   get id(): string {
@@ -17,7 +18,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture the current state of every connected display and return per-screen screenshots plus metadata. Ideal for multi-monitor diagnostics or verifying desktop-wide automations. ⚠️ Each capture inlines base64 images and can consume tens of thousands of tokens—reserve it for visual bugs and lean on accessibility/metadata tools (e.g., `1p_app_accessibility_tree`, cursor/display introspection) whenever textual context is enough.';
+    return 'Capture the current state of every connected display and return per-screen screenshots plus metadata. Ideal for multi-monitor diagnostics or verifying desktop-wide automations. ⚠️ Captures are mirrored into the session workspace instead of embedding base64 blobs, so open the mirrored files with your provider\'s native viewer and prefer accessibility/metadata tools (e.g., `1p_app_accessibility_tree`) when pixels are unnecessary.';
   }
 
   get shortDescription(): string {
@@ -104,19 +105,33 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
 
       baseResult.content = baseResult.content ?? [];
       reusedFrames.forEach(frame => {
+        if (!frame.uri) {
+          return;
+        }
         baseResult.content!.push({
-          type: 'image',
-          mimeType: frame.mimeType,
-          data: frame.base64,
-          description: frame.label ?? undefined,
+          type: 'resource_link',
+          name:
+            frame.label ??
+            (typeof frame.displayId === 'number'
+              ? `Display ${frame.displayId}`
+              : 'Desktop Stream'),
+          description:
+            frame.label ??
+            (typeof frame.displayId === 'number'
+              ? `Display ${frame.displayId}`
+              : 'Desktop Stream'),
+          uri: frame.uri,
           _meta: {
+            'x-type-subtype': 'image',
             source: 'desktop_stream',
             streamId: frame.streamId,
             displayId: frame.displayId,
             screenshotPath: frame.screenshotPath,
+            sessionRelativePath: frame.sessionRelativePath,
+            sessionUri: frame.sessionUri,
             metadata: frame.metadata ?? null,
           },
-        } as any);
+        });
       });
 
       const finalResult = {
@@ -246,7 +261,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       desktopStreamLabel: 'Desktop Screen',
     });
 
-    // Add base64 encoded images for each capture
+    // Mirror each capture for downstream viewing
     baseResult.content = baseResult.content ?? [];
     for (const capture of captures) {
       const screenshotPath = capture.screenshot.screenshotPath;
@@ -254,50 +269,31 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         continue;
       }
 
-      try {
-        const buffer = await fs.readFile(screenshotPath);
-        const base64 = buffer.toString('base64');
+      const mirrorInfo = sessionFileMirrorService.mirrorFile(screenshotPath, context, {
+        subdirectory: path.join('desktop', 'screens'),
+      });
 
-        const mimeType =
-          format === 'webp' ? 'image/webp' : format === 'jpg' ? 'image/jpeg' : 'image/png';
-
-        // Add image content with base64 data (for Claude to see)
-        baseResult.content.push({
-          type: 'image',
-          mimeType,
-          data: base64,
-          description: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
-          _meta: {
-            source: 'desktop_view',
-            displayId: capture.displayId,
-            primary: capture.primary,
-            bounds: capture.bounds,
-            screenshotPath,
-          },
-        } as any);
-
-        // Add resource_link with data URI (for UI to render in tool dialog)
-        const dataUri = `data:${mimeType};base64,${base64}`;
-        baseResult.content.push({
-          type: 'resource_link',
-          name: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
-          description: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
-          uri: dataUri,
-          _meta: {
-            'x-type-subtype': 'image',
-            source: 'desktop_view',
-            displayId: capture.displayId,
-            primary: capture.primary,
-            bounds: capture.bounds,
-            screenshotPath,
-          },
-        });
-      } catch (error) {
-        console.warn(
-          `⚠️ [DesktopViewScreensTool] Failed to read screenshot for base64 encoding: ${screenshotPath}`,
-          error
-        );
+      if (!mirrorInfo) {
+        console.warn(`⚠️ [DesktopViewScreensTool] Failed to mirror screenshot: ${screenshotPath}`);
+        continue;
       }
+
+      baseResult.content.push({
+        type: 'resource_link',
+        name: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
+        description: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
+        uri: mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath,
+        _meta: {
+          'x-type-subtype': 'image',
+          source: 'desktop_view',
+          displayId: capture.displayId,
+          primary: capture.primary,
+          bounds: capture.bounds,
+          screenshotPath,
+          sessionRelativePath: mirrorInfo.sessionRelativePath,
+          sessionUri: mirrorInfo.sessionUri,
+        },
+      });
     }
 
     const finalResult = {
@@ -347,8 +343,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       streamId: string;
       displayId: number | null;
       label: string | null;
-      base64: string;
-      mimeType: string;
+      uri: string;
+      sessionRelativePath?: string;
+      sessionUri?: string;
       screenshotPath?: string;
       bounds?: { x: number; y: number; width: number; height: number } | null;
       metadata?: Record<string, unknown> | null;
@@ -368,8 +365,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         streamId: string;
         displayId: number | null;
         label: string | null;
-        base64: string;
-        mimeType: string;
+        uri: string;
+        sessionRelativePath?: string;
+        sessionUri?: string;
         screenshotPath?: string;
         bounds?: { x: number; y: number; width: number; height: number } | null;
         metadata?: Record<string, unknown> | null;
@@ -400,14 +398,13 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           continue;
         }
 
-        let base64: string;
-        try {
-          const buffer = await fs.readFile(localPath);
-          base64 = buffer.toString('base64');
-        } catch (error) {
+        const mirrorInfo = sessionFileMirrorService.mirrorFile(localPath, context, {
+          subdirectory: path.join('desktop', 'live-streams'),
+        });
+
+        if (!mirrorInfo) {
           console.warn(
-            `⚠️ [DesktopViewScreensTool] Failed to read live stream frame from ${localPath}:`,
-            error
+            `⚠️ [DesktopViewScreensTool] Failed to mirror live stream frame: ${localPath}`
           );
           continue;
         }
@@ -436,11 +433,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             (metadata?.streamLabel as string | undefined) ??
             (entry.title as string | undefined) ??
             (displayId !== null ? `Display ${displayId}` : null),
-          base64,
-          mimeType:
-            typeof media.mimeType === 'string' && media.mimeType.trim().length > 0
-              ? media.mimeType
-              : 'image/png',
+          uri: mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath,
+          sessionRelativePath: mirrorInfo.sessionRelativePath,
+          sessionUri: mirrorInfo.sessionUri,
           screenshotPath,
           bounds,
           metadata,

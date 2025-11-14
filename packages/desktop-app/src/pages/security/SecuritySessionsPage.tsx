@@ -93,58 +93,24 @@ const hasLocationCoordinates = (location?: RemoteSessionLocation | null): boolea
   return typeof location?.latitude === 'number' && typeof location?.longitude === 'number';
 };
 
-const buildOsmTileUrl = (latitude: number, longitude: number, zoom: number): string => {
-  const latRad = (latitude * Math.PI) / 180;
-  const n = 2 ** zoom;
-  const rawX = ((longitude + 180) / 360) * n;
-  const rawY =
-    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
-  const x = Math.min(Math.max(Math.floor(rawX), 0), n - 1);
-  const y = Math.min(Math.max(Math.floor(rawY), 0), n - 1);
-  return `https://tile.openstreetmap.org/${zoom}/${x}/${y}.png`;
-};
-
-const SessionLocationMap = ({ location }: { location: RemoteSessionLocation }) => {
-  const [mapFailed, setMapFailed] = useState(false);
-
-  if (!hasLocationCoordinates(location)) {
-    return null;
+const buildLocationDetails = (session: RemoteClientSession) => {
+  const details: { label: string; value: string }[] = [];
+  if (session.ipAddress && session.ipAddress.trim().length > 0) {
+    details.push({ label: 'Last known IP', value: session.ipAddress.trim() });
   }
-  const latitude = location.latitude!;
-  const longitude = location.longitude!;
-  const zoom = location.accuracyRadiusKm && location.accuracyRadiusKm < 50 ? 6 : 4;
-  const mapUrl = buildOsmTileUrl(latitude, longitude, zoom);
-
-  if (mapFailed) {
-    return (
-      <div className="rounded-2xl border border-blue-500/30 bg-blue-500/5 px-4 py-6 text-sm text-blue-100/80">
-        Map tiles couldn’t load (offline or blocked). Showing city text only.
-      </div>
-    );
+  if (session.location?.timezone) {
+    details.push({ label: 'Timezone', value: session.location.timezone });
   }
-
-  return (
-    <div className="relative overflow-hidden rounded-2xl border border-blue-500/30 bg-blue-500/5">
-      <img
-        src={mapUrl}
-        alt={`Map showing device near ${formatLocationLabel(location)}`}
-        className="h-64 w-full object-cover"
-        loading="lazy"
-        onError={() => setMapFailed(true)}
-      />
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <div className="flex flex-col items-center gap-1">
-          <span className="h-4 w-4 rounded-full border-2 border-white bg-red-500 shadow-lg" />
-          <span className="text-[10px] font-semibold uppercase tracking-[0.3em] text-white drop-shadow">
-            {formatLocationLabel(location)}
-          </span>
-        </div>
-      </div>
-      <div className="border-t border-blue-500/20 bg-blue-950/30 px-4 py-2 text-[10px] uppercase tracking-[0.3em] text-blue-200/60">
-        Map tiles © OpenStreetMap contributors
-      </div>
-    </div>
-  );
+  if (typeof session.location?.accuracyRadiusKm === 'number') {
+    details.push({ label: 'Accuracy radius', value: `${session.location.accuracyRadiusKm} km` });
+  }
+  if (hasLocationCoordinates(session.location)) {
+    details.push({
+      label: 'Coordinates',
+      value: `${session.location!.latitude!.toFixed(2)}, ${session.location!.longitude!.toFixed(2)}`,
+    });
+  }
+  return details;
 };
 
 const resolveDeviceIcon = (session: RemoteClientSession) => {
@@ -168,42 +134,47 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
 }) => {
   const session = item.session;
   const locationLabel = formatLocationLabel(session.location);
-  const locationHasCoordinates = hasLocationCoordinates(session.location);
   const deviceChallenges = challenges.filter(
     challenge => challenge.deviceFingerprint === session.deviceFingerprint
   );
+  const locationDetails = buildLocationDetails(session);
 
   return (
     <div className="space-y-6 py-6">
       <DetailSectionCard
         title="Device location"
-        description="Approximate city for this device based on the last known IP."
+        description="Approximate city based on the most recent IP we saw from this device."
       >
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-lg font-semibold text-blue-100">
             <MapPin className="h-5 w-5 text-blue-300" />
             <span>{locationLabel}</span>
           </div>
-          {session.ipAddress ? (
-            <p className="text-xs text-neutral-400">
-              Last IP {session.ipAddress} · Last active {formatDateTime(session.lastAccessedAt ?? session.createdAt)}
+          <div className="rounded-2xl border border-neutral-200/60 bg-white/70 p-4 text-sm text-neutral-600 dark:border-neutral-700/60 dark:bg-neutral-900/40 dark:text-neutral-300">
+            <p>
+              {session.ipAddress
+                ? `Last IP ${session.ipAddress}`
+                : 'IP address unavailable yet.'}
+              {session.lastAccessedAt || session.createdAt ? (
+                <>
+                  {' '}
+                  · Last active {formatDateTime(session.lastAccessedAt ?? session.createdAt)}
+                </>
+              ) : null}
             </p>
-          ) : null}
-          {locationHasCoordinates && session.location ? (
-            <SessionLocationMap location={session.location} />
-          ) : (
-            <div className="rounded-2xl border border-dashed border-blue-500/30 bg-blue-500/5 px-4 py-5 text-sm text-blue-100/70">
-              <p>We can’t render a map yet because the IP was private or missing.</p>
-              <p className="text-[11px] uppercase tracking-[0.3em] text-blue-200/80 mt-2">
-                Location refreshes when the device reconnects from a public network.
-              </p>
-            </div>
-          )}
-          <div className="text-[11px] text-neutral-500">
+            {locationDetails.length > 0 ? (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {locationDetails.map(detail => (
+                  <InfoRow key={detail.label} label={detail.label} value={detail.value} />
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <p className="text-[11px] text-neutral-500">
             {session.location?.resolvedAt
               ? `Location updated ${formatDateTime(session.location.resolvedAt)}`
-              : 'Location updates after the device connects again.'}
-          </div>
+              : 'Location updates after the device reconnects from a public network.'}
+          </p>
         </div>
       </DetailSectionCard>
 

@@ -57,6 +57,15 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 
+const DEFAULT_TOOL_RESPONSE_LIMIT_BYTES = 2048;
+const TOOL_RESPONSE_BYTE_LIMIT = (() => {
+  const raw = parseInt(process.env.AGLIT_TOOL_RESPONSE_LIMIT ?? '', 10);
+  if (Number.isFinite(raw) && raw > 0) {
+    return raw;
+  }
+  return DEFAULT_TOOL_RESPONSE_LIMIT_BYTES;
+})();
+
 export interface ExecuteInvocationHandlerDependencies {
   agentManagementService: AgentManagementService;
   sessionOrchestratorService: SessionOrchestratorService;
@@ -749,6 +758,25 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           const appPath = PathManager.getAppInstallationPath();
 
           let codexPromptForLogging: string | null = null;
+          let providerLogStream: fs.WriteStream | null = null;
+
+          const appendProviderLog = (channel: 'stdout' | 'stderr', data: string) => {
+            if (!providerLogStream || !data) {
+              return;
+            }
+            try {
+              const timestamp = new Date().toISOString();
+              providerLogStream.write(`[${channel.toUpperCase()} ${timestamp}] ${data}`);
+              if (!data.endsWith('\n')) {
+                providerLogStream.write('\n');
+              }
+            } catch (error) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to write provider log chunk:',
+                error
+              );
+            }
+          };
 
           if (effectiveProvider === 'codex') {
             const combinedPrompt = effectiveQuery;
@@ -761,6 +789,18 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             verboseLog(`   - Combined prompt preview: ${combinedPrompt.substring(0, 300)}...`);
 
             codexPromptForLogging = combinedPrompt;
+
+            const codexLogPath = path.join(sessionPath, 'codex-cli.log');
+            try {
+              providerLogStream = fs.createWriteStream(codexLogPath, { flags: 'a' });
+              providerLogStream?.write(
+                `\n=== Codex invocation started ${new Date().toISOString()} ===\n`
+              );
+              providerLogStream?.write(`[PROMPT PREVIEW] ${combinedPrompt.slice(0, 4000)}\n`);
+            } catch (error) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to open Codex log file:', error);
+              providerLogStream = null;
+            }
           }
 
           // Log the user's message to conversation.jsonl (unless suppressed)
@@ -2125,6 +2165,11 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             const resultPayload = toolData.response || toolData.result;
             const isError = toolData.isError || false;
+            const {
+              payload: limitedResultPayload,
+              truncated: responseTruncated,
+              originalSizeBytes: originalResponseBytes,
+            } = clampToolResponsePayload(resultPayload);
 
             const completionMetadata: Record<string, unknown> = {
               ...(toolExecutions[resolvedIndex]?.metadata || {}),
@@ -2141,12 +2186,18 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             if (isTerminalTool) {
               completionMetadata.isTerminalStream = true;
             }
+            if (responseTruncated) {
+              completionMetadata.truncatedResponseBytes = originalResponseBytes;
+              verboseLog(
+                `⚠️ [ProviderInvocationRouter] Truncated tool response for ${toolName} (${originalResponseBytes} bytes > ${TOOL_RESPONSE_BYTE_LIMIT})`
+              );
+            }
 
             toolExecutions[resolvedIndex] = {
               ...toolExecutions[resolvedIndex],
               toolName,
               arguments: toolArguments,
-              result: resultPayload,
+              result: limitedResultPayload,
               isError,
               timestamp: new Date(timestamp),
               metadata: completionMetadata,
@@ -2162,7 +2213,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               id: resolvedToolId,
               toolName,
               arguments: toolArguments,
-              result: resultPayload,
+              result: limitedResultPayload,
               isError,
               timestamp,
               metadata: completionMetadata,
@@ -2198,7 +2249,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 role: 'tool',
                 tool_name: toolName,
                 tool_use_id: resolvedToolId,
-                content: resultPayload || '',
+                content: limitedResultPayload || '',
                 arguments: toolArguments,
                 is_error: isError || false,
                 timestamp: new Date(timestamp).toISOString(),
@@ -2602,11 +2653,11 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const mimeType =
               (typeof resourceItem.mimeType === 'string' && resourceItem.mimeType) || 'image/png';
 
-            const imageItem = {
-              type: 'image',
-              mimeType,
-              data: base64,
-              description:
+    const imageItem = {
+      type: 'image',
+      mimeType,
+      data: base64,
+      description:
                 (typeof resourceItem.description === 'string' && resourceItem.description) ||
                 'Browser Screenshot',
               _meta: {
@@ -2616,11 +2667,92 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               },
             };
 
-            content.push(imageItem);
-            response.content = content;
-          };
+    content.push(imageItem);
+    response.content = content;
+  };
 
-          const finalizeCodexTool = (toolState: CodexToolExecutionState | null, rawResult: any) => {
+  const clampToolResponsePayload = (
+    payload: any
+  ): { payload: any; truncated: boolean; originalSizeBytes?: number } => {
+    if (payload === undefined || payload === null) {
+      return { payload, truncated: false };
+    }
+
+    if (!TOOL_RESPONSE_BYTE_LIMIT || TOOL_RESPONSE_BYTE_LIMIT <= 0) {
+      return { payload, truncated: false };
+    }
+
+    const isStringPayload = typeof payload === 'string';
+    let serialized: string;
+    try {
+      serialized = isStringPayload ? payload : JSON.stringify(payload);
+    } catch {
+      return { payload, truncated: false };
+    }
+
+    const byteLength = Buffer.byteLength(serialized, 'utf8');
+    if (byteLength <= TOOL_RESPONSE_BYTE_LIMIT) {
+      return { payload, truncated: false };
+    }
+
+    if (isStringPayload) {
+      const truncatedText = serialized.slice(0, Math.max(TOOL_RESPONSE_BYTE_LIMIT - 1, 0));
+      const message = `${truncatedText}…\n\n[truncated: ${byteLength} bytes > ${TOOL_RESPONSE_BYTE_LIMIT}-byte limit]`;
+      return {
+        payload: message,
+        truncated: true,
+        originalSizeBytes: byteLength,
+      };
+    }
+
+    const preservedContent: any[] = [];
+    const previewBudget = Math.max(
+      256,
+      Math.min(byteLength, Math.floor(TOOL_RESPONSE_BYTE_LIMIT / 2))
+    );
+    const previewSnippet = serialized.slice(0, previewBudget);
+    const previewText =
+      previewSnippet + (byteLength > previewBudget ? '…' : '');
+    preservedContent.push({
+      type: 'text',
+      text: `Preview (${previewBudget} of ${byteLength} bytes):\n${previewText}`,
+    });
+    if (Array.isArray(payload.content)) {
+      for (const item of payload.content) {
+        if (preservedContent.length >= 4) {
+          break;
+        }
+        if (item && typeof item === 'object' && item.type === 'resource_link') {
+          preservedContent.push(item);
+        }
+      }
+    }
+
+    preservedContent.push({
+      type: 'text',
+      text: `Original tool output was ${byteLength} bytes and exceeded the ${TOOL_RESPONSE_BYTE_LIMIT}-byte limit. Use the mirrored files above or rerun a narrower command to inspect the full contents.`,
+    });
+
+    const truncatedPayload = {
+      isError: Boolean(payload?.isError),
+      content: preservedContent,
+      _meta: {
+        ...(payload?._meta || {}),
+        truncated: true,
+        originalSizeBytes: byteLength,
+        responseLimitBytes: TOOL_RESPONSE_BYTE_LIMIT,
+        previewBytes: previewBudget,
+      },
+    };
+
+    return {
+      payload: truncatedPayload,
+      truncated: true,
+      originalSizeBytes: byteLength,
+    };
+  };
+
+  const finalizeCodexTool = (toolState: CodexToolExecutionState | null, rawResult: any) => {
             if (!toolState) return;
 
             try {
@@ -3508,6 +3640,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           );
           invocationHandle.stdout.on('data', (data: string | Buffer) => {
             const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+            appendProviderLog('stdout', chunk);
             const preview = chunk.length > 200 ? `${chunk.slice(0, 200)}…` : chunk;
             verboseLog(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
             handleStdoutChunk(chunk);
@@ -3536,6 +3669,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           invocationHandle.stderr.on('data', (data: string | Buffer) => {
             const rawErrorChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
             const chunk = stripAnsi(rawErrorChunk);
+            appendProviderLog('stderr', rawErrorChunk);
 
             // JSON mode: stderr is only for debug logs, don't send to frontend
             // All important events (tool executions, output) come through stdout as JSON
@@ -3585,6 +3719,22 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 error
               );
             });
+
+            if (providerLogStream) {
+              try {
+                providerLogStream?.write(
+                  `=== Codex invocation ended ${new Date().toISOString()} (exitCode=${childExitCode ?? 'unknown'}) ===\n`
+                );
+                providerLogStream?.end();
+              } catch (error) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Failed to close provider log stream:',
+                  error
+                );
+              } finally {
+                providerLogStream = null;
+              }
+            }
 
             if (watcher) {
               try {

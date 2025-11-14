@@ -26,9 +26,39 @@ import { DesktopService } from './desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import { deriveBrowserStreamId } from '../provider-invocation/execution/utils/tool-event-utils';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
+
+const DEVTOOLS_URL_PREFIXES = [
+  'devtools://',
+  'chrome-devtools://',
+  'chrome://devtools',
+  'edge-devtools://',
+];
+
+const isDevtoolsLikeUrl = (value?: string | null): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return DEVTOOLS_URL_PREFIXES.some(prefix => normalized.startsWith(prefix));
+};
+
+const safePageUrl = (page?: Page | null): string | undefined => {
+  if (!page) {
+    return undefined;
+  }
+  try {
+    return page.url();
+  } catch {
+    return undefined;
+  }
+};
 
 type BrowserRuntime = 'chrome' | 'electron' | 'aglit-self';
 
@@ -378,11 +408,6 @@ export class BrowserService {
     return normalized.length > 0 ? normalized : 'default';
   }
 
-  private buildBrowserStreamId(sessionId: string, browserId?: string): string {
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
-    return `${sessionId}:browser:${normalizedBrowserId}`;
-  }
-
   private ensureRecordStreamMetadata(
     record: BrowserProfileSessionRecord,
     session?: BrowserSession | null
@@ -403,7 +428,9 @@ export class BrowserService {
     }
 
     if (!record.streamId && normalizedBrowserId) {
-      record.streamId = this.buildBrowserStreamId(record.sessionId, normalizedBrowserId);
+      record.streamId = deriveBrowserStreamId(record.sessionId, {
+        browserId: normalizedBrowserId,
+      });
     }
   }
 
@@ -702,7 +729,7 @@ export class BrowserService {
       lastUrl: currentUrl,
       status: 'active',
       browserId: normalizedBrowserId,
-      streamId: this.buildBrowserStreamId(session.sessionId, normalizedBrowserId),
+      streamId: deriveBrowserStreamId(session.sessionId, { browserId: normalizedBrowserId }),
     };
   }
 
@@ -6413,33 +6440,53 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Process escape sequences in the text
       const segments = this.parseTypingSegments(text);
 
+      const resolvedDelay = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
+      const typingDelay =
+        Number.isFinite(resolvedDelay) && resolvedDelay >= 0 ? resolvedDelay : 0;
+
+      let pendingTextBuffer = '';
+      const flushPendingText = async () => {
+        if (!pendingTextBuffer) {
+          return;
+        }
+        await session.page.keyboard.insertText(pendingTextBuffer);
+        if (typingDelay > 0) {
+          await session.page.waitForTimeout(typingDelay);
+        }
+        pendingTextBuffer = '';
+      };
+
       for (const segment of segments) {
         if (segment.type === 'text') {
           const processedText = this.processEscapeSequences(segment.value);
           for (const char of processedText) {
-            if (char === '\n') {
-              await session.page.keyboard.press('Enter');
+            if (char === '\n' || char === '\r') {
+              await flushPendingText();
+              await session.page.keyboard.press('Enter', { delay: typingDelay });
             } else if (char === '\t') {
-              await session.page.keyboard.press('Tab');
+              await flushPendingText();
+              await session.page.keyboard.press('Tab', { delay: typingDelay });
             } else {
-              await session.page.keyboard.type(char);
+              pendingTextBuffer += char;
             }
-            await session.page.waitForTimeout(50);
           }
         } else if (segment.type === 'chord') {
-          await session.page.keyboard.press(segment.chord, { delay: 50 });
-          await session.page.waitForTimeout(50);
+          await flushPendingText();
+          await session.page.keyboard.press(segment.chord, { delay: typingDelay });
         }
       }
 
+      await flushPendingText();
+
       // Press Enter if requested
       if (pressEnter) {
-        await session.page.keyboard.press('Enter');
+        await flushPendingText();
+        await session.page.keyboard.press('Enter', { delay: typingDelay });
       }
 
       // Press any additional special keys
       for (const key of specialKeys) {
-        await session.page.keyboard.press(key);
+        await session.page.keyboard.press(key, { delay: typingDelay });
       }
 
       // Wait for potential page changes
@@ -6671,6 +6718,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return null;
     }
 
+    const preferredUrl = this.resolveDisplayUrl(session) ?? safePageUrl(session.page);
+
     return {
       sessionId: session.sessionId,
       agentId: session.agentId,
@@ -6678,8 +6727,41 @@ Remember: This data persists until the browser session is closed. Use it to unde
       createdAt: session.createdAt,
       networkRequests: 'captured_via_tracing',
       consoleLogs: session.consoleLogs.length,
-      currentUrl: session.page.url(),
+      currentUrl: preferredUrl ?? session.page.url(),
     };
+  }
+
+  getDisplayUrlForSession(sessionId: string): string | undefined {
+    const session = this.findSession(sessionId);
+    if (!session) {
+      return undefined;
+    }
+    return this.resolveDisplayUrl(session);
+  }
+
+  private resolveDisplayUrl(session: BrowserSession): string | undefined {
+    const primaryUrl = safePageUrl(session.page);
+    if (primaryUrl && !isDevtoolsLikeUrl(primaryUrl)) {
+      return primaryUrl;
+    }
+
+    try {
+      const pages = session.context.pages();
+      for (const page of pages) {
+        if (page === session.page) {
+          continue;
+        }
+        const candidateUrl = safePageUrl(page);
+        if (candidateUrl && !isDevtoolsLikeUrl(candidateUrl)) {
+          session.page = page;
+          return candidateUrl;
+        }
+      }
+    } catch {
+      // Ignore errors while probing alternate pages
+    }
+
+    return undefined;
   }
 
   async ensureDeveloperConsoleVisible(
@@ -7659,19 +7741,34 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const allPages = session.context.pages();
 
       for (const page of allPages) {
+        const pageUrl = safePageUrl(page);
+        if (isDevtoolsLikeUrl(pageUrl)) {
+          continue;
+        }
         try {
           const isTrulyActive = await page.evaluate(() => {
             return document.visibilityState === 'visible' && !document.hidden;
           });
 
           if (isTrulyActive && page !== session.page) {
-            console.log(`🔄 [BrowserService] Syncing to truly active page: ${page.url()}`);
+            console.log(`🔄 [BrowserService] Syncing to truly active page: ${pageUrl ?? 'unknown'}`);
             session.page = page;
             break;
           }
         } catch (error) {
           // Skip pages that can't be evaluated
           continue;
+        }
+      }
+
+      const currentUrl = safePageUrl(session.page);
+      if (!currentUrl || isDevtoolsLikeUrl(currentUrl)) {
+        for (const fallback of allPages) {
+          const fallbackUrl = safePageUrl(fallback);
+          if (fallbackUrl && !isDevtoolsLikeUrl(fallbackUrl)) {
+            session.page = fallback;
+            break;
+          }
         }
       }
     } catch (error) {
@@ -8357,7 +8454,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return;
     }
 
-    const streamId = `${sessionId}:browser:${session.browserId}`;
+    const streamId = deriveBrowserStreamId(sessionId, { browserId: session.browserId });
     const fps = 10;
     const maxWidth = 1280;
     const maxHeight = 720;

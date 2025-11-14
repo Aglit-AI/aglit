@@ -281,8 +281,8 @@ interface ToolsTabContentProps {
   requireReason: boolean;
   onRequireApprovalChange: (value: boolean) => void;
   onRequireReasonChange: (value: boolean) => void;
-  toolTimeoutSeconds: number;
-  onToolTimeoutChange: (value: number) => void;
+  toolTimeoutSeconds: number | null;
+  onToolTimeoutChange: (value: number | null) => void;
 }
 
 const ToolsTabContent = ({
@@ -379,7 +379,7 @@ const EvaluationTabContent = ({
   />
 );
 
-const DEFAULT_TOOL_TIMEOUT_SECONDS = 30;
+const DEFAULT_TOOL_TIMEOUT_SECONDS: number | null = null;
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
 const HIDDEN_SYSTEM_AGENT_IDS = new Set([ROOT_AGENT_ID]);
 
@@ -398,7 +398,7 @@ const shouldHideAgent = (agent: Agent | AgentConfig | undefined | null): boolean
   return false;
 };
 
-const MAX_TOOL_TIMEOUT_SECONDS = 120;
+const MAX_TOOL_TIMEOUT_SECONDS = 1800;
 
 interface ConnectorsTabContentProps {
   item: Agent;
@@ -747,7 +747,7 @@ export function AgentsPage() {
   >({});
   const [toolApprovalRequired, setToolApprovalRequired] = useState<boolean>(true);
   const [toolReasonRequired, setToolReasonRequired] = useState<boolean>(false);
-  const [toolTimeoutSeconds, setToolTimeoutSeconds] = useState<number>(
+  const [toolTimeoutSeconds, setToolTimeoutSeconds] = useState<number | null>(
     DEFAULT_TOOL_TIMEOUT_SECONDS
   );
   const prevApprovalStateRef = useRef<boolean | null>(null);
@@ -786,7 +786,9 @@ export function AgentsPage() {
     const evaluationToggleChanged = savedEvaluationEnabled !== evaluationToolsEnabled;
 
     const savedTimeoutSeconds =
-      agentConfig.toolTimeoutSeconds ?? DEFAULT_TOOL_TIMEOUT_SECONDS;
+      agentConfig.toolTimeoutSeconds === undefined
+        ? DEFAULT_TOOL_TIMEOUT_SECONDS
+        : agentConfig.toolTimeoutSeconds ?? null;
     const timeoutChanged = toolTimeoutSeconds !== savedTimeoutSeconds;
 
     return toolsChanged || evaluationToggleChanged || timeoutChanged;
@@ -1091,11 +1093,13 @@ export function AgentsPage() {
         provider: providerSelection,
         model: typeof source.model === 'string' ? source.model : '',
       });
-      setToolTimeoutSeconds(
+      const nextTimeout =
         typeof source.toolTimeoutSeconds === 'number'
           ? source.toolTimeoutSeconds
-          : DEFAULT_TOOL_TIMEOUT_SECONDS
-      );
+          : source.toolTimeoutSeconds === null
+            ? null
+            : DEFAULT_TOOL_TIMEOUT_SECONDS;
+      setToolTimeoutSeconds(nextTimeout);
     } else {
       setDetailsFormData(prev => ({
         ...prev,
@@ -1300,7 +1304,11 @@ export function AgentsPage() {
     [activeToolIds]
   );
 
-  const handleToolTimeoutChange = useCallback((value: number) => {
+  const handleToolTimeoutChange = useCallback((value: number | null) => {
+    if (value === null) {
+      setToolTimeoutSeconds(null);
+      return;
+    }
     const clamped = Math.min(
       MAX_TOOL_TIMEOUT_SECONDS,
       Math.max(MIN_TOOL_TIMEOUT_SECONDS, Math.round(value))
@@ -1501,11 +1509,13 @@ export function AgentsPage() {
         (updatedAgent.toolIds || []).includes(toolId)
       );
       setEvaluationToolsEnabled(updatedEvaluationEnabled);
-      setToolTimeoutSeconds(
+      const refreshedTimeout =
         typeof updatedAgent.toolTimeoutSeconds === 'number'
           ? updatedAgent.toolTimeoutSeconds
-          : DEFAULT_TOOL_TIMEOUT_SECONDS
-      );
+          : updatedAgent.toolTimeoutSeconds === null
+            ? null
+            : DEFAULT_TOOL_TIMEOUT_SECONDS;
+      setToolTimeoutSeconds(refreshedTimeout);
       upsertAgentFromConfig(updatedAgent);
       await refetchAgentConfig();
       setSaveStatus('saved');
@@ -1541,9 +1551,11 @@ export function AgentsPage() {
       agentConfig.toolIds.includes(toolId)
     );
     setEvaluationToolsEnabled(evaluationEnabled);
-    setToolTimeoutSeconds(
-      agentConfig.toolTimeoutSeconds ?? DEFAULT_TOOL_TIMEOUT_SECONDS
-    );
+    const timeoutFromConfig =
+      agentConfig.toolTimeoutSeconds === undefined
+        ? DEFAULT_TOOL_TIMEOUT_SECONDS
+        : agentConfig.toolTimeoutSeconds ?? null;
+    setToolTimeoutSeconds(timeoutFromConfig);
     setSaveStatus('idle');
   }, [
     agentConfig,

@@ -1,11 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import { container } from 'tsyringe';
-import * as fs from 'fs/promises';
+import * as path from 'path';
 import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
 import { deriveDesktopStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
+import { sessionFileMirrorService } from '../../../../utils/session-file-mirror-service';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
@@ -19,7 +20,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture the current window of a macOS application by bundle ID and return a screenshot reference for verification. Also shows a live stream of the app for the user to see (recommended to use for viewing any application). ⚠️ This streams base64 imagery into the transcript and eats a lot of tokens—only invoke it when visual inspection is unavoidable and prefer structured tools like `1p_app_accessibility_tree` (or other accessibility metadata) for layout/state checks.';
+    return 'Capture the current window of a macOS application by bundle ID and return a mirrored screenshot reference for verification. Also shows a live stream of the app for the user to see (recommended to use for viewing any application). ⚠️ The tool now mirrors captures into the session files workspace instead of embedding base64, so open the mirrored file path with your provider\'s native viewer when you need pixels.';
   }
 
   get shortDescription(): string {
@@ -279,65 +280,41 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
       const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
 
-      // Add base64 encoded images for each capture
+      // Mirror each capture into the session workspace
       for (const [index, capture] of captures.entries()) {
         const screenshotPath = capture.screenshot?.screenshotPath;
         if (!screenshotPath) {
           continue;
         }
 
-        try {
-          // Read screenshot and convert to base64
-          const buffer = await fs.readFile(screenshotPath);
-          const base64 = buffer.toString('base64');
+        const mirrorInfo = sessionFileMirrorService.mirrorFile(screenshotPath, context, {
+          subdirectory: path.join('app', bundleId),
+        });
 
-          // Determine MIME type based on format
-          const mimeType =
-            format === 'webp' ? 'image/webp' : format === 'jpg' ? 'image/jpeg' : 'image/png';
-
-          // Add image content with base64 data (for Claude to see)
-          content.push({
-            type: 'image',
-            mimeType,
-            data: base64,
-            description: capture.title || appName || `Captured window #${index + 1}`,
-            _meta: {
-              source: 'app_view',
-              screenshotPath,
-              desktopAppleBundleId: bundleId,
-              bundleId,
-              appName,
-              windowId: capture.windowId,
-              windowTitle: capture.title,
-              bounds: capture.bounds,
-            },
-          } as any);
-
-          // Add resource_link with data URI (for UI to render in tool dialog)
-          const dataUri = `data:${mimeType};base64,${base64}`;
-          content.push({
-            type: 'resource_link',
-            name: capture.title || appName || `Window ${index + 1}`,
-            description: capture.title || appName || `Captured window #${index + 1}`,
-            uri: dataUri,
-            _meta: {
-              'x-type-subtype': 'image',
-              source: 'app_view',
-              screenshotPath,
-              desktopAppleBundleId: bundleId,
-              bundleId,
-              appName,
-              windowId: capture.windowId,
-              windowTitle: capture.title,
-              bounds: capture.bounds,
-            },
-          });
-        } catch (error) {
-          console.warn(
-            `⚠️ [AppViewApplication] Failed to read screenshot for base64 encoding: ${screenshotPath}`,
-            error
-          );
+        if (!mirrorInfo) {
+          console.warn(`⚠️ [AppViewApplication] Failed to mirror screenshot: ${screenshotPath}`);
+          continue;
         }
+
+        content.push({
+          type: 'resource_link',
+          name: capture.title || appName || `Window ${index + 1}`,
+          description: capture.title || appName || `Captured window #${index + 1}`,
+          uri: mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath,
+          _meta: {
+            'x-type-subtype': 'image',
+            source: 'app_view',
+            screenshotPath,
+            sessionRelativePath: mirrorInfo.sessionRelativePath,
+            sessionUri: mirrorInfo.sessionUri,
+            desktopAppleBundleId: bundleId,
+            bundleId,
+            appName,
+            windowId: capture.windowId,
+            windowTitle: capture.title,
+            bounds: capture.bounds,
+          },
+        });
       }
 
       const finalResult = {

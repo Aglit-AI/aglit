@@ -762,8 +762,6 @@ export class SessionOrchestratorService {
       throw new Error(`Session path does not exist: ${sessionPath}`);
     }
 
-    await this.ensureAgentAssetsSymlink(sessionPath, agentId);
-
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       baseEnv.RUST_BACKTRACE = baseEnv.RUST_BACKTRACE || '1';
@@ -1127,13 +1125,12 @@ export class SessionOrchestratorService {
 
     if (provider === 'claude') {
       if (enforceMcpOnly && !hasFlag(['--allowed-tools', '--allowedTools'])) {
-        args.push('--allowed-tools=MCP');
+        args.push('--allowed-tools=MCP,Read');
       }
 
       if (enforceMcpOnly) {
         const claudeDisallowed = [
           'Bash',
-          'Read',
           'Write',
           'Edit',
           'Glob',
@@ -1442,43 +1439,6 @@ export class SessionOrchestratorService {
     return `'${value.replace(/'/g, "'\\''")}'`;
   }
 
-  private async ensureAgentAssetsSymlink(sessionPath: string, agentId: string): Promise<void> {
-    try {
-      const aglitHome = path.join(os.homedir(), '.aglit-ai');
-      const agentAssetsDir = path.join(aglitHome, 'agents', agentId, 'assets');
-      const symlinkPath = path.join(sessionPath, 'agent_assets');
-
-      if (!fsExistsSync(agentAssetsDir)) {
-        fs.mkdirSync(agentAssetsDir, { recursive: true });
-      }
-
-      if (fsExistsSync(symlinkPath)) {
-        try {
-          const linkTarget = fs.readlinkSync(symlinkPath);
-          if (path.resolve(linkTarget) === path.resolve(agentAssetsDir)) {
-            return;
-          }
-          fs.unlinkSync(symlinkPath);
-        } catch {
-          try {
-            fs.rmSync(symlinkPath, { recursive: true, force: true });
-          } catch (error) {
-            console.warn(
-              '⚠️ [SessionOrchestratorService] Failed to remove existing agent_assets entry:',
-              error
-            );
-          }
-        }
-      }
-
-      fs.symlinkSync(agentAssetsDir, symlinkPath, 'junction');
-      console.log(
-        `🔗 [SessionOrchestratorService] Created symlink: ${symlinkPath} -> ${agentAssetsDir}`
-      );
-    } catch (error) {
-      console.warn(`⚠️ [SessionOrchestratorService] Failed to create agent assets symlink:`, error);
-    }
-  }
 }
 
 function fsExistsSync(target: string): boolean {

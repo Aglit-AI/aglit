@@ -148,3 +148,24 @@ export const deriveDesktopStreamId = (
   const suffix = `app_${sanitizedBundle}${windowSuffix}`;
   return `${sessionId}:${suffix}`;
 };
+
+export const deriveBrowserStreamId = (
+  sessionId: string,
+  options?: { browserId?: string | null; metadata?: Record<string, unknown> | null }
+): string => {
+  const metadata = options?.metadata;
+  const candidate =
+    options?.browserId ??
+    (metadata && typeof metadata.browserId === 'string'
+      ? (metadata.browserId as string)
+      : undefined) ??
+    (metadata && typeof (metadata as any).browser_id === 'string'
+      ? ((metadata as any).browser_id as string)
+      : undefined) ??
+    'default';
+
+  const normalized =
+    typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : 'default';
+  const sanitized = sanitizeStreamId(normalized);
+  return `${sessionId}:browser:${sanitized}`;
+};
