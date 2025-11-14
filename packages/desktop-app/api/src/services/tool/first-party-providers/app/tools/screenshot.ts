@@ -112,9 +112,9 @@ export class AppScreenshotTool extends BaseDesktopTool {
         `✅ Captured "${capture.windowTitle || 'Untitled'}" from ${capture.appName} (${bundleId}).`,
         `**Bounds:** x:${capture.bounds.x}, y:${capture.bounds.y}, width:${capture.bounds.width}, height:${capture.bounds.height}`,
         `**Screenshot:** \`${screenshotPath}\``,
-        '',
+        capture.vision?.indexPath ? `**Elements JSON:** \`${capture.vision.indexPath}\`` : '',
         'Use this screenshot to verify the current UI state before taking additional actions.',
-      ];
+      ].filter(Boolean);
 
       const metadata = {
         bundleId,
@@ -124,20 +124,26 @@ export class AppScreenshotTool extends BaseDesktopTool {
         bounds: capture.bounds,
         format: capture.format,
         screenshotPath,
+        elementsJsonPath: capture.vision?.indexPath ?? null,
+        visionElementCount: capture.vision?.payload.elements.length ?? 0,
         desktopAppleBundleId: bundleId,
         timestamp: new Date().toISOString(),
       };
 
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
       const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
+      const screenshotSessionUri =
+        capture.screenshotSessionAssetUri ??
+        this.toSessionAssetUri(screenshotPath) ??
+        screenshotPath;
       content.push({
         type: 'resource_link',
         name: capture.windowTitle || capture.appName || 'Screenshot',
-        uri: screenshotPath,
+        uri: screenshotSessionUri,
         description: capture.windowTitle || capture.appName || 'Application screenshot',
         _meta: {
           'x-type-subtype': 'image',
-          sessionAssetUri: screenshotPath,
+          sessionAssetUri: screenshotSessionUri,
           screenshotPath,
           desktopAppleBundleId: bundleId,
           bundleId,
@@ -145,6 +151,31 @@ export class AppScreenshotTool extends BaseDesktopTool {
           windowId: capture.windowId,
         },
       });
+
+      const visionUri =
+        capture.vision?.sessionAssetUri ??
+        (capture.vision?.indexPath
+          ? this.toSessionAssetUri(capture.vision.indexPath)
+          : undefined) ??
+        capture.vision?.indexPath;
+      if (visionUri && capture.vision?.indexPath) {
+        content.push({
+          type: 'resource_link',
+          name: 'Vision index (index.json)',
+          uri: visionUri,
+          description: 'Structured UI elements plus OCR text extracted from this screenshot.',
+          _meta: {
+            bundleId,
+            windowId: capture.windowId,
+            windowTitle: capture.windowTitle,
+            screenshotPath,
+            sessionAssetUri: visionUri,
+            visionIndexPath: capture.vision.indexPath,
+            visionSummary: capture.vision.payload.analysisSummary,
+            visionElementCount: capture.vision.payload.elements.length,
+          },
+        });
+      }
 
       return {
         ...baseResult,

@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { container } from 'tsyringe';
 import { BaseTool } from '../base-tool';
 import { DesktopTool } from './types';
 import { ERROR_MESSAGES } from './constants';
@@ -17,6 +18,7 @@ import {
 } from '../../utils/session-desktop-artifacts';
 import { DEFAULT_PATHS } from './constants';
 import { DesktopWindow, DisplayInfo } from './types';
+import { ScreenVisionService, ScreenVisionPayload } from '../../../vision/screen-vision-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -35,10 +37,17 @@ const normalizeExecOutput = (value: unknown): string => {
   return '';
 };
 
+interface ScreenVisionAttachment {
+  indexPath: string;
+  sessionAssetUri?: string;
+  payload: ScreenVisionPayload;
+}
+
 /**
  * Base class for Desktop automation tools providing common functionality
  */
 export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
+  private screenVisionService?: ScreenVisionService;
   // Abstract getters that each tool must implement
   abstract get id(): string;
   abstract get description(): string;
@@ -108,6 +117,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     };
     isFrontmost: boolean;
     screenshotPath: string;
+    artifactPath: string;
+    screenshotSessionAssetUri?: string;
+    vision?: ScreenVisionAttachment | null;
   } | null> {
     try {
       const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
@@ -167,6 +179,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     };
     isFrontmost: boolean;
     screenshotPath: string;
+    artifactPath: string;
+    screenshotSessionAssetUri?: string;
+    vision?: ScreenVisionAttachment | null;
   }> {
     const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
     const bundleId = options?.bundleId ?? window.bundleId;
@@ -178,12 +193,20 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       throw new Error(errorMsg);
     }
 
-    await fs.promises.mkdir(sessionDirs.screenshotsDir, { recursive: true });
-
-    const filename =
+    const initialFilename =
       options?.filename ??
       this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
-    const outputPath = path.join(sessionDirs.screenshotsDir, filename);
+    const filename = this.ensureFilenameWithExtension(initialFilename, format);
+    const captureBaseName =
+      this.sanitizePathSegment(path.parse(filename).name) || DEFAULT_PATHS.SCREENSHOT_PREFIX;
+    const captureFolderName = await this.ensureUniqueCaptureFolder(
+      path.join(sessionDirs.sessionPath, 'apps', 'screenshots'),
+      captureBaseName
+    );
+    const assetPathSegments = ['apps', 'screenshots', captureFolderName];
+    const artifactPath = path.join(sessionDirs.sessionPath, ...assetPathSegments);
+    await fs.promises.mkdir(artifactPath, { recursive: true });
+    const outputPath = path.join(artifactPath, path.basename(filename));
 
     // Use DesktopCapturerService instead of screencapture command
     // This works for all apps including those that block screencapture (like Blender)
@@ -216,7 +239,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     const screenshotPath = await this.persistScreenshotAsset(
       outputPath,
-      filename,
+      path.basename(filename),
       context,
       {
         appName,
@@ -224,7 +247,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         appBundleId: bundleId,
         windowTitle: window.title,
       },
-      sessionDirs
+      sessionDirs,
+      assetPathSegments
     );
 
     if (!screenshotPath) {
@@ -242,6 +266,16 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       });
     }
 
+    const vision = await this.generateVisionIndex({
+      screenshotPath,
+      artifactPath,
+      metadata: {
+        bundleId,
+        windowId: window.id,
+        appName,
+      },
+    });
+
     return {
       outputPath,
       filename,
@@ -253,6 +287,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       bounds: { ...window.bounds },
       isFrontmost: window.isFrontmost,
       screenshotPath,
+      artifactPath,
+      screenshotSessionAssetUri: this.toSessionAssetUri(screenshotPath),
+      vision: vision ?? undefined,
     };
   }
 
@@ -277,6 +314,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       height: number;
     };
     screenshotPath: string;
+    artifactPath: string;
+    screenshotSessionAssetUri?: string;
+    vision?: ScreenVisionAttachment | null;
   }> {
     if (process.platform !== 'darwin') {
       throw new Error('Display screenshots are currently only supported on macOS');
@@ -291,15 +331,24 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       );
     }
 
-    await fs.promises.mkdir(sessionDirs.desktopScreensDir, { recursive: true });
-
-    const filename =
+    const initialFilename =
       options?.filename ??
       this.generateTimestampedFilename(
         `${DEFAULT_PATHS.SCREENSHOT_PREFIX}-desktop-${display.id}`,
         format
       );
-    const outputPath = path.join(sessionDirs.desktopScreensDir, filename);
+    const filename = this.ensureFilenameWithExtension(initialFilename, format);
+    const captureBaseName =
+      this.sanitizePathSegment(path.parse(filename).name) ||
+      `${DEFAULT_PATHS.SCREENSHOT_PREFIX}-desktop`;
+    const captureFolderName = await this.ensureUniqueCaptureFolder(
+      path.join(sessionDirs.sessionPath, 'desktop', 'screens'),
+      captureBaseName
+    );
+    const assetPathSegments = ['desktop', 'screens', captureFolderName];
+    const artifactPath = path.join(sessionDirs.sessionPath, ...assetPathSegments);
+    await fs.promises.mkdir(artifactPath, { recursive: true });
+    const outputPath = path.join(artifactPath, path.basename(filename));
 
     // Use DesktopCapturerService instead of screencapture command
     // This works for all displays and is more reliable
@@ -318,7 +367,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     const screenshotPath = await this.persistScreenshotAsset(
       outputPath,
-      filename,
+      path.basename(filename),
       context,
       {
         appName: `Display ${display.id}`,
@@ -326,7 +375,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         windowTitle: `Display ${display.id}`,
       },
       sessionDirs,
-      ['desktop', 'screens']
+      assetPathSegments
     );
 
     if (!screenshotPath) {
@@ -344,6 +393,15 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       });
     }
 
+    const vision = await this.generateVisionIndex({
+      screenshotPath,
+      artifactPath,
+      metadata: {
+        displayId: display.id,
+        bounds: display.bounds,
+      },
+    });
+
     return {
       outputPath,
       filename,
@@ -351,6 +409,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       displayId: display.id,
       bounds: { ...display.bounds },
       screenshotPath,
+      artifactPath,
+      screenshotSessionAssetUri: this.toSessionAssetUri(screenshotPath),
+      vision: vision ?? undefined,
     };
   }
 
@@ -397,31 +458,49 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
             'Ensure tool execution includes proper session context.'
         );
       }
-      await fs.promises.mkdir(sessionDirs.screenshotsDir, { recursive: true });
-
-      const filename =
+      const initialFilename =
         options?.filename ??
         this.generateTimestampedFilename(`${DEFAULT_PATHS.SCREENSHOT_PREFIX}-menu-bar`, 'png');
-      const outputPath = path.join(sessionDirs.screenshotsDir, filename);
+      const filename = this.ensureFilenameWithExtension(initialFilename, 'png');
+      const captureBaseName =
+        this.sanitizePathSegment(path.parse(filename).name) || 'menu-bar-capture';
+      const captureFolderName = await this.ensureUniqueCaptureFolder(
+        path.join(sessionDirs.sessionPath, 'apps', 'screenshots'),
+        captureBaseName
+      );
+      const assetPathSegments = ['apps', 'screenshots', captureFolderName];
+      const artifactPath = path.join(sessionDirs.sessionPath, ...assetPathSegments);
+      await fs.promises.mkdir(artifactPath, { recursive: true });
+      const outputPath = path.join(artifactPath, path.basename(filename));
 
       const command = `screencapture -R ${region.x},${region.y},${region.width},${region.height} -x -t png "${outputPath}"`;
       await this.executeCommand(command, { timeoutMs: 6000 });
 
       const screenshotPath = await this.persistScreenshotAsset(
         outputPath,
-        filename,
+        path.basename(filename),
         context,
         {
           appName: 'Menu Bar',
           bundleId: undefined,
           windowTitle: 'macOS Menu Bar',
         },
-        sessionDirs
+        sessionDirs,
+        assetPathSegments
       );
 
       if (!screenshotPath) {
         return null;
       }
+
+      await this.generateVisionIndex({
+        screenshotPath,
+        artifactPath,
+        metadata: {
+          region,
+          source: 'menu_bar',
+        },
+      });
 
       return {
         outputPath,
@@ -483,6 +562,96 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       return assetPath;
     } catch (error) {
       console.warn('⚠️ [DesktopTool] Failed to persist screenshot asset for session:', error);
+      return null;
+    }
+  }
+
+  private ensureFilenameWithExtension(filename: string, format: 'webp' | 'png' | 'jpg'): string {
+    if (!filename || typeof filename !== 'string') {
+      return this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
+    }
+    const trimmed = filename.trim();
+    if (!trimmed) {
+      return this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
+    }
+    if (path.extname(trimmed)) {
+      return trimmed;
+    }
+    return `${trimmed}.${format === 'jpg' ? 'jpg' : format}`;
+  }
+
+  private sanitizePathSegment(value: string): string {
+    return value
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 120);
+  }
+
+  private async ensureUniqueCaptureFolder(baseDir: string, desiredName: string): Promise<string> {
+    const baseName = desiredName || 'capture';
+    await fs.promises.mkdir(baseDir, { recursive: true });
+    let candidate = baseName;
+    let attempt = 0;
+
+    while (await this.pathExists(path.join(baseDir, candidate))) {
+      attempt += 1;
+      if (attempt > 25) {
+        candidate = `${baseName}-${Date.now()}`;
+        break;
+      }
+      candidate = `${baseName}-${attempt}`;
+    }
+
+    return candidate;
+  }
+
+  private async pathExists(target: string): Promise<boolean> {
+    try {
+      await fs.promises.access(target);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private getVisionService(): ScreenVisionService | null {
+    if (this.screenVisionService) {
+      return this.screenVisionService;
+    }
+    try {
+      this.screenVisionService = container.resolve(ScreenVisionService);
+      return this.screenVisionService;
+    } catch (error) {
+      console.warn('⚠️ [DesktopTool] ScreenVisionService unavailable:', error);
+      return null;
+    }
+  }
+
+  protected async generateVisionIndex(params: {
+    screenshotPath: string;
+    artifactPath: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<ScreenVisionAttachment | null> {
+    const service = this.getVisionService();
+    if (!service || !params.screenshotPath || !params.artifactPath) {
+      return null;
+    }
+    try {
+      const result = await service.analyzeScreenshot({
+        imagePath: params.screenshotPath,
+        outputDir: params.artifactPath,
+        metadata: params.metadata,
+      });
+      if (!result) {
+        return null;
+      }
+      return {
+        indexPath: result.indexPath,
+        sessionAssetUri: this.toSessionAssetUri(result.indexPath),
+        payload: result.payload,
+      };
+    } catch (error) {
+      console.warn('⚠️ [DesktopTool] Vision analysis failed:', error);
       return null;
     }
   }
