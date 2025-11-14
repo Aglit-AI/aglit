@@ -15,6 +15,7 @@ const PRIVATE_IPV4_PREFIXES = ['10.', '127.', '169.254.', '192.168.'];
 
 type StoredSession = RemoteClientSession & {
   tokenHash: string;
+  location?: RemoteSessionLocation | null;
 };
 
 type StoredChallenge = RemoteTwoFactorChallenge & {
@@ -35,8 +36,9 @@ const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
 
 export const REMOTE_SESSION_COOKIE = 'aglit_remote_session';
-export const REMOTE_SESSION_COOKIE_MAX_AGE_MS =
-  Number.isFinite(SESSION_LIFETIME_MS) ? SESSION_LIFETIME_MS : null;
+export const REMOTE_SESSION_COOKIE_MAX_AGE_MS = Number.isFinite(SESSION_LIFETIME_MS)
+  ? SESSION_LIFETIME_MS
+  : null;
 
 interface ChallengeContext {
   userEmail: string;
@@ -90,10 +92,12 @@ export class RemoteSessionService {
   /**
    * Retrieve a summary of sessions and challenges, optionally filtered by user.
    */
-  async getSummary(options: {
-    userEmail?: string | null;
-    includeCodes?: boolean;
-  } = {}): Promise<RemoteSessionSummary> {
+  async getSummary(
+    options: {
+      userEmail?: string | null;
+      includeCodes?: boolean;
+    } = {}
+  ): Promise<RemoteSessionSummary> {
     await this.ensureInitialized();
     await this.cleanupExpiredEntries();
 
@@ -119,14 +123,20 @@ export class RemoteSessionService {
           this.emitSummaryUpdate();
         })
         .catch(error => {
-          console.warn('⚠️ [RemoteSessionService] Failed to initialize before publishing summary:', error);
+          console.warn(
+            '⚠️ [RemoteSessionService] Failed to initialize before publishing summary:',
+            error
+          );
         });
       return;
     }
     this.emitSummaryUpdate();
   }
 
-  private buildSummarySnapshot(includeCodes = false, filterEmail?: string | null): RemoteSessionSummary {
+  private buildSummarySnapshot(
+    includeCodes = false,
+    filterEmail?: string | null
+  ): RemoteSessionSummary {
     const sessions = Array.from(this.sessions.values())
       .filter(session => session.status === 'active')
       .filter(session => (filterEmail ? session.userEmail === filterEmail : true))
@@ -230,7 +240,10 @@ export class RemoteSessionService {
   /**
    * Create (or reuse) a pending two-factor challenge for a remote device.
    */
-  async ensurePendingChallenge(context: ChallengeContext, options: { reset?: boolean } = {}): Promise<RemoteTwoFactorChallenge> {
+  async ensurePendingChallenge(
+    context: ChallengeContext,
+    options: { reset?: boolean } = {}
+  ): Promise<RemoteTwoFactorChallenge> {
     await this.ensureInitialized();
     await this.cleanupExpiredEntries();
 
@@ -402,6 +415,8 @@ export class RemoteSessionService {
     const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? challenge.userAgent ?? null;
     const normalizedIp = this.normalizeIpAddress(context.ipAddress ?? challenge.ipAddress ?? null);
 
+    const location = this.lookupLocationForIp(normalizedIp);
+
     const session: StoredSession = {
       sessionId,
       userEmail: normalizedEmail,
@@ -410,7 +425,7 @@ export class RemoteSessionService {
       userAgent: sanitizedUA,
       userAgentSummary: summary ?? challenge.userAgentSummary ?? null,
       ipAddress: normalizedIp ?? null,
-      location: null,
+      location,
       createdAt: nowIso,
       lastAccessedAt: nowIso,
       expiresAt: this.calculateSessionExpiry(),
@@ -497,7 +512,9 @@ export class RemoteSessionService {
     const normalizedEmail = this.normalizeEmail(userEmail);
 
     return Array.from(this.challenges.values())
-      .filter(challenge => challenge.userEmail === normalizedEmail && challenge.status === 'pending')
+      .filter(
+        challenge => challenge.userEmail === normalizedEmail && challenge.status === 'pending'
+      )
       .map(challenge => this.toChallenge(challenge, includeCodes))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }
@@ -520,7 +537,7 @@ export class RemoteSessionService {
             tokenHash: session.tokenHash,
           };
           const normalizedIp = this.normalizeIpAddress(coerced.ipAddress ?? null);
-          coerced.ipAddress = normalizedIp ?? (coerced.ipAddress ?? null);
+          coerced.ipAddress = normalizedIp ?? coerced.ipAddress ?? null;
           if (!coerced.location && coerced.ipAddress) {
             coerced.location = this.lookupLocationForIp(coerced.ipAddress);
           }
@@ -619,10 +636,7 @@ export class RemoteSessionService {
     return clientSession;
   }
 
-  private toChallenge(
-    challenge: StoredChallenge,
-    includeCode: boolean
-  ): RemoteTwoFactorChallenge {
+  private toChallenge(challenge: StoredChallenge, includeCode: boolean): RemoteTwoFactorChallenge {
     return {
       ...challenge,
       code: includeCode ? challenge.code : null,
@@ -718,7 +732,11 @@ export class RemoteSessionService {
       if (normalized === '::1' || normalized === '0:0:0:0:0:0:0:1') {
         return false;
       }
-      if (normalized.startsWith('fe80') || normalized.startsWith('fc') || normalized.startsWith('fd')) {
+      if (
+        normalized.startsWith('fe80') ||
+        normalized.startsWith('fc') ||
+        normalized.startsWith('fd')
+      ) {
         return false;
       }
       return true;
@@ -739,28 +757,45 @@ export class RemoteSessionService {
   }
 
   private lookupLocationForIp(ip?: string | null): RemoteSessionLocation | null {
+    const resolvedAt = this.now();
     const normalized = this.normalizeIpAddress(ip);
-    if (!normalized || !this.isPublicIp(normalized)) {
-      return null;
+    if (!normalized) {
+      return {
+        lookupSource: 'unknown',
+        resolvedAt,
+      };
     }
 
-    return null;
+    if (!this.isPublicIp(normalized)) {
+      return {
+        city: 'Private Network',
+        country: 'Local',
+        lookupSource: 'private-ip',
+        resolvedAt,
+      };
+    }
+
+    return {
+      lookupSource: 'geoip-unavailable',
+      resolvedAt,
+    };
   }
 
   private applyIpMetadata(session: StoredSession, candidateIp?: string | null): void {
     const normalized = this.normalizeIpAddress(candidateIp);
     if (normalized && normalized !== session.ipAddress) {
       session.ipAddress = normalized;
-      session.location = null;
+      session.location = this.lookupLocationForIp(normalized);
       return;
     }
 
     if (normalized && !session.location) {
-      session.location = null;
+      session.location = this.lookupLocationForIp(normalized);
       return;
     }
 
-    if (!normalized && !session.location && session.ipAddress) {
+    if (!normalized) {
+      session.ipAddress = null;
       session.location = null;
     }
   }

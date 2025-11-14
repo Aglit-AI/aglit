@@ -9,13 +9,20 @@ import { AgentManagementService } from '../../../agent/agent-management-service'
 import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import { SessionManager } from '../../../core/session-manager';
+import { SessionOrchestratorService } from '../../../session/session-orchestrator-service';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { ListMemoriesTool } from './tools/list-memories-tool';
 import { ViewMemoryTool } from './tools/view-memory-tool';
 import { UpdateMemoryTool } from './tools/update-memory-tool';
 import { DeleteMemoryTool } from './tools/delete-memory-tool';
 import { SpeakTool } from './tools/speak-tool';
 import { SuggestFollowUpTool } from './tools/suggest-followup-tool';
+import { CreateChatTool } from './tools/create-chat-tool';
 import { BaseTool } from '../base-tool';
 
 @injectable()
@@ -28,11 +35,14 @@ export class SystemToolsProvider {
   private updateMemoryTool: UpdateMemoryTool;
   private deleteMemoryTool: DeleteMemoryTool;
   private suggestFollowUpTool: SuggestFollowUpTool;
+  private createChatTool: CreateChatTool;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
     @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService,
-    @inject('AgentMemoryService') private memoryService: AgentMemoryService
+    @inject('AgentMemoryService') private memoryService: AgentMemoryService,
+    @inject('SessionManager') private sessionManager: SessionManager,
+    @inject('SessionOrchestratorService') private sessionOrchestrator: SessionOrchestratorService
   ) {
     this.speakTool = new SpeakTool();
     this.listMemoriesTool = new ListMemoriesTool(this.memoryService);
@@ -40,6 +50,11 @@ export class SystemToolsProvider {
     this.updateMemoryTool = new UpdateMemoryTool(this.memoryService);
     this.deleteMemoryTool = new DeleteMemoryTool(this.memoryService);
     this.suggestFollowUpTool = new SuggestFollowUpTool();
+    this.createChatTool = new CreateChatTool(
+      this.agentService,
+      this.sessionManager,
+      this.sessionOrchestrator
+    );
   }
 
   getTools(): ProviderTool[] {
@@ -52,6 +67,7 @@ export class SystemToolsProvider {
 
     const tools: ProviderTool[] = [
       ...memoryTools,
+      this.toProviderTool(this.createChatTool),
       {
         id: this.speakTool.id,
         name: this.speakTool.name,
@@ -176,6 +192,9 @@ export class SystemToolsProvider {
       case '1p_system_suggest_follow_up':
         return this.suggestFollowUpTool.execute(args, context);
 
+      case '1p_system_create_chat':
+        return this.createChatTool.execute(args, context);
+
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
     }
@@ -292,9 +311,7 @@ export class SystemToolsProvider {
 
   private toProviderTool(tool: BaseTool): ProviderTool {
     const inputSchema = this.ensureObjectSchema(tool.inputSchema);
-    const outputSchema = tool.outputSchema
-      ? this.ensureObjectSchema(tool.outputSchema)
-      : undefined;
+    const outputSchema = tool.outputSchema ? this.ensureObjectSchema(tool.outputSchema) : undefined;
 
     const { providerType, providerName } = deriveProviderMetadata(tool.id);
 

@@ -170,7 +170,9 @@ export function useUpdateAgentTools() {
           toolIds: toolIds as AgentConfig['toolIds'],
           toolIdToAgentSpecificToolContext,
           ...(options && options.toolTimeoutSeconds !== undefined
-            ? { toolTimeoutSeconds: options.toolTimeoutSeconds }
+            ? {
+                toolTimeoutSeconds: options.toolTimeoutSeconds as AgentConfig['toolTimeoutSeconds'],
+              }
             : {}),
         };
 
