@@ -257,6 +257,8 @@ trust_level = "trusted"
     const env: Record<string, string> = {
       CODEX_SESSION_PATH: context.sessionPath,
       CODEX_SESSION_ID: context.sessionId,
+      // Enable verbose CLI logging so silent exits have diagnostic detail
+      CODEX_LOG_LEVEL: 'debug',
       // Enable MCP stdio server file logging to help diagnose process spawning issues
       AGLIT_ENABLE_MCP_FILE_LOG: '1',
     };

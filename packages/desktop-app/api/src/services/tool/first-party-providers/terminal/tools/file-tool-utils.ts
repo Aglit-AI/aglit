@@ -4,6 +4,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 
 import { PathManager } from '../../../../../utils/path-manager';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TerminalSecurityOptions, TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { resolveTerminalIdSelection } from '../terminal-history-utils';
@@ -13,6 +14,8 @@ export interface TerminalResolutionResult {
   terminalId: string;
   conversationSessionId?: string;
 }
+
+const storageManager = new FileStorageManager();
 
 export async function ensureTerminalSessionForFileOps(
   terminalService: TerminalService,
@@ -99,6 +102,27 @@ export function normalizeInputPath(filePath: string): string {
 
   if (candidate.startsWith('~/')) {
     return path.join(os.homedir(), candidate.slice(2));
+  }
+
+  if (candidate.startsWith('/session-assets/')) {
+    const parts = candidate.split('/').filter(Boolean);
+    if (parts.length >= 3) {
+      const [, agentSegment, sessionSegment, ...rest] = parts;
+      if (agentSegment && sessionSegment && rest.length > 0) {
+        const basePath = PathManager.getUserDataPath();
+        const decodedAgent = decodeURIComponent(agentSegment);
+        const decodedSession = decodeURIComponent(sessionSegment);
+        const decodedRest = rest.map(segment => decodeURIComponent(segment));
+        return path.join(
+          basePath,
+          'agents',
+          decodedAgent,
+          'sessions',
+          decodedSession,
+          ...decodedRest
+        );
+      }
+    }
   }
 
   return candidate;
@@ -286,6 +310,52 @@ export function formatFileSize(bytes: number): string {
 export function inferMimeTypeFromPath(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
   return MIME_TYPE_BY_EXTENSION[ext] || 'application/octet-stream';
+}
+
+export async function persistFilePreviewAsset(params: {
+  sourcePath: string;
+  agentId: string;
+  sessionId: string;
+  subdirectory?: string;
+}): Promise<{
+  sessionAssetUri: string;
+  sharedPath: string;
+  destinationPath: string;
+  fileName: string;
+}> {
+  const { sourcePath, agentId, sessionId, subdirectory } = params;
+  const targetSegments = ['agents', agentId, 'sessions', sessionId];
+  const relativeSegments = (subdirectory ? subdirectory.split('/') : ['terminal', 'shared-files']).filter(Boolean);
+  const fullSegments = [...targetSegments, ...relativeSegments];
+  const targetDir = storageManager.getFullFilePath(fullSegments, { ensureDirectory: true });
+  await fs.promises.mkdir(targetDir, { recursive: true });
+
+  const fileName = `${Date.now()}-${path.basename(sourcePath)}`;
+  const destinationPath = path.join(targetDir, fileName);
+  await fs.promises.copyFile(sourcePath, destinationPath);
+
+  const encodedAgent = encodeURIComponent(agentId);
+  const encodedSession = encodeURIComponent(sessionId);
+  const encodedRelative = relativeSegments.map(segment => encodeURIComponent(segment)).join('/');
+  const sessionAssetUri = encodedRelative
+    ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRelative}/${encodeURIComponent(fileName)}`
+    : `/session-assets/${encodedAgent}/${encodedSession}/${encodeURIComponent(fileName)}`;
+  const sharedPath = path.join(
+    '~/.aglit-ai',
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    ...relativeSegments,
+    fileName
+  );
+
+  return {
+    sessionAssetUri,
+    sharedPath,
+    destinationPath,
+    fileName,
+  };
 }
 
 export function createTextAssetEventMetadata(params: {

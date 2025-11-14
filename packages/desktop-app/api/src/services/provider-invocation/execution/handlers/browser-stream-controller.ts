@@ -150,7 +150,7 @@ export const createBrowserStreamController = (
       let frameSequence = 0;
       const session = browserService.getSession(sessionId);
       const browserId = session?.browserId || 'unknown';
-      const streamId = `${sessionId}:browser:${browserId}`;
+      const streamId = `${sessionId}:browser`;
 
       // Get viewport size from browser page (defaults to 1920x1080 if not available)
       let viewportWidth = 1920;
@@ -174,6 +174,7 @@ export const createBrowserStreamController = (
             receivedAt,
             previewFramePath: undefined as string | undefined,
             previewFrameLocalPath: undefined as string | undefined,
+            browserId,
           };
 
           const emit = async () => {

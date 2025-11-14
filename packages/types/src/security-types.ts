@@ -1,5 +1,17 @@
 export type RemoteSessionStatus = 'active' | 'revoked' | 'expired';
 
+export interface RemoteSessionLocation {
+  city?: string | null;
+  region?: string | null;
+  country?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  timezone?: string | null;
+  accuracyRadiusKm?: number | null;
+  lookupSource?: string | null;
+  resolvedAt?: string | null;
+}
+
 export interface RemoteClientSession {
   sessionId: string;
   userEmail: string;
@@ -8,6 +20,7 @@ export interface RemoteClientSession {
   userAgent?: string | null;
   userAgentSummary?: string | null;
   ipAddress?: string | null;
+  location?: RemoteSessionLocation | null;
   createdAt: string;
   lastAccessedAt: string | null;
   expiresAt: string | null;

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import { DetailHeader } from './DetailHeader';
 import { DetailPanelProps, TabConfig } from './types';
@@ -78,6 +78,17 @@ export function DetailPanel<T>({
   emptyStateIcon,
 }: DetailPanelProps<T>) {
   const [activeTab, setActiveTab] = useState(tabs.length > 0 ? tabs[0].id : '');
+
+  useEffect(() => {
+    if (tabs.length === 0) {
+      setActiveTab('');
+      return;
+    }
+    const hasActiveTab = tabs.some(tab => tab.id === activeTab);
+    if (!hasActiveTab) {
+      setActiveTab(tabs[0].id);
+    }
+  }, [tabs, activeTab]);
 
   // Empty state when no item is selected
   if (!item) {

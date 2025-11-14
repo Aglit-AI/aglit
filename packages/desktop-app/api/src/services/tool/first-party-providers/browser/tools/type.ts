@@ -1,5 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
@@ -170,10 +169,11 @@ Title: ${title}
 URL: ${currentUrl}
 Browser ID: ${browserId}
 
-Data captured:
-- Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
+Monitoring:
 - Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
 - Network requests: captured via tracing
+
+Need a fresh screenshot? Run \`1p_browser_view\` to capture the current page.
 
 Session: ${metadata.sessionId}`;
 
@@ -221,10 +221,10 @@ Session: ${metadata.sessionId}`;
           // Essential paths only
           paths: {
             sessionPath: metadata.paths.session.sessionPath,
-            screenshotPath: metadata.screenshotPath,
             consoleLogsPath: metadata.consoleLogsPath,
             networkRequestsPath: metadata.networkRequestsPath,
-            pageMetadataPath: metadata.paths.session.pageMetadataPath,
+            pageHtmlPath:
+              metadata.paths.session.pageHtmlPath ?? metadata.paths.capture?.indexHtmlPath,
           },
           ...metadataRecord,
         },

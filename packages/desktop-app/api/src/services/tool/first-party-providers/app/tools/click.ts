@@ -5,11 +5,8 @@ import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { DesktopService } from '../../../../core/desktop-service';
 import { ClickType, ClickActionType, DesktopWindow, DisplayInfo } from '../../desktop/types';
-import {
-  buildClickResourceLink,
-  ClickAnnotationInput,
-  ClickPhase,
-} from '../../../../../utils/click-annotation';
+import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
+import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
@@ -18,8 +15,6 @@ import { LiveStreamActionService } from '../../../../live-stream/live-stream-act
  * Click tool - clicks at specific coordinates on the desktop
  */
 export class AppClickTool extends BaseDesktopTool {
-  private static readonly CAPTURE_TIMEOUT_MS = 4000;
-
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
@@ -277,10 +272,6 @@ export class AppClickTool extends BaseDesktopTool {
         } at ${coordinateSummary} - type: ${clickType}`
       );
 
-      type WindowCapture = Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>>;
-      type DisplayCapture = Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>>;
-      const captureWarnings: string[] = [];
-
       // Focus window and perform click WITHOUT focus preservation
       // (focus preservation was causing immediate screen switches that broke live stream capture)
       let windowFocused = false;
@@ -364,55 +355,7 @@ export class AppClickTool extends BaseDesktopTool {
         console.log(`✅ [AppClick] Click performed using ${method}`);
       }
 
-      const windowCapturePromise: Promise<WindowCapture | null> = targetWindow
-        ? this.captureWindowWithGrace(
-            targetWindow,
-            context,
-            {
-              appName,
-              bundleId,
-              recordLatest: true,
-            },
-            captureWarnings,
-            'after'
-          )
-        : Promise.resolve(null);
-
-      const displayCapturePromise: Promise<DisplayCapture | null> = this.withTimeout(
-        () => this.captureDisplayContainingPoint(context, screenX, screenY),
-        AppClickTool.CAPTURE_TIMEOUT_MS,
-        `Display capture timed out after ${AppClickTool.CAPTURE_TIMEOUT_MS}ms`
-      ).catch(error => {
-        if (this.isRecoverableCaptureError(error)) {
-          const message = error instanceof Error ? error.message : String(error);
-          captureWarnings.push(message);
-          console.warn(`⚠️  [AppClick] ${message}`);
-          return null;
-        }
-        throw error;
-      });
-
-      let [screenshot, postDisplayCapture] = await Promise.all([
-        windowCapturePromise,
-        displayCapturePromise,
-      ]);
-
-      if (!screenshot) {
-        screenshot = await this.captureApplicationScreenshotWithGrace(
-          bundleId,
-          context,
-          appName,
-          captureWarnings
-        );
-      }
-
-      let screenshotSource: WindowCapture | DisplayCapture | null = screenshot;
-      if (!screenshotSource) {
-        screenshotSource = postDisplayCapture;
-      }
-
       windowBounds = targetWindow?.bounds ?? windowBounds;
-      const screenshotPath = screenshot?.screenshotPath;
       if (windowBounds && coordinateSystem === 'screen' && !windowCoordinates) {
         const relativeX = screenX - windowBounds.x;
         const relativeY = screenY - windowBounds.y;
@@ -449,7 +392,7 @@ export class AppClickTool extends BaseDesktopTool {
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
             : '') +
           (windowFocused ? `\n🔍 Target window was brought to front for clicking` : '') +
-          (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : ''),
+          `\n\nNeed a fresh screenshot? Run \`1p_app_view\`.`,
         {
           bundleId,
           appBundleId: bundleId,
@@ -468,7 +411,6 @@ export class AppClickTool extends BaseDesktopTool {
           windowBounds,
           timestamp: new Date().toISOString(),
           desktopAppleBundleId: bundleId,
-          screenshotPath,
           coordinateReinterpreted,
         },
         {
@@ -485,69 +427,23 @@ export class AppClickTool extends BaseDesktopTool {
         }
       );
 
-      const screenshotEntries = this.buildScreenshotEntries({
-        preWindowCapture: null,
-        postWindowCapture: screenshot,
-        preDisplayCapture: null,
-        postDisplayCapture,
-        bundleId,
-        appName,
-        coordinateSystem,
-        screenCoordinates: { x: screenX, y: screenY },
+      const annotation = await this.buildClickAnnotation({
+        windowBounds,
         windowCoordinates,
+        screenCoordinates: { x: screenX, y: screenY },
         coordinateSummary,
-        sessionId: context?.sessionId,
+        appName,
       });
 
-      if (screenshotEntries.length === 0) {
-        return result;
-      }
-
-      let mergedContent = Array.isArray(result.content)
-        ? [...result.content, ...screenshotEntries]
-        : screenshotEntries;
-
-      const annotationMeta = screenshotEntries
-        .map(entry => entry._meta)
-        .filter((meta): meta is Record<string, unknown> => Boolean(meta));
-
-      const mergedMeta = annotationMeta.length
+      const finalResult = annotation
         ? {
-            ...(result._meta ?? {}),
-            screenshotAnnotations: [
-              ...((Array.isArray((result._meta as any)?.screenshotAnnotations)
-                ? ((result._meta as any).screenshotAnnotations as any[])
-                : []) ?? []),
-              ...annotationMeta,
-            ],
+            ...result,
+            _meta: {
+              ...(result._meta ?? {}),
+              annotation,
+            },
           }
-        : result._meta;
-
-      if (captureWarnings.length > 0) {
-        const warningText =
-          '⚠️  Some screenshots were unavailable:\n' +
-          captureWarnings.map(message => `- ${message}`).join('\n');
-        mergedContent = [
-          ...mergedContent,
-          {
-            type: 'text',
-            text: warningText,
-          },
-        ];
-      }
-
-      const finalResult = {
-        ...result,
-        content: mergedContent,
-        _meta: {
-          ...mergedMeta,
-          ...(captureWarnings.length
-            ? {
-                captureWarnings,
-              }
-            : {}),
-        },
-      };
+        : result;
 
       // Annotate both app and desktop live streams with the click action
       if (context?.agentId && context?.sessionId && bundleId) {
@@ -659,211 +555,73 @@ export class AppClickTool extends BaseDesktopTool {
     }
   }
 
-  private buildScreenshotEntries(options: {
-    preWindowCapture: Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>> | null;
-    postWindowCapture: Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>> | null;
-    preDisplayCapture: Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>> | null;
-    postDisplayCapture: Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>> | null;
-    bundleId: string;
-    appName: string;
-    coordinateSystem: 'screen' | 'window';
-    screenCoordinates: { x: number; y: number };
+  private async buildClickAnnotation(options: {
+    windowBounds?: { width: number; height: number } | null;
     windowCoordinates?: { x: number; y: number } | null;
+    screenCoordinates: { x: number; y: number };
     coordinateSummary: string;
-    sessionId?: string;
-  }): Array<{
-    type: 'resource_link';
-    name: string;
-    description: string;
-    uri: string;
-    _meta: Record<string, unknown>;
-  }> {
-    const entries: Array<{
-      type: 'resource_link';
-      name: string;
-      description: string;
-      uri: string;
-      _meta: Record<string, unknown>;
-    }> = [];
+    appName: string;
+  }): Promise<ClickAnnotationMetadata | null> {
+    const { windowBounds, windowCoordinates, screenCoordinates, coordinateSummary, appName } =
+      options;
 
-    const isDisplayCapture = (
-      capture:
-        | Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>>
-        | Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>>
-    ): capture is Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>> =>
-      (capture as any)?.displayId !== undefined;
-
-    const buildEntry = (
-      capture:
-        | Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>>
-        | Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>>,
-      phase: ClickPhase,
-      kind: 'window' | 'desktop'
-    ) => {
-      const annotationData = this.deriveAnnotationInput({
-        capture,
-        screenCoordinates: options.screenCoordinates,
-        windowCoordinates: options.windowCoordinates,
-      });
-
-      const annotationIdBase = [
-        options.sessionId ?? 'session',
-        options.bundleId ?? 'app',
-        isDisplayCapture(capture) ? capture.displayId : capture.windowId,
-        phase,
-        kind,
-      ]
-        .filter(Boolean)
-        .join(':');
-
-      const sessionAssetUri =
-        this.toSessionAssetUri(capture.screenshotPath) ?? capture.screenshotPath;
-      return buildClickResourceLink({
-        name: `${phase === 'before' ? 'Before' : 'After'} ${kind === 'desktop' ? 'desktop' : 'window'} click — ${options.appName}`,
-        description: `${phase === 'before' ? 'Captured before' : 'Captured after'} clicking at ${options.coordinateSummary}`,
-        uri: sessionAssetUri,
-        sessionAssetUri,
-        screenshotPath: capture.screenshotPath,
-        clickPhase: phase,
-        coordinateSystem: options.coordinateSystem,
-        screenCoordinates: options.screenCoordinates,
-        windowCoordinates: annotationData.windowCoordinates ?? undefined,
-        displayCoordinates: annotationData.displayCoordinates ?? undefined,
-        windowBounds: capture.bounds,
-        bundleId: options.bundleId,
-        windowId: isDisplayCapture(capture) ? undefined : capture.windowId,
-        displayId: isDisplayCapture(capture) ? capture.displayId : undefined,
-        annotationInput: annotationData.annotation ?? undefined,
-        annotationLabel: `${options.appName} click`,
-        annotationText: options.coordinateSummary,
-        annotationId: `${annotationIdBase}-${Date.now()}`,
-        metadata: {
-          appName: options.appName,
-          toolName: this.id,
-          screenshotPhase: phase,
-          captureKind: kind,
-        },
-      });
-    };
-
-    if (options.preWindowCapture) {
-      entries.push(buildEntry(options.preWindowCapture, 'before', 'window'));
+    if (
+      windowBounds &&
+      windowBounds.width > 0 &&
+      windowBounds.height > 0 &&
+      windowCoordinates &&
+      Number.isFinite(windowCoordinates.x) &&
+      Number.isFinite(windowCoordinates.y)
+    ) {
+      return (
+        createClickAnnotationMetadata({
+          frameWidth: windowBounds.width,
+          frameHeight: windowBounds.height,
+          pointX: windowCoordinates.x,
+          pointY: windowCoordinates.y,
+          label: `${appName} click`,
+          text: coordinateSummary,
+        }) ?? null
+      );
     }
 
-    if (options.postWindowCapture) {
-      entries.push(buildEntry(options.postWindowCapture, 'after', 'window'));
-    }
-
-    if (options.preDisplayCapture) {
-      entries.push(buildEntry(options.preDisplayCapture, 'before', 'desktop'));
-    }
-
-    if (options.postDisplayCapture) {
-      entries.push(buildEntry(options.postDisplayCapture, 'after', 'desktop'));
-    }
-
-    return entries;
-  }
-
-  private deriveAnnotationInput(options: {
-    capture:
-      | Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>>
-      | Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>>;
-    screenCoordinates: { x: number; y: number };
-    windowCoordinates?: { x: number; y: number } | null;
-  }): {
-    annotation: ClickAnnotationInput | null;
-    windowCoordinates: { x: number; y: number } | null;
-    displayCoordinates?: { x: number; y: number; displayId?: number } | null;
-  } {
-    const { capture, screenCoordinates } = options;
-    const frameWidth = capture.bounds.width;
-    const frameHeight = capture.bounds.height;
-    if (!Number.isFinite(frameWidth) || !Number.isFinite(frameHeight)) {
-      return { annotation: null, windowCoordinates: null };
-    }
-
-    const isDisplay = (capture as any)?.displayId !== undefined;
-
-    const relativeCoordinates =
-      options.windowCoordinates ??
-      this.computeRelativeCoordinates(screenCoordinates, capture.bounds);
-
-    if (!relativeCoordinates) {
-      return {
-        annotation: null,
-        windowCoordinates: null,
-        displayCoordinates: isDisplay
-          ? {
-              x: screenCoordinates.x - capture.bounds.x,
-              y: screenCoordinates.y - capture.bounds.y,
-              displayId: (capture as any).displayId,
-            }
-          : null,
-      };
-    }
-
-    const annotation: ClickAnnotationInput = {
-      frameWidth,
-      frameHeight,
-      pointX: relativeCoordinates.x,
-      pointY: relativeCoordinates.y,
-    };
-
-    return {
-      annotation,
-      windowCoordinates: isDisplay ? null : relativeCoordinates,
-      displayCoordinates: isDisplay
-        ? {
-            x: relativeCoordinates.x,
-            y: relativeCoordinates.y,
-            displayId: (capture as any).displayId,
-          }
-        : null,
-    };
-  }
-
-  private computeRelativeCoordinates(
-    screenCoordinates: { x: number; y: number },
-    bounds: { x: number; y: number; width: number; height: number }
-  ): { x: number; y: number } | null {
-    if (!bounds) {
-      return null;
-    }
-    const relativeX = screenCoordinates.x - bounds.x;
-    const relativeY = screenCoordinates.y - bounds.y;
-
-    if (relativeX < 0 || relativeY < 0 || relativeX > bounds.width || relativeY > bounds.height) {
-      return null;
-    }
-
-    return { x: relativeX, y: relativeY };
-  }
-
-  private async captureDisplayContainingPoint(
-    context: ToolExecutionContext | undefined,
-    screenX: number,
-    screenY: number
-  ): Promise<Awaited<ReturnType<AppClickTool['captureDisplayScreenshot']>> | null> {
     try {
       const displays = await this.desktopService.getDisplays();
       if (!displays || displays.length === 0) {
         return null;
       }
 
-      const target = this.findDisplayForPoint(displays, screenX, screenY);
-      if (!target) {
+      const targetDisplay = this.findDisplayForPoint(
+        displays,
+        screenCoordinates.x,
+        screenCoordinates.y
+      );
+      if (!targetDisplay) {
         return null;
       }
 
-      return await this.captureDisplayScreenshot(target, context, {
-        recordLatest: false,
-      });
+      const relativeX = screenCoordinates.x - targetDisplay.bounds.x;
+      const relativeY = screenCoordinates.y - targetDisplay.bounds.y;
+      if (relativeX < 0 || relativeY < 0) {
+        return null;
+      }
+
+      return (
+        createClickAnnotationMetadata({
+          frameWidth: targetDisplay.bounds.width,
+          frameHeight: targetDisplay.bounds.height,
+          pointX: relativeX,
+          pointY: relativeY,
+          label: `${appName} click`,
+          text: coordinateSummary,
+        }) ?? null
+      );
     } catch (error) {
-      console.warn('⚠️  [AppClick] Failed to capture display fallback screenshot:', error);
+      console.warn('⚠️  [AppClick] Unable to compute display annotation coordinates:', error);
       return null;
     }
   }
+
 
   private findDisplayForPoint(displays: DisplayInfo[], x: number, y: number): DisplayInfo | null {
     for (const display of displays) {
@@ -880,112 +638,4 @@ export class AppClickTool extends BaseDesktopTool {
     return displays.find(display => display.primary) ?? displays[0] ?? null;
   }
 
-  private async captureWindowWithGrace(
-    window: DesktopWindow,
-    context: ToolExecutionContext | undefined,
-    options: { appName: string; bundleId: string; recordLatest?: boolean },
-    warnings: string[],
-    phase: 'before' | 'after'
-  ): Promise<Awaited<ReturnType<AppClickTool['captureWindowScreenshot']>> | null> {
-    const timeoutMs = AppClickTool.CAPTURE_TIMEOUT_MS;
-    const timeoutMessage = `${phase} window capture timed out after ${timeoutMs}ms`;
-    try {
-      return await this.withTimeout(
-        () =>
-          this.captureWindowScreenshot(window, context, {
-            appName: options.appName,
-            bundleId: options.bundleId,
-            recordLatest: options.recordLatest ?? false,
-          }),
-        timeoutMs,
-        timeoutMessage
-      );
-    } catch (error) {
-      if (this.isRecoverableCaptureError(error)) {
-        const message = error instanceof Error ? error.message : String(error);
-        warnings.push(message);
-        console.warn(`⚠️  [AppClick] ${message}`);
-        return null;
-      }
-      throw error;
-    }
-  }
-
-  private async captureApplicationScreenshotWithGrace(
-    bundleId: string,
-    context: ToolExecutionContext | undefined,
-    appName: string,
-    warnings: string[]
-  ): Promise<Awaited<ReturnType<AppClickTool['captureApplicationScreenshot']>> | null> {
-    const timeoutMs = AppClickTool.CAPTURE_TIMEOUT_MS;
-    const timeoutMessage = `Application capture timed out after ${timeoutMs}ms`;
-    try {
-      return await this.withTimeout(
-        () =>
-          this.captureApplicationScreenshot(bundleId, context, {
-            appName,
-          }),
-        timeoutMs,
-        timeoutMessage
-      );
-    } catch (error) {
-      if (this.isRecoverableCaptureError(error)) {
-        const message = error instanceof Error ? error.message : String(error);
-        warnings.push(message);
-        console.warn(`⚠️  [AppClick] ${message}`);
-        return null;
-      }
-      throw error;
-    }
-  }
-
-  private isRecoverableCaptureError(error: unknown): boolean {
-    if (!(error instanceof Error) || !error.message) {
-      return false;
-    }
-    const message = error.message.toLowerCase();
-    return (
-      message.includes('thumbnail is empty') ||
-      message.includes('screen recording permission') ||
-      message.includes('timed out') ||
-      message.includes('could not create image from display') ||
-      message.includes('failed to capture window') ||
-      message.includes('failed to capture display')
-    );
-  }
-
-  private async withTimeout<T>(
-    fn: () => Promise<T>,
-    timeoutMs: number,
-    timeoutMessage: string
-  ): Promise<T> {
-    return await new Promise<T>((resolve, reject) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        reject(new Error(timeoutMessage));
-      }, timeoutMs);
-
-      fn()
-        .then(value => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimeout(timer);
-          resolve(value);
-        })
-        .catch(error => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimeout(timer);
-          reject(error instanceof Error ? error : new Error(String(error)));
-        });
-    });
-  }
 }

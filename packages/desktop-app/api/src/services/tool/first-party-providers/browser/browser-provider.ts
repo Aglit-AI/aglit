@@ -34,6 +34,8 @@ import { ScrollTool } from './tools/scroll';
 import { SnapshotTool } from './tools/snapshot';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
+import { StartCaptureTool } from './tools/start-capture';
+import { StopCaptureTool } from './tools/stop-capture';
 import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
@@ -101,6 +103,8 @@ export class BrowserProvider {
       // Video recording tools
       StartRecordingTool,
       StopRecordingTool,
+      StartCaptureTool,
+      StopCaptureTool,
       // Snapshot tool for user flow recreation
       SnapshotTool,
       ViewBrowserLogsTool,

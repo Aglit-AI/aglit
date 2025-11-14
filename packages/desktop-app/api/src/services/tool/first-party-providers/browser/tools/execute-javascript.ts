@@ -2,9 +2,9 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
 
 import { BrowserService } from '../../../../core/browser-service';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 
 const EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS = 10000;
 
@@ -23,7 +23,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Execute JavaScript code in the browser context to inspect page state, find element coordinates, or extract data. Returns console output and return values.\n\nCommon use cases:\n1. Find element coordinates for clicking: document.querySelector("button").getBoundingClientRect() returns {x, y, width, height}\n2. Extract page data: document.querySelectorAll(".item").map(el => ({text: el.textContent, href: el.href}))\n3. Check page state: window.location.href, document.title, etc.\n4. Find data in page variables: window.dataLayer, window.__INITIAL_STATE__, etc.\n\nNOTE: Some websites block automated JavaScript execution. If you encounter "You can\'t perform that action" errors, the site is blocking automation - use click and type tools with coordinates from screenshots instead.\n\nIMPORTANT: For data extraction, prefer extracting network requests from Playwright trace ZIPs over scraping HTML. Use terminal commands to extract from `trace-*.zip` files in the capture directory - they contain raw API responses that are more reliable. Use JavaScript when:\n- Finding element coordinates for clicking/typing\n- Data is embedded in the page HTML/JS (not from API)\n- No trace ZIP files available';
+    return 'This is the recommended way to explore a browser. Prefer this tool over the terminal read file tool to parse screenshots. Execute JavaScript code in the browser context to inspect page state, find element coordinates, or extract data. Returns console output and return values.\n\nCommon use cases:\n1. Find element coordinates for clicking: document.querySelector("button").getBoundingClientRect() returns {x, y, width, height}\n2. Extract page data: document.querySelectorAll(".item").map(el => ({text: el.textContent, href: el.href}))\n3. Check page state: window.location.href, document.title, etc.\n4. Find data in page variables: window.dataLayer, window.__INITIAL_STATE__, etc.\n\nNOTE: Some websites block automated JavaScript execution. If you encounter "You can\'t perform that action" errors, the site is blocking automation - use click and type tools with coordinates from screenshots instead.\n\nIMPORTANT: For data extraction, prefer extracting network requests from Playwright trace ZIPs over scraping HTML. Use terminal commands to extract from `trace-*.zip` files in the capture directory - they contain raw API responses that are more reliable. Use JavaScript when:\n- Finding element coordinates for clicking/typing\n- Data is embedded in the page HTML/JS (not from API)\n- No trace ZIP files available';
   }
 
   get shortDescription(): string {

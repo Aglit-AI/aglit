@@ -47,6 +47,7 @@ const DEFAULT_TITLE_BY_CATEGORY: Record<AssetStreamCategory, string> = {
  */
 const ALLOWED_ASSET_STREAM_TOOLS = new Set([
   '1p_terminal_show_file',        // Show file tool
+  '1p_terminal_read',             // Read file tool (stream previews)
   '1p_terminal_file_write',       // Write file tool
   '1p_terminal_file_update',      // Update file tool
   '1p_desktop_stop_recording',    // Desktop stop recording

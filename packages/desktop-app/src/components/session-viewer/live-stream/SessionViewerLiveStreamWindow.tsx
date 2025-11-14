@@ -293,10 +293,9 @@ function SessionViewerLiveStreamWindowComponent({
     }
     const activeSession = activeSessions[owningSessionId];
     if (!activeSession) {
-      // Session metadata hasn't arrived yet – treat as active to avoid false pause state
       return false;
     }
-    return activeSession.status === 'paused';
+    return Boolean(activeSession.pausedAction);
   }, [owningSessionId, activeSessions]);
 
   const liveEntry = useMemo(() => {

@@ -2,13 +2,60 @@ import {
   RemoteChallengeVerificationResult,
   RemoteClientSession,
   RemoteSessionFailureReason,
+  RemoteSessionLocation,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
+import fs from 'fs';
 import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
+import os from 'os';
+import path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+
+const PERSISTED_GEOIP_DIR = process.env.AGLIT_GEOIP_DATA_DIR ?? path.join(os.homedir(), '.aglit-ai', 'geoip');
+const BUNDLED_GEOIP_DIR = path.join(
+  path.dirname(require.resolve('geoip-lite/package.json')),
+  'data'
+);
+
+const ensureGeoIpDataDir = (): string => {
+  try {
+    fs.mkdirSync(PERSISTED_GEOIP_DIR, { recursive: true });
+  } catch (error) {
+    console.warn('⚠️ [RemoteSessionService] Unable to create GeoIP data directory:', error);
+  }
+
+  const preferredDir = process.env.GEODATADIR ?? PERSISTED_GEOIP_DIR;
+  const hasCountryFile = fs.existsSync(path.join(preferredDir, 'geoip-country.dat'));
+  const resolved = hasCountryFile ? preferredDir : BUNDLED_GEOIP_DIR;
+
+  if (!hasCountryFile) {
+    console.warn(
+      '⚠️ [RemoteSessionService] GeoIP data missing at %s, defaulting to bundled dataset.',
+      preferredDir
+    );
+  }
+
+  process.env.GEODATADIR = resolved;
+  (global as any).geodatadir = resolved;
+  return resolved;
+};
+
+const resolvedGeoIpDir = ensureGeoIpDataDir();
+let geoip: typeof import('geoip-lite');
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  geoip = require('geoip-lite');
+} catch (error) {
+  console.warn('⚠️ [RemoteSessionService] GeoIP database unavailable at', resolvedGeoIpDir, error);
+  geoip = {
+    lookup: () => null,
+  } as unknown as typeof import('geoip-lite');
+}
+
+const PRIVATE_IPV4_PREFIXES = ['10.', '127.', '169.254.', '192.168.'];
 
 type StoredSession = RemoteClientSession & {
   tokenHash: string;
@@ -211,7 +258,7 @@ export class RemoteSessionService {
     }
 
     matched.lastAccessedAt = nowIso;
-    matched.ipAddress = context.ipAddress ?? matched.ipAddress ?? null;
+    this.applyIpMetadata(matched, context.ipAddress);
     matched.userAgent = this.sanitizeUserAgent(context.userAgent) ?? matched.userAgent ?? null;
     matched.userAgentSummary =
       this.inferUserAgentSummary(matched.userAgent) ?? matched.userAgentSummary ?? null;
@@ -397,6 +444,7 @@ export class RemoteSessionService {
     const nowIso = this.now();
     const summary = this.inferUserAgentSummary(context.userAgent) ?? challenge.userAgentSummary;
     const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? challenge.userAgent ?? null;
+    const normalizedIp = this.normalizeIpAddress(context.ipAddress ?? challenge.ipAddress ?? null);
 
     const session: StoredSession = {
       sessionId,
@@ -405,7 +453,8 @@ export class RemoteSessionService {
       deviceLabel: this.buildDeviceLabel(challenge.deviceLabel ?? summary),
       userAgent: sanitizedUA,
       userAgentSummary: summary ?? challenge.userAgentSummary ?? null,
-      ipAddress: context.ipAddress ?? challenge.ipAddress ?? null,
+      ipAddress: normalizedIp ?? null,
+      location: null,
       createdAt: nowIso,
       lastAccessedAt: nowIso,
       expiresAt: this.calculateSessionExpiry(),
@@ -413,6 +462,8 @@ export class RemoteSessionService {
       status: 'active',
       tokenHash: this.hash(token),
     };
+
+    this.applyIpMetadata(session, normalizedIp);
 
     this.sessions.set(session.sessionId, session);
     this.markDirty();
@@ -512,6 +563,11 @@ export class RemoteSessionService {
             lastAccessedAt: session.lastAccessedAt ?? session.createdAt ?? null,
             tokenHash: session.tokenHash,
           };
+          const normalizedIp = this.normalizeIpAddress(coerced.ipAddress ?? null);
+          coerced.ipAddress = normalizedIp ?? (coerced.ipAddress ?? null);
+          if (!coerced.location && coerced.ipAddress) {
+            coerced.location = this.lookupLocationForIp(coerced.ipAddress);
+          }
           this.sessions.set(coerced.sessionId, coerced);
         }
       }
@@ -681,6 +737,101 @@ export class RemoteSessionService {
       return null;
     }
     return digits;
+  }
+
+  private normalizeIpAddress(ip?: string | null): string | null {
+    if (typeof ip !== 'string') {
+      return null;
+    }
+    const trimmed = ip.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (trimmed.startsWith('::ffff:')) {
+      return trimmed.slice(7);
+    }
+    return trimmed;
+  }
+
+  private isPublicIp(ip: string): boolean {
+    if (!ip) {
+      return false;
+    }
+    if (ip.includes(':')) {
+      const normalized = ip.toLowerCase();
+      if (normalized === '::1' || normalized === '0:0:0:0:0:0:0:1') {
+        return false;
+      }
+      if (normalized.startsWith('fe80') || normalized.startsWith('fc') || normalized.startsWith('fd')) {
+        return false;
+      }
+      return true;
+    }
+
+    if (PRIVATE_IPV4_PREFIXES.some(prefix => ip.startsWith(prefix))) {
+      return false;
+    }
+
+    if (ip.startsWith('172.')) {
+      const secondOctet = Number.parseInt(ip.split('.')[1] ?? '', 10);
+      if (Number.isFinite(secondOctet) && secondOctet >= 16 && secondOctet <= 31) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private lookupLocationForIp(ip?: string | null): RemoteSessionLocation | null {
+    const normalized = this.normalizeIpAddress(ip);
+    if (!normalized || !this.isPublicIp(normalized)) {
+      return null;
+    }
+
+    try {
+      const result = geoip.lookup(normalized);
+      if (!result || !Array.isArray(result.ll) || result.ll.length < 2) {
+        return null;
+      }
+
+      const [latitude, longitude] = result.ll;
+      if (typeof latitude !== 'number' || typeof longitude !== 'number') {
+        return null;
+      }
+
+      return {
+        city: result.city ?? null,
+        region: result.region ?? null,
+        country: result.country ?? null,
+        latitude,
+        longitude,
+        timezone: result.timezone ?? null,
+        accuracyRadiusKm: typeof result.area === 'number' ? result.area : null,
+        lookupSource: 'geoip-lite',
+        resolvedAt: this.now(),
+      };
+    } catch (error) {
+      console.warn('⚠️ [RemoteSessionService] Failed to resolve IP geolocation:', error);
+      return null;
+    }
+  }
+
+  private applyIpMetadata(session: StoredSession, candidateIp?: string | null): void {
+    const normalized = this.normalizeIpAddress(candidateIp);
+    if (normalized && normalized !== session.ipAddress) {
+      session.ipAddress = normalized;
+      session.location = this.lookupLocationForIp(normalized);
+      return;
+    }
+
+    if (normalized && !session.location) {
+      session.location = this.lookupLocationForIp(normalized);
+      return;
+    }
+
+    if (!normalized && !session.location && session.ipAddress) {
+      session.location = this.lookupLocationForIp(session.ipAddress);
+    }
   }
 
   private generateSessionToken(): string {

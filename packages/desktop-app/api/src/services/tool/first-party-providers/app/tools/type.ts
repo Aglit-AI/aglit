@@ -248,30 +248,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         return method;
       });
 
-      let screenshot = null;
-      if (targetWindow) {
-        try {
-          screenshot = await this.captureWindowScreenshot(targetWindow, context, {
-            appName,
-            bundleId,
-            recordLatest: true,
-          });
-        } catch (error: any) {
-          console.warn(
-            `⚠️  [AppType] Failed to capture targeted window ${targetWindow.id}:`,
-            error?.message || error
-          );
-        }
-      }
-
-      if (!screenshot) {
-        screenshot = await this.captureApplicationScreenshot(bundleId, context, {
-          appName,
-        });
-      }
-
       windowBounds = targetWindow?.bounds ?? windowBounds;
-      const screenshotPath = screenshot?.screenshotPath;
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 
       const successResult = this.formatSuccessResult(
@@ -294,7 +271,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
           `\n✨ **Focus preserved** - User's current window restored after typing` +
           (windowFocused ? `\n🔍 Target window was brought to front before typing` : '') +
-          (screenshotPath ? `\n\n📸 Screenshot saved at \`${screenshotPath}\`` : ''),
+          `\n\nNeed a fresh screenshot? Run \`1p_app_view\`.`,
         {
           bundleId,
           appBundleId: bundleId,
@@ -306,8 +283,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           windowId: originalWindowId ?? windowId,
           windowFocused,
           windowBounds,
-          windowTitle: screenshot?.windowTitle ?? targetWindow?.title,
-          screenshotPath,
+          windowTitle: targetWindow?.title,
           timestamp: new Date().toISOString(),
           desktopAppleBundleId: bundleId,
         },

@@ -1,5 +1,5 @@
 import type { RemoteClientSession, RemoteTwoFactorChallenge } from '@aglit-ai/types';
-import { RequestHandler, Response, Router } from 'express';
+import { Request, RequestHandler, Response, Router } from 'express';
 import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
@@ -90,6 +90,39 @@ const getSessionTokenDetails = (
   return { token: null, source: null };
 };
 
+const CLIENT_IP_HEADERS = [
+  'x-aglit-remote-ip',
+  'cf-connecting-ip',
+  'true-client-ip',
+  'x-real-ip',
+  'x-forwarded-for',
+];
+
+const getClientIpAddress = (req: Request): string | undefined => {
+  for (const header of CLIENT_IP_HEADERS) {
+    const raw = req.headers?.[header];
+    const value = sanitizeHeaderValue(raw as any);
+    if (value) {
+      const [first] = value.split(',');
+      const trimmed = first?.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+  }
+
+  if (typeof req.ip === 'string' && req.ip.trim().length > 0) {
+    return req.ip.trim();
+  }
+
+  const socketAddress = req.socket?.remoteAddress;
+  if (typeof socketAddress === 'string' && socketAddress.trim().length > 0) {
+    return socketAddress.trim();
+  }
+
+  return undefined;
+};
+
 interface RemoteSessionValidationResult {
   session: RemoteClientSession | null;
   reason?: string;
@@ -127,6 +160,7 @@ const validateSessionForRequest = async (
 ): Promise<RemoteSessionValidationResult> => {
   const remoteUserEmail = req.remoteUser?.email;
   const { token, source } = getSessionTokenDetails(req);
+  const clientIp = getClientIpAddress(req as Request);
 
   if (!remoteUserEmail || !token) {
     return {
@@ -141,7 +175,7 @@ const validateSessionForRequest = async (
     userEmail: remoteUserEmail,
     sessionToken: token,
     userAgent: req.get('user-agent') ?? undefined,
-    ipAddress: req.ip ?? undefined,
+    ipAddress: clientIp,
   });
 
   return {
@@ -292,12 +326,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
 
         const remoteSessionService = container.resolve(RemoteSessionService);
+        const clientIp = getClientIpAddress(req as Request);
         const verification = await remoteSessionService.verifyChallenge({
           challengeId: rawChallengeId,
           code: rawCode,
           userEmail: remoteReq.remoteUser.email,
           userAgent: req.get('user-agent') ?? undefined,
-          ipAddress: req.ip ?? undefined,
+          ipAddress: clientIp,
         });
 
         if (verification.success && verification.sessionToken && verification.session) {
@@ -336,7 +371,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               deviceFingerprint: fingerprint,
               deviceLabel: body.deviceLabel ?? getDeviceLabel(remoteReq),
               userAgent: req.get('user-agent') ?? undefined,
-              ipAddress: req.ip ?? undefined,
+              ipAddress: clientIp,
             },
             { reset: verification.reason !== 'challenge_not_found' }
           );
@@ -424,6 +459,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           req.get('user-agent') ?? undefined,
           clientInstanceId
         );
+        const clientIp = getClientIpAddress(req as Request);
 
         const pendingChallenge = await remoteSessionService.ensurePendingChallenge(
           {
@@ -431,7 +467,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             deviceFingerprint: fingerprint,
             deviceLabel: getDeviceLabel(remoteReq),
             userAgent: req.get('user-agent') ?? undefined,
-            ipAddress: req.ip ?? undefined,
+            ipAddress: clientIp,
           },
           { reset: forceChallengeReset || reason === 'invalid_session' }
         );

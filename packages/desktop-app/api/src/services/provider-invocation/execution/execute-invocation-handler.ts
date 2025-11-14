@@ -847,6 +847,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           let sessionStopDispatched = false;
           let agentRequestedStop = false;
           let agentRequestedStopReason: string | null = null;
+          type CompletionCause = 'agent_stop' | 'provider_exit' | 'process_error' | 'manual_cancel';
+          let sessionCompletionCause: CompletionCause | null = null;
           let sessionFinalizationPromise: Promise<void> | null = null;
           let toolErrorAbortTimer: NodeJS.Timeout | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
@@ -1057,8 +1059,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if ((hasAgentStop || !hasPendingApproval) && !hasDesktopStreamWaiting) {
+              const completionCauseLabel = sessionCompletionCause ?? (hasAgentStop ? 'agent_stop' : 'provider_exit');
               console.log(
-                `🛑 [ProviderInvocationRouter] Session ${actualSessionId} completed, stopping all streams (desktop count: ${activeDesktopStreamCount})`
+                `🛑 [ProviderInvocationRouter] Session ${actualSessionId} completed, stopping all streams (desktop count: ${activeDesktopStreamCount}, cause: ${completionCauseLabel}, pendingApproval: ${hasPendingApproval})`
               );
               try {
                 await Promise.all([
@@ -1102,6 +1105,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   agentId,
                   hasPendingApproval,
                   hasDesktopStreamWaiting,
+                  completionCause: completionCauseLabel,
                 }
               );
 
@@ -1117,6 +1121,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
               safeWrite({
                 type: 'session_stop',
+                completionCause: completionCauseLabel,
                 reason: stopReason,
                 success: finalCompletionDetails.exitCode === 0,
                 exitCode: finalCompletionDetails.exitCode,
@@ -1622,6 +1627,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                       : 'session_stop';
                   agentRequestedStop = true;
                   agentRequestedStopReason = stopReason;
+                  sessionCompletionCause = sessionCompletionCause ?? 'agent_stop';
                   void stopDesktopStream(stopReason);
                   void stopAppStream(stopReason);
                   if (!finished) {
@@ -3646,6 +3652,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             cleanupResources();
 
+            if (!agentRequestedStop) {
+              sessionCompletionCause = sessionCompletionCause ?? 'provider_exit';
+              console.warn(
+                `⚠️ [ProviderInvocationRouter] Provider process for session ${actualSessionId} exited without session_stop (exitCode=${code}, signal=${signal})`
+              );
+            }
+
             if (finished) {
               return;
             }
@@ -3744,6 +3757,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             }
 
             finished = true;
+            sessionCompletionCause = sessionCompletionCause ?? 'process_error';
             cleanupResources();
 
             console.error('❌ [ProviderInvocationRouter] Process error:', error);
