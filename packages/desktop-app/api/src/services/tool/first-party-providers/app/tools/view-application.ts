@@ -252,6 +252,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         const screenshotRef = capture.screenshot.screenshotPath ?? 'Unavailable';
         const bounds = capture.bounds;
         const frontmostTag = capture.isFrontmost ? ' (frontmost)' : '';
+        const visionIndexPath = capture.screenshot.vision?.indexPath ?? null;
 
         summaryLines.push(
           `**Window ID ${capture.windowId}**${frontmostTag}: "${capture.title || 'Untitled'}"`
@@ -260,6 +261,9 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           `Bounds → x:${bounds.x}, y:${bounds.y}, width:${bounds.width}, height:${bounds.height}`
         );
         summaryLines.push(`Screenshot → \`${screenshotRef}\``);
+        if (visionIndexPath) {
+          summaryLines.push(`Elements JSON → \`${visionIndexPath}\``);
+        }
         summaryLines.push(
           `ℹ️ Use 1p_terminal_read to inspect this window's screenshot (files must be ≤100KB).`
         );
@@ -289,6 +293,18 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           filename: capture.screenshot.filename,
           format: capture.screenshot.format,
           screenshotPath: capture.screenshot.screenshotPath,
+          artifactPath: capture.screenshot.artifactPath,
+          screenshotSessionAssetUri: capture.screenshot.screenshotSessionAssetUri,
+          vision: capture.screenshot.vision
+            ? {
+                indexPath: capture.screenshot.vision.indexPath,
+                sessionAssetUri:
+                  capture.screenshot.vision.sessionAssetUri ??
+                  this.toSessionAssetUri(capture.screenshot.vision.indexPath),
+                status: capture.screenshot.vision.payload.analysisSummary.status,
+                elementCount: capture.screenshot.vision.payload.elements.length,
+              }
+            : null,
         },
       }));
 
@@ -313,8 +329,15 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           continue;
         }
 
-        const sessionAssetUri = this.toSessionAssetUri(screenshotPath);
+        const sessionAssetUri =
+          capture.screenshot.screenshotSessionAssetUri ?? this.toSessionAssetUri(screenshotPath);
         const resourceUri = sessionAssetUri ?? screenshotPath;
+        const visionIndexPath = capture.screenshot.vision?.indexPath ?? null;
+        const visionSessionUri =
+          capture.screenshot.vision?.sessionAssetUri ??
+          (visionIndexPath ? this.toSessionAssetUri(visionIndexPath) : undefined) ??
+          visionIndexPath ??
+          undefined;
 
         const sharedMeta = {
           desktopAppleBundleId: bundleId,
@@ -326,9 +349,40 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           screenshotPath,
           sessionAssetUri,
           resourceUri,
+          visionIndexPath,
         } as Record<string, unknown>;
 
-        // content already includes text instructions referencing screenshot path
+        if (resourceUri) {
+          content.push({
+            type: 'resource_link',
+            name: capture.title
+              ? `Window ${capture.windowId} Screenshot (${capture.title})`
+              : `Window ${capture.windowId} Screenshot`,
+            uri: resourceUri,
+            description: capture.title || 'Application window screenshot',
+            _meta: {
+              ...sharedMeta,
+              type: 'screenshot',
+            },
+          });
+        }
+
+        if (visionSessionUri) {
+          content.push({
+            type: 'resource_link',
+            name: capture.title
+              ? `Window ${capture.windowId} Elements (index.json)`
+              : `Window ${capture.windowId} Elements JSON`,
+            uri: visionSessionUri,
+            description: 'Structured UI map extracted from the screenshot (index.json)',
+            _meta: {
+              ...sharedMeta,
+              type: 'vision_index',
+              visionSummary: capture.screenshot.vision?.payload.analysisSummary,
+              visionElementCount: capture.screenshot.vision?.payload.elements.length,
+            },
+          });
+        }
       }
 
       const finalResult = {

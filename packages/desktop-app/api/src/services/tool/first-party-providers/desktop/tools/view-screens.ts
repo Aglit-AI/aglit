@@ -7,6 +7,7 @@ import { LiveStreamStateService } from '../../../../live-stream/live-stream-stat
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
+import type { ScreenVisionPayload } from '../../../vision/screen-vision-service';
 const FORMAT_MIME_TYPE: Record<string, string> = {
   webp: 'image/webp',
   png: 'image/png',
@@ -225,6 +226,13 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         filename: string;
         format: 'webp' | 'png' | 'jpg';
         screenshotPath: string;
+        artifactPath?: string;
+        screenshotSessionAssetUri?: string;
+        vision?: {
+          indexPath: string;
+          sessionAssetUri?: string;
+          payload: ScreenVisionPayload;
+        } | null;
       };
     }>;
 
@@ -243,6 +251,17 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             filename: capture.filename,
             format: capture.format,
             screenshotPath: capture.screenshotPath,
+            artifactPath: capture.artifactPath,
+            screenshotSessionAssetUri: capture.screenshotSessionAssetUri,
+            vision: capture.vision
+              ? {
+                  indexPath: capture.vision.indexPath,
+                  sessionAssetUri:
+                    capture.vision.sessionAssetUri ??
+                    this.toSessionAssetUri(capture.vision.indexPath),
+                  payload: capture.vision.payload,
+                }
+              : null,
           },
         });
       } catch (error: any) {
@@ -264,6 +283,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       const bounds = capture.bounds;
       const screenshotRef = capture.screenshot.screenshotPath ?? 'Unavailable';
       const label = capture.primary ? ' (Primary)' : '';
+      const visionIndexPath = capture.screenshot.vision?.indexPath ?? null;
       lines.push(`**Display ${capture.displayId}${label}**`);
       lines.push(
         `- Bounds: x:${bounds.x}, y:${bounds.y}, width:${bounds.width}, height:${bounds.height}`
@@ -271,6 +291,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       if (screenshotRef) {
         lines.push(`- Screenshot: \`${screenshotRef}\``);
         lines.push('  ℹ️ Use 1p_terminal_read to inspect this display (≤100KB per file).');
+      }
+      if (visionIndexPath) {
+        lines.push(`- Elements JSON: \`${visionIndexPath}\``);
       }
       lines.push('');
     }
@@ -305,12 +328,14 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       await this.appendScreenshotContent(content, {
         screenshotPath: capture.screenshot.screenshotPath,
         format: capture.screenshot.format,
+        sessionAssetUri: capture.screenshot.screenshotSessionAssetUri,
         meta: {
           displayId: capture.displayId,
           primary: capture.primary,
           bounds: capture.bounds,
           source: 'desktop_view',
         },
+        vision: capture.screenshot.vision ?? undefined,
       });
     }
 
@@ -367,6 +392,11 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       format?: string | null;
       sessionAssetUri?: string | null;
       meta?: Record<string, unknown> | null;
+      vision?: {
+        indexPath: string;
+        sessionAssetUri?: string;
+        payload: ScreenVisionPayload;
+      };
     }
   ): Promise<void> {
     if (!params.screenshotPath) {
@@ -421,6 +451,28 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         resource: resourcePayload,
         _meta: sharedMeta,
       });
+    }
+
+    if (params.vision?.indexPath) {
+      const visionUri =
+        params.vision.sessionAssetUri ??
+        this.toSessionAssetUri(params.vision.indexPath) ??
+        params.vision.indexPath;
+      if (visionUri) {
+        target.push({
+          type: 'resource_link',
+          name: 'Elements JSON (index.json)',
+          uri: visionUri,
+          description: 'Structured UI map extracted from the captured display (index.json).',
+          _meta: {
+            ...sharedMeta,
+            type: 'vision_index',
+            visionIndexPath: params.vision.indexPath,
+            visionSummary: params.vision.payload.analysisSummary,
+            visionElementCount: params.vision.payload.elements.length,
+          },
+        });
+      }
     }
   }
 
