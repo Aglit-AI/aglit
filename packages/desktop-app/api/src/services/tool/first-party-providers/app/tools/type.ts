@@ -1,5 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
+import { DesktopService } from '../../../../core/desktop-service';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 import {
   AppleScriptTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
@@ -7,8 +9,6 @@ import {
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { DesktopService } from '../../../../core/desktop-service';
-import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 
 /**
  * Type tool - types text into the currently focused application
@@ -302,7 +302,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
           const { deriveDesktopStreamId } = await import(
-            '../../../../provider-invocation/execution/utils/tool-event-utils'
+            '../../../../provider/utils/tool-event-utils'
           );
           const liveStreamActionService = container.resolve(LiveStreamActionService);
 

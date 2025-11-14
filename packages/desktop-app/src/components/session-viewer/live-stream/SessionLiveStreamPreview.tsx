@@ -1053,6 +1053,8 @@ export function SessionLiveStreamPreview({
     </>
   );
 
+  // TODO(aglit-ai): Revisit annotation overlay sizing/opacity and route clicks to the
+  // corresponding tool dialog pill (requested UX tweak; currently just opens the stream).
   const renderAnnotationButton = () => {
     if (!annotationBox || !hasAnnotationOverlay) {
       return null;

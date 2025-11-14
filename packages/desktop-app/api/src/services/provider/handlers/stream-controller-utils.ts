@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import { fileURLToPath } from 'url';
 
-import { FileStorageManager } from '../../../core/file-storage-manager';
+import { FileStorageManager } from '../../core/file-storage-manager';
 
 // Compression threshold - compress frames larger than this
 const SIZE_THRESHOLD_KB = 200;

@@ -1,15 +1,15 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
+import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
+import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
+import { DesktopService } from '../../../../core/desktop-service';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { DesktopService } from '../../../../core/desktop-service';
-import { ClickType, ClickActionType, DesktopWindow, DisplayInfo } from '../../desktop/types';
-import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
-import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
+import { ClickActionType, DisplayInfo } from '../../desktop/types';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
-import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
 
 /**
  * Click tool - clicks at specific coordinates on the desktop
@@ -449,7 +449,7 @@ export class AppClickTool extends BaseDesktopTool {
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
           const { deriveDesktopStreamId } = await import(
-            '../../../../provider-invocation/execution/utils/tool-event-utils'
+            '../../../../provider/utils/tool-event-utils'
           );
           const liveStreamActionService = container.resolve(LiveStreamActionService);
 

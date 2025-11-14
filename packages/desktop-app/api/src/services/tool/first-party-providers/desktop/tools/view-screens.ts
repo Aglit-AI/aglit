@@ -1,12 +1,53 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container } from 'tsyringe';
+import * as fs from 'fs/promises';
 import * as path from 'path';
+import { container } from 'tsyringe';
 
+import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
-import { ToolExecutionContext } from '../../../tool-provider-types';
-import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
-import { sessionFileMirrorService } from '../../../../utils/session-file-mirror-service';
+const FORMAT_MIME_TYPE: Record<string, string> = {
+  webp: 'image/webp',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+};
+
+const DEFAULT_MIME_TYPE = 'image/webp';
+
+const inferMimeType = (format?: string | null, filePath?: string): string => {
+  if (format) {
+    const normalized = format.toLowerCase();
+    if (FORMAT_MIME_TYPE[normalized]) {
+      return FORMAT_MIME_TYPE[normalized];
+    }
+  }
+  if (filePath) {
+    const ext = path.extname(filePath).replace('.', '').toLowerCase();
+    if (FORMAT_MIME_TYPE[ext]) {
+      return FORMAT_MIME_TYPE[ext];
+    }
+  }
+  return DEFAULT_MIME_TYPE;
+};
+
+const readScreenshotAsImageContent = async (
+  screenshotPath: string,
+  format?: string | null
+): Promise<{ data: string; mimeType: string } | null> => {
+  try {
+    const buffer = await fs.readFile(screenshotPath);
+    const mimeType = inferMimeType(format, screenshotPath);
+    return {
+      data: buffer.toString('base64'),
+      mimeType,
+    };
+  } catch (error) {
+    console.warn(`⚠️ [DesktopViewScreens] Failed to read screenshot ${screenshotPath}:`, error);
+    return null;
+  }
+};
 
 export class DesktopViewScreensTool extends BaseDesktopTool {
   get id(): string {
@@ -18,7 +59,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture the current state of every connected display and return per-screen screenshots plus metadata. Ideal for multi-monitor diagnostics or verifying desktop-wide automations. ⚠️ Captures are mirrored into the session workspace instead of embedding base64 blobs, so open the mirrored files with your provider\'s native viewer and prefer accessibility/metadata tools (e.g., `1p_app_accessibility_tree`) when pixels are unnecessary.';
+    return 'Capture the current state of every connected display and return per-screen screenshots plus metadata. Ideal for multi-monitor diagnostics or verifying desktop-wide automations. Each capture now includes an embedded MCP image plus the session-asset URI for downstream annotation workflows.';
   }
 
   get shortDescription(): string {
@@ -71,9 +112,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             `- Bounds: x:${frame.bounds.x}, y:${frame.bounds.y}, width:${frame.bounds.width}, height:${frame.bounds.height}`
           );
         }
-        if (typeof frame.screenshotPath === 'string') {
-          lines.push(`- Screenshot: \`${frame.screenshotPath}\``);
-        }
+        const screenshotRef =
+          frame.sessionAssetUri ?? frame.screenshotPath ?? frame.localPath ?? 'Unavailable';
+        lines.push(`- Screenshot: \`${screenshotRef}\``);
         lines.push('');
       });
 
@@ -103,39 +144,29 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         reusedFromLiveStream: true,
       });
 
-      baseResult.content = baseResult.content ?? [];
-      reusedFrames.forEach(frame => {
-        if (!frame.uri) {
-          return;
-        }
-        baseResult.content!.push({
-          type: 'resource_link',
-          name:
-            frame.label ??
-            (typeof frame.displayId === 'number'
-              ? `Display ${frame.displayId}`
-              : 'Desktop Stream'),
-          description:
-            frame.label ??
-            (typeof frame.displayId === 'number'
-              ? `Display ${frame.displayId}`
-              : 'Desktop Stream'),
-          uri: frame.uri,
-          _meta: {
-            'x-type-subtype': 'image',
-            source: 'desktop_stream',
+      const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
+        ? [...baseResult.content]
+        : [];
+
+      for (const frame of reusedFrames) {
+        await this.appendScreenshotContent(content, {
+          screenshotPath: frame.localPath ?? frame.screenshotPath,
+          sessionAssetUri: frame.sessionAssetUri,
+          format: undefined,
+          meta: {
+            reusedFromLiveStream: true,
             streamId: frame.streamId,
             displayId: frame.displayId,
-            screenshotPath: frame.screenshotPath,
-            sessionRelativePath: frame.sessionRelativePath,
-            sessionUri: frame.sessionUri,
+            bounds: frame.bounds,
             metadata: frame.metadata ?? null,
+            label: frame.label,
           },
         });
-      });
+      }
 
       const finalResult = {
         ...baseResult,
+        content,
         _meta: {
           ...baseResult._meta,
           action: 'view_screens',
@@ -147,7 +178,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       if (context?.agentId && context?.sessionId && displayIds.length > 0) {
         try {
           const { deriveDesktopStreamId } = await import(
-            '../../../../provider-invocation/execution/utils/tool-event-utils'
+            '../../../../provider/utils/tool-event-utils'
           );
           const { LiveStreamActionService } = await import(
             '../../../../live-stream/live-stream-action-service'
@@ -262,42 +293,26 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
     });
 
     // Mirror each capture for downstream viewing
-    baseResult.content = baseResult.content ?? [];
+    const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
+      ? [...baseResult.content]
+      : [];
+
     for (const capture of captures) {
-      const screenshotPath = capture.screenshot.screenshotPath;
-      if (!screenshotPath) {
-        continue;
-      }
-
-      const mirrorInfo = sessionFileMirrorService.mirrorFile(screenshotPath, context, {
-        subdirectory: path.join('desktop', 'screens'),
-      });
-
-      if (!mirrorInfo) {
-        console.warn(`⚠️ [DesktopViewScreensTool] Failed to mirror screenshot: ${screenshotPath}`);
-        continue;
-      }
-
-      baseResult.content.push({
-        type: 'resource_link',
-        name: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
-        description: `Display ${capture.displayId}${capture.primary ? ' (Primary)' : ''}`,
-        uri: mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath,
-        _meta: {
-          'x-type-subtype': 'image',
-          source: 'desktop_view',
+      await this.appendScreenshotContent(content, {
+        screenshotPath: capture.screenshot.screenshotPath,
+        format: capture.screenshot.format,
+        meta: {
           displayId: capture.displayId,
           primary: capture.primary,
           bounds: capture.bounds,
-          screenshotPath,
-          sessionRelativePath: mirrorInfo.sessionRelativePath,
-          sessionUri: mirrorInfo.sessionUri,
+          source: 'desktop_view',
         },
       });
     }
 
     const finalResult = {
       ...baseResult,
+      content,
       _meta: {
         ...baseResult._meta,
         action: 'view_screens',
@@ -309,7 +324,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
     if (context?.agentId && context?.sessionId && displayIds.length > 0) {
       try {
         const { deriveDesktopStreamId } = await import(
-          '../../../../provider-invocation/execution/utils/tool-event-utils'
+          '../../../../provider/utils/tool-event-utils'
         );
         const { LiveStreamActionService } = await import(
           '../../../../live-stream/live-stream-action-service'
@@ -338,14 +353,74 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
     return finalResult;
   }
 
+  private async appendScreenshotContent(
+    target: NonNullable<CallToolResult['content']>,
+    params: {
+      screenshotPath?: string | null;
+      format?: string | null;
+      sessionAssetUri?: string | null;
+      meta?: Record<string, unknown> | null;
+    }
+  ): Promise<void> {
+    if (!params.screenshotPath) {
+      return;
+    }
+
+    const resolvedSessionAsset =
+      (params.sessionAssetUri && params.sessionAssetUri.trim().length > 0
+        ? params.sessionAssetUri
+        : this.toSessionAssetUri(params.screenshotPath)) ?? undefined;
+
+    const imageContent = await readScreenshotAsImageContent(
+      params.screenshotPath,
+      params.format ?? undefined
+    );
+
+    const sharedMeta = {
+      ...(params.meta ?? {}),
+      screenshotPath: params.screenshotPath,
+      sessionAssetUri: resolvedSessionAsset,
+    } as Record<string, unknown>;
+
+    if (imageContent) {
+      target.push({
+        type: 'image',
+        data: imageContent.data,
+        mimeType: imageContent.mimeType,
+        _meta: sharedMeta,
+      });
+    }
+
+    const resourceUri = resolvedSessionAsset ?? params.screenshotPath;
+    if (resourceUri) {
+      const fallbackMime = inferMimeType(params.format ?? undefined, params.screenshotPath ?? undefined);
+      const resourcePayload = imageContent
+        ? {
+            uri: resourceUri,
+            blob: imageContent.data,
+            mimeType: imageContent.mimeType,
+          }
+        : {
+            uri: resourceUri,
+            text: 'Screenshot persisted to session assets.',
+            mimeType: fallbackMime,
+          };
+
+      target.push({
+        type: 'resource',
+        resource: resourcePayload,
+        _meta: sharedMeta,
+      });
+    }
+  }
+
   private async collectLiveStreamFrames(context?: ToolExecutionContext): Promise<
     Array<{
       streamId: string;
       displayId: number | null;
       label: string | null;
-      uri: string;
-      sessionRelativePath?: string;
-      sessionUri?: string;
+      localPath?: string;
+      sessionAssetUri?: string;
       screenshotPath?: string;
       bounds?: { x: number; y: number; width: number; height: number } | null;
       metadata?: Record<string, unknown> | null;
@@ -365,9 +440,8 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         streamId: string;
         displayId: number | null;
         label: string | null;
-        uri: string;
-        sessionRelativePath?: string;
-        sessionUri?: string;
+        localPath?: string;
+        sessionAssetUri?: string;
         screenshotPath?: string;
         bounds?: { x: number; y: number; width: number; height: number } | null;
         metadata?: Record<string, unknown> | null;
@@ -398,17 +472,6 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           continue;
         }
 
-        const mirrorInfo = sessionFileMirrorService.mirrorFile(localPath, context, {
-          subdirectory: path.join('desktop', 'live-streams'),
-        });
-
-        if (!mirrorInfo) {
-          console.warn(
-            `⚠️ [DesktopViewScreensTool] Failed to mirror live stream frame: ${localPath}`
-          );
-          continue;
-        }
-
         const displayId = (() => {
           if (typeof metadata?.displayId === 'number') {
             return metadata.displayId as number;
@@ -426,6 +489,16 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           (metadata?.previewFrameSharedPath as string | undefined) ??
           (metadata?.sharedPath as string | undefined);
 
+        const sessionAssetUri = (() => {
+          if (
+            typeof metadata?.sessionAssetUri === 'string' &&
+            metadata.sessionAssetUri.trim().length > 0
+          ) {
+            return metadata.sessionAssetUri.trim();
+          }
+          return this.toSessionAssetUri(localPath);
+        })();
+
         frames.push({
           streamId,
           displayId,
@@ -433,9 +506,8 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
             (metadata?.streamLabel as string | undefined) ??
             (entry.title as string | undefined) ??
             (displayId !== null ? `Display ${displayId}` : null),
-          uri: mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath,
-          sessionRelativePath: mirrorInfo.sessionRelativePath,
-          sessionUri: mirrorInfo.sessionUri,
+          localPath,
+          sessionAssetUri,
           screenshotPath,
           bounds,
           metadata,
