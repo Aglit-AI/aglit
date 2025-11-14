@@ -5,11 +5,14 @@ import * as path from 'path';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
-import { sessionFileMirrorService } from '../../../../utils/session-file-mirror-service';
 
-/**
- * View browser tool - captures browser screenshot and mirrors it into the session files workspace
- */
+const FORMAT_MIME_TYPE: Record<string, string> = {
+  webp: 'image/webp',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+};
+
 @injectable()
 export class ViewBrowserTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
@@ -25,7 +28,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Capture a screenshot of the current browser page and mirror it into the session files workspace for verification or debugging. ⚠️ Screenshots are no longer inlined as base64—open the mirrored file with your provider\'s native viewer, and prefer `1p_browser_execute_javascript` (or other DOM/JS tooling) when page structure or text is enough.';
+    return 'Capture a screenshot of the current browser page and embed it directly in the response for quick inspection. Prefer `1p_browser_execute_javascript` (or other DOM/JS tooling) when page structure or text is enough.';
   }
 
   get shortDescription(): string {
@@ -121,14 +124,6 @@ export class ViewBrowserTool extends BaseBrowserTool {
 
       console.log(`✅ [ViewBrowser] Screenshot captured successfully`);
 
-      const mirrorInfo = sessionFileMirrorService.mirrorFile(screenshotPath, context, {
-        subdirectory: path.join('browser', 'screenshots'),
-      });
-
-      if (!mirrorInfo) {
-        throw new Error('Failed to mirror browser screenshot into session workspace.');
-      }
-
       let fileSizeLabel = 'unknown size';
       try {
         const stats = await fs.stat(screenshotPath);
@@ -138,16 +133,29 @@ export class ViewBrowserTool extends BaseBrowserTool {
         // Best effort only
       }
 
-      const mirrorUri = mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath;
+      const screenshotExt = path.extname(screenshotPath).replace('.', '').toLowerCase();
+      const mimeType = FORMAT_MIME_TYPE[screenshotExt] ?? 'image/webp';
+      const imageBuffer = await fs.readFile(screenshotPath);
+      const imageBase64 = imageBuffer.toString('base64');
+      const sessionAssetUri = this.browserService.toSessionAssetUri(screenshotPath);
+
       const summary = [
         `📸 Browser screenshot captured`,
         `URL: ${currentUrl}`,
         `Title: ${title}`,
         `Browser ID: ${browserId}`,
         `Session: ${sessionId}`,
-        `Session mirror: ${mirrorInfo.sessionRelativePath} (${fileSizeLabel})`,
-        'Use your built-in viewer or tooling to open the mirrored file inside the sandbox.',
+        `Size: ${fileSizeLabel}`,
       ].join('\n');
+
+      const screenshotMeta = {
+        browserId,
+        sessionId,
+        screenshotPath,
+        sessionAssetUri,
+        url: currentUrl,
+        title,
+      };
 
       const content: CallToolResult['content'] = [
         {
@@ -155,23 +163,25 @@ export class ViewBrowserTool extends BaseBrowserTool {
           text: summary,
         },
         {
-          type: 'resource_link',
-          name: title || 'Browser Screenshot',
-          description: `${title} - ${currentUrl}`,
-          uri: mirrorUri,
-          _meta: {
-            'x-type-subtype': 'image',
-            source: 'browser_view',
-            screenshotPath,
-            sessionId,
-            browserId,
-            url: currentUrl,
-            title,
-            sessionRelativePath: mirrorInfo.sessionRelativePath,
-            sessionUri: mirrorInfo.sessionUri,
-          },
+          type: 'image',
+          data: imageBase64,
+          mimeType,
+          _meta: screenshotMeta,
         },
       ];
+
+      if (sessionAssetUri || screenshotPath) {
+        const resourceUri = sessionAssetUri ?? screenshotPath;
+        content.push({
+          type: 'resource',
+          resource: {
+            uri: resourceUri,
+            blob: imageBase64,
+            mimeType,
+          },
+          _meta: screenshotMeta,
+        });
+      }
 
       const result: CallToolResult = {
         content,
@@ -183,11 +193,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
           url: currentUrl,
           title,
           screenshotPath,
-          mirror: {
-            sessionRelativePath: mirrorInfo.sessionRelativePath,
-            sessionUri: mirrorInfo.sessionUri,
-            mirroredPath: mirrorInfo.mirroredPath,
-          },
+          sessionAssetUri,
         },
       };
 

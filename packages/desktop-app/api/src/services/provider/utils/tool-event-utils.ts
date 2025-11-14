@@ -1,4 +1,4 @@
-import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
+import { sanitizeStreamId } from '../../../utils/stream-snapshot-utils';
 
 export const resolveToolIdentifier = (
   toolName: string | undefined,

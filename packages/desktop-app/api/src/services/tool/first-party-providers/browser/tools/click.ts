@@ -1,11 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
-import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
-import { deriveBrowserStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
-import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
+import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-utils';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
 /**
  * Click tool - clicks on elements and provides page overview

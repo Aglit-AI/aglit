@@ -1,23 +1,16 @@
-import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
-import { DesktopService } from '../../../core/desktop-service';
-import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
-import { SessionReplayService } from '../../../live-stream/session-replay-service';
-import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
-import { deriveDesktopStreamId } from '../utils/tool-event-utils';
+import { BrowserService } from '../../core/browser-service';
+import { DesktopCapturerService } from '../../core/desktop-capturer-service';
+import { DesktopService } from '../../core/desktop-service';
+import { FileStorageManager } from '../../core/file-storage-manager';
+import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
+import { SessionReplayService } from '../../live-stream/session-replay-service';
 import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
+import { deriveDesktopStreamId } from '../utils/tool-event-utils';
 import {
-  compressFrameIfNeeded,
-  extractAppNameFromTool,
-  resolveDesktopMediaLocalPath,
-  needsChunking,
-  generateFrameId,
-  chunkFrameData,
+    extractAppNameFromTool,
+    resolveDesktopMediaLocalPath
 } from './stream-controller-utils';
-import { InvocationStreamRegistry, AppStreamState } from './stream-registry';
-import { BrowserService } from '../../../core/browser-service';
-import { FileStorageManager } from '../../../core/file-storage-manager';
-import * as fs from 'fs';
-import * as path from 'path';
+import { AppStreamState, InvocationStreamRegistry } from './stream-registry';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const DISABLE_APP_STREAMS = process.env.AGLIT_DISABLE_APP_STREAMS === 'true';

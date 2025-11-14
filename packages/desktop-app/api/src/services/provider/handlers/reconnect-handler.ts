@@ -1,10 +1,10 @@
 import { Request, Response } from 'express';
 
 import {
-  addSubscriber,
-  getActiveProviderInvocations,
-  removeSubscriber,
-} from '../../../provider/provider-invocation-service';
+    addSubscriber,
+    getActiveProviderInvocations,
+    removeSubscriber,
+} from '../provider-invocation-service';
 
 interface ReconnectHandlerParams {
   req: Request;

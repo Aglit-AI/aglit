@@ -2,15 +2,15 @@ import { inject, injectable } from 'tsyringe';
 
 import { BrowserService } from '../core/browser-service';
 import { DesktopCapturerService } from '../core/desktop-capturer-service';
-import { FileStorageManager } from '../core/file-storage-manager';
 import { DesktopService } from '../core/desktop-service';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { createAppStreamController } from '../provider/handlers/app-stream-controller';
+import { createBrowserStreamController } from '../provider/handlers/browser-stream-controller';
+import { createDesktopStreamController } from '../provider/handlers/desktop-stream-controller';
+import { InvocationStreamRegistry } from '../provider/handlers/stream-registry';
+import { FrameThrottleState } from '../provider/utils/stream-throttle';
 import { LiveStreamStateService } from './live-stream-state-service';
 import { SessionReplayService } from './session-replay-service';
-import { FrameThrottleState } from '../provider-invocation/execution/utils/stream-throttle';
-import { InvocationStreamRegistry } from '../provider-invocation/execution/handlers/stream-registry';
-import { createBrowserStreamController } from '../provider-invocation/execution/handlers/browser-stream-controller';
-import { createDesktopStreamController } from '../provider-invocation/execution/handlers/desktop-stream-controller';
-import { createAppStreamController } from '../provider-invocation/execution/handlers/app-stream-controller';
 
 export interface LiveStreamSessionInteractivity {
   streamRegistry: InvocationStreamRegistry;

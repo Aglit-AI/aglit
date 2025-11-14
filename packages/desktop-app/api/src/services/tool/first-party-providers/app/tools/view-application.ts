@@ -1,14 +1,56 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
-import { container } from 'tsyringe';
+import * as fs from 'fs/promises';
 import * as path from 'path';
+import { container } from 'tsyringe';
 import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
-import { deriveDesktopStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
+import { deriveDesktopStreamId } from '../../../../provider/utils/tool-event-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
-import { sessionFileMirrorService } from '../../../../utils/session-file-mirror-service';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+
+const FORMAT_MIME_TYPE: Record<string, string> = {
+  webp: 'image/webp',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+};
+
+const DEFAULT_MIME_TYPE = 'image/webp';
+
+const inferMimeType = (format?: string | null, filePath?: string): string => {
+  if (format) {
+    const normalized = format.toLowerCase();
+    if (FORMAT_MIME_TYPE[normalized]) {
+      return FORMAT_MIME_TYPE[normalized];
+    }
+  }
+  if (filePath) {
+    const ext = path.extname(filePath).replace('.', '').toLowerCase();
+    if (FORMAT_MIME_TYPE[ext]) {
+      return FORMAT_MIME_TYPE[ext];
+    }
+  }
+  return DEFAULT_MIME_TYPE;
+};
+
+const readScreenshotAsImageContent = async (
+  screenshotPath: string,
+  format?: string | null
+): Promise<{ data: string; mimeType: string } | null> => {
+  try {
+    const buffer = await fs.readFile(screenshotPath);
+    const mimeType = inferMimeType(format, screenshotPath);
+    return {
+      data: buffer.toString('base64'),
+      mimeType,
+    };
+  } catch (error) {
+    console.warn(`⚠️ [AppViewApplication] Failed to read screenshot ${screenshotPath}:`, error);
+    return null;
+  }
+};
 
 export class AppViewApplicationTool extends BaseDesktopTool {
   get id(): string {
@@ -20,7 +62,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture the current window of a macOS application by bundle ID and return a mirrored screenshot reference for verification. Also shows a live stream of the app for the user to see (recommended to use for viewing any application). ⚠️ The tool now mirrors captures into the session files workspace instead of embedding base64, so open the mirrored file path with your provider\'s native viewer when you need pixels.';
+    return 'Capture the current window of a macOS application by bundle ID and embed the screenshot directly for verification. Also shows a live stream of the app for the user to see (recommended to use for viewing any application).';
   }
 
   get shortDescription(): string {
@@ -280,41 +322,59 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
       const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
 
-      // Mirror each capture into the session workspace
-      for (const [index, capture] of captures.entries()) {
+      for (const capture of captures) {
         const screenshotPath = capture.screenshot?.screenshotPath;
         if (!screenshotPath) {
           continue;
         }
 
-        const mirrorInfo = sessionFileMirrorService.mirrorFile(screenshotPath, context, {
-          subdirectory: path.join('app', bundleId),
-        });
+        const sessionAssetUri = this.toSessionAssetUri(screenshotPath);
+        const imageContent = await readScreenshotAsImageContent(
+          screenshotPath,
+          capture.screenshot?.format
+        );
 
-        if (!mirrorInfo) {
-          console.warn(`⚠️ [AppViewApplication] Failed to mirror screenshot: ${screenshotPath}`);
-          continue;
+        const sharedMeta = {
+          desktopAppleBundleId: bundleId,
+          bundleId,
+          appName,
+          windowId: capture.windowId,
+          windowTitle: capture.title,
+          bounds: capture.bounds,
+          screenshotPath,
+          sessionAssetUri,
+        } as Record<string, unknown>;
+
+        if (imageContent) {
+          content.push({
+            type: 'image',
+            data: imageContent.data,
+            mimeType: imageContent.mimeType,
+            _meta: sharedMeta,
+          });
         }
 
-        content.push({
-          type: 'resource_link',
-          name: capture.title || appName || `Window ${index + 1}`,
-          description: capture.title || appName || `Captured window #${index + 1}`,
-          uri: mirrorInfo.sessionUri ?? mirrorInfo.mirroredPath,
-          _meta: {
-            'x-type-subtype': 'image',
-            source: 'app_view',
-            screenshotPath,
-            sessionRelativePath: mirrorInfo.sessionRelativePath,
-            sessionUri: mirrorInfo.sessionUri,
-            desktopAppleBundleId: bundleId,
-            bundleId,
-            appName,
-            windowId: capture.windowId,
-            windowTitle: capture.title,
-            bounds: capture.bounds,
-          },
-        });
+        if (sessionAssetUri || screenshotPath) {
+          const resourceUri = sessionAssetUri ?? screenshotPath;
+          const fallbackMime = inferMimeType(capture.screenshot?.format, screenshotPath);
+          const resourcePayload = imageContent
+            ? {
+                uri: resourceUri,
+                blob: imageContent.data,
+                mimeType: imageContent.mimeType,
+              }
+            : {
+                uri: resourceUri,
+                text: 'Screenshot persisted to session assets.',
+                mimeType: fallbackMime,
+              };
+
+          content.push({
+            type: 'resource',
+            resource: resourcePayload,
+            _meta: sharedMeta,
+          });
+        }
       }
 
       const finalResult = {
@@ -353,13 +413,13 @@ export class AppViewApplicationTool extends BaseDesktopTool {
 
           for (const window of windowsToAnnotate) {
             const windowId = 'windowId' in window ? window.windowId : window.id;
-            
+
             // Skip if no windowId (defensive check)
             if (!windowId) {
               console.warn(`⚠️ [AppViewApplication] Skipping window with no ID`);
               continue;
             }
-            
+
             const appStreamId = deriveDesktopStreamId(context.sessionId, {
               bundleId,
               windowId: windowId,

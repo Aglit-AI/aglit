@@ -1,15 +1,14 @@
-import { BrowserService } from '../../../core/browser-service';
-import { deriveBrowserStreamId } from '../utils/tool-event-utils';
+import { BrowserService } from '../../core/browser-service';
+import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
 import {
-  BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS,
-  BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS,
-  BROWSER_STREAM_SAMPLE_RATE_DEFAULT,
-  BROWSER_STREAM_SAMPLE_RATE_FOCUSED,
-  FrameThrottleState,
+    BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS,
+    BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS,
+    BROWSER_STREAM_SAMPLE_RATE_DEFAULT,
+    BROWSER_STREAM_SAMPLE_RATE_FOCUSED,
+    FrameThrottleState,
 } from '../utils/stream-throttle';
-import { BrowserStreamState, InvocationStreamRegistry } from './stream-registry';
-import { compressFrameIfNeeded } from './stream-controller-utils';
-import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
+import { deriveBrowserStreamId } from '../utils/tool-event-utils';
+import { InvocationStreamRegistry } from './stream-registry';
 
 const SESSION_READY_TIMEOUT_MS = 15_000;
 const SESSION_READY_POLL_INTERVAL_MS = 100;

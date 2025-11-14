@@ -2,7 +2,7 @@ import { injectable } from 'tsyringe';
 
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
-import { deriveDesktopStreamId } from '../../provider-invocation/execution/utils/tool-event-utils';
+import { deriveDesktopStreamId } from '../../provider/utils/tool-event-utils';
 import type { LiveStreamChannel, LiveStreamChannelContext } from './live-stream-channel';
 
 const EVENT_TYPES = new Set<string>([
@@ -207,7 +207,7 @@ export class DesktopLiveStreamChannel implements LiveStreamChannel {
       }
     }
 
-    
+
 
     if (kind === 'text') {
       const textValue = (rawMedia as Record<string, unknown>).text;

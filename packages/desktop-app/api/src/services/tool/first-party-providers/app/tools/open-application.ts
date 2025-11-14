@@ -2,8 +2,8 @@ import { CallToolResult } from '@aglit-ai/types';
 import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 
-import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -292,7 +292,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
           '../../../../live-stream/live-stream-action-service'
         );
         const { deriveDesktopStreamId } = await import(
-          '../../../../provider-invocation/execution/utils/tool-event-utils'
+          '../../../../provider/utils/tool-event-utils'
         );
         const { container } = await import('tsyringe');
 
@@ -307,7 +307,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
               console.warn(`⚠️ [AppOpenApplication] Skipping window with no ID`);
               continue;
             }
-            
+
             const streamId = deriveDesktopStreamId(context.sessionId, {
               bundleId: resolvedBundleId,
               windowId: window.id,

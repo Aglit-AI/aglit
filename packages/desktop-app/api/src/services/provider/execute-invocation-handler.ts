@@ -4,53 +4,53 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { AgentConfig, SessionQueuedMessage } from '@aglit-ai/types';
+import { AgentConfig } from '@aglit-ai/types';
 
-import { LiveStreamChannelRegistry } from '../../live-stream/channels/live-stream-channel-registry';
-import { LiveStreamEventStore } from '../../live-stream/live-stream-event-store';
-import { LiveStreamInteractivityService } from '../../live-stream/live-stream-interactivity-service';
-import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
+import { LiveStreamChannelRegistry } from '../live-stream/channels/live-stream-channel-registry';
+import { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
+import { LiveStreamInteractivityService } from '../live-stream/live-stream-interactivity-service';
+import { LiveStreamStateService } from '../live-stream/live-stream-state-service';
+import { ChatContextBuilder } from '../session/chat-context-builder';
 import {
-  CodexMcpToolStartInfo,
-  CodexToolExecutionState,
-  computeArgumentsHash,
-  createCodexDiagnosticFilter,
-  extractFinalCodexMessage,
-  stripAnsi,
-} from '../../provider/adapters/codex-adapter';
-import { ChatContextBuilder } from '../../session/chat-context-builder';
+    CodexMcpToolStartInfo,
+    CodexToolExecutionState,
+    computeArgumentsHash,
+    createCodexDiagnosticFilter,
+    extractFinalCodexMessage,
+    stripAnsi,
+} from './adapters/codex-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { FrameThrottleState } from './utils/stream-throttle';
 import {
-  isAppToolEvent,
-  isBrowserToolEvent,
-  isDesktopToolEvent,
-  resolveToolIdentifier,
+    isAppToolEvent,
+    isBrowserToolEvent,
+    isDesktopToolEvent,
+    resolveToolIdentifier,
 } from './utils/tool-event-utils';
 
-import { PathManager } from '../../../utils/path-manager';
-import { appendSessionContext, readSessionConfig } from '../../../utils/session-config-utils';
-import { buildSystemPromptWithAssets } from '../../agent/agent-asset-utils';
-import { AgentManagementService } from '../../agent/agent-management-service';
-import { ToolApprovalService } from '../../agent/tool-approval-service';
-import { ApiKeyService } from '../../auth/api-key-service';
-import { BrowserService } from '../../core/browser-service';
-import { DesktopCapturerService } from '../../core/desktop-capturer-service';
-import { FileStorageManager } from '../../core/file-storage-manager';
-import { SessionQueueService } from '../../session/session-queue-service';
-import { TerminalService } from '../../core/terminal-service';
-import { SessionReplayService } from '../../live-stream/session-replay-service';
+import { PathManager } from '../../utils/path-manager';
+import { appendSessionContext, readSessionConfig } from '../../utils/session-config-utils';
+import { buildSystemPromptWithAssets } from '../agent/agent-asset-utils';
+import { AgentManagementService } from '../agent/agent-management-service';
+import { ToolApprovalService } from '../agent/tool-approval-service';
+import { ApiKeyService } from '../auth/api-key-service';
+import { BrowserService } from '../core/browser-service';
+import { DesktopCapturerService } from '../core/desktop-capturer-service';
+import { DesktopService } from '../core/desktop-service';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { TerminalService } from '../core/terminal-service';
+import { SessionReplayService } from '../live-stream/session-replay-service';
 import {
-  broadcastToSubscribers,
-  getActiveProviderInvocations,
-  getProviderInvocationEntry,
-  ProviderInvocationHandle,
-  registerProviderInvocation,
-  SessionOrchestratorService,
-  unregisterProviderInvocation,
-} from '../../session/session-orchestrator-service';
-import { DesktopService } from '../../core/desktop-service';
-import { emitEventToSession } from '../../provider/provider-invocation-service';
+    broadcastToSubscribers,
+    getActiveProviderInvocations,
+    getProviderInvocationEntry,
+    ProviderInvocationHandle,
+    registerProviderInvocation,
+    SessionOrchestratorService,
+    unregisterProviderInvocation,
+} from '../session/session-orchestrator-service';
+import { SessionQueueService } from '../session/session-queue-service';
+import { emitEventToSession } from './provider-invocation-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS

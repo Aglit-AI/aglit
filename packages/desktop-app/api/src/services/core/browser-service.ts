@@ -15,18 +15,17 @@ import type {
   Page,
   Video,
 } from 'playwright';
+import sharp from 'sharp';
 import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
-import sharp from 'sharp';
 import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { SessionReplayService } from '../live-stream/session-replay-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
+import { deriveBrowserStreamId } from '../provider/utils/tool-event-utils';
 import { DesktopService } from './desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
-import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
-import { deriveBrowserStreamId } from '../provider-invocation/execution/utils/tool-event-utils';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);

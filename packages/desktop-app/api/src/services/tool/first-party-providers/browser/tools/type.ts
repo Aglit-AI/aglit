@@ -1,11 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
+import { BrowserService } from '../../../../core/browser-service';
+import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
+import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-utils';
+import { TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { BrowserService } from '../../../../core/browser-service';
-import { PlaywrightTextProcessor, TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
-import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
-import { deriveBrowserStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
 
 /**
  * Type tool - types text into input elements and provides page overview
