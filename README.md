@@ -355,3 +355,71 @@ npm run package
 ```
 
 This is how desktop applications should work - no complex setup, just install and use!
+
+## 📝 Commit Message Conventions
+
+All commits should follow these conventions to maintain a clear and consistent history:
+
+### Format
+
+```
+<type>: <subject>
+
+<body (optional)>
+
+Co-Authored-By: Aglit AI <aglit-ai@users.noreply.github.com>
+```
+
+### Commit Types
+
+- **feat**: New feature or capability
+- **fix**: Bug fix
+- **refactor**: Code restructuring without changing behavior
+- **perf**: Performance improvements
+- **test**: Adding or updating tests
+- **docs**: Documentation changes
+- **chore**: Maintenance tasks, dependencies, tooling
+- **style**: Code style changes (formatting, etc.)
+- **ci**: CI/CD pipeline changes
+
+### Guidelines
+
+1. **Subject line**: Clear, concise description (50 chars or less)
+2. **Body**: Detailed explanation with bullet points for multiple changes
+3. **Co-author**: Always include Aglit AI as co-author (not Claude)
+4. **Present tense**: Use "add feature" not "added feature"
+5. **Be specific**: Avoid vague messages like "Checkpoint" or "Fixes"
+
+### Examples
+
+**Good:**
+```
+feat: add desktop capture streaming for macOS apps
+
+- Implement DesktopCapturerService using Electron desktopCapturer API
+- Add pattern-based app detection for Calendar, Mail, Messages
+- Stream frames via SSE to support real-time window monitoring
+
+Co-Authored-By: Aglit AI <aglit-ai@users.noreply.github.com>
+```
+
+```
+fix: prevent terminal session closure during pending operations
+
+- Add pendingOperations counter to track active commands
+- Throw error if closeSession() called with operations in flight
+- Prevents race conditions and data loss in terminal service
+
+Co-Authored-By: Aglit AI <aglit-ai@users.noreply.github.com>
+```
+
+**Bad:**
+```
+Checkpoint
+```
+```
+Fixed stuff
+```
+```
+Working streams
+```
