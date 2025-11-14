@@ -367,7 +367,7 @@ All commits should follow these conventions to maintain a clear and consistent h
 
 <body (optional)>
 
-Co-Authored-By: aglit-ai <aglit-ai@users.noreply.github.com>
+Co-Authored-By: aglit-ai <232724787+aglit-ai@users.noreply.github.com>
 ```
 
 ### Commit Types
@@ -400,7 +400,7 @@ feat: add desktop capture streaming for macOS apps
 - Add pattern-based app detection for Calendar, Mail, Messages
 - Stream frames via SSE to support real-time window monitoring
 
-Co-Authored-By: aglit-ai <aglit-ai@users.noreply.github.com>
+Co-Authored-By: aglit-ai <232724787+aglit-ai@users.noreply.github.com>
 ```
 
 ```
@@ -410,7 +410,7 @@ fix: prevent terminal session closure during pending operations
 - Throw error if closeSession() called with operations in flight
 - Prevents race conditions and data loss in terminal service
 
-Co-Authored-By: aglit-ai <aglit-ai@users.noreply.github.com>
+Co-Authored-By: aglit-ai <232724787+aglit-ai@users.noreply.github.com>
 ```
 
 **Bad:**
