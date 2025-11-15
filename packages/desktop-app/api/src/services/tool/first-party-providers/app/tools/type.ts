@@ -86,7 +86,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_app_view`. Use this when the target app has multiple windows or dialogs (e.g., file pickers) to ensure the correct surface receives the keystrokes.',
+            'Optional window ID from `1p_app_visual_analysis`. Use this when the target app has multiple windows or dialogs (e.g., file pickers) to ensure the correct surface receives the keystrokes.',
         },
       },
       required: ['bundleId', 'text'],
@@ -271,22 +271,21 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
           `\n✨ **Focus preserved** - User's current window restored after typing` +
           (windowFocused ? `\n🔍 Target window was brought to front before typing` : '') +
-          `\n\nNeed a fresh screenshot? Run \`1p_app_view\`.`,
-        {
-          bundleId,
-          appBundleId: bundleId,
-          appName,
-          text, // Add the actual text for annotation
-          textLength: text.length,
-          method,
-          delay,
-          windowId: originalWindowId ?? windowId,
-          windowFocused,
-          windowBounds,
-          windowTitle: targetWindow?.title,
-          timestamp: new Date().toISOString(),
-          desktopAppleBundleId: bundleId,
-        },
+          {
+            bundleId,
+            appBundleId: bundleId,
+            appName,
+            text, // Add the actual text for annotation
+            textLength: text.length,
+            method,
+            delay,
+            windowId: originalWindowId ?? windowId,
+            windowFocused,
+            windowBounds,
+            windowTitle: targetWindow?.title,
+            timestamp: new Date().toISOString(),
+            desktopAppleBundleId: bundleId,
+          },
         {
           bundleId,
           appName,

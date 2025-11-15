@@ -34,7 +34,7 @@ export class NavigateTool extends BaseBrowserTool {
       '- consoleLogsPath: Browser console output (JSON file)',
       '- traceZipPath: Complete Playwright trace ZIP (when available)',
       '',
-      'Need to visually inspect the page? Run `1p_browser_view` to grab an on-demand screenshot so transcripts stay lean.',
+      'Need to visually inspect the page? Run `1p_browser_visual_analysis` to grab an on-demand screenshot so transcripts stay lean.',
       '',
       'IMPORTANT: To extract network requests or other data from the page:',
       '1. Look for `trace-*.zip` files in the capturePath directory',

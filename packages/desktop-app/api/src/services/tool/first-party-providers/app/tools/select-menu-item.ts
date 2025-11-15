@@ -78,7 +78,7 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID to focus before selecting the menu item. Use IDs from `1p_app_view`.',
+            'Optional window ID to focus before selecting the menu item. Use IDs from `1p_app_visual_analysis`.',
         },
         includeHidden: {
           type: 'boolean',
@@ -225,7 +225,7 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         (windowId !== undefined ? `\n**Window ID:** ${windowId}` : '') +
         (includeHidden ? '\n**Include Hidden:** true' : '') +
         (!exactMatch ? '\n**Exact Match:** false' : '') +
-        `\n\nNeed to inspect the UI? Run \`1p_app_view\`.`;
+        `\n\nNeed to inspect the UI? Run \`1p_app_visual_analysis\`.`;
 
       return this.formatSuccessResult(
         successSummary,

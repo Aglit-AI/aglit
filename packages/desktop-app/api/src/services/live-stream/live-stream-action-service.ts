@@ -68,7 +68,8 @@ export class LiveStreamActionService {
           : null;
 
       // Use window title if available, otherwise fall back to generic stream type title
-      const streamTitle = windowTitle || `${streamType.charAt(0).toUpperCase() + streamType.slice(1)} Stream`;
+      const streamTitle =
+        windowTitle || `${streamType.charAt(0).toUpperCase() + streamType.slice(1)} Stream`;
 
       currentStream = {
         streamId,
@@ -255,6 +256,24 @@ export class LiveStreamActionService {
         const maxLength = 60;
         const displayUrl = url.length > maxLength ? `${url.substring(0, maxLength)}...` : url;
         return `Navigated to: ${displayUrl}`;
+      }
+
+      case 'start_recording': {
+        const label =
+          typeof meta?.desktopStreamLabel === 'string' ? meta.desktopStreamLabel : undefined;
+        if (label && label.trim().length > 0) {
+          return `Started recording (${label.trim()})`;
+        }
+        return 'Started recording';
+      }
+
+      case 'stop_recording': {
+        const duration =
+          typeof meta?.durationFormatted === 'string' ? meta.durationFormatted : undefined;
+        if (duration) {
+          return `Recording saved (${duration})`;
+        }
+        return 'Recording saved';
       }
 
       case 'select_menu':

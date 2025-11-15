@@ -68,6 +68,10 @@ const statusToScreenStatus = (status?: LiveStreamEntry['status']): SessionScreen
   switch (status) {
     case 'running':
       return 'running';
+    case 'pending':
+    case 'queued':
+    case 'starting':
+      return 'running';
     case 'error':
       return 'error';
     default:
@@ -237,7 +241,9 @@ export const mapLiveStreamEntryToScreenCard = (
         ? ((entry.media.metadata as Record<string, unknown>).statusMessage as string)
         : null;
     const hasMetadataStatusMessage = Boolean(
-      metadataStatusMessage && metadataStatusMessage.trim().length > 0 && !isCaptureFailureMessage(metadataStatusMessage)
+      metadataStatusMessage &&
+        metadataStatusMessage.trim().length > 0 &&
+        !isCaptureFailureMessage(metadataStatusMessage)
     );
 
     // Filter out error-only streams (e.g., "Screenshot capture failed")
@@ -284,9 +290,8 @@ export const mapLiveStreamEntryToScreenCard = (
     effectiveMediaMetadataRecord && typeof effectiveMediaMetadataRecord.statusMessage === 'string'
       ? (effectiveMediaMetadataRecord.statusMessage as string)
       : null;
-  const statusMessage = rawStatusMessage && !isCaptureFailureMessage(rawStatusMessage)
-    ? rawStatusMessage
-    : null;
+  const statusMessage =
+    rawStatusMessage && !isCaptureFailureMessage(rawStatusMessage) ? rawStatusMessage : null;
 
   const fallbackThumbnailFromMedia =
     entry.media?.kind === 'video' && entry.media?.metadata?.thumbnailPath
@@ -318,9 +323,7 @@ export const mapLiveStreamEntryToScreenCard = (
   );
 
   const terminalTurnLabel =
-    entry.streamType === 'terminal' &&
-    effectiveMediaMetadataRecord &&
-    !hasCustomTitle
+    entry.streamType === 'terminal' && effectiveMediaMetadataRecord && !hasCustomTitle
       ? (() => {
           const rawTurnLabel = effectiveMediaMetadataRecord.turnLabel;
           return typeof rawTurnLabel === 'string' && rawTurnLabel.trim().length > 0
@@ -376,9 +379,7 @@ export const mapLiveStreamEntryToScreenCard = (
                       : 'other',
     status: statusToScreenStatus(entry.status),
     timestamp,
-    ...(statusMessage && (entry.streamType === 'file' || entry.status !== 'running')
-      ? { description: statusMessage }
-      : {}),
+    ...(statusMessage ? { description: statusMessage } : {}),
     media: effectiveMedia,
     isLive: entry.status === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,

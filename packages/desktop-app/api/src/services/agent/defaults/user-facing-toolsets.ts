@@ -39,10 +39,10 @@ export const SOFTWARE_ENGINEERING_TOOL_IDS: ToolId[] = [
   '1p_terminal_terminal_snapshot',
   // Desktop tools
   '1p_desktop_get_displays',
-  '1p_desktop_view_screens',
+  '1p_desktop_visual_analysis',
   '1p_desktop_list_applications',
   '1p_app_open',
-  '1p_app_view',
+  '1p_app_visual_analysis',
   '1p_app_click',
   '1p_app_type',
   '1p_app_enter',

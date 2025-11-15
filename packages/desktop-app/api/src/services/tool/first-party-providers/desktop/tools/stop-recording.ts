@@ -98,7 +98,11 @@ export class StopRecordingTool extends BaseDesktopTool {
             await fs.promises.copyFile(recording.outputPath, sessionVideoPath);
             await fs.promises.unlink(recording.outputPath);
             finalVideoPath = sessionVideoPath;
-            videoUri = this.desktopService.generateSessionAssetUri(sessionId, agentId, videoFilename);
+            videoUri = this.desktopService.generateSessionAssetUri(
+              sessionId,
+              agentId,
+              videoFilename
+            );
             console.log(`📁 [StopRecording] Moved video to session folder: ${sessionVideoPath}`);
           }
 
@@ -138,9 +142,23 @@ export class StopRecordingTool extends BaseDesktopTool {
 
       console.log(`✅ [StopRecording] Recording stopped and saved to: ${finalVideoPath}`);
 
-      const savedLocation = agentId && videoUri
-        ? 'session folder (accessible via session assets)'
-        : 'Desktop';
+      const savedLocation =
+        agentId && videoUri ? 'session folder (accessible via session assets)' : 'Desktop';
+
+      const recordingUri = videoUri ?? finalVideoPath;
+      const metadata = {
+        action: 'stop_recording',
+        recordingPath: recordingUri,
+        sessionAssetUri: videoUri ?? undefined,
+        thumbnailPath: thumbnailUri ?? undefined,
+        durationMs: durationSeconds * 1000,
+        desktopStreamMode: 'display',
+        desktopStreamDisplayIds: [recording.display],
+        desktopStreamLabel: `Display ${recording.display} Recording`,
+        desktopAppleBundleId: `desktop.display.${recording.display}`,
+        streamKind: 'video',
+        streamLabel: `Display ${recording.display} Recording`,
+      };
 
       const result = this.formatSuccessResult(
         `Screen recording stopped and saved!\n\n` +
@@ -161,15 +179,23 @@ export class StopRecordingTool extends BaseDesktopTool {
           endTime: new Date().toISOString(),
           sessionId,
           agentId,
-        }
+        },
+        metadata
       );
 
       // Add video asset to content if we have a URI
-      if (videoUri) {
+      if (recordingUri) {
         result.content.push({
-          type: 'video',
-          source: videoUri,
-          label: 'Screen Recording',
+          type: 'resource_link',
+          name: 'Desktop Recording',
+          uri: recordingUri,
+          description: `Screen recording (${durationStr})`,
+          _meta: {
+            sessionAssetUri: videoUri ?? undefined,
+            recordingPath: recordingUri,
+            thumbnailPath: thumbnailUri ?? undefined,
+            mimeType: 'video/mp4',
+          },
         } as any);
       }
 

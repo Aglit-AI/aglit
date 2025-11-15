@@ -168,6 +168,8 @@ export class StartRecordingTool extends BaseDesktopTool {
           agentId,
         },
         {
+          action: 'start_recording',
+          isRecording: true,
           desktopStreamMode: 'display',
           desktopStreamDisplayIds: [display],
           desktopStreamLabel: `Display ${display}`,

@@ -39,7 +39,7 @@ import { StopCaptureTool } from './tools/stop-capture';
 import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
-import { ViewBrowserTool } from './tools/view-browser';
+import { BrowserVisualAnalysisTool } from './tools/visual-analysis';
 
 @injectable()
 export class BrowserProvider {
@@ -108,8 +108,8 @@ export class BrowserProvider {
       // Snapshot tool for user flow recreation
       SnapshotTool,
       ViewBrowserLogsTool,
-      // View tool for screenshots
-      ViewBrowserTool,
+      // Visual analysis tool for screenshots
+      BrowserVisualAnalysisTool,
       ElectronLogsTool,
       InputLoginTool,
     ]);

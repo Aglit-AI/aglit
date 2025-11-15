@@ -67,7 +67,7 @@ export class DesktopClickTool extends BaseDesktopTool {
         displayId: {
           type: 'number',
           description:
-            'Optional display identifier from `1p_desktop_view_screens` or `1p_desktop_get_displays` when using display-relative coordinates.',
+            'Optional display identifier from `1p_desktop_visual_analysis` or `1p_desktop_get_displays` when using display-relative coordinates.',
         },
         screenIndex: {
           type: 'number',
@@ -156,7 +156,9 @@ export class DesktopClickTool extends BaseDesktopTool {
     if (coordinateSystem === 'display') {
       availableDisplays = await this.desktopService.getDisplays();
       if (!availableDisplays || availableDisplays.length === 0) {
-        return this.formatErrorResult('No displays available to interpret display-relative coordinates.');
+        return this.formatErrorResult(
+          'No displays available to interpret display-relative coordinates.'
+        );
       }
 
       targetDisplay = this.resolveDisplay(availableDisplays, args.displayId, args.screenIndex);
@@ -218,7 +220,8 @@ export class DesktopClickTool extends BaseDesktopTool {
       availableDisplays = await this.desktopService.getDisplays();
     }
 
-    const captureDisplay = targetDisplay ?? this.findDisplayForPoint(availableDisplays ?? [], screenX, screenY);
+    const captureDisplay =
+      targetDisplay ?? this.findDisplayForPoint(availableDisplays ?? [], screenX, screenY);
 
     if (moveCursorFirst) {
       await this.desktopService.moveCursor(screenX, screenY);
@@ -259,7 +262,9 @@ export class DesktopClickTool extends BaseDesktopTool {
     ];
 
     if (coordinateSystem === 'display' && targetDisplay) {
-      summaryLines.push(`**Display:** ${targetDisplay.id}${targetDisplay.primary ? ' (Primary)' : ''}`);
+      summaryLines.push(
+        `**Display:** ${targetDisplay.id}${targetDisplay.primary ? ' (Primary)' : ''}`
+      );
       summaryLines.push(
         `**Display bounds:** x:${targetDisplay.bounds.x}, y:${targetDisplay.bounds.y}, width:${targetDisplay.bounds.width}, height:${targetDisplay.bounds.height}`
       );
@@ -277,10 +282,7 @@ export class DesktopClickTool extends BaseDesktopTool {
         display: captureDisplay,
         coordinateSystem,
         screenCoordinates: { x: screenX, y: screenY },
-        displayCoordinates:
-          coordinateSystem === 'display'
-            ? { x: inputX, y: inputY }
-            : undefined,
+        displayCoordinates: coordinateSystem === 'display' ? { x: inputX, y: inputY } : undefined,
       });
 
     if (!annotation) {
@@ -333,11 +335,7 @@ export class DesktopClickTool extends BaseDesktopTool {
     );
   }
 
-  private findDisplayForPoint(
-    displays: DisplayInfo[],
-    x: number,
-    y: number
-  ): DisplayInfo | null {
+  private findDisplayForPoint(displays: DisplayInfo[], x: number, y: number): DisplayInfo | null {
     for (const display of displays) {
       const bounds = display.bounds;
       if (

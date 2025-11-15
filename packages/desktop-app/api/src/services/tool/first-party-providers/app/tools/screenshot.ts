@@ -116,7 +116,12 @@ export class AppScreenshotTool extends BaseDesktopTool {
         'Use this screenshot to verify the current UI state before taking additional actions.',
       ].filter(Boolean);
 
+      const captureTimestamp = new Date();
+      const timestampIso = captureTimestamp.toISOString();
+      const streamLabel = timestampIso.substring(11, 19);
+
       const metadata = {
+        action: 'view_application',
         bundleId,
         appName: capture.appName,
         windowId: capture.windowId,
@@ -127,7 +132,8 @@ export class AppScreenshotTool extends BaseDesktopTool {
         elementsJsonPath: capture.vision?.indexPath ?? null,
         visionElementCount: capture.vision?.payload.elements.length ?? 0,
         desktopAppleBundleId: bundleId,
-        timestamp: new Date().toISOString(),
+        timestamp: timestampIso,
+        streamLabel,
       };
 
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);

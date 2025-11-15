@@ -50,7 +50,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         },
         windowId: {
           type: 'number',
-          description: 'Window ID to move/resize. Get IDs from `1p_app_view`.',
+          description: 'Window ID to move/resize. Get IDs from `1p_app_visual_analysis`.',
         },
         x: {
           type: 'number',
@@ -190,7 +190,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         `\n**Changes:** ${changedProps.join(', ')}` +
         `\n**New Bounds:** x:${newBounds.x}, y:${newBounds.y}, ${newBounds.width}×${newBounds.height}` +
         (ensureVisible ? '\n**Ensure Visible:** true' : '') +
-        `\n\nNeed a visual confirmation? Run \`1p_app_view\`.`;
+        `\n\nNeed a visual confirmation? Run \`1p_app_visual_analysis\`.`;
 
       return this.formatSuccessResult(
         successSummary,

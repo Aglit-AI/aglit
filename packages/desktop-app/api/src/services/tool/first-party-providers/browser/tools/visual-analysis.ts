@@ -4,6 +4,10 @@ import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import {
+  analyzeImageAttachment,
+  prepareImageAttachment,
+} from '../../common/capture-analysis-helper';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
@@ -14,29 +18,29 @@ const FORMAT_MIME_TYPE: Record<string, string> = {
 };
 
 @injectable()
-export class ViewBrowserTool extends BaseBrowserTool {
+export class BrowserVisualAnalysisTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
   get id(): string {
-    return '1p_browser_view';
+    return '1p_browser_visual_analysis';
   }
 
   get name(): string {
-    return '1p_browser_view';
+    return '1p_browser_visual_analysis';
   }
 
   get description(): string {
-    return 'Avoid using this tool unless you need to explictily analyze the image. Only call this after DOM helpers (`1p_browser_execute_javascript`, accessibility parsing, network requests) cannot answer your question. Capture a screenshot, specify exactly what you need to confirm in that image (e.g., “Is the success toast visible?”), and return the answer plus capture metadata. Screenshots are resized/compressed for analysis, so prefer DOM/JS whenever possible.';
+    return 'Last-resort visual inspection for a browser tab. Only call this after DOM helpers (1p_browser_execute_javascript, accessibility parsing, trace/network data) cannot answer your question. This captures a screenshot and asks an LLM to describe it, so lean on scripted inspection first and treat this as a confirmation step for layout/visual issues.';
   }
 
   get shortDescription(): string {
-    return 'View browser screenshot';
+    return 'Browser screenshot, analyzed cautiously';
   }
 
   get categories(): string[] {
-    return ['Browser', 'Screenshot', 'View'];
+    return ['Browser', 'Screenshot', 'Visual Analysis'];
   }
 
   get providerId(): string {
@@ -107,7 +111,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
       sessionId = session.sessionId;
 
       // Capture screenshot
-      console.log(`📸 [ViewBrowser] Capturing screenshot for session: ${sessionId}`);
+      console.log(`📸 [BrowserVisualAnalysis] Capturing screenshot for session: ${sessionId}`);
       const screenshotPath = await this.browserService.captureScreenshot(sessionId);
 
       if (!screenshotPath) {
@@ -132,7 +136,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
       const title = await session.page.title();
       const currentUrl = session.page.url();
 
-      console.log(`✅ [ViewBrowser] Screenshot captured successfully`);
+      console.log(`✅ [BrowserVisualAnalysis] Screenshot captured successfully`);
 
       let fileSizeLabel = 'unknown size';
       try {
@@ -176,19 +180,69 @@ export class ViewBrowserTool extends BaseBrowserTool {
         title,
         query,
       };
+      const content: CallToolResult['content'] = [];
+      let analysisFailure: string | undefined;
 
-      const content: CallToolResult['content'] = [
-        {
-          type: 'text',
-          text: summary,
-        },
-      ];
+      if (query) {
+        const analysisAgentId = context?.agentId ?? agentId;
+        const analysisSessionId = context?.sessionId ?? sessionId;
+
+        if (!analysisAgentId || !analysisSessionId) {
+          console.warn(
+            `⚠️ [BrowserVisualAnalysis] Missing agent/session context for analysis (agentId: ${analysisAgentId}, sessionId: ${analysisSessionId}). Skipping helper invocation.`
+          );
+        } else {
+          try {
+            const preparedAttachment = await prepareImageAttachment(screenshotPath, {
+              initialQuality: 65,
+              minQuality: 35,
+              qualityStep: 10,
+            });
+
+            const analysisAnswer = await analyzeImageAttachment({
+              agentId: analysisAgentId,
+              sessionId: analysisSessionId,
+              query,
+              attachmentLabel: title ? `Browser screenshot – ${title}` : 'Browser screenshot',
+              attachment: preparedAttachment,
+              promptPreamble:
+                'You are being invoked via `1p_browser_visual_analysis` to answer a question about a captured browser page.',
+              extraContextLines: [
+                `URL: ${currentUrl}`,
+                `Browser ID: ${browserId}`,
+                `Session: ${analysisSessionId}`,
+              ],
+            });
+
+            content.push({
+              type: 'text',
+              text: [`🧠 Browser analysis for query:\n${query}`, '', analysisAnswer].join('\n'),
+            });
+          } catch (analysisError: any) {
+            console.error(
+              `❌ [BrowserVisualAnalysis] Analysis failed for session ${analysisSessionId}:`,
+              analysisError
+            );
+            content.push({
+              type: 'text',
+              text: `⚠️ Captured the browser screenshot, but automated analysis failed (${analysisError?.message ?? analysisError}). Review the metadata below or rerun when the helper is available.`,
+            });
+            analysisFailure = analysisError?.message || String(analysisError);
+          }
+        }
+      }
+
+      content.push({
+        type: 'text',
+        text: summary,
+      });
 
       const result: CallToolResult = {
         content,
         isError: false,
         _meta: {
-          action: 'view_browser',
+          action: 'visual_analysis',
+          visualTarget: 'browser',
           browserId,
           sessionId,
           url: currentUrl,
@@ -196,6 +250,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
           screenshotPath,
           sessionAssetUri,
           query,
+          analysisFailure,
         },
       };
 
@@ -206,7 +261,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
         skipAutomaticCapture: true, // We already captured
       };
     } catch (error) {
-      console.error(`❌ [ViewBrowser] Error: ${error}`);
+      console.error(`❌ [BrowserVisualAnalysis] Error: ${error}`);
       const result: CallToolResult = {
         content: [
           {
@@ -216,7 +271,8 @@ export class ViewBrowserTool extends BaseBrowserTool {
         ],
         isError: true,
         _meta: {
-          action: 'view_browser',
+          action: 'visual_analysis',
+          visualTarget: 'browser',
           browserId,
           agentId: args.agentId || context?.agentId,
           query,

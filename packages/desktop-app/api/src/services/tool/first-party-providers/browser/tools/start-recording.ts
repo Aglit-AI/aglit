@@ -9,9 +9,7 @@ import { BrowserService } from '../../../../core/browser-service';
  */
 @injectable()
 export class StartRecordingTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -39,7 +37,6 @@ export class StartRecordingTool extends BaseBrowserTool {
     return 'browser';
   }
 
-
   get inputSchema() {
     return {
       type: 'object' as const,
@@ -48,10 +45,10 @@ export class StartRecordingTool extends BaseBrowserTool {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default'
+          default: 'default',
         },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -59,7 +56,10 @@ export class StartRecordingTool extends BaseBrowserTool {
     // sessionId is optional, will use default if not provided
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
     const browserId = this.getBrowserId(args, context);
 
@@ -81,7 +81,7 @@ export class StartRecordingTool extends BaseBrowserTool {
       const session = await this.browserService.getOrCreateSession(
         sessionId,
         {
-          browserProfileId: args.browserProfileId
+          browserProfileId: args.browserProfileId,
         },
         agentId,
         browserId
@@ -91,48 +91,52 @@ export class StartRecordingTool extends BaseBrowserTool {
       await this.browserService.startScreenRecording(sessionId, agentId);
 
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `🎥 Screen recording started successfully!
+        content: [
+          {
+            type: 'text',
+            text: `🎥 Screen recording started successfully!
 
 **Session**: ${sessionId}
 **Browser ID**: ${browserId}
 
 The browser session is now being recorded. All interactions, page changes, and animations will be captured in the video file. Use \`stop_recording\` to stop recording and save the video.
 
-**Note**: Recording uses macOS screencapture and runs in a separate process.`
-        }],
+**Note**: Recording uses macOS screencapture and runs in a separate process.`,
+          },
+        ],
         isError: false,
         _meta: {
+          action: 'start_recording',
           sessionId,
           browserId,
-          isRecording: true
-        }
+          isRecording: true,
+        },
       };
       return {
         result,
         sessionId,
-        captureUrl: session.page.url()
+        captureUrl: session.page.url(),
       };
-
     } catch (error) {
       console.error(`❌ [StartRecording] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error starting video recording: ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error starting video recording: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           action: 'start_recording',
           browserId,
           agentId: args.agentId || context?.agentId,
-        }
+        },
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

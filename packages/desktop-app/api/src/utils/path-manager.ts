@@ -136,7 +136,9 @@ export class PathManager {
     try {
       if (!fs.existsSync(basePath)) {
         fs.mkdirSync(basePath, { recursive: true });
-        console.log(`🗄️ [PathManager] Created user data directory: ${basePath}`);
+        if (process.env.AGLIT_SUPPRESS_STDIO_LOGS !== '1') {
+          console.log(`🗄️ [PathManager] Created user data directory: ${basePath}`);
+        }
       }
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure user data directory ${basePath}:`, error);

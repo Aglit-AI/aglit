@@ -40,9 +40,7 @@ const isPortAvailable = (port: number, host: string): Promise<boolean> => {
       .createServer()
       .once('error', () => resolve(false))
       .once('listening', () => {
-        tester
-          .once('close', () => resolve(true))
-          .close();
+        tester.once('close', () => resolve(true)).close();
       });
 
     tester.listen(port, probeHost);
@@ -486,10 +484,16 @@ const createSelfAutomationProxy = async (params: {
           const contentType = Array.isArray(proxyRes.headers['content-type'])
             ? proxyRes.headers['content-type'][0]
             : proxyRes.headers['content-type'];
-          const shouldRewrite = forwardPath.startsWith('/json') && contentType?.includes('application/json');
+          const shouldRewrite =
+            forwardPath.startsWith('/json') && contentType?.includes('application/json');
 
           if (shouldRewrite) {
-            const rewritten = rewriteDebuggerPayload(rawBody.toString('utf-8'), host, publicPort, token);
+            const rewritten = rewriteDebuggerPayload(
+              rawBody.toString('utf-8'),
+              host,
+              publicPort,
+              token
+            );
             responseBody = Buffer.from(rewritten, 'utf-8');
             headersToSend['content-length'] = Buffer.byteLength(rewritten).toString();
             headersToSend['content-encoding'] = 'identity';
@@ -670,6 +674,7 @@ import {
   emitEventToSession,
   removePersistedInvocationsForSession,
   killProcessBySessionId,
+  waitForSessionCompletion,
 } from '../api/src/services/session/session-orchestrator-service';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
@@ -735,7 +740,9 @@ async function performExecutionSwitch(
   executionSwitchInProgress = true;
 
   try {
-    const remoteExecutionService = container.resolve<VmRemoteExecutionService>('VmRemoteExecutionService');
+    const remoteExecutionService = container.resolve<VmRemoteExecutionService>(
+      'VmRemoteExecutionService'
+    );
 
     if (mode === 'remote') {
       console.log('🔁 Switching execution mode to remote VM...');
@@ -776,7 +783,9 @@ async function performExecutionSwitch(
 
     if (mode === 'remote') {
       try {
-        const remoteExecutionService = container.resolve<VmRemoteExecutionService>('VmRemoteExecutionService');
+        const remoteExecutionService = container.resolve<VmRemoteExecutionService>(
+          'VmRemoteExecutionService'
+        );
         await remoteExecutionService.deactivate().catch(() => {
           /* ignore */
         });
@@ -995,17 +1004,11 @@ async function updateRunInVmSetting(enabled: boolean) {
     const systemSettingsService = container.resolve(SystemSettingsService);
     await systemSettingsService.updateSettings({ runInVirtualMachine: enabled });
   } catch (error) {
-    console.warn(
-      `⚠️ [ExecutionMode] Failed to persist run-in-VM setting (${enabled}):`,
-      error
-    );
+    console.warn(`⚠️ [ExecutionMode] Failed to persist run-in-VM setting (${enabled}):`, error);
   }
 }
 
-function broadcastExecutionModeChange(
-  mode: 'local' | 'remote',
-  extra?: { error?: string }
-) {
+function broadcastExecutionModeChange(mode: 'local' | 'remote', extra?: { error?: string }) {
   const payload = extra ? { mode, ...extra } : { mode };
   BrowserWindow.getAllWindows().forEach((window: any) => {
     try {
@@ -2488,15 +2491,32 @@ async function initializeServices() {
 
               for (const session of activeSessions) {
                 if (!session.sessionId || !session.agentId) {
-                  console.warn('⚠️ [Main] Skipping session with missing sessionId or agentId:', session);
+                  console.warn(
+                    '⚠️ [Main] Skipping session with missing sessionId or agentId:',
+                    session
+                  );
                   continue;
                 }
 
                 try {
-                  console.log(`🧹 [Main] Finalizing session ${session.sessionId} for agent ${session.agentId}`);
+                  console.log(
+                    `🧹 [Main] Finalizing session ${session.sessionId} for agent ${session.agentId}`
+                  );
 
-                  // Kill process if still running
-                  killProcessBySessionId(session.sessionId, 'SIGTERM');
+                  const gracefullyFinished = await waitForSessionCompletion(
+                    session.sessionId,
+                    3600000
+                  );
+                  if (!gracefullyFinished) {
+                    console.log(
+                      `⏱️ [Main] Session ${session.sessionId} still active after grace period – forcing termination`
+                    );
+                    killProcessBySessionId(session.sessionId, 'SIGTERM');
+                  } else {
+                    console.log(
+                      `✅ [Main] Session ${session.sessionId} completed during cleanup grace period`
+                    );
+                  }
 
                   // Finalize session replay
                   await sessionReplayService.finalizeSessionBeforeCancel({
@@ -2519,7 +2539,11 @@ async function initializeServices() {
                     timestamp: stopTimestamp,
                   };
 
-                  await liveStreamEventStore.appendEvent(session.agentId, session.sessionId, stopEvent);
+                  await liveStreamEventStore.appendEvent(
+                    session.agentId,
+                    session.sessionId,
+                    stopEvent
+                  );
 
                   // Emit event to session
                   emitEventToSession(session.sessionId, {
@@ -2543,7 +2567,9 @@ async function initializeServices() {
                 }
               }
 
-              console.log(`🧹 [Main] Cleanup complete: finalized ${finalizedSessions.length} of ${activeSessions.length} sessions`);
+              console.log(
+                `🧹 [Main] Cleanup complete: finalized ${finalizedSessions.length} of ${activeSessions.length} sessions`
+              );
               if (errors.length > 0) {
                 console.warn(`⚠️ [Main] Cleanup had ${errors.length} errors:`, errors);
               }
@@ -3600,9 +3626,8 @@ if (isElectronContext) {
               '🖥️ [Permissions] Requesting macOS screen-recording access for desktop automation'
             );
 
-            const result = await PermissionManager.requestScreenRecordingPermission(
-              systemPreferences
-            );
+            const result =
+              await PermissionManager.requestScreenRecordingPermission(systemPreferences);
 
             if (result.granted) {
               console.log('✅ [Permissions] Screen-recording access granted');
@@ -3861,7 +3886,9 @@ if (isElectronContext) {
   app.on('before-quit', async () => {
     try {
       try {
-        const remoteExecutionService = container.resolve<VmRemoteExecutionService>('VmRemoteExecutionService');
+        const remoteExecutionService = container.resolve<VmRemoteExecutionService>(
+          'VmRemoteExecutionService'
+        );
         await remoteExecutionService.deactivate().catch(() => {
           /* ignore */
         });
@@ -4209,7 +4236,10 @@ function setupBrowserViewHandlers() {
                   text: selectedText,
                 });
               } catch (sendError) {
-                console.warn('⚠️ [BrowserView] Failed to send text selection to renderer:', sendError);
+                console.warn(
+                  '⚠️ [BrowserView] Failed to send text selection to renderer:',
+                  sendError
+                );
               }
             }
           }

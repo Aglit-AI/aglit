@@ -366,8 +366,7 @@ export class BrowserService {
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
   private agentActiveSessions: Map<string, Map<string, string>> = new Map();
-  private manualCaptureSessions: Map<string, { startedAt: number; browserId: string }>
-    = new Map();
+  private manualCaptureSessions: Map<string, { startedAt: number; browserId: string }> = new Map();
   private screencastSessions: Map<
     string,
     {
@@ -3048,7 +3047,10 @@ app.on('window-all-closed', () => {
     console.log(`🎬 [BrowserService] Manual capture started for session ${sessionId}`);
   }
 
-  async completeManualCaptureSession(sessionId: string, url?: string): Promise<ManualCaptureArtifacts> {
+  async completeManualCaptureSession(
+    sessionId: string,
+    url?: string
+  ): Promise<ManualCaptureArtifacts> {
     if (!this.manualCaptureSessions.has(sessionId)) {
       throw new Error(
         'No manual capture is active for this browser session. Call 1p_browser_start_capture first.'
@@ -3083,7 +3085,11 @@ app.on('window-all-closed', () => {
         const logPrefix = toolName ? `[${toolName}]` : '[BackgroundCapture]';
         console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
         const session = this.requireSession(sessionId);
-        const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+        const sessionPath = this.getSessionFolderPath(
+          sessionId,
+          session.agentId,
+          session.browserId
+        );
         const captureUrl = (() => {
           if (typeof url === 'string' && url.trim().length > 0) {
             return url.trim();
@@ -4980,7 +4986,26 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Convert JPEG to WebP if the path requests webp
     if (screenshotPath.endsWith('.webp')) {
-      const webpBuffer = await sharp(buffer).webp({ quality: 85, effort: 4 }).toBuffer();
+      const targetBytes = 100 * 1024; // match 1p_terminal_read limit
+      const minQuality = 40;
+      const step = 5;
+      let quality = 85;
+      let webpBuffer = await sharp(buffer).webp({ quality, effort: 4 }).toBuffer();
+
+      while (webpBuffer.length > targetBytes && quality > minQuality) {
+        quality = Math.max(minQuality, quality - step);
+        webpBuffer = await sharp(buffer).webp({ quality, effort: 4 }).toBuffer();
+        if (quality === minQuality) {
+          break;
+        }
+      }
+
+      if (webpBuffer.length > targetBytes) {
+        console.warn(
+          `⚠️ [BrowserService] Screenshot still ${webpBuffer.length} bytes after compression (target ${targetBytes}).`
+        );
+      }
+
       await fs.promises.writeFile(screenshotPath, webpBuffer);
     } else {
       await fs.promises.writeFile(screenshotPath, buffer);
@@ -6440,8 +6465,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const segments = this.parseTypingSegments(text);
 
       const resolvedDelay = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
-      const typingDelay =
-        Number.isFinite(resolvedDelay) && resolvedDelay >= 0 ? resolvedDelay : 0;
+      const typingDelay = Number.isFinite(resolvedDelay) && resolvedDelay >= 0 ? resolvedDelay : 0;
 
       let pendingTextBuffer = '';
       const flushPendingText = async () => {
@@ -7750,7 +7774,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
           });
 
           if (isTrulyActive && page !== session.page) {
-            console.log(`🔄 [BrowserService] Syncing to truly active page: ${pageUrl ?? 'unknown'}`);
+            console.log(
+              `🔄 [BrowserService] Syncing to truly active page: ${pageUrl ?? 'unknown'}`
+            );
             session.page = page;
             break;
           }
@@ -8271,10 +8297,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     );
   }
 
-  private async savePageHtmlSnapshot(
-    session: BrowserSession,
-    targetFile: string
-  ): Promise<void> {
+  private async savePageHtmlSnapshot(session: BrowserSession, targetFile: string): Promise<void> {
     try {
       const htmlContent = await session.page.content();
       await fs.promises.writeFile(targetFile, htmlContent, 'utf-8');
