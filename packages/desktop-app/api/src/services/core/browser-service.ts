@@ -6329,7 +6329,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Click at specific coordinates
    */
-  async clickAtCoordinates(sessionId: string, x: number, y: number): Promise<any> {
+  async clickAtCoordinates(
+    sessionId: string,
+    x: number,
+    y: number,
+    options?: { implicitWaitMs?: number }
+  ): Promise<any> {
     const session = this.requireSession(sessionId);
 
     try {
@@ -6337,6 +6342,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       console.log(
         `🖱️ [BrowserService] Clicking at coordinates (${x}, ${y}) with human-like movement`
+      );
+
+      const implicitWaitMs = Math.max(
+        0,
+        Math.min(typeof options?.implicitWaitMs === 'number' ? options.implicitWaitMs : 200, 1000)
       );
 
       // Track pages before clicking to detect new tab creation
@@ -6361,16 +6371,16 @@ Remember: This data persists until the browser session is closed. Use it to unde
         const currentY = startY + (y - startY) * progress + (Math.random() - 0.5) * jitterRadius;
 
         await session.page.mouse.move(currentX, currentY);
-        await session.page.waitForTimeout(50 + Math.random() * 100); // 50-150ms delay between moves
+        await session.page.waitForTimeout(20 + Math.random() * 60); // quicker but still human-like
       }
 
       // Final precise move to target and click
       await session.page.mouse.move(x, y);
-      await session.page.waitForTimeout(100 + Math.random() * 200); // Brief pause before click
+      await session.page.waitForTimeout(40 + Math.random() * 80); // Brief pause before click
       await session.page.mouse.click(x, y);
 
       // Wait for potential page changes
-      await session.page.waitForTimeout(1000);
+      await session.page.waitForTimeout(Math.max(implicitWaitMs, 120));
 
       // Check if new tabs were opened and switch to the most recently opened one
       const pagesAfter = session.context.pages();
@@ -6391,7 +6401,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         this.setupPageEventListeners(newPage, session);
 
         // Wait for the new page to be ready
-        await newPage.waitForTimeout(500);
+        await newPage.waitForTimeout(Math.max(implicitWaitMs, 250));
       }
 
       // Capture screenshot after click (from the currently active page)
@@ -6451,7 +6461,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
   async typeWithSpecialKeys(
     sessionId: string,
     text: string,
-    options: { pressEnter?: boolean; specialKeys?: string[] } = {}
+    options: {
+      pressEnter?: boolean;
+      specialKeys?: string[];
+      clearBehavior?: 'none' | 'selectAllDelete';
+    } = {}
   ): Promise<any> {
     const session = this.requireSession(sessionId);
 
@@ -6459,13 +6473,21 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Sync to truly active page before typing
       await this.syncToTrulyActivePage(session);
 
-      const { pressEnter = false, specialKeys = [] } = options;
+      const { pressEnter = false, specialKeys = [], clearBehavior = 'none' } = options;
 
       // Process escape sequences in the text
       const segments = this.parseTypingSegments(text);
 
       const resolvedDelay = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
       const typingDelay = Number.isFinite(resolvedDelay) && resolvedDelay >= 0 ? resolvedDelay : 0;
+
+      if (clearBehavior === 'selectAllDelete') {
+        const selectAllChord = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+        await session.page.keyboard.press(selectAllChord, { delay: typingDelay });
+        await session.page.waitForTimeout(Math.max(typingDelay, 40));
+        await session.page.keyboard.press('Backspace', { delay: typingDelay });
+        await session.page.waitForTimeout(Math.max(typingDelay, 40));
+      }
 
       let pendingTextBuffer = '';
       const flushPendingText = async () => {
@@ -6511,9 +6533,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       for (const key of specialKeys) {
         await session.page.keyboard.press(key, { delay: typingDelay });
       }
-
-      // Wait for potential page changes
-      await session.page.waitForTimeout(500);
 
       return {
         success: true,
@@ -7810,36 +7829,51 @@ Remember: This data persists until the browser session is closed. Use it to unde
     await this.syncToTrulyActivePage(session);
 
     const allPages = session.context.pages();
-    const currentPage = session.page;
+    const syncedActivePage = session.page;
 
-    const pageInfo = await Promise.all(
+    const enrichedPages = await Promise.all(
       allPages.map(async (page, index) => {
         try {
-          // Check if this page is truly active
-          const isTrulyActive = await page
-            .evaluate(() => {
-              return document.visibilityState === 'visible' && !document.hidden;
-            })
-            .catch(() => false);
+          const isSessionActive = page === syncedActivePage;
+          let fallbackActive = false;
+          if (!isSessionActive) {
+            fallbackActive = await page
+              .evaluate(() => {
+                return document.visibilityState === 'visible' && !document.hidden;
+              })
+              .catch(() => false);
+          }
 
           return {
             index,
             url: page.url(),
             title: await page.title(),
-            isActive: isTrulyActive,
+            isSessionActive,
+            fallbackActive,
           };
         } catch (error) {
           return {
             index,
             url: 'about:blank',
             title: 'Loading...',
-            isActive: false,
+            isSessionActive: false,
+            fallbackActive: false,
           };
         }
       })
     );
 
-    return pageInfo;
+    let activeIndex = enrichedPages.findIndex(entry => entry.isSessionActive);
+    if (activeIndex === -1) {
+      activeIndex = enrichedPages.findIndex(entry => entry.fallbackActive);
+    }
+
+    return enrichedPages.map(entry => ({
+      index: entry.index,
+      url: entry.url,
+      title: entry.title,
+      isActive: activeIndex >= 0 ? entry.index === activeIndex : false,
+    }));
   }
 
   /**
@@ -7864,9 +7898,21 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // Update the session to use the new page
     session.page = targetPage;
 
-    if (session.startInFocus) {
+    // Always try to bring the tab to the foreground so the physical browser reflects the change
+    try {
       await targetPage.bringToFront();
+    } catch (error) {
+      // Some runtimes (headless/background) may not support bringToFront; surface only when we expect focus
+      if (session.startInFocus) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to bring tab ${pageIndex} to front for session ${sessionId}:`,
+          error
+        );
+      }
     }
+
+    // Re-sync session.page so subsequent tools see the newly foregrounded tab
+    await this.syncToTrulyActivePage(session).catch(() => undefined);
 
     // Wait for page to be ready
     await targetPage.waitForTimeout(500);

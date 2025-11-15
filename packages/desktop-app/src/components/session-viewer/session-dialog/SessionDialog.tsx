@@ -1935,7 +1935,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       if (missing.length === 0 && retained.length === prev.length) {
         return prev;
       }
-      return [...missing, ...retained];
+      return [...retained, ...missing];
     });
   }, [layoutHydrated, streamCards]);
 

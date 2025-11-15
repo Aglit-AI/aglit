@@ -297,6 +297,11 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         }
       );
 
+      if (!successResult._meta) {
+        successResult._meta = {};
+      }
+      (successResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
+
       // Annotate both app and desktop live streams with the type action
       if (context?.agentId && context?.sessionId && bundleId) {
         try {

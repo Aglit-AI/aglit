@@ -121,7 +121,8 @@ export class AppScreenshotTool extends BaseDesktopTool {
       const streamLabel = timestampIso.substring(11, 19);
 
       const metadata = {
-        action: 'view_application',
+        action: 'visual_analysis',
+        visualTarget: 'app',
         bundleId,
         appName: capture.appName,
         windowId: capture.windowId,

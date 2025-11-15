@@ -89,7 +89,7 @@ export class ClickTool extends BaseBrowserTool {
     let sessionId: string | undefined;
 
     try {
-      const agentId = args.agentId || context?.agentId;
+      const agentId = this.resolveAgentId(args, context);
       if (!agentId) {
         const result: CallToolResult = {
           content: [
@@ -125,11 +125,13 @@ export class ClickTool extends BaseBrowserTool {
         `🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId}, browserId: ${browserId})`
       );
 
+      const waitTime = args.waitAfter !== undefined ? args.waitAfter : 300;
       // Perform the coordinate-based click
-      const clickResult = await this.browserService.clickAtCoordinates(sessionId, args.x, args.y);
+      const clickResult = await this.browserService.clickAtCoordinates(sessionId, args.x, args.y, {
+        implicitWaitMs: Math.max(100, Math.min(waitTime, 600)),
+      });
 
       // Only wait if specified (default to 300ms to allow page changes)
-      const waitTime = args.waitAfter !== undefined ? args.waitAfter : 300;
       await session.page.waitForTimeout(waitTime);
 
       console.log(`✅ [Click] Click completed at coordinates (${args.x}, ${args.y})`);
@@ -221,23 +223,32 @@ Session: ${metadata.sessionId}`;
         },
       };
       const annotation = this.buildClickAnnotation(metadata, { x: args.x, y: args.y });
-      const finalResult = annotation
-        ? {
-            ...result,
-            _meta: {
-              ...(result._meta ?? {}),
-              annotation,
-            },
-          }
-        : result;
+      const finalResult = (
+        annotation
+          ? {
+              ...result,
+              _meta: {
+                ...(result._meta ?? {}),
+                annotation,
+              },
+            }
+          : result
+      ) as CallToolResult;
+
+      if (!finalResult._meta) {
+        finalResult._meta = {};
+      }
+      (finalResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
       // Annotate the browser live stream with the click action
-      if (context?.agentId && context?.sessionId && browserId) {
+      const annotationAgentId = agentId ?? context?.agentId;
+      const annotationSessionId = sessionId ?? context?.sessionId;
+      if (annotationAgentId && annotationSessionId && browserId) {
         try {
           const liveStreamActionService = container.resolve(LiveStreamActionService);
-          const streamId = deriveBrowserStreamId(context.sessionId, { browserId });
+          const streamId = deriveBrowserStreamId(annotationSessionId, { browserId });
           await liveStreamActionService.annotateLiveStreamWithAction(
-            context.agentId,
-            context.sessionId,
+            annotationAgentId,
+            annotationSessionId,
             streamId,
             finalResult
           );

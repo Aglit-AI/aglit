@@ -179,8 +179,28 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
         url: currentUrl,
         title,
         query,
+        mimeType,
       };
       const content: CallToolResult['content'] = [];
+
+      if (resourceUri) {
+        content.push({
+          type: 'resource_link',
+          name: title ? `Browser screenshot – ${title}` : 'Browser screenshot',
+          uri: resourceUri,
+          description: 'Captured browser screenshot for visual inspection.',
+          _meta: {
+            'x-type-subtype': 'image',
+            sessionAssetUri: resourceUri,
+            browserId,
+            sessionId,
+            screenshotPath,
+            mimeType,
+            url: currentUrl,
+            title,
+          },
+        });
+      }
       let analysisFailure: string | undefined;
 
       if (query) {

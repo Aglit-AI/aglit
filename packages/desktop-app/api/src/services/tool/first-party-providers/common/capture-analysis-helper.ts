@@ -9,6 +9,7 @@ import { AgentManagementService } from '../../../agent/agent-management-service'
 import {
   ProviderInvocationHandle,
   SessionOrchestratorService,
+  type ProviderIdentifier,
 } from '../../../session/session-orchestrator-service';
 import { PathManager } from '../../../../utils/path-manager';
 import { formatFileSize, inferMimeTypeFromPath } from '../terminal/tools/file-tool-utils';
@@ -115,31 +116,61 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
     throw new Error(`Agent '${params.agentId}' is not registered.`);
   }
 
-  const provider =
-    params.providerOverride || (agentConfig.provider as 'claude' | 'codex' | undefined) || 'claude';
+  const preferredProvider =
+    params.providerOverride ||
+    (agentConfig?.provider as ProviderIdentifier | undefined) ||
+    'claude';
+
+  const providersToTry: ProviderIdentifier[] = [preferredProvider];
+  if (!params.providerOverride) {
+    const fallbackProvider: ProviderIdentifier =
+      preferredProvider === 'claude' ? 'codex' : 'claude';
+    if (!providersToTry.includes(fallbackProvider)) {
+      providersToTry.push(fallbackProvider);
+    }
+  }
 
   const sessionPath = await ensureSessionDirectory(params.agentId, params.sessionId);
   const prompt = buildImagePrompt(params, params.attachment);
 
-  const handle = await orchestrator.startInvocation({
-    provider,
-    agentId: params.agentId,
-    sessionId: params.sessionId,
-    sessionPath,
-    prompt,
-    workingDirectory: sessionPath,
-    agentConfig,
-  });
+  let lastError: Error | null = null;
 
-  try {
-    return await captureProviderResponse(handle);
-  } finally {
+  for (const provider of providersToTry) {
     try {
-      await handle.cleanup();
+      const handle = await orchestrator.startInvocation({
+        provider,
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        sessionPath,
+        prompt,
+        workingDirectory: sessionPath,
+        agentConfig,
+      });
+
+      try {
+        const response = await captureProviderResponse(handle);
+        return response;
+      } finally {
+        try {
+          await handle.cleanup();
+        } catch (error) {
+          console.warn('[CaptureAnalysisHelper] Failed to cleanup provider invocation:', error);
+        }
+      }
     } catch (error) {
-      console.warn('[CaptureAnalysisHelper] Failed to cleanup provider invocation:', error);
+      const normalizedError =
+        error instanceof Error
+          ? error
+          : new Error(typeof error === 'string' ? error : 'Unknown error');
+      lastError = normalizedError;
+      console.warn(
+        `[CaptureAnalysisHelper] Provider ${provider} failed during visual analysis:`,
+        normalizedError.message
+      );
     }
   }
+
+  throw lastError ?? new Error('Visual analysis failed without a provider response.');
 }
 
 function buildImagePrompt(params: AnalyzeParams, attachment: PreparedImageAttachment): string {

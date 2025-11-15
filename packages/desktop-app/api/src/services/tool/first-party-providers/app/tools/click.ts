@@ -431,15 +431,22 @@ export class AppClickTool extends BaseDesktopTool {
         appName,
       });
 
-      const finalResult = annotation
-        ? {
-            ...result,
-            _meta: {
-              ...(result._meta ?? {}),
-              annotation,
-            },
-          }
-        : result;
+      const finalResult = (
+        annotation
+          ? {
+              ...result,
+              _meta: {
+                ...(result._meta ?? {}),
+                annotation,
+              },
+            }
+          : result
+      ) as CallToolResult;
+
+      if (!finalResult._meta) {
+        finalResult._meta = {};
+      }
+      (finalResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
       // Annotate both app and desktop live streams with the click action
       if (context?.agentId && context?.sessionId && bundleId) {

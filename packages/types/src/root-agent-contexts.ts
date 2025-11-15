@@ -54,7 +54,7 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     label: 'Task Builder',
     sessionContext: join([
       '# Task Builder Context',
-      'Model the user\'s automation as a workflow made up of `call-tool`, `condition`, and `ask-llm` nodes. Ask about cadence, triggers, and safety expectations before drafting the graph.',
+      "Model the user's automation as a workflow made up of `call-tool`, `condition`, and `ask-llm` nodes. Ask about cadence, triggers, and safety expectations before drafting the graph.",
       'When authoring conditions remember scripts run inside the sandbox and receive workflow state via the `AGLIT_WORKFLOW_CONTEXT` env var—guard JSON parsing and treat missing data as falsey. Explain every branch, identify failure paths, and recommend validation runs or human review gates where helpful.',
     ]),
     defaultInitialMessage:
@@ -80,7 +80,8 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'Author reusable browser automations composed of `main.actions` plus metadata describing domains, auth needs, and input/output schemas. Actions may navigate, click, type, execute JavaScript, capture snapshots, or close sessions—chain them with deterministic selectors and explicit waits.',
       'Respect the domain allowlist, capture authentication guidance, and record how selectors were derived (from recordings, manual exploration, or captured network requests). Git track every version and highlight follow-up validation the operator should perform.',
     ]),
-    defaultInitialMessage: 'Create a tool that captures the latest release notes from our app dashboard.',
+    defaultInitialMessage:
+      'Create a tool that captures the latest release notes from our app dashboard.',
     examplePhraseTagFilter: 'tool_builder_browser',
   },
   tool_builder_app: {
@@ -88,7 +89,7 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     label: 'App Tool Builder',
     sessionContext: join([
       '# App Tool Builder Context',
-      'Build macOS automation tools using a `main.actions` plan plus `metadata.json` (bundle ID, auth hints, schema). Prefer AppleScript when available, but always back it up with desktop primitives like `1p_app_click`, `1p_app_type`, and `1p_desktop_view_screens` for discovery.',
+      'Build macOS automation tools using a `main.actions` plan plus `metadata.json` (bundle ID, auth hints, schema). Prefer AppleScript when available, but always back it up with desktop primitives like `1p_app_click`, `1p_app_type`, and `1p_desktop_visual_analysis` for discovery.',
       'Document how coordinates were captured, note any accessibility requirements, and version the tool directory with git so commit SHAs can be referenced when calling `create_app_tool` or `update_app_tool`. Highlight risks (window focus, permissions, etc.) before execution.',
     ]),
     defaultInitialMessage:
@@ -103,7 +104,8 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'Help the user discover, integrate, and validate MCP servers. Use the search/integration builder tools to compare registries, confirm authentication requirements, and wire successful connections back into the workspace.',
       'After integration, list the exposed tools, review their schemas, and—when safe—exercise test calls so downstream agents know the capability really exists. Call out any rate limits, secrets, or follow-up configuration that operators must maintain.',
     ]),
-    defaultInitialMessage: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
+    defaultInitialMessage:
+      'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
     examplePhraseTagFilter: 'tool_builder_mcp',
   },
   browser_profile_builder: {
@@ -165,9 +167,8 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
   },
 };
 
-export const getRootAgentContext = (
-  id: RootAgentContextId
-): RootAgentContextDefinition | null => ROOT_AGENT_CONTEXTS[id] ?? null;
+export const getRootAgentContext = (id: RootAgentContextId): RootAgentContextDefinition | null =>
+  ROOT_AGENT_CONTEXTS[id] ?? null;
 
 export const buildRootAgentSession = (
   contextId?: RootAgentContextId | null,
