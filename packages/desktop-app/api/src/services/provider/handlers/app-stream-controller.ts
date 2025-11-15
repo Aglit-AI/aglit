@@ -2,14 +2,11 @@ import { BrowserService } from '../../core/browser-service';
 import { DesktopCapturerService } from '../../core/desktop-capturer-service';
 import { DesktopService } from '../../core/desktop-service';
 import { FileStorageManager } from '../../core/file-storage-manager';
-import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
-import { SessionReplayService } from '../../live-stream/session-replay-service';
+import { StreamStateRepository } from '../../live-stream/stream-state-repository';
+import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
-import {
-    extractAppNameFromTool,
-    resolveDesktopMediaLocalPath
-} from './stream-controller-utils';
+import { extractAppNameFromTool, resolveDesktopMediaLocalPath } from './stream-controller-utils';
 import { AppStreamState, InvocationStreamRegistry } from './stream-registry';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -83,8 +80,8 @@ interface AppStreamControllerDeps {
   desktopCapturerService?: DesktopCapturerService;
   desktopService?: DesktopService;
   browserService?: BrowserService;
-  liveStreamStateService: LiveStreamStateService;
-  sessionReplayService: SessionReplayService;
+  liveStreamStateService: StreamStateRepository;
+  streamControllerService: LiveStreamControllerService;
   storageManager: FileStorageManager;
   desktopFrameThrottle: Map<string, FrameThrottleState>;
   clearFrameThrottle: (map: Map<string, FrameThrottleState>, key: string) => void;
@@ -187,7 +184,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     desktopService,
     browserService,
     liveStreamStateService,
-    sessionReplayService,
+    streamControllerService,
     storageManager,
     desktopFrameThrottle,
     clearFrameThrottle,
@@ -374,7 +371,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     const windowPool = captureableWindows.length > 0 ? captureableWindows : windows;
 
     // Log all windows before prioritization for debugging
-    console.log(`🪟 [AppStreamController] Window candidates for ${bundleId}:`,
+    console.log(
+      `🪟 [AppStreamController] Window candidates for ${bundleId}:`,
       windowPool.map((w: any) => ({
         id: w.id,
         title: w.name || w.title,
@@ -440,7 +438,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       label?: string | null;
     }> = [];
 
-    prioritizedWindows.forEach((window, windowIndex) => {
+    for (let windowIndex = 0; windowIndex < prioritizedWindows.length; windowIndex++) {
+      const window = prioritizedWindows[windowIndex];
       const windowNumber = windowIndex + 1;
       const streamId = deriveDesktopStreamId(sessionId, {
         appBundleId: bundleId ?? undefined,
@@ -492,27 +491,32 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       });
 
       if (agentId) {
-        liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+        void streamControllerService.persistStreamSnapshot({
+          agentId,
+          sessionId,
+          streamId,
           streamType: 'app',
-          title: streamLabel,
-          status: 'running',
-          updatedAt: Date.now(),
-          media: {
-            kind: 'text',
-            text: 'Replay generating…',
-            label: streamLabel,
-            format: 'plain',
-            metadata: {
-              desktopAppleBundleId: bundleId,
-              windowId: window.id,
-              windowIndex,
-              windowNumber,
-              streamKind: 'app',
+          snapshot: {
+            title: streamLabel,
+            status: 'running',
+            updatedAt: Date.now(),
+            media: {
+              kind: 'text',
+              text: 'Replay generating…',
+              label: streamLabel,
+              format: 'plain',
+              metadata: {
+                desktopAppleBundleId: bundleId,
+                windowId: window.id,
+                windowIndex,
+                windowNumber,
+                streamKind: 'app',
+              },
             },
           },
         });
       }
-    });
+    }
 
     for (const streamEntry of streamEntries) {
       try {
@@ -556,12 +560,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                         metadata.recordingLocalPath = persisted.localPath;
                         metadata.recordingUpdatedAt = now;
                         try {
-                          liveStreamStateService.persistLiveStreamSnapshot(
+                          await streamControllerService.persistStreamSnapshot({
                             agentId,
                             sessionId,
-                            streamEntry.streamId,
-                            {
-                              streamType: 'app',
+                            streamId: streamEntry.streamId,
+                            streamType: 'app',
+                            snapshot: {
                               title: streamLabel,
                               status: 'running',
                               updatedAt: now,
@@ -581,9 +585,10 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                                   thumbnail: persisted.path,
                                   updatedAt: now,
                                 },
+                                pending: true,
                               },
-                            }
-                          );
+                            },
+                          });
                         } catch (snapshotError) {
                           console.warn(
                             `⚠️ [AppStreamController] Failed to persist live stream snapshot for ${streamEntry.streamId}:`,
@@ -675,10 +680,10 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
   };
 
   const stopAppStream = async (reason?: string, targetStreamKey?: string | null): Promise<void> => {
-    console.log(
-      `🛑 [AppStreamController] stopAppStream called for session ${sessionId}`,
-      { reason, targetStreamKey }
-    );
+    console.log(`🛑 [AppStreamController] stopAppStream called for session ${sessionId}`, {
+      reason,
+      targetStreamKey,
+    });
 
     const streams = streamRegistry
       .listDesktopStreamStates(sessionId)
@@ -804,7 +809,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           const existingEntry = existingAppState?.[entry.streamId] ?? null;
 
           if (streamStatus === 'error') {
-            sessionReplayService.persistReplaySnapshot({
+            streamControllerService.persistReplaySnapshot({
               agentId,
               sessionId,
               streamId: entry.streamId,
@@ -828,21 +833,26 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
             (existingEntry?.media?.kind === 'video' && existingEntry.media?.src);
 
           if (!hasExistingRecording) {
-            liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
+            await streamControllerService.persistStreamSnapshot({
+              agentId,
+              sessionId,
+              streamId: entry.streamId,
               streamType: 'app',
-              title: streamLabel,
-              status: streamStatus,
-              media: {
-                kind: 'text',
-                text: 'Preparing app replay…',
-                label: streamLabel,
-                format: 'plain',
-                metadata: {
-                  streamKind: 'app',
-                  desktopAppleBundleId: activeStream.appBundleId ?? null,
-                  windowId: entry.windowId ?? null,
-                  windowIndex: entry.windowIndex ?? null,
-                  windowNumber: entry.windowNumber ?? null,
+              snapshot: {
+                title: streamLabel,
+                status: streamStatus,
+                media: {
+                  kind: 'text',
+                  text: 'Preparing app replay…',
+                  label: streamLabel,
+                  format: 'plain',
+                  metadata: {
+                    streamKind: 'app',
+                    desktopAppleBundleId: activeStream.appBundleId ?? null,
+                    windowId: entry.windowId ?? null,
+                    windowIndex: entry.windowIndex ?? null,
+                    windowNumber: entry.windowNumber ?? null,
+                  },
                 },
               },
             });
@@ -905,7 +915,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                 playbackMode: 'frames', // Indicate this uses frame scrubbing, not video
               };
 
-              const snapshotResult = sessionReplayService.persistReplaySnapshot({
+              const snapshotResult = streamControllerService.persistReplaySnapshot({
                 agentId,
                 sessionId,
                 streamId: entry.streamId,
@@ -940,7 +950,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                 message
               );
 
-              sessionReplayService.persistReplaySnapshot({
+              streamControllerService.persistReplaySnapshot({
                 agentId,
                 sessionId,
                 streamId: entry.streamId,

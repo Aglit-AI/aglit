@@ -140,40 +140,6 @@ const normalizeExistingMedia = (
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv']);
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
-const normalizeRecordingAsset = (
-  asset?: SnapshotRecordingAsset | null
-): SnapshotRecordingAsset | null => {
-  if (!asset || typeof asset.src !== 'string' || asset.src.trim().length === 0) {
-    return null;
-  }
-  return {
-    src: asset.src.trim(),
-    thumbnail: asset.thumbnail ?? null,
-    updatedAt: asset.updatedAt,
-    durationMs: asset.durationMs,
-    turnIndex: typeof asset.turnIndex === 'number' ? asset.turnIndex : undefined,
-  };
-};
-
-const dedupeRecordingAssets = (
-  assets: Array<SnapshotRecordingAsset | null | undefined>
-): SnapshotRecordingAsset[] => {
-  const seen = new Set<string>();
-  const results: SnapshotRecordingAsset[] = [];
-  for (const asset of assets) {
-    const normalized = normalizeRecordingAsset(asset ?? null);
-    if (!normalized) {
-      continue;
-    }
-    if (seen.has(normalized.src)) {
-      continue;
-    }
-    seen.add(normalized.src);
-    results.push(normalized);
-  }
-  return results;
-};
-
 const buildFallbackText = (message?: string | null): string => {
   const parts = [];
   if (message) {
@@ -261,112 +227,80 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
   const recordingPath =
     typeof recordingInfo?.recordingPath === 'string' &&
     recordingInfo.recordingPath.trim().length > 0
-      ? recordingInfo.recordingPath
+      ? recordingInfo.recordingPath.trim()
       : null;
   const thumbnailPath =
     typeof recordingInfo?.thumbnailPath === 'string' &&
     recordingInfo.thumbnailPath.trim().length > 0
-      ? recordingInfo.thumbnailPath
+      ? recordingInfo.thumbnailPath.trim()
       : null;
-  const recordingLooksVideo = isVideoRecordingPath(recordingPath);
-  const recordingLooksImage = isImageRecordingPath(recordingPath);
 
-  const metadata = cloneMediaMetadata(normalizedExisting?.metadata ?? null, null) ?? {};
-
-  if (typeof recordingDurationMs === 'number') {
-    metadata.recordingDurationMs = recordingDurationMs;
-  }
+  const metadataAdditions: Record<string, unknown> = {};
   if (typeof turnIndex === 'number') {
-    metadata.turnIndex = turnIndex;
-    metadata.turnLabel = `Turn ${turnIndex + 1}`;
+    metadataAdditions.turnIndex = turnIndex;
+    metadataAdditions.turnLabel = `Turn ${turnIndex + 1}`;
+  }
+  if (typeof recordingDurationMs === 'number') {
+    metadataAdditions.recordingDurationMs = recordingDurationMs;
+  }
+  if (typeof metadataAdditions.streamLabel !== 'string') {
+    metadataAdditions.streamLabel = title;
   }
 
-  if (typeof metadata.streamLabel !== 'string' || metadata.streamLabel.trim().length === 0) {
-    metadata.streamLabel = title;
-  }
+  let media = normalizedExisting;
 
-  if (recordingPath) {
-    metadata.recordingPath = recordingPath;
-  }
-  if (thumbnailPath) {
-    metadata.thumbnailPath = thumbnailPath;
-  }
-
-  const previousRecordingPath =
-    normalizedExisting &&
-    normalizedExisting.metadata &&
-    typeof normalizedExisting.metadata.recordingPath === 'string'
-      ? (normalizedExisting.metadata.recordingPath as string)
-      : null;
-  const previousThumbnailPath =
-    normalizedExisting &&
-    normalizedExisting.metadata &&
-    typeof normalizedExisting.metadata.thumbnailPath === 'string'
-      ? (normalizedExisting.metadata.thumbnailPath as string)
-      : null;
-  const previousUpdatedAt =
-    normalizedExisting &&
-    normalizedExisting.metadata &&
-    typeof normalizedExisting.metadata.recordingUpdatedAt === 'number'
-      ? (normalizedExisting.metadata.recordingUpdatedAt as number)
-      : undefined;
-  const previousTurnIndex =
-    normalizedExisting &&
-    normalizedExisting.metadata &&
-    typeof normalizedExisting.metadata.turnIndex === 'number'
-      ? (normalizedExisting.metadata.turnIndex as number)
-      : undefined;
-
-  const existingHistory =
-    normalizedExisting &&
-    normalizedExisting.metadata &&
-    Array.isArray(normalizedExisting.metadata.recordingHistory)
-      ? (normalizedExisting.metadata.recordingHistory as Array<Record<string, unknown>>)
-      : [];
-
-  const history = [...existingHistory];
-
-  if (previousRecordingPath && (!recordingPath || previousRecordingPath !== recordingPath)) {
-    const alreadyCaptured = history.some(
-      entry =>
-        entry &&
-        typeof entry === 'object' &&
-        typeof (entry as Record<string, unknown>).recordingPath === 'string' &&
-        (entry as Record<string, unknown>).recordingPath === previousRecordingPath
-    );
-    if (!alreadyCaptured) {
-      history.unshift({
-        recordingPath: previousRecordingPath,
-        thumbnailPath: previousThumbnailPath ?? null,
-        updatedAt: previousUpdatedAt ?? now,
-        turnIndex: previousTurnIndex,
-      });
+  if (!media && recordingPath) {
+    if (isVideoRecordingPath(recordingPath)) {
+      media = {
+        kind: 'video',
+        path: recordingPath,
+        mimeType: inferVideoMimeTypeFromPath(recordingPath),
+        label: title,
+        metadata: null,
+      };
+    } else if (isImageRecordingPath(recordingPath)) {
+      media = {
+        kind: 'image',
+        path: recordingPath,
+        mimeType: inferImageMimeTypeFromPath(recordingPath),
+        label: title,
+        metadata: null,
+      };
     }
   }
 
-  const filteredHistory = history.filter(
-    entry =>
-      entry &&
-      typeof entry === 'object' &&
-      typeof (entry as Record<string, unknown>).recordingPath === 'string' &&
-      ((entry as Record<string, unknown>).recordingPath as string).trim().length > 0
-  );
-
-  if (filteredHistory.length > 0) {
-    metadata.recordingHistory = filteredHistory;
-  } else if (metadata.recordingHistory) {
-    delete metadata.recordingHistory;
+  if (!media) {
+    media = {
+      kind: 'text',
+      text: buildFallbackText(statusMessage),
+      label: title,
+      format: 'plain',
+      metadata: null,
+    };
   }
 
-  metadata.recordingUpdatedAt = now;
+  const mergedMetadata = cloneMediaMetadata(media.metadata, {
+    ...metadataAdditions,
+    ...(recordingPath ? { recordingPath, recordingUpdatedAt: now } : {}),
+    ...(thumbnailPath ? { thumbnailPath } : {}),
+  });
 
-  const computedRecordingInfo = buildRecordingInfoFromMetadata(
-    metadata,
-    recordingPath,
-    thumbnailPath,
-    now
-  );
-  const normalizedRecordingInfo = normalizeRecordingInfoForPersist(computedRecordingInfo);
+  const enrichedMedia: SnapshotMedia = {
+    ...media,
+    metadata: mergedMetadata,
+  };
+
+  const recording: SnapshotRecordingInfo | null = recordingPath
+    ? {
+        current: {
+          src: recordingPath,
+          thumbnail: thumbnailPath ?? null,
+          updatedAt: now,
+          durationMs: typeof recordingDurationMs === 'number' ? recordingDurationMs : undefined,
+          turnIndex: typeof turnIndex === 'number' ? turnIndex : undefined,
+        },
+      }
+    : null;
 
   const baseUpdate = {
     streamType,
@@ -375,219 +309,20 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
     interaction: null as null,
   };
 
-  if (recordingPath && recordingLooksVideo) {
-    const media: SnapshotMedia = {
-      kind: 'video',
-      path: recordingPath,
-      mimeType: inferVideoMimeTypeFromPath(recordingPath),
-      label: title,
-      metadata: Object.keys(metadata).length > 0 ? metadata : null,
-    };
-
-    return {
-      kind: 'recording',
-      update: {
-        ...baseUpdate,
-        status: 'ended',
-        media,
-        recording: normalizedRecordingInfo ?? undefined,
-      },
-    };
-  }
-
-  if (recordingPath && recordingLooksImage) {
-    const media: SnapshotMedia = {
-      kind: 'image',
-      path: recordingPath,
-      mimeType: inferImageMimeTypeFromPath(recordingPath),
-      label: title,
-      metadata: Object.keys(metadata).length > 0 ? metadata : null,
-    };
-
-    return {
-      kind: 'image',
-      update: {
-        ...baseUpdate,
-        status: normalizedStatus,
-        media,
-        recording: normalizedRecordingInfo ?? undefined,
-      },
-    };
-  }
-
-  if (normalizedExisting && normalizedExisting.kind !== 'text') {
-    const mergedMetadata = cloneMediaMetadata(normalizedExisting.metadata, metadata);
-    const media: SnapshotMedia = {
-      kind: normalizedExisting.kind,
-      path: normalizedExisting.path,
-      mimeType: normalizedExisting.mimeType,
-      label: normalizedExisting.label ?? title,
-      metadata: mergedMetadata,
-    };
-
-    return {
-      kind: normalizedExisting.kind === 'video' ? 'recording' : 'image',
-      update: {
-        ...baseUpdate,
-        status: normalizedStatus,
-        media,
-        recording: normalizedRecordingInfo ?? undefined,
-      },
-    };
-  }
-
-  if (normalizedExisting && normalizedExisting.kind === 'text') {
-    const mergedMetadata = cloneMediaMetadata(normalizedExisting.metadata, metadata);
-    const media: SnapshotMedia = {
-      kind: 'text',
-      text: normalizedExisting.text,
-      label: normalizedExisting.label ?? title,
-      format: normalizedExisting.format,
-      metadata: mergedMetadata,
-    };
-
-    return {
-      kind: 'text',
-      update: {
-        ...baseUpdate,
-        status: normalizedStatus,
-        media,
-        recording: normalizedRecordingInfo ?? undefined,
-      },
-    };
-  }
-
-  const fallbackMetadata = Object.keys(metadata).length > 0 ? metadata : null;
-  const media: SnapshotMedia = {
-    kind: 'text',
-    text: buildFallbackText(statusMessage),
-    label: title,
-    format: 'plain',
-    metadata: fallbackMetadata,
-  };
+  const kind =
+    enrichedMedia.kind === 'video'
+      ? 'recording'
+      : enrichedMedia.kind === 'image'
+        ? 'image'
+        : 'text';
 
   return {
-    kind: 'text',
+    kind,
     update: {
       ...baseUpdate,
       status: normalizedStatus,
-      media,
-      recording: normalizedRecordingInfo ?? undefined,
+      media: enrichedMedia,
+      recording: recording ?? undefined,
     },
-  };
-};
-
-const convertMetadataHistoryToAssets = (
-  value: unknown,
-  fallbackUpdatedAt: number
-): SnapshotRecordingAsset[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const assets: SnapshotRecordingAsset[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-    const record = item as Record<string, unknown>;
-    const pathValue =
-      typeof record.recordingPath === 'string'
-        ? (record.recordingPath as string)
-        : typeof record.src === 'string'
-          ? (record.src as string)
-          : null;
-    if (!pathValue || seen.has(pathValue)) {
-      continue;
-    }
-    seen.add(pathValue);
-    const asset: SnapshotRecordingAsset = {
-      src: pathValue,
-      thumbnail:
-        typeof record.thumbnailPath === 'string'
-          ? (record.thumbnailPath as string)
-          : typeof record.thumbnail === 'string'
-            ? (record.thumbnail as string)
-            : null,
-      updatedAt:
-        typeof record.updatedAt === 'number' ? (record.updatedAt as number) : fallbackUpdatedAt,
-    };
-    if (typeof record.durationMs === 'number') {
-      asset.durationMs = record.durationMs as number;
-    } else if (typeof record.durationSeconds === 'number') {
-      asset.durationMs = (record.durationSeconds as number) * 1000;
-    }
-    if (typeof record.turnIndex === 'number') {
-      asset.turnIndex = record.turnIndex as number;
-    }
-    assets.push(asset);
-  }
-  return assets;
-};
-
-const buildRecordingInfoFromMetadata = (
-  metadata: Record<string, unknown>,
-  recordingPath: string | null,
-  thumbnailPath: string | null,
-  updatedAt: number
-): SnapshotRecordingInfo | null => {
-  const resolvedPath =
-    typeof metadata.recordingPath === 'string' ? (metadata.recordingPath as string) : recordingPath;
-  const resolvedThumbnail =
-    typeof metadata.thumbnailPath === 'string'
-      ? (metadata.thumbnailPath as string)
-      : (thumbnailPath ?? null);
-  const resolvedUpdatedAt =
-    typeof metadata.recordingUpdatedAt === 'number'
-      ? (metadata.recordingUpdatedAt as number)
-      : updatedAt;
-  const resolvedDuration =
-    typeof metadata.recordingDurationMs === 'number'
-      ? (metadata.recordingDurationMs as number)
-      : undefined;
-  const resolvedTurnIndex =
-    typeof metadata.turnIndex === 'number' ? (metadata.turnIndex as number) : undefined;
-
-  const current =
-    resolvedPath && resolvedPath.trim().length > 0
-      ? {
-          src: resolvedPath,
-          thumbnail: resolvedThumbnail ?? null,
-          updatedAt: resolvedUpdatedAt,
-          durationMs: resolvedDuration,
-          turnIndex: resolvedTurnIndex,
-        }
-      : null;
-
-  const historyAssets = convertMetadataHistoryToAssets(metadata.recordingHistory, updatedAt).filter(
-    asset => !current || asset.src !== current.src
-  );
-
-  if (!current && historyAssets.length === 0) {
-    return null;
-  }
-
-  return {
-    current,
-    history: historyAssets.length > 0 ? historyAssets : undefined,
-  };
-};
-
-const normalizeRecordingInfoForPersist = (
-  info: SnapshotRecordingInfo | null | undefined
-): SnapshotRecordingInfo | null => {
-  if (!info) {
-    return null;
-  }
-  const current = normalizeRecordingAsset(info.current ?? null);
-  const history = dedupeRecordingAssets(info.history ?? []).filter(
-    asset => !current || asset.src !== current.src
-  );
-  if (!current && history.length === 0) {
-    return null;
-  }
-  return {
-    current,
-    history: history.length > 0 ? history : undefined,
   };
 };

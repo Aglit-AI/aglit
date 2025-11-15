@@ -287,15 +287,15 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     // Annotate live stream with open action
     if (context?.agentId && context?.sessionId && resolvedBundleId) {
       try {
-        const { LiveStreamActionService } = await import(
-          '../../../../live-stream/live-stream-action-service'
+        const { LiveStreamControllerService } = await import(
+          '../../../../live-stream/live-stream-controller-service'
         );
         const { deriveDesktopStreamId } = await import(
           '../../../../provider/utils/tool-event-utils'
         );
         const { container } = await import('tsyringe');
 
-        const liveStreamActionService = container.resolve(LiveStreamActionService);
+        const streamControllerService = container.resolve(LiveStreamControllerService);
 
         // Get windows for the newly opened app
         try {
@@ -313,18 +313,19 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
               metadata: result._meta,
             });
 
-            await liveStreamActionService.annotateLiveStreamWithAction(
-              context.agentId,
-              context.sessionId,
+            await streamControllerService.annotateStreamAction({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
               streamId,
-              {
+              streamType: 'app',
+              toolResult: {
                 ...result,
                 _meta: {
                   ...result._meta,
                   windowTitle: window.title,
                 },
-              }
-            );
+              },
+            });
           }
         } catch (error: any) {
           console.warn(

@@ -9,8 +9,8 @@ import { createBrowserStreamController } from '../provider/handlers/browser-stre
 import { createDesktopStreamController } from '../provider/handlers/desktop-stream-controller';
 import { InvocationStreamRegistry } from '../provider/handlers/stream-registry';
 import { FrameThrottleState } from '../provider/utils/stream-throttle';
-import { LiveStreamStateService } from './live-stream-state-service';
-import { SessionReplayService } from './session-replay-service';
+import { StreamStateRepository } from './stream-state-repository';
+import { LiveStreamControllerService } from './live-stream-controller-service';
 
 export interface LiveStreamSessionInteractivity {
   streamRegistry: InvocationStreamRegistry;
@@ -25,8 +25,7 @@ interface CreateSessionInteractivityParams {
   browserService?: BrowserService;
   desktopCapturerService?: DesktopCapturerService;
   desktopService?: DesktopService;
-  liveStreamStateService: LiveStreamStateService;
-  sessionReplayService: SessionReplayService;
+  liveStreamStateService: StreamStateRepository;
   storageManager: FileStorageManager;
   browserFrameThrottle: Map<string, FrameThrottleState>;
   desktopFrameThrottle: Map<string, FrameThrottleState>;
@@ -38,11 +37,15 @@ interface CreateSessionInteractivityParams {
     emit: () => void
   ) => void;
   safeWrite: (event: Record<string, unknown>, options?: { skipDispatch?: boolean }) => void;
+  streamControllerService?: LiveStreamControllerService;
 }
 
 @injectable()
 export class LiveStreamInteractivityService {
-  constructor(@inject(SessionReplayService) private readonly sessionReplayService: SessionReplayService) {}
+  constructor(
+    @inject(LiveStreamControllerService)
+    private readonly defaultLiveStreamControllerService: LiveStreamControllerService
+  ) {}
 
   createSessionInteractivity(
     params: CreateSessionInteractivityParams
@@ -54,13 +57,13 @@ export class LiveStreamInteractivityService {
       desktopCapturerService,
       desktopService,
       liveStreamStateService,
-      sessionReplayService,
       storageManager,
       browserFrameThrottle,
       desktopFrameThrottle,
       clearFrameThrottle,
       enqueueFrameEmission,
       safeWrite,
+      streamControllerService = this.defaultLiveStreamControllerService,
     } = params;
 
     const streamRegistry = new InvocationStreamRegistry();
@@ -71,6 +74,7 @@ export class LiveStreamInteractivityService {
       streamRegistry,
       browserService,
       liveStreamStateService,
+      streamControllerService,
       browserFrameThrottle,
       clearFrameThrottle,
       enqueueFrameEmission,
@@ -85,7 +89,7 @@ export class LiveStreamInteractivityService {
       desktopService,
       browserService,
       liveStreamStateService,
-      sessionReplayService,
+      streamControllerService,
       storageManager,
       desktopFrameThrottle,
       clearFrameThrottle,
@@ -101,7 +105,7 @@ export class LiveStreamInteractivityService {
       desktopService,
       browserService,
       liveStreamStateService,
-      sessionReplayService,
+      streamControllerService,
       storageManager,
       desktopFrameThrottle,
       clearFrameThrottle,

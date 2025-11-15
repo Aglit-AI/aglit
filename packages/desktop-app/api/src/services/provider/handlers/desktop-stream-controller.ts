@@ -2,13 +2,11 @@ import { BrowserService } from '../../core/browser-service';
 import { DesktopCapturerService } from '../../core/desktop-capturer-service';
 import { DesktopService } from '../../core/desktop-service';
 import { FileStorageManager } from '../../core/file-storage-manager';
-import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
-import { SessionReplayService } from '../../live-stream/session-replay-service';
+import { StreamStateRepository } from '../../live-stream/stream-state-repository';
+import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
-import {
-    resolveDesktopMediaLocalPath
-} from './stream-controller-utils';
+import { resolveDesktopMediaLocalPath } from './stream-controller-utils';
 import { DesktopStreamState, InvocationStreamRegistry } from './stream-registry';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -23,8 +21,8 @@ interface DesktopStreamControllerDeps {
   desktopCapturerService?: DesktopCapturerService;
   desktopService?: DesktopService;
   browserService?: BrowserService;
-  liveStreamStateService: LiveStreamStateService;
-  sessionReplayService: SessionReplayService;
+  liveStreamStateService: StreamStateRepository;
+  streamControllerService: LiveStreamControllerService;
   storageManager: FileStorageManager;
   desktopFrameThrottle: Map<string, FrameThrottleState>;
   clearFrameThrottle: (map: Map<string, FrameThrottleState>, key: string) => void;
@@ -112,7 +110,7 @@ export const createDesktopStreamController = (
     desktopService,
     browserService,
     liveStreamStateService,
-    sessionReplayService,
+    streamControllerService,
     storageManager,
     desktopFrameThrottle,
     clearFrameThrottle,
@@ -328,20 +326,25 @@ export const createDesktopStreamController = (
         );
 
         if (showPreparing) {
-          liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+          await streamControllerService.persistStreamSnapshot({
+            agentId,
+            sessionId,
+            streamId,
             streamType: 'desktop',
-            title: streamLabel,
-            status: 'running',
-            updatedAt: Date.now(),
-            media: {
-              kind: 'text',
-              text: `Capturing ${streamLabel}…`,
-              label: streamLabel,
-              format: 'plain',
-              metadata: {
-                displayId,
-                desktopStreamMode: 'desktop',
-                streamLabel,
+            snapshot: {
+              title: streamLabel,
+              status: 'running',
+              updatedAt: Date.now(),
+              media: {
+                kind: 'text',
+                text: `Capturing ${streamLabel}…`,
+                label: streamLabel,
+                format: 'plain',
+                metadata: {
+                  displayId,
+                  desktopStreamMode: 'desktop',
+                  streamLabel,
+                },
               },
             },
           });
@@ -396,34 +399,35 @@ export const createDesktopStreamController = (
                       metadata.recordingLocalPath = persisted.localPath;
                       metadata.recordingUpdatedAt = now;
                       try {
-                        liveStreamStateService.persistLiveStreamSnapshot(
+                        await streamControllerService.persistStreamSnapshot({
                           agentId,
                           sessionId,
                           streamId,
-                          {
-                            streamType: 'desktop',
+                          streamType: 'desktop',
+                          snapshot: {
                             title: streamLabel,
                             status: 'running',
                             updatedAt: now,
-                              media: {
-                                kind: 'image',
-                                path: persisted.path,
-                                mimeType: persisted.mimeType,
-                                label: streamLabel,
-                                metadata: {
-                                  ...metadata,
-                                  previewCapturedAt: now,
-                                },
+                            media: {
+                              kind: 'image',
+                              path: persisted.path,
+                              mimeType: persisted.mimeType,
+                              label: streamLabel,
+                              metadata: {
+                                ...metadata,
+                                previewCapturedAt: now,
                               },
-                              recording: {
-                                current: {
-                                  src: persisted.path,
-                                  thumbnail: persisted.path,
-                                  updatedAt: now,
-                                },
+                            },
+                            recording: {
+                              current: {
+                                src: persisted.path,
+                                thumbnail: persisted.path,
+                                updatedAt: now,
                               },
-                            }
-                          );
+                              pending: true,
+                            },
+                          },
+                        });
                       } catch (snapshotError) {
                         console.warn(
                           `⚠️ [DesktopStreamController] Failed to update snapshot for ${streamId}:`,
@@ -609,7 +613,7 @@ export const createDesktopStreamController = (
             (existingMedia['kind'] as string).toLowerCase() === 'video');
 
         if (streamStatus === 'error') {
-          sessionReplayService.persistReplaySnapshot({
+          streamControllerService.persistReplaySnapshot({
             agentId,
             sessionId,
             streamId: entry.streamId,
@@ -650,17 +654,22 @@ export const createDesktopStreamController = (
         baseMetadata.statusMessage = statusMessage;
 
         if (!hasExistingRecording) {
-          liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
+          await streamControllerService.persistStreamSnapshot({
+            agentId,
+            sessionId,
+            streamId: entry.streamId,
             streamType: 'desktop',
-            title: placeholderLabel,
-            status: streamStatus,
-            media: {
-              kind: 'text',
-              text: 'Preparing desktop replay…',
-              label: placeholderLabel,
-              format: 'plain',
-              metadata: {
-                ...baseMetadata,
+            snapshot: {
+              title: placeholderLabel,
+              status: streamStatus,
+              media: {
+                kind: 'text',
+                text: 'Preparing desktop replay…',
+                label: placeholderLabel,
+                format: 'plain',
+                metadata: {
+                  ...baseMetadata,
+                },
               },
             },
           });
@@ -699,7 +708,7 @@ export const createDesktopStreamController = (
             );
 
             if (frames.length === 0) {
-              sessionReplayService.persistReplaySnapshot({
+              streamControllerService.persistReplaySnapshot({
                 agentId,
                 sessionId,
                 streamId: entry.streamId,
@@ -731,7 +740,7 @@ export const createDesktopStreamController = (
               playbackMode: 'frames', // Indicate this uses frame scrubbing, not video
             };
 
-            const snapshotResult = sessionReplayService.persistReplaySnapshot({
+            const snapshotResult = streamControllerService.persistReplaySnapshot({
               agentId,
               sessionId,
               streamId: entry.streamId,
@@ -766,7 +775,7 @@ export const createDesktopStreamController = (
               message
             );
 
-            sessionReplayService.persistReplaySnapshot({
+            streamControllerService.persistReplaySnapshot({
               agentId,
               sessionId,
               streamId: entry.streamId,

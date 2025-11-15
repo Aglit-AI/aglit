@@ -329,7 +329,7 @@ import {
   DynamicClientRegistry,
   EvaluationStorageService,
   LiveStreamEventStore,
-  LiveStreamStateService,
+  StreamStateRepository,
   killProviderInvocation,
   OAuthCredentialService,
   OAuthManager,
@@ -667,8 +667,8 @@ import { RSAKeyManagerService } from '../api/src';
 // Tool approval service
 import { ToolApprovalService } from '../api/src/services/agent/tool-approval-service';
 
-// Session replay and orchestration
-import { SessionReplayService } from '../api/src/services/live-stream/session-replay-service';
+// Live stream orchestration
+import { LiveStreamControllerService } from '../api/src/services/live-stream/live-stream-controller-service';
 import {
   getActiveProviderInvocations,
   emitEventToSession,
@@ -2033,7 +2033,7 @@ async function initializeServices() {
 
       console.log('🔧 Creating session live stream router...');
       const liveStreamEventStore = container.resolve(LiveStreamEventStore);
-      const liveStreamStateService = container.resolve(LiveStreamStateService);
+      const liveStreamStateService = container.resolve(StreamStateRepository);
       const sessionLiveStreamRouter = createSessionLiveStreamRouter(
         {
           liveStreamEventStore,
@@ -2452,7 +2452,7 @@ async function initializeServices() {
           setImmediate(async () => {
             try {
               // Resolve services from container
-              const sessionReplayService = container.resolve(SessionReplayService);
+              const liveStreamControllerService = container.resolve(LiveStreamControllerService);
               const liveStreamEventStore = container.resolve(LiveStreamEventStore);
               const storageManager = container.resolve<any>('StorageManager');
 
@@ -2519,7 +2519,7 @@ async function initializeServices() {
                   }
 
                   // Finalize session replay
-                  await sessionReplayService.finalizeSessionBeforeCancel({
+                  await liveStreamControllerService.finalizeSessionBeforeCancel({
                     sessionId: session.sessionId,
                     agentId: session.agentId,
                     browserService,

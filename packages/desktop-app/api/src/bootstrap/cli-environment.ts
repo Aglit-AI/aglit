@@ -32,8 +32,7 @@ import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { VMProfileService } from '../services/vm-profile-service';
 import { VMService } from '../services/vm-service';
-import { SessionReplayService } from '../services/live-stream/session-replay-service';
-import { LiveStreamStateService } from '../services/live-stream/live-stream-state-service';
+import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 
 class RemoteAccessServiceStub {
   async getRemoteAccessMapping(): Promise<null> {
@@ -179,24 +178,14 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         }
       }
 
-      const liveStreamStateService = container.isRegistered(LiveStreamStateService)
-        ? container.resolve(LiveStreamStateService)
-        : container.resolve(LiveStreamStateService);
-      if (!container.isRegistered(LiveStreamStateService)) {
-        container.registerInstance(LiveStreamStateService, liveStreamStateService);
+      const liveStreamStateService = container.isRegistered(StreamStateRepository)
+        ? container.resolve(StreamStateRepository)
+        : container.resolve(StreamStateRepository);
+      if (!container.isRegistered(StreamStateRepository)) {
+        container.registerInstance(StreamStateRepository, liveStreamStateService);
       }
-      if (!container.isRegistered('LiveStreamStateService')) {
-        container.registerInstance('LiveStreamStateService', liveStreamStateService);
-      }
-
-      const sessionReplayService = container.isRegistered(SessionReplayService)
-        ? container.resolve(SessionReplayService)
-        : container.resolve(SessionReplayService);
-      if (!container.isRegistered(SessionReplayService)) {
-        container.registerInstance(SessionReplayService, sessionReplayService);
-      }
-      if (!container.isRegistered('SessionReplayService')) {
-        container.registerInstance('SessionReplayService', sessionReplayService);
+      if (!container.isRegistered('StreamStateRepository')) {
+        container.registerInstance('StreamStateRepository', liveStreamStateService);
       }
 
       let browserService: BrowserService;
@@ -207,8 +196,7 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
           storageManager,
           browserProfileService,
           sessionManager,
-          desktopService,
-          sessionReplayService
+          desktopService
         );
         registerSingleton('BrowserService', browserService);
         if (!container.isRegistered(BrowserService)) {

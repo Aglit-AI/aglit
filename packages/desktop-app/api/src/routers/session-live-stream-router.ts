@@ -3,13 +3,13 @@ import { Request, Response } from 'express';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
-import { LiveStreamStateService } from '../services/live-stream/live-stream-state-service';
+import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { TerminalService } from '../services/core/terminal-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionLiveStreamRouterDependencies {
   liveStreamEventStore: LiveStreamEventStore;
-  liveStreamStateService?: LiveStreamStateService;
+  liveStreamStateService?: StreamStateRepository;
   terminalService?: TerminalService;
 }
 

@@ -1,4 +1,4 @@
-import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
+import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
@@ -43,7 +43,7 @@ type SerializedStream = {
 };
 
 export class ViewLiveStreamsTool extends BaseTool {
-  constructor(private readonly liveStreamStateService: LiveStreamStateService) {
+  constructor(private readonly liveStreamStateService: StreamStateRepository) {
     super();
   }
 
@@ -118,10 +118,10 @@ export class ViewLiveStreamsTool extends BaseTool {
       const lines = serialized.map(stream => {
         const assetSrc =
           stream.media && (stream.media as any).kind === 'image'
-            ? (stream.media as { src?: string | null }).src ?? 'N/A'
+            ? ((stream.media as { src?: string | null }).src ?? 'N/A')
             : stream.media && (stream.media as any).kind === 'video'
-              ? (stream.media as { src?: string | null }).src ?? 'N/A'
-            : stream.recordingPath ?? 'N/A';
+              ? ((stream.media as { src?: string | null }).src ?? 'N/A')
+              : (stream.recordingPath ?? 'N/A');
         return `- ${stream.title} (${stream.streamType}, status: ${stream.status}) → ${assetSrc}`;
       });
 

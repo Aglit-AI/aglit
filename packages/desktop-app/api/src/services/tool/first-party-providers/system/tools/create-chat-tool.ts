@@ -5,10 +5,15 @@ import { SessionManager } from '../../../../core/session-manager';
 import { SessionOrchestratorService } from '../../../../session/session-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
+import { inferMimeTypeFromPath } from '../../terminal/tools/file-tool-utils';
 
 interface CreateChatArgs {
   initial_text: string;
   attachments?: AttachmentArg[];
+  image_attachment?: {
+    path: string;
+    mime_type?: string;
+  };
   agent_id?: string;
   provider?: string;
 }
@@ -67,10 +72,27 @@ export class CreateChatTool extends ChatInvocationTool {
           type: 'string',
           description: 'Override agent ID (defaults to the active agent in context).',
         },
+        image_attachment: {
+          type: 'object',
+          description:
+            'Optional image attachment to send with the initial message (uses provider-native vision APIs).',
+          properties: {
+            path: {
+              type: 'string',
+              description: 'Absolute or session-relative path to the image file.',
+            },
+            mime_type: {
+              type: 'string',
+              description:
+                'Optional MIME type (auto-detected if omitted). Examples: image/png, image/jpeg',
+            },
+          },
+          required: ['path'],
+        },
         provider: {
           type: 'string',
           enum: ['claude', 'codex'],
-          description: 'Optional provider override. Defaults to the agent’s configured provider.',
+          description: "Optional provider override. Defaults to the agent's configured provider.",
         },
       },
       required: ['initial_text'],
@@ -113,6 +135,17 @@ export class CreateChatTool extends ChatInvocationTool {
     const attachments = await this.processAttachments(normalizedArgs.attachments, sessionPath);
     const prompt = this.buildPrompt(initialText, attachments);
 
+    // Process image attachment if provided
+    let imageAttachment: { path: string; mimeType: string } | undefined;
+    if (normalizedArgs.image_attachment?.path) {
+      const imagePath = normalizedArgs.image_attachment.path;
+      const mimeType =
+        normalizedArgs.image_attachment.mime_type ||
+        inferMimeTypeFromPath(imagePath) ||
+        'application/octet-stream';
+      imageAttachment = { path: imagePath, mimeType };
+    }
+
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
     this.appendConversationEntry(sessionPath, {
       role: 'user',
@@ -121,6 +154,9 @@ export class CreateChatTool extends ChatInvocationTool {
         provider,
         source: this.id,
         attachments: attachmentMetadata,
+        imageAttachment: imageAttachment
+          ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
+          : undefined,
       },
     });
 
@@ -131,6 +167,7 @@ export class CreateChatTool extends ChatInvocationTool {
       sessionPath,
       prompt,
       agentConfig,
+      imageAttachment,
     });
 
     this.appendConversationEntry(sessionPath, {

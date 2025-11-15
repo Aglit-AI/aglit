@@ -16,7 +16,6 @@ import { SessionManager } from '../../packages/desktop-app/api/src/services/core
 import { BrowserProfileService } from '../../packages/desktop-app/api/src/services/profile/browser-profile-service';
 import { SessionsService } from '../../packages/desktop-app/api/src/services/sessions-service';
 import { DesktopService } from '../../packages/desktop-app/api/src/services/core/desktop-service';
-import { SessionReplayService } from '../../packages/desktop-app/api/src/services/live-stream/session-replay-service';
 import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 import {
   createDesktopServiceMock,
@@ -70,20 +69,11 @@ const setupBrowserService = async (): Promise<BrowserService> => {
   container.registerInstance('DesktopService', desktopService);
   container.registerInstance(DesktopService, desktopService);
 
-  const sessionReplayService = {
-    startStreamRecording: jest.fn().mockResolvedValue(true),
-    feedFrameToRecording: jest.fn().mockResolvedValue(true),
-    stopStreamRecording: jest.fn().mockResolvedValue({}),
-  } as unknown as SessionReplayService;
-  container.registerInstance(SessionReplayService, sessionReplayService);
-  container.registerInstance('SessionReplayService', sessionReplayService);
-
   const browserService = new BrowserService(
     storageManager,
     browserProfileService,
     sessionManager,
-    desktopService,
-    sessionReplayService
+    desktopService
   );
   container.registerInstance('BrowserService', browserService);
   container.registerInstance(BrowserService, browserService);

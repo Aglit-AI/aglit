@@ -11,9 +11,9 @@ import { BaseDesktopTool } from './base-desktop-tool';
 import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from './types';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
-import { LiveStreamActionService } from '../../../live-stream/live-stream-action-service';
 import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
 import { container } from 'tsyringe';
+import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 
 // Import desktop-level tools (not app-specific)
 import { DesktopClickTool } from './tools/desktop-click';
@@ -299,13 +299,14 @@ export class DesktopProvider {
         _meta: metadata,
       };
 
-      const liveStreamActionService = container.resolve(LiveStreamActionService);
-      await liveStreamActionService.annotateLiveStreamWithAction(
+      const streamControllerService = container.resolve(LiveStreamControllerService);
+      await streamControllerService.annotateStreamAction({
         agentId,
         sessionId,
         streamId,
-        annotatedResult
-      );
+        streamType: 'desktop',
+        toolResult: annotatedResult,
+      });
     } catch (error) {
       logger.warn('⚠️ [DesktopProvider] Failed to annotate live stream action:', error);
     }

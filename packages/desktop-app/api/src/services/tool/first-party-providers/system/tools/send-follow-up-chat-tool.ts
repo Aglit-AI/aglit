@@ -6,10 +6,15 @@ import { SessionOrchestratorService } from '../../../../session/session-orchestr
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { formatConversationHistory, loadConversationHistory } from './chat-history-utils';
+import { inferMimeTypeFromPath } from '../../terminal/tools/file-tool-utils';
 
 interface SendFollowUpArgs {
   follow_up_text: string;
   attachments?: AttachmentArg[];
+  image_attachment?: {
+    path: string;
+    mime_type?: string;
+  };
   agent_id?: string;
   session_id?: string;
   provider?: string;
@@ -73,6 +78,23 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
           type: 'string',
           description: 'Target session ID (defaults to current session).',
         },
+        image_attachment: {
+          type: 'object',
+          description:
+            'Optional image attachment to send with the follow-up message (uses provider-native vision APIs).',
+          properties: {
+            path: {
+              type: 'string',
+              description: 'Absolute or session-relative path to the image file.',
+            },
+            mime_type: {
+              type: 'string',
+              description:
+                'Optional MIME type (auto-detected if omitted). Examples: image/png, image/jpeg',
+            },
+          },
+          required: ['path'],
+        },
         provider: {
           type: 'string',
           enum: ['claude', 'codex'],
@@ -130,6 +152,17 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
     const historyBlock = formatConversationHistory(history);
     const prompt = this.buildPrompt(historyBlock, followUpText, attachments);
 
+    // Process image attachment if provided
+    let imageAttachment: { path: string; mimeType: string } | undefined;
+    if (parsed.image_attachment?.path) {
+      const imagePath = parsed.image_attachment.path;
+      const mimeType =
+        parsed.image_attachment.mime_type ||
+        inferMimeTypeFromPath(imagePath) ||
+        'application/octet-stream';
+      imageAttachment = { path: imagePath, mimeType };
+    }
+
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
     this.appendConversationEntry(sessionPath, {
       role: 'user',
@@ -138,6 +171,9 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
         provider,
         source: this.id,
         attachments: attachmentMetadata,
+        imageAttachment: imageAttachment
+          ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
+          : undefined,
       },
     });
 
@@ -148,6 +184,7 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
       sessionPath,
       prompt,
       agentConfig,
+      imageAttachment,
     });
 
     this.appendConversationEntry(sessionPath, {
