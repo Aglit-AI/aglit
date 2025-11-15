@@ -6,12 +6,16 @@ import { URL } from 'url';
 
 import type { ProviderIdentifier } from '../provider-invocation-service';
 import type {
+  AdapterInvocationContext,
   CommandSpec,
   ConfigParams,
   EnvironmentContext,
   HostConfigParams,
+  InvocationStartPayload,
+  ProcessExitResult,
   ProviderAdapter,
   SanitizedArgs,
+  StdoutChunkPayload,
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
@@ -28,6 +32,7 @@ function ensureFileWithContent(target: string, content: string) {
 
 export class ClaudeAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'claude';
+  readonly displayName = 'Claude';
   private _cliPath: string | null = null;
   private readonly streamSessions = new Map<
     string,
@@ -805,5 +810,80 @@ export class ClaudeAdapter implements ProviderAdapter {
       console.error('[ClaudeAdapter] Failed to read image for stdin:', error);
       return null;
     }
+  }
+
+  handleInvocationStart(
+    _payload: InvocationStartPayload,
+    context: AdapterInvocationContext
+  ): void {
+    this.streamSessions.delete(context.sessionId);
+  }
+
+  handleStdoutChunk(_payload: StdoutChunkPayload, _context: AdapterInvocationContext): void {
+    // Claude currently doesn't emit additional stdout information outside of JSON events.
+  }
+
+  handleInvocationEvent(
+    event: any,
+    context: AdapterInvocationContext
+  ): StreamEventResult | null {
+    if (!event || typeof event !== 'object') {
+      return null;
+    }
+
+    const { safeWrite, logAssistantMessage, appendAssistantOutput } = context;
+
+    if (event.type === 'system' && event.subtype === 'init') {
+      verboseLog('✅ [Claude] Session init:', event.session_id);
+      return { handled: true };
+    }
+
+    if (event.type === 'assistant' && event.message?.content) {
+      for (const content of event.message.content) {
+        if (content.type === 'tool_use') {
+          verboseLog(
+            `⏭️  [Claude] Ignoring provider-reported tool invocation ${content.name}`
+          );
+          continue;
+        }
+
+        if (content.type === 'text' && content.text) {
+          logAssistantMessage(content.text);
+          appendAssistantOutput(content.text);
+
+          safeWrite({
+            type: 'message_added',
+            message: {
+              role: 'assistant',
+              content: content.text,
+              timestamp: new Date(),
+            },
+          });
+        }
+      }
+      return { handled: true };
+    }
+
+    if (event.type === 'user' && event.message?.content) {
+      for (const content of event.message.content) {
+        if (content.type === 'tool_result') {
+          verboseLog(
+            `⏭️  [Claude] Ignoring provider-reported tool result for ${content.tool_use_id}`
+          );
+        }
+      }
+      return { handled: true };
+    }
+
+    if (event.type === 'result') {
+      verboseLog('💰 [Claude] Cost:', event.total_cost_usd, 'Usage:', event.usage);
+      return { handled: true };
+    }
+
+    return null;
+  }
+
+  handleProcessExit(_context: AdapterInvocationContext): ProcessExitResult | void {
+    // Nothing specific for Claude; stream sessions already cleaned up via handleStreamEvent.
   }
 }
