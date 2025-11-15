@@ -46,13 +46,18 @@ const DEFAULT_TITLE_BY_CATEGORY: Record<AssetStreamCategory, string> = {
  * Only these explicit tools will create asset stream updates.
  */
 const ALLOWED_ASSET_STREAM_TOOLS = new Set([
-  '1p_terminal_read',             // Read file tool (stream previews)
-  '1p_terminal_file_write',       // Write file tool
-  '1p_terminal_file_update',      // Update file tool
-  '1p_desktop_stop_recording',    // Desktop stop recording
-  '1p_browser_stop_recording',    // Browser stop recording
-  '1p_app_screenshot',            // App screenshot
-  '1p_browser_snapshot',          // Browser snapshot (screenshot equivalent)
+  '1p_terminal_read', // Read file tool (stream previews)
+  '1p_terminal_file_write', // Write file tool
+  '1p_terminal_file_update', // Update file tool
+  '1p_desktop_stop_recording', // Desktop stop recording
+  '1p_browser_stop_recording', // Browser stop recording
+  '1p_desktop_start_recording', // Desktop start recording (for status updates)
+  '1p_browser_start_recording', // Browser start recording
+  '1p_app_start_recording', // App start recording
+  '1p_app_stop_recording', // App stop recording
+  '1p_app_screenshot', // App screenshot
+  '1p_browser_snapshot', // Browser snapshot (screenshot equivalent)
+  '1p_desktop_visual_analysis', // Desktop screenshot helper
 ]);
 
 @injectable()
@@ -143,7 +148,11 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
 
     // First check if the tool is in the allowed list
     const toolName = stringFrom(payload, 'toolName');
-    if (!toolName || !ALLOWED_ASSET_STREAM_TOOLS.has(toolName)) {
+    if (!toolName) {
+      return null;
+    }
+    const normalizedToolName = toolName.toLowerCase();
+    if (!ALLOWED_ASSET_STREAM_TOOLS.has(normalizedToolName)) {
       return null;
     }
 
@@ -158,7 +167,8 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
       return null;
     }
 
-    const disableSnapshot = records.length > 0 ? booleanFrom(records, 'disableAssetSnapshot') : undefined;
+    const disableSnapshot =
+      records.length > 0 ? booleanFrom(records, 'disableAssetSnapshot') : undefined;
     if (disableSnapshot === true) {
       return null;
     }
@@ -302,7 +312,9 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
-const collectMetadataRecords = (...values: Array<Record<string, unknown> | null>): Record<string, unknown>[] => {
+const collectMetadataRecords = (
+  ...values: Array<Record<string, unknown> | null>
+): Record<string, unknown>[] => {
   const records: Record<string, unknown>[] = [];
   values.forEach(value => {
     if (!value) {
@@ -319,7 +331,10 @@ const collectMetadataRecords = (...values: Array<Record<string, unknown> | null>
   return records;
 };
 
-const stringFrom = (record: Record<string, unknown> | null | undefined, key: string): string | undefined => {
+const stringFrom = (
+  record: Record<string, unknown> | null | undefined,
+  key: string
+): string | undefined => {
   if (!record) {
     return undefined;
   }
@@ -442,12 +457,12 @@ const pickPreferredAssetUri = (candidates: Array<string | undefined>): string | 
   if (flattened.length === 0) {
     return null;
   }
-  const preferred = flattened.find(candidate =>
-    candidate.startsWith('/session-assets/') || candidate.startsWith('session-assets://')
+  const preferred = flattened.find(
+    candidate =>
+      candidate.startsWith('/session-assets/') || candidate.startsWith('session-assets://')
   );
   return preferred ?? flattened[0];
 };
-
 
 const mergeMetadata = (records: Record<string, unknown>[]): Record<string, unknown> | null => {
   if (records.length === 0) {

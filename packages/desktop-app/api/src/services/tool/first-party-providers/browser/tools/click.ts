@@ -161,7 +161,6 @@ Monitoring:
 - Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
 - Network requests: captured via tracing
 
-Need a fresh screenshot? Run \`1p_browser_view\` to capture the current page.
 
 Session: ${metadata.sessionId}`;
 
@@ -174,6 +173,9 @@ Session: ${metadata.sessionId}`;
       }
       const metadataRecord = metadata as unknown as Record<string, unknown>;
       metadataRecord.browserId = browserId;
+      metadataRecord.x = args.x;
+      metadataRecord.y = args.y;
+      metadataRecord.clickCoordinates = { x: args.x, y: args.y };
 
       const result: CallToolResult = {
         content: [
@@ -190,6 +192,8 @@ Session: ${metadata.sessionId}`;
           sessionId: metadata.sessionId,
           browserId,
           agentId: metadata.agentId,
+          x: args.x,
+          y: args.y,
           url: currentUrl,
           title,
           timestamp: metadata.timestamp,
@@ -271,10 +275,6 @@ Session: ${metadata.sessionId}`;
     }
   }
 
-
-
-
-
   private buildClickAnnotation(
     metadata: Record<string, any> | null | undefined,
     coordinates: { x: number; y: number }
@@ -300,5 +300,4 @@ Session: ${metadata.sessionId}`;
         }
       : null;
   }
-
 }

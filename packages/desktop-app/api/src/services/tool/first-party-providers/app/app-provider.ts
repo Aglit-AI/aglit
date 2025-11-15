@@ -24,7 +24,9 @@ import { AppScrollTool } from './tools/scroll';
 import { AppSelectMenuItemTool } from './tools/select-menu-item';
 import { SetWindowBoundsTool } from './tools/set-window-bounds';
 import { AppTypeTool } from './tools/type';
-import { AppViewApplicationTool } from './tools/view-application';
+import { AppVisualAnalysisTool } from './tools/visual-analysis';
+import { AppStartRecordingTool } from './tools/start-recording';
+import { AppStopRecordingTool } from './tools/stop-recording';
 
 /**
  * App Provider - Provides app-specific automation tools
@@ -50,7 +52,7 @@ export class AppProvider implements FirstPartyToolProvider {
       AppTypeTool,
       AppEnterStringTool,
       AppScrollTool,
-      AppViewApplicationTool,
+      AppVisualAnalysisTool,
       AppScreenshotTool,
       AppSelectMenuItemTool,
       GetMenuStructureTool,
@@ -58,6 +60,8 @@ export class AppProvider implements FirstPartyToolProvider {
       SetWindowBoundsTool,
       AppCloseTool,
       AppOpenApplicationTool,
+      AppStartRecordingTool,
+      AppStopRecordingTool,
     ]);
 
     logger.log(`📱 [AppProvider] Initialized with ${this.tools.size} app-specific tools`);

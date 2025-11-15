@@ -1,5 +1,8 @@
 import { container } from 'tsyringe';
-import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
+import {
+  LocalToolsProviderService,
+  LOCAL_TOOLS_PROVIDER_ID,
+} from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -28,6 +31,17 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       const unavailableTools: Array<any & { reason: string }> = [];
 
       for (const tool of allTools) {
+        const toolProviderId = (tool.providerId || '').toLowerCase();
+        const toolId = typeof tool.id === 'string' ? tool.id : '';
+        const isLocalCustomTool =
+          toolProviderId === LOCAL_TOOLS_PROVIDER_ID ||
+          tool.providerType === 'local' ||
+          toolId.startsWith('local_');
+
+        if (isLocalCustomTool) {
+          continue; // Skip local tools here – they are returned separately via customTools
+        }
+
         if (tool.requiresAuth) {
           const oauthProviderId = await toolsProviderService.getOAuthProviderIdForTool(tool.name);
           const connection = oauthProviderId
@@ -57,7 +71,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
 
       res.json({
         ...result,
-        customTools
+        customTools,
       });
     } catch (error) {
       console.error('Get user tools error:', error);
@@ -173,42 +187,42 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     {
       path: '/tools',
       method: 'GET',
-      handler: getUserToolsHandler
+      handler: getUserToolsHandler,
     },
     {
       path: '/tools',
       method: 'POST',
-      handler: createToolHandler
+      handler: createToolHandler,
     },
     {
       path: '/tools/:toolId',
       method: 'GET',
-      handler: getToolVersionHandler
+      handler: getToolVersionHandler,
     },
     {
       path: '/tools/:toolId',
       method: 'PUT',
-      handler: updateToolHandler
+      handler: updateToolHandler,
     },
     {
       path: '/tools/:toolId',
       method: 'DELETE',
-      handler: deleteToolHandler
+      handler: deleteToolHandler,
     },
     {
       path: '/tools/:toolId/versions',
       method: 'GET',
-      handler: getToolVersionsHandler
+      handler: getToolVersionsHandler,
     },
     {
       path: '/tools/:toolId/metadata',
       method: 'GET',
-      handler: getToolMetadataHandler
+      handler: getToolMetadataHandler,
     },
     {
       path: '/tools/:toolId/rollback',
       method: 'POST',
-      handler: rollbackToVersionHandler
+      handler: rollbackToVersionHandler,
     },
   ]);
 

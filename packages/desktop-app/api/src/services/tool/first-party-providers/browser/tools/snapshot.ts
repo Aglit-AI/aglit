@@ -9,9 +9,7 @@ import { BrowserService } from '../../../../core/browser-service';
  */
 @injectable()
 export class SnapshotTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -47,14 +45,15 @@ export class SnapshotTool extends BaseBrowserTool {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default'
+          default: 'default',
         },
         description: {
           type: 'string',
-          description: 'Optional description of what this snapshot captures (e.g., "Before login", "After form submission")'
-        }
+          description:
+            'Optional description of what this snapshot captures (e.g., "Before login", "After form submission")',
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -62,7 +61,10 @@ export class SnapshotTool extends BaseBrowserTool {
     // sessionId derived from MCP context
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
@@ -71,16 +73,18 @@ export class SnapshotTool extends BaseBrowserTool {
       const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `❌ No active browser session found for browserId "${browserId}". Run the navigate tool first to create one before capturing snapshots.`
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `❌ No active browser session found for browserId "${browserId}". Run the navigate tool first to create one before capturing snapshots.`,
+            },
+          ],
           isError: true,
           _meta: {
             action: 'snapshot',
             agentId,
             browserId,
-          }
+          },
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -101,16 +105,17 @@ export class SnapshotTool extends BaseBrowserTool {
       // Extract detailed page overview
       console.log(`🔍 [Snapshot] Extracting page overview...`);
       const pageOverview = await this.browserService.extractPageOverview(sessionId);
-      const humanReadableContent = typeof pageOverview?.pageText === 'string'
-        ? pageOverview.pageText.slice(0, 2000)
-        : undefined;
+      const humanReadableContent =
+        typeof pageOverview?.pageText === 'string'
+          ? pageOverview.pageText.slice(0, 2000)
+          : undefined;
 
       const structure = pageOverview?.structure ?? {
         headings: [],
         links: [],
         forms: [],
         buttons: [],
-        images: []
+        images: [],
       };
 
       // Get session statistics
@@ -139,21 +144,24 @@ export class SnapshotTool extends BaseBrowserTool {
           links: structure.links.length,
           forms: structure.forms.length,
           buttons: structure.buttons.length,
-          images: structure.images.length
+          images: structure.images.length,
         },
         activity: {
           networkRequests: sessionStats.networkRequests,
           consoleLogs: sessionStats.consoleLogs,
           userActions: session.userActions.length,
-          videoRecording: isRecording ? 'active' : 'inactive'
+          videoRecording: isRecording ? 'active' : 'inactive',
         },
-        capturePath: 'Attached via capture metadata'
+        capturePath: 'Attached via capture metadata',
       };
 
+      const snapshotTimeLabel = snapshotSummary.timestamp.substring(11, 19);
+
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `📸 **Snapshot Created Successfully!**
+        content: [
+          {
+            type: 'text',
+            text: `📸 **Snapshot Created Successfully!**
 
 **Snapshot Details**:
 - **Timestamp**: ${snapshotSummary.timestamp}
@@ -185,42 +193,49 @@ This snapshot contains:
 - 🔄 Recreate user flows from captured data
 - 🐛 Debug issues with complete context
 - 📤 Share complete browser state
-- 🎯 Resume work from exact checkpoint`
-        }],
+- 🎯 Resume work from exact checkpoint`,
+          },
+        ],
         isError: false,
+        metadata: {
+          streamLabel: snapshotTimeLabel,
+          timestamp: snapshotSummary.timestamp,
+        },
         _meta: {
           snapshot: snapshotSummary,
           sessionId,
           browserId,
           timestamp: snapshotSummary.timestamp,
-          humanReadableContent
-        }
+          humanReadableContent,
+          streamLabel: snapshotTimeLabel,
+        },
       };
 
       return {
         result,
         sessionId,
-        captureUrl: currentUrl
+        captureUrl: currentUrl,
       };
-
     } catch (error) {
       console.error(`❌ [Snapshot] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error creating snapshot: ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error creating snapshot: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           action: 'snapshot',
           browserId,
           agentId: args.agentId || context?.agentId,
-        }
+        },
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

@@ -24,7 +24,7 @@ import { MoveCursorTool } from './tools/move-cursor';
 import { DesktopScrollTool } from './tools/scroll';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
-import { DesktopViewScreensTool } from './tools/view-screens';
+import { DesktopVisualAnalysisTool } from './tools/visual-analysis';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -50,7 +50,7 @@ export class DesktopProvider {
       DragTool,
       DesktopClickTool,
       DesktopScrollTool,
-      DesktopViewScreensTool,
+      DesktopVisualAnalysisTool,
       MoveCursorTool,
       GetDisplaysTool,
       GetCursorPositionTool,
@@ -166,7 +166,7 @@ export class DesktopProvider {
       logger.log(`🖥️  [DesktopProvider] Executing tool: ${tool.name}`);
 
       // Execute the tool
-      let result = await tool.execute(args, context);
+      const result = await tool.execute(args, context);
 
       return result;
     } catch (error) {

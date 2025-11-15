@@ -7,10 +7,7 @@ import type { BrowserToolMetadata } from '../../../core/browser-service';
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
 
-interface BrowserResourceEntry {
-  displayPath: string;
-  sharedPath?: string;
-}
+type BrowserResourceEntry = string;
 
 interface BrowserResourceSummary {
   capture?: BrowserResourceEntry;
@@ -149,7 +146,9 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
     }
 
-    lines.push('Need a visual snapshot? Run `1p_browser_view` to capture one on demand.');
+    lines.push(
+      'Need a visual snapshot? Run `1p_browser_visual_analysis` to capture one on demand.'
+    );
 
     return {
       message: lines.join('\n'),
@@ -228,10 +227,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       return undefined;
     }
 
-    return {
-      displayPath: sharedPath,
-      sharedPath,
-    };
+    return sharedPath;
   }
 
   protected abstract executeWithBrowser(
@@ -507,5 +503,4 @@ export abstract class BaseBrowserTool extends BaseTool {
 
     return captureMeta;
   }
-
 }

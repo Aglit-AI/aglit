@@ -142,7 +142,10 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
   };
 
   const security =
-    tool && typeof tool === 'object' && (tool as any).security && typeof (tool as any).security === 'object'
+    tool &&
+    typeof tool === 'object' &&
+    (tool as any).security &&
+    typeof (tool as any).security === 'object'
       ? { ...(tool as any).security }
       : undefined;
 
@@ -191,9 +194,10 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     metadata.setup = (body as any).documentation;
   }
 
-  const providerId = typeof tool.providerId === 'string' && tool.providerId.trim().length > 0
-    ? tool.providerId
-    : 'local';
+  const providerId =
+    typeof tool.providerId === 'string' && tool.providerId.trim().length > 0
+      ? tool.providerId.trim()
+      : 'local';
   const rawDisplayName = tool.displayName || tool.name || 'Untitled Tool';
   const displayName = rawDisplayName.startsWith(`${providerId}:`)
     ? rawDisplayName.slice(providerId.length + 1)
@@ -216,10 +220,16 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     if (isBrowser || normalizedCategoriesLower.includes('browser')) {
       return 'browser';
     }
-    if (normalizedCategoriesLower.includes('shell') || normalizedCategoriesLower.includes('terminal')) {
+    if (
+      normalizedCategoriesLower.includes('shell') ||
+      normalizedCategoriesLower.includes('terminal')
+    ) {
       return 'shell';
     }
-    if (normalizedCategoriesLower.includes('app') || normalizedCategoriesLower.includes('desktop')) {
+    if (
+      normalizedCategoriesLower.includes('app') ||
+      normalizedCategoriesLower.includes('desktop')
+    ) {
       return 'app';
     }
     if (isCode) {
@@ -228,7 +238,7 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     return 'app';
   };
 
-  const providerType = tool.providerType ?? 'local';
+  const providerType = 'local';
   const providerName = resolveProviderName();
 
   const listItem: ToolListItem = {

@@ -49,7 +49,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_app_view`. If omitted, uses the focused or main window.',
+            'Optional window ID from `1p_app_visual_analysis`. If omitted, uses the focused or main window.',
         },
         maxDepth: {
           type: 'number',
@@ -119,13 +119,9 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
       }
 
       const treeJson = JSON.stringify(result.tree ?? {}, null, 2);
-      const content = [
-        '### Accessibility Tree Snapshot',
-        '',
-        '```json',
-        treeJson,
-        '```',
-      ].join('\n');
+      const content = ['### Accessibility Tree Snapshot', '', '```json', treeJson, '```'].join(
+        '\n'
+      );
 
       return this.formatSuccessResult(content, {
         bundleId: result.bundleId ?? args.bundleId,

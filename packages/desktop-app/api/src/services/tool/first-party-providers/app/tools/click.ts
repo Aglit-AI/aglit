@@ -28,7 +28,7 @@ export class AppClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app. Optionally provide a windowId from `1p_app_view` so clicks can target dialogs or secondary windows. Works in background with minimal disruption to the user.';
+    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app. Optionally provide a windowId from `1p_app_visual_analysis` so clicks can target dialogs or secondary windows. Works in background with minimal disruption to the user.';
   }
 
   get shortDescription(): string {
@@ -76,7 +76,7 @@ export class AppClickTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_app_view`. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
+            'Optional window ID from `1p_app_visual_analysis`. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
         },
         coordinateSystem: {
           type: 'string',
@@ -296,10 +296,7 @@ export class AppClickTool extends BaseDesktopTool {
               screenY = windowBounds.y + inputY;
               windowCoordinates = { x: inputX, y: inputY };
               coordinateSummary = buildCoordinateSummary();
-              const revalidation = await this.desktopService.validateCoordinates(
-                screenX,
-                screenY
-              );
+              const revalidation = await this.desktopService.validateCoordinates(screenX, screenY);
               if (!revalidation.valid) {
                 let errorMsg = revalidation.reason || ERROR_MESSAGES.INVALID_COORDINATES;
                 if (revalidation.suggestedBounds) {
@@ -392,27 +389,26 @@ export class AppClickTool extends BaseDesktopTool {
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
             : '') +
           (windowFocused ? `\n🔍 Target window was brought to front for clicking` : '') +
-          `\n\nNeed a fresh screenshot? Run \`1p_app_view\`.`,
-        {
-          bundleId,
-          appBundleId: bundleId,
-          appName,
-          x: screenX,
-          y: screenY,
-          clickType,
-          method,
-          coordinateSystem,
-          coordinateSummary,
-          screenCoordinates: { x: screenX, y: screenY },
-          windowCoordinates,
-          windowId: originalWindowId ?? windowId,
-          windowTitle: targetWindow?.title,
-          windowFocused,
-          windowBounds,
-          timestamp: new Date().toISOString(),
-          desktopAppleBundleId: bundleId,
-          coordinateReinterpreted,
-        },
+          {
+            bundleId,
+            appBundleId: bundleId,
+            appName,
+            x: screenX,
+            y: screenY,
+            clickType,
+            method,
+            coordinateSystem,
+            coordinateSummary,
+            screenCoordinates: { x: screenX, y: screenY },
+            windowCoordinates,
+            windowId: originalWindowId ?? windowId,
+            windowTitle: targetWindow?.title,
+            windowFocused,
+            windowBounds,
+            timestamp: new Date().toISOString(),
+            desktopAppleBundleId: bundleId,
+            coordinateReinterpreted,
+          },
         {
           bundleId,
           appName,
@@ -461,7 +457,9 @@ export class AppClickTool extends BaseDesktopTool {
               const frontmost = windows.find(w => w.isFrontmost);
               if (frontmost) {
                 finalWindowId = frontmost.id;
-                console.log(`✅ [AppClick] Using frontmost window ${finalWindowId} for ${bundleId}`);
+                console.log(
+                  `✅ [AppClick] Using frontmost window ${finalWindowId} for ${bundleId}`
+                );
               }
             } catch (error) {
               console.warn('⚠️  [AppClick] Failed to get frontmost window:', error);
@@ -622,7 +620,6 @@ export class AppClickTool extends BaseDesktopTool {
     }
   }
 
-
   private findDisplayForPoint(displays: DisplayInfo[], x: number, y: number): DisplayInfo | null {
     for (const display of displays) {
       const bounds = display.bounds;
@@ -637,5 +634,4 @@ export class AppClickTool extends BaseDesktopTool {
     }
     return displays.find(display => display.primary) ?? displays[0] ?? null;
   }
-
 }

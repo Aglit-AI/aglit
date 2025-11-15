@@ -242,7 +242,11 @@ export function SessionLiveStreamPreview({
       return null;
     }
     const resolved = resolveSessionAssetSrc(candidates);
-    return resolved ?? candidates.find(candidate => typeof candidate === 'string' && candidate.length > 0) ?? null;
+    return (
+      resolved ??
+      candidates.find(candidate => typeof candidate === 'string' && candidate.length > 0) ??
+      null
+    );
   }, [displayCard.kind, mediaMetadata]);
   const filePreviewMimeType =
     displayCard.kind === 'file' && mediaMetadata && typeof mediaMetadata['mimeType'] === 'string'
@@ -250,7 +254,7 @@ export function SessionLiveStreamPreview({
       : null;
   const filePreviewDisplayName =
     displayCard.kind === 'file' && mediaMetadata && typeof mediaMetadata['fileName'] === 'string'
-      ? ((mediaMetadata['fileName'] as string) || displayCard.title)
+      ? (mediaMetadata['fileName'] as string) || displayCard.title
       : displayCard.title;
   const preferFilePreviewEmbed = Boolean(
     displayCard.kind === 'file' &&
@@ -818,7 +822,10 @@ export function SessionLiveStreamPreview({
   }, [annotationMetadata]);
 
   const renderMediaShell = useCallback(
-    (child: ReactNode, options?: { scrollable?: boolean; className?: string; bodyHeight?: number }) => (
+    (
+      child: ReactNode,
+      options?: { scrollable?: boolean; className?: string; bodyHeight?: number }
+    ) => (
       <div className={`relative flex-1 min-h-0 w-full p-1 ${options?.className ?? ''}`}>
         <div
           className={
@@ -1155,7 +1162,7 @@ export function SessionLiveStreamPreview({
                 streamId={streamId}
               />
             </div>
-            {displayCard.description && displayCard.status !== 'running' ? (
+            {displayCard.description ? (
               <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0 truncate">
                 {displayCard.description}
               </div>
@@ -1331,7 +1338,7 @@ export function SessionLiveStreamPreview({
                 </div>
               );
             })()}
-            {displayCard.description && displayCard.status !== 'running' ? (
+            {displayCard.description ? (
               <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0 truncate">
                 {displayCard.description}
               </div>

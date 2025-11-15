@@ -407,7 +407,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           ? 'Execution neared the timeout. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
           : 'Tip: Use `1p_browser_view_logs` to inspect the full console output when you need additional context.';
 
-      const responseText = [
+      const responseSegments = [
         summary.message,
         '',
         '**Result Preview**',
@@ -416,7 +416,13 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         '```',
         '',
         consoleHint,
-      ].join('\n');
+      ];
+
+      if (metadataPreview && metadataPreview.trim().length > 0) {
+        responseSegments.push('', metadataPreview.trim());
+      }
+
+      const responseText = responseSegments.join('\n');
 
       const toolResult: CallToolResult = {
         content: [

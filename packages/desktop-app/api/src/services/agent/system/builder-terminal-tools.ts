@@ -39,10 +39,10 @@ export const BUILDER_BROWSER_TOOL_IDS: ToolId[] = [
 
 export const BUILDER_DESKTOP_TOOL_IDS = [
   '1p_desktop_get_displays',
-  '1p_desktop_view_screens',
+  '1p_desktop_visual_analysis',
   '1p_desktop_list_applications',
   '1p_app_open',
-  '1p_app_view',
+  '1p_app_visual_analysis',
   '1p_app_click',
   '1p_app_type',
   '1p_app_enter',

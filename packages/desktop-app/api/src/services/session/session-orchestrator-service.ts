@@ -4,11 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
-import {
-  ActiveSessionSnapshot,
-  AgentConfig,
-  TerminalSecuritySettings,
-} from '@aglit-ai/types';
+import { ActiveSessionSnapshot, AgentConfig, TerminalSecuritySettings } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from '../../utils/session-config-utils';
 
@@ -456,18 +452,26 @@ export function killProviderInvocation(
       try {
         entry.writeEvent(completionEvent);
       } catch (err) {
-        console.warn('⚠️ [ProviderInvocationRegistry] Failed to send completion to primary writeEvent:', err);
+        console.warn(
+          '⚠️ [ProviderInvocationRegistry] Failed to send completion to primary writeEvent:',
+          err
+        );
       }
     }
 
     // Notify all subscribers
     if (entry.subscribers && entry.subscribers.size > 0) {
-      console.log(`📢 [ProviderInvocationRegistry] Sending completion to ${entry.subscribers.size} subscribers`);
+      console.log(
+        `📢 [ProviderInvocationRegistry] Sending completion to ${entry.subscribers.size} subscribers`
+      );
       for (const subscriber of entry.subscribers) {
         try {
           subscriber(completionEvent);
         } catch (err) {
-          console.warn('⚠️ [ProviderInvocationRegistry] Failed to send completion to subscriber:', err);
+          console.warn(
+            '⚠️ [ProviderInvocationRegistry] Failed to send completion to subscriber:',
+            err
+          );
         }
       }
       // Clear all subscribers
@@ -546,7 +550,9 @@ export function getActiveProviderInvocations(): ActiveSessionSnapshot[] {
   return result;
 }
 
-export function getProviderInvocationEntry(streamId: string): ProviderInvocationRegistryEntry | undefined {
+export function getProviderInvocationEntry(
+  streamId: string
+): ProviderInvocationRegistryEntry | undefined {
   return activeProviderInvocations.get(streamId);
 }
 
@@ -564,7 +570,9 @@ export function addSubscriber(
   }
 
   entry.subscribers.add(subscriber);
-  console.log(`✅ [ProviderInvocationRegistry] Added subscriber to stream: ${streamId} (total: ${entry.subscribers.size})`);
+  console.log(
+    `✅ [ProviderInvocationRegistry] Added subscriber to stream: ${streamId} (total: ${entry.subscribers.size})`
+  );
   return true;
 }
 
@@ -579,7 +587,9 @@ export function removeSubscriber(
 
   const removed = entry.subscribers.delete(subscriber);
   if (removed) {
-    console.log(`🔌 [ProviderInvocationRegistry] Removed subscriber from stream: ${streamId} (remaining: ${entry.subscribers.size})`);
+    console.log(
+      `🔌 [ProviderInvocationRegistry] Removed subscriber from stream: ${streamId} (remaining: ${entry.subscribers.size})`
+    );
   }
   return removed;
 }
@@ -628,7 +638,10 @@ export function emitEventToProcess(streamId: string, event: Record<string, unkno
       entry.writeEvent(event);
       emitted = true;
     } catch (error) {
-      console.warn('⚠️ [ProviderInvocationRegistry] Failed to emit event to primary writeEvent:', error);
+      console.warn(
+        '⚠️ [ProviderInvocationRegistry] Failed to emit event to primary writeEvent:',
+        error
+      );
     }
   }
 
@@ -688,6 +701,67 @@ export function killProcessBySessionId(
   }
 
   return false;
+}
+
+export async function waitForSessionCompletion(
+  sessionId: string | undefined,
+  timeoutMs = 8000
+): Promise<boolean> {
+  if (!sessionId) {
+    return true;
+  }
+
+  const start = Date.now();
+  const describeActiveInvocations = () => {
+    const matches: string[] = [];
+    for (const [streamId, entry] of activeProviderInvocations.entries()) {
+      if (entry.sessionId === sessionId && entry.status !== 'stopped') {
+        matches.push(
+          `${streamId}${entry.provider ? ` (${entry.provider})` : ''}${entry.pid ? ` pid=${entry.pid}` : ''}`
+        );
+      }
+    }
+    return matches;
+  };
+
+  const initialMatches = describeActiveInvocations();
+  if (initialMatches.length > 0) {
+    console.log(
+      `⏱️ [ProviderInvocationRegistry] Waiting up to ${timeoutMs}ms for session ${sessionId} to finish pending provider invocations: ${initialMatches.join(
+        ', '
+      )}`
+    );
+  }
+
+  const hasActiveInvocation = () => {
+    for (const entry of activeProviderInvocations.values()) {
+      if (entry.sessionId === sessionId && entry.status !== 'stopped') {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  while (Date.now() - start < timeoutMs) {
+    if (!hasActiveInvocation()) {
+      console.log(
+        `✅ [ProviderInvocationRegistry] Session ${sessionId} finished all provider invocations during grace period`
+      );
+      return true;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+
+  const stillActive = describeActiveInvocations();
+  if (stillActive.length > 0) {
+    console.log(
+      `⚠️ [ProviderInvocationRegistry] Session ${sessionId} still has active provider invocations after ${timeoutMs}ms: ${stillActive.join(
+        ', '
+      )}`
+    );
+  }
+
+  return stillActive.length === 0;
 }
 
 @injectable()
@@ -840,8 +914,7 @@ export class SessionOrchestratorService {
     if (!prompt && rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
       const systemMessage = `System: ${rawSystemPrompt.trim()}`;
       interactiveSystemPrefill =
-        this.mergePromptWithTerminalSummary(systemMessage, terminalProfileSummary) ??
-        systemMessage;
+        this.mergePromptWithTerminalSummary(systemMessage, terminalProfileSummary) ?? systemMessage;
     }
 
     const providerArgs = this.computeProviderArgs(provider, request.providerArgs ?? []);
@@ -886,6 +959,7 @@ export class SessionOrchestratorService {
       AGLIT_SESSION_PATH_OVERRIDE: sessionPath,
       AGLIT_SESSION_PATH_HOST: sessionPath,
       PWD: cwd,
+      AGLIT_SUPPRESS_STDIO_LOGS: '1',
     };
 
     const nodeBinaryDir = path.dirname(nodeExecutable);
@@ -1438,7 +1512,6 @@ export class SessionOrchestratorService {
   private escapeShellArg(value: string): string {
     return `'${value.replace(/'/g, "'\\''")}'`;
   }
-
 }
 
 function fsExistsSync(target: string): boolean {

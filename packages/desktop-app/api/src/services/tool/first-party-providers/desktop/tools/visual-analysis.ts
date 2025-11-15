@@ -11,25 +11,25 @@ import {
   prepareImageAttachment,
 } from '../../common/capture-analysis-helper';
 
-export class DesktopViewScreensTool extends BaseDesktopTool {
+export class DesktopVisualAnalysisTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_desktop_view_screens';
+    return '1p_desktop_visual_analysis';
   }
 
   get name(): string {
-    return '1p_desktop_view_screens';
+    return '1p_desktop_visual_analysis';
   }
 
   get description(): string {
-    return 'Only call this after targeted tools (browser/app view, execute_javascript, accessibility tree) cannot answer your question. Capture all desktop displays, state exactly what you need to confirm (e.g., “Is the VM installer paused on display 2?”), and return both the answer and capture metadata. Screenshots are resized/compressed (~≤50KB), so prefer targeted tooling whenever possible.';
+    return 'Capture all displays only when targeted tools (browser/app visual analysis, automation hooks) cannot answer the question. This runs a full-desktop screenshot through an LLM, so treat it as an expensive last resort for confirming complex UI states.';
   }
 
   get shortDescription(): string {
-    return 'Capture all desktop displays';
+    return 'Desktop-wide visual analysis';
   }
 
   get categories(): string[] {
-    return DESKTOP_CATEGORIES;
+    return [...DESKTOP_CATEGORIES, 'Visual Analysis'];
   }
 
   get providerId(): string {
@@ -109,12 +109,10 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.',
         'Prefer targeted DOM/app helpers before taking full-desktop captures.'
       );
-      lines.push(`Query: ${query}`);
-      lines.push(
-        '',
-        'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.',
-        'Prefer targeted DOM/app helpers before taking full-desktop captures.'
-      );
+
+      const captureTimestamp = new Date();
+      const timestampIso = captureTimestamp.toISOString();
+      const streamLabel = `Desktop ${timestampIso.substring(11, 19)}`;
 
       const metadata = {
         displays: reusedFrames.map(frame => ({
@@ -125,8 +123,9 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           screenshotPath: frame.screenshotPath ?? null,
         })),
         reusedFromLiveStream: true,
-        timestamp: new Date().toISOString(),
+        timestamp: timestampIso,
         query,
+        streamLabel,
       };
 
       const displayIds = reusedFrames
@@ -134,7 +133,8 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         .filter((id): id is number => typeof id === 'number');
 
       const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
-        action: 'view_desktop_screens',
+        action: 'visual_analysis',
+        visualTarget: 'desktop',
         source: args?.initiatedBy === 'user' ? 'user' : 'automation',
         streamKind: 'desktop',
         desktopStreamMode: 'desktop',
@@ -146,6 +146,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
         ? [...baseResult.content]
         : [];
+      let analysisFailure: string | undefined;
 
       const firstFrameWithPath = reusedFrames.find(frame =>
         (frame.localPath ?? frame.screenshotPath)?.trim?.()
@@ -195,13 +196,14 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         });
       } catch (analysisError: any) {
         console.error(
-          `❌ [DesktopViewScreens] Analysis failed for reused frame in session ${activeContext.sessionId}:`,
+          `❌ [DesktopVisualAnalysis] Analysis failed for reused frame in session ${activeContext.sessionId}:`,
           analysisError
         );
-        return this.formatErrorResult(
-          `Reused frames were available, but analysis failed: ${analysisError?.message ?? analysisError}`,
-          { reusedFrames: reusedFrames.length }
-        );
+        analysisFailure = analysisError?.message || String(analysisError);
+        content.unshift({
+          type: 'text',
+          text: `⚠️ Reused ${reusedFrames.length} frame${reusedFrames.length === 1 ? '' : 's'}, but the helper failed (${analysisFailure}). Review the capture metadata below or retry once the delegated model is available.`,
+        });
       }
 
       const finalResult = {
@@ -212,6 +214,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           action: 'view_screens',
           displayIds,
           query,
+          analysisFailure,
         },
       };
 
@@ -242,7 +245,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           }
         } catch (error: any) {
           console.warn(
-            `⚠️ [DesktopViewScreensTool] Failed to annotate live stream:`,
+            `⚠️ [DesktopVisualAnalysisTool] Failed to annotate live stream:`,
             error?.message || error
           );
         }
@@ -346,6 +349,10 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
     );
 
     const displayIds = captures.map(capture => capture.displayId);
+    const captureTimestamp = new Date();
+    const timestampIso = captureTimestamp.toISOString();
+    const streamLabel = `Desktop ${timestampIso.substring(11, 19)}`;
+
     const metadata = {
       displays: captures.map(capture => ({
         displayId: capture.displayId,
@@ -354,12 +361,14 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         screenshot: capture.screenshot,
       })),
       format,
-      timestamp: new Date().toISOString(),
+      timestamp: timestampIso,
       query,
+      streamLabel,
     };
 
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
-      action: 'view_desktop_screens',
+      action: 'visual_analysis',
+      visualTarget: 'desktop',
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
       streamKind: 'desktop',
       desktopStreamMode: 'desktop',
@@ -370,6 +379,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
     const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
       ? [...baseResult.content]
       : [];
+    let analysisFailure: string | undefined;
 
     const primaryCapture = captures[0];
     if (!primaryCapture?.screenshot?.screenshotPath) {
@@ -407,16 +417,14 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       });
     } catch (analysisError: any) {
       console.error(
-        `❌ [DesktopViewScreens] Analysis failed for primary capture in session ${activeContext.sessionId}:`,
+        `❌ [DesktopVisualAnalysis] Analysis failed for primary capture in session ${activeContext.sessionId}:`,
         analysisError
       );
-      return this.formatErrorResult(
-        `Captured desktop displays, but analysis failed: ${analysisError?.message ?? analysisError}`,
-        {
-          displayId: primaryCapture.displayId,
-          screenshotPath: primaryCapture.screenshot.screenshotPath,
-        }
-      );
+      analysisFailure = analysisError?.message || String(analysisError);
+      content.unshift({
+        type: 'text',
+        text: `⚠️ Captured the desktop displays, but the delegated analysis failed (${analysisFailure}). Use the metadata below or rerun when helpers are available.`,
+      });
     }
 
     const finalResult = {
@@ -427,6 +435,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         action: 'view_screens',
         displayIds,
         query,
+        analysisFailure,
       },
     };
 
@@ -457,7 +466,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         }
       } catch (error: any) {
         console.warn(
-          `⚠️ [DesktopViewScreensTool] Failed to annotate live stream:`,
+          `⚠️ [DesktopVisualAnalysisTool] Failed to annotate live stream:`,
           error?.message || error
         );
       }
@@ -577,7 +586,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
 
       return frames;
     } catch (error) {
-      console.warn('⚠️ [DesktopViewScreensTool] Failed to reuse live stream frames:', error);
+      console.warn('⚠️ [DesktopVisualAnalysisTool] Failed to reuse live stream frames:', error);
       return [];
     }
   }

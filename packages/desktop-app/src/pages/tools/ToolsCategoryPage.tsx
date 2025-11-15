@@ -1,11 +1,8 @@
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type {
-  AgentExamplePhrase,
-  RootAgentContextId,
-  SessionConversation,
-} from '@aglit-ai/types';
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+import type { AgentExamplePhrase, RootAgentContextId, SessionConversation } from '@aglit-ai/types';
 import {
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutCopy,
@@ -40,10 +37,10 @@ import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
+import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
-import { useAgentStore } from '../../stores/agentStore';
 import { createBuildAction } from '../../utils/buildAction';
 import {
   ExamplePhraseWithTags,
@@ -51,8 +48,8 @@ import {
   normalizeExamplePhrase,
   normalizeExamplePhraseList,
 } from '../../utils/examplePhraseUtils';
-import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { fetchProviderSettings } from '../../utils/providerSettings';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
@@ -117,7 +114,10 @@ const TOOL_BUILDER_LABEL_BY_CATEGORY: Record<'browser' | 'shell' | 'app' | 'mcps
 };
 
 const generateSessionId = () => {
-  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.randomUUID === 'function'
+  ) {
     return `session-${globalThis.crypto.randomUUID()}`;
   }
   const random = Math.random().toString(36).slice(2, 10);
@@ -420,7 +420,6 @@ type ToolFieldChangeHandler = <K extends keyof ToolFormState>(
 
 type SessionProvider = 'claude' | 'codex';
 
-
 const prettyJson = (value: unknown) => {
   try {
     return JSON.stringify(value, null, 2);
@@ -468,12 +467,7 @@ interface ToolEnhancementPromptArgs {
   userQuery?: string;
 }
 
-const buildToolSnapshot = ({
-  tool,
-  details,
-  formState,
-  meta,
-}: ToolEnhancementPromptArgs) => {
+const buildToolSnapshot = ({ tool, details, formState, meta }: ToolEnhancementPromptArgs) => {
   const inputSchemaCandidate = formState?.inputSchemaText
     ? parseJsonMaybe(formState.inputSchemaText)
     : null;
@@ -1164,7 +1158,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
-  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(null);
+  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
+    null
+  );
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const preferredModelRef = useRef<string | null>(null);
   const pageCopy = PAGE_COPY[category] ?? PAGE_COPY.all;
@@ -1180,7 +1176,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
     return ROOT_AGENT_CONTEXT_IDS.toolBuilderApp;
   }, [category]);
-  const [builderContextId, setBuilderContextId] = useState<RootAgentContextId>(defaultBuilderContextId);
+  const [builderContextId, setBuilderContextId] =
+    useState<RootAgentContextId>(defaultBuilderContextId);
   useEffect(() => {
     setBuilderContextId(defaultBuilderContextId);
   }, [defaultBuilderContextId]);
@@ -1207,7 +1204,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     terminalProfileId?: string | null;
   } | null>(null);
 
-  const rootAgent = useMemo(() => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null, [agents]);
+  const rootAgent = useMemo(
+    () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,
+    [agents]
+  );
   const rootAgentExamples = useMemo<ExamplePhraseWithTags[]>(() => {
     if (!rootAgent) {
       return [];
@@ -1215,21 +1215,25 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     return normalizeExamplePhraseList(rootAgent.examplePhrases || []);
   }, [rootAgent]);
 
-  const builderUpdateExamplePhrasesByContext = useMemo<Record<RootAgentContextId, AgentExamplePhrase[]>>(() => {
+  const builderUpdateExamplePhrasesByContext = useMemo<
+    Record<RootAgentContextId, AgentExamplePhrase[]>
+  >(() => {
     const contextMap: Partial<Record<RootAgentContextId, AgentExamplePhrase[]>> = {};
-    (Object.values(TOOL_BUILDER_CONTEXT_IDS_BY_CATEGORY) as RootAgentContextId[]).forEach(contextId => {
-      const contextDefinition = resolveRootAgentContext(contextId);
-      const tagFilter = contextDefinition.examplePhraseTagFilter;
-      const filtered = tagFilter
-        ? filterExamplePhrasesByTags(rootAgentExamples, tagFilter)
-        : rootAgentExamples;
+    (Object.values(TOOL_BUILDER_CONTEXT_IDS_BY_CATEGORY) as RootAgentContextId[]).forEach(
+      contextId => {
+        const contextDefinition = resolveRootAgentContext(contextId);
+        const tagFilter = contextDefinition.examplePhraseTagFilter;
+        const filtered = tagFilter
+          ? filterExamplePhrasesByTags(rootAgentExamples, tagFilter)
+          : rootAgentExamples;
 
-      contextMap[contextId] = filtered.map(example =>
-        example.tags && example.tags.length > 0
-          ? { phrase: example.phrase, tags: [...example.tags] }
-          : { phrase: example.phrase }
-      );
-    });
+        contextMap[contextId] = filtered.map(example =>
+          example.tags && example.tags.length > 0
+            ? { phrase: example.phrase, tags: [...example.tags] }
+            : { phrase: example.phrase }
+        );
+      }
+    );
     return contextMap as Record<RootAgentContextId, AgentExamplePhrase[]>;
   }, [rootAgentExamples]);
 
@@ -1374,7 +1378,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [implementationLoadError, setImplementationLoadError] = useState<string | null>(null);
   const lastImplementationSignatureRef = useRef<string>('');
   const lastReloadTokenRef = useRef<number>(-1);
-
 
   useEffect(() => {
     const mappedFilter = mapCategoryToFilter(category);
@@ -2460,7 +2463,14 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   };
 
   const handleDelete = async () => {
-    if (!selectedTool || !selectedTool.isCustom) return;
+    if (!selectedTool) {
+      return;
+    }
+
+    if (!selectedTool.isCustom) {
+      toast.error('Built-in tools cannot be deleted from this view.');
+      return;
+    }
 
     const confirmed = window.confirm('Delete this custom tool? This action cannot be undone.');
     if (!confirmed) return;
@@ -2792,8 +2802,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         return;
       }
 
-    if (selectedTool.isDefault) {
-      toast.info('Default tools cannot be enhanced.');
+      if (selectedTool.isDefault) {
+        toast.info('Default tools cannot be enhanced.');
         return;
       }
 
@@ -2824,7 +2834,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       toast,
     ]
   );
-
 
   const actions: ActionConfig[] = selectedTool
     ? (() => {
@@ -2860,27 +2869,29 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   // Footer actions configuration
   const isAnySaving = saveStatus === 'saving' || detailsSaveStatus === 'saving';
 
-  const leftFooterActions: FooterAction[] = selectedTool
-    ? [
-        {
-          id: 'revert',
-          label: 'Revert',
-          variant: 'secondary',
-          onClick: () => {
-            handleCombinedRevert();
-          },
-          disabled: !hasAnyUnsavedChanges || isAnySaving,
-        },
-        {
-          id: 'delete',
-          label: 'Delete',
-          variant: 'danger',
-          icon: <Trash2 size={16} />,
-          onClick: handleDelete,
-          disabled: selectedTool.isDefault || isAnySaving,
-        },
-      ]
-    : [];
+  const leftFooterActions: FooterAction[] = [];
+  if (selectedTool) {
+    leftFooterActions.push({
+      id: 'revert',
+      label: 'Revert',
+      variant: 'secondary',
+      onClick: () => {
+        handleCombinedRevert();
+      },
+      disabled: !hasAnyUnsavedChanges || isAnySaving,
+    });
+
+    if (selectedTool.isCustom) {
+      leftFooterActions.push({
+        id: 'delete',
+        label: 'Delete',
+        variant: 'danger',
+        icon: <Trash2 size={16} />,
+        onClick: handleDelete,
+        disabled: isAnySaving,
+      });
+    }
+  }
 
   const rightFooterActions: FooterAction[] = selectedTool
     ? [
@@ -3269,7 +3280,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         {sidebarElement}
         {detailElement}
       </TwoPaneLayout>
-
 
       {/* Test Tool Modal */}
       <ToolTestModal

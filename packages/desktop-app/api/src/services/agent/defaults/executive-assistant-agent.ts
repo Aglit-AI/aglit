@@ -32,7 +32,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
   toolIds: [
     // App & Desktop Control
     '1p_desktop_get_displays',
-    '1p_desktop_view_screens',
+    '1p_desktop_visual_analysis',
     '1p_desktop_list_applications',
     '1p_app_open',
     '1p_desktop_drag',
@@ -41,7 +41,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     '1p_desktop_get_cursor_position',
     '1p_app_accessibility_tree',
     '1p_desktop_move_cursor',
-    '1p_app_view',
+    '1p_app_visual_analysis',
     '1p_app_click',
     '1p_app_scroll',
     '1p_app_type',

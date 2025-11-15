@@ -13,7 +13,7 @@ export class StopCaptureTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Finish a manual browser capture session started with 1p_browser_start_capture and return the artifact paths (capture directory, console logs, user actions, network requests, trace). Use 1p_browser_view when you also need a fresh screenshot.';
+    return 'Finish a manual browser capture session started with 1p_browser_start_capture and return the artifact paths (capture directory, console logs, user actions, network requests, trace). Use 1p_browser_visual_analysis when you also need a fresh screenshot.';
   }
 
   get shortDescription(): string {
@@ -34,11 +34,13 @@ export class StopCaptureTool extends BaseBrowserTool {
       properties: {
         browserId: {
           type: 'string',
-          description: 'Optional browser instance identifier. Defaults to the latest navigate session.',
+          description:
+            'Optional browser instance identifier. Defaults to the latest navigate session.',
         },
         url: {
           type: 'string',
-          description: 'Optional URL label used for capture naming (falls back to current page URL).',
+          description:
+            'Optional URL label used for capture naming (falls back to current page URL).',
         },
       },
     };
@@ -62,13 +64,19 @@ export class StopCaptureTool extends BaseBrowserTool {
       const lines: string[] = ['**Browser capture completed. Artifacts:**'];
       lines.push(`• Capture folder: ${artifacts.captureAssetPath ?? artifacts.capturePath}`);
       if (artifacts.consoleLogsAssetPath || artifacts.consoleLogsPath) {
-        lines.push(`• Console logs: ${artifacts.consoleLogsAssetPath ?? artifacts.consoleLogsPath}`);
+        lines.push(
+          `• Console logs: ${artifacts.consoleLogsAssetPath ?? artifacts.consoleLogsPath}`
+        );
       }
       if (artifacts.userActionsAssetPath || artifacts.userActionsPath) {
-        lines.push(`• User actions: ${artifacts.userActionsAssetPath ?? artifacts.userActionsPath}`);
+        lines.push(
+          `• User actions: ${artifacts.userActionsAssetPath ?? artifacts.userActionsPath}`
+        );
       }
       if (artifacts.networkRequestsAssetPath || artifacts.networkRequestsPath) {
-        lines.push(`• Network requests: ${artifacts.networkRequestsAssetPath ?? artifacts.networkRequestsPath}`);
+        lines.push(
+          `• Network requests: ${artifacts.networkRequestsAssetPath ?? artifacts.networkRequestsPath}`
+        );
       }
       if (artifacts.traceZipAssetPath || artifacts.traceZipPath) {
         lines.push(`• Trace ZIP: ${artifacts.traceZipAssetPath ?? artifacts.traceZipPath}`);
@@ -95,8 +103,14 @@ export class StopCaptureTool extends BaseBrowserTool {
       addResourceLink('Capture Folder', artifacts.captureAssetPath ?? artifacts.capturePath);
       addResourceLink('Console Logs', artifacts.consoleLogsAssetPath ?? artifacts.consoleLogsPath);
       addResourceLink('User Actions', artifacts.userActionsAssetPath ?? artifacts.userActionsPath);
-      addResourceLink('Network Requests', artifacts.networkRequestsAssetPath ?? artifacts.networkRequestsPath);
-      addResourceLink('Trace ZIP', artifacts.traceZipAssetPath ?? artifacts.traceZipPath ?? undefined);
+      addResourceLink(
+        'Network Requests',
+        artifacts.networkRequestsAssetPath ?? artifacts.networkRequestsPath
+      );
+      addResourceLink(
+        'Trace ZIP',
+        artifacts.traceZipAssetPath ?? artifacts.traceZipPath ?? undefined
+      );
 
       const result: CallToolResult = {
         content,

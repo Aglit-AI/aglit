@@ -175,7 +175,6 @@ Monitoring:
 - Console logs: ${stats.consoleLogs} entries${consoleErrorCount > 0 ? ` (${consoleErrorCount} errors)` : ''}
 - Network requests: captured via tracing
 
-Need a fresh screenshot? Run \`1p_browser_view\` to capture the current page.
 
 Session: ${metadata.sessionId}`;
 

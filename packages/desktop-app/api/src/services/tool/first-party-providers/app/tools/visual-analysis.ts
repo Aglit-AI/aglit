@@ -40,25 +40,25 @@ const inferMimeType = (format?: string | null, filePath?: string): string => {
   return DEFAULT_MIME_TYPE;
 };
 
-export class AppViewApplicationTool extends BaseDesktopTool {
+export class AppVisualAnalysisTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_app_view';
+    return '1p_app_visual_analysis';
   }
 
   get name(): string {
-    return '1p_app_view';
+    return '1p_app_visual_analysis';
   }
 
   get description(): string {
-    return 'Only call this after native automation (click/type, execute_javascript, accessibility tree) cannot answer your question. Capture the current macOS app window, specify exactly what you need to confirm (e.g., “Is the export dialog visible?”), and return the answer plus capture metadata. Screenshots are resized/compressed (~≤50KB), so prefer native automation whenever possible.';
+    return 'Last-resort visual inspection for a macOS app window. Only call this after native automation (click/type, accessibility tree, AppleScript helpers) cannot answer your question. It captures a screenshot and asks an LLM to interpret it, so use it sparingly to confirm visual states when scripted inspection truly can’t.';
   }
 
   get shortDescription(): string {
-    return 'View application snapshot';
+    return 'Mac app screenshot (visual analysis)';
   }
 
   get categories(): string[] {
-    return DESKTOP_CATEGORIES;
+    return [...DESKTOP_CATEGORIES, 'Visual Analysis'];
   }
 
   get providerId(): string {
@@ -190,14 +190,14 @@ export class AppViewApplicationTool extends BaseDesktopTool {
               if (!focused) {
                 if (process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true') {
                   console.log(
-                    `ℹ️ [AppViewApplication] focusWindow returned false for ${appName} (${bundleId}), window ${window.id}`
+                    `ℹ️ [AppVisualAnalysis] focusWindow returned false for ${appName} (${bundleId}), window ${window.id}`
                   );
                 }
               }
               await new Promise(resolve => setTimeout(resolve, 1500));
             } catch (focusError) {
               console.warn(
-                `⚠️ [AppViewApplication] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,
+                `⚠️ [AppVisualAnalysis] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,
                 focusError
               );
             }
@@ -220,7 +220,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           });
         } catch (error: any) {
           console.warn(
-            `⚠️ [AppViewApplication] Failed to capture window ${window.id} for ${appName}:`,
+            `⚠️ [AppVisualAnalysis] Failed to capture window ${window.id} for ${appName}:`,
             error?.message || error
           );
           failures.push({
@@ -319,21 +319,29 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         },
       }));
 
+      const captureTimestamp = new Date();
+      const timestampIso = captureTimestamp.toISOString();
+      const streamLabel = timestampIso.substring(11, 19);
+
       const metadata = {
+        action: 'visual_analysis',
+        visualTarget: 'app',
         appName,
         bundleId,
         appBundleId: bundleId,
         format,
         windows: windowsData,
         failedWindows: failures,
-        timestamp: new Date().toISOString(),
+        timestamp: timestampIso,
         desktopAppleBundleId: bundleId,
         latestScreenshot: captures[0]?.screenshot.screenshotPath,
         query,
+        streamLabel,
       };
 
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
       const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
+      let analysisFailure: string | undefined;
 
       const primaryCapture = captures[0];
       if (!primaryCapture?.screenshot?.screenshotPath) {
@@ -358,7 +366,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
             : `App window (${bundleId})`,
           attachment: preparedAttachment,
           promptPreamble:
-            'You are being invoked via `1p_app_view` to answer a question about a captured macOS application window.',
+            'You are being invoked via `1p_app_visual_analysis` to answer a question about a captured macOS application window.',
           extraContextLines: [
             `App: ${appName ?? bundleId}`,
             `Window ID: ${primaryCapture.windowId}`,
@@ -372,17 +380,14 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         });
       } catch (analysisError: any) {
         console.error(
-          `❌ [AppViewApplication] Analysis failed for ${bundleId} (${context.sessionId}):`,
+          `❌ [AppVisualAnalysis] Analysis failed for ${bundleId} (${context.sessionId}):`,
           analysisError
         );
-        return this.formatErrorResult(
-          `Captured ${appName ?? bundleId}, but analysis failed: ${analysisError?.message ?? analysisError}`,
-          {
-            bundleId,
-            appName,
-            screenshotPath: primaryCapture.screenshot.screenshotPath,
-          }
-        );
+        analysisFailure = analysisError?.message || String(analysisError);
+        content.unshift({
+          type: 'text',
+          text: `⚠️ Captured ${appName ?? bundleId}, but automated analysis failed (${analysisFailure}). Review the metadata below or rerun when the helper is available.`,
+        });
       }
 
       const finalResult = {
@@ -395,6 +400,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           bundleId,
           windows: windowsData, // All windows metadata with their unique IDs
           query,
+          analysisFailure,
         },
       };
 
@@ -415,7 +421,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           try {
             displays = await this.desktopService.getDisplays();
           } catch (error) {
-            console.warn('⚠️ [AppViewApplication] Failed to get displays:', error);
+            console.warn('⚠️ [AppVisualAnalysis] Failed to get displays:', error);
           }
 
           const annotatedDisplays = new Set<string>();
@@ -425,7 +431,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
 
             // Skip if no windowId (defensive check)
             if (!windowId) {
-              console.warn(`⚠️ [AppViewApplication] Skipping window with no ID`);
+              console.warn(`⚠️ [AppVisualAnalysis] Skipping window with no ID`);
               continue;
             }
 
@@ -481,7 +487,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
                       annotationResult
                     );
                     console.log(
-                      `✅ [AppViewApplication] Annotated desktop stream ${desktopStreamId} for display ${display.id}`
+                      `✅ [AppVisualAnalysis] Annotated desktop stream ${desktopStreamId} for display ${display.id}`
                     );
                   }
                   break;
@@ -491,7 +497,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           }
         } catch (error: any) {
           console.warn(
-            `⚠️ [AppViewApplication] Failed to annotate live stream:`,
+            `⚠️ [AppVisualAnalysis] Failed to annotate live stream:`,
             error?.message || error
           );
         }
@@ -499,7 +505,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
 
       return finalResult;
     } catch (error: any) {
-      console.error('❌ [AppViewApplication] Error:', error);
+      console.error('❌ [AppVisualAnalysis] Error:', error);
       const bundleId: string = args.bundleId;
       const fallbackAppName = appName ?? bundleId ?? 'Application';
       if (!streamErrorMarked) {
@@ -588,7 +594,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         );
       }
     } catch (error) {
-      console.warn('⚠️ [AppViewApplication] Failed to mark app stream error:', error);
+      console.warn('⚠️ [AppVisualAnalysis] Failed to mark app stream error:', error);
     }
   }
 }

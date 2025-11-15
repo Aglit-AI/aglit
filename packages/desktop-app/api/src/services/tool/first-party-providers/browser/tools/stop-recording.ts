@@ -1,6 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as path from 'path';
-import * as fs from 'fs';
 import { inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
@@ -47,8 +46,8 @@ export class StopRecordingTool extends BaseBrowserTool {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default'
-        }
+          default: 'default',
+        },
       },
       required: [],
     };
@@ -130,29 +129,27 @@ The video file has been saved and contains all browser interactions from the rec
         },
       ];
 
-      // Add video asset as a resource content block so it appears in the session
-      if (recordingAssetPath && fs.existsSync(recordingInfo.recordingPath)) {
-        try {
-          const videoBuffer = fs.readFileSync(recordingInfo.recordingPath);
-          const videoBase64 = videoBuffer.toString('base64');
-          
-          contents.push({
-            type: 'resource',
-            resource: {
-              mimeType: 'video/webm',
-              blob: videoBase64,
-              uri: recordingAssetPath,
-            },
-          } as any);
-        } catch (error) {
-          console.warn(`⚠️ [StopRecording] Failed to encode video for session asset:`, error);
-        }
+      // Add video asset reference so the UI can render/play it directly
+      if (recordingAssetPath) {
+        contents.push({
+          type: 'resource_link',
+          name: 'Browser Recording',
+          uri: recordingAssetPath,
+          description: `Video capture for ${browserId}`,
+          _meta: {
+            recordingPath: recordingAssetPath,
+            sessionAssetUri: recordingAssetPath,
+            thumbnailPath: recordingInfo.thumbnailPath ?? undefined,
+            mimeType: 'video/webm',
+          },
+        } as any);
       }
 
       const result: CallToolResult = {
         content: contents,
         isError: false,
         _meta: {
+          action: 'stop_recording',
           sessionId,
           browserId,
           recordingPath: recordingAssetPath,
