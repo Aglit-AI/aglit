@@ -40,6 +40,7 @@ import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
 import { BrowserVisualAnalysisTool } from './tools/visual-analysis';
+import { SetInputFilesTool } from './tools/set-input-files';
 
 @injectable()
 export class BrowserProvider {
@@ -92,6 +93,7 @@ export class BrowserProvider {
       MovePointerTool,
       ScrollTool,
       TypeTool,
+      SetInputFilesTool,
       CloseBrowserTool,
       ExecuteJavaScriptTool,
       FocusBrowserTool,
