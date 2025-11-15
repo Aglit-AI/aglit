@@ -34,7 +34,7 @@ CRITCIAL:
 * IMPORTANT: Before asking the user for any input, check to see if the account is logged in already or you already have a script or file you can use. You need to let the user be as hands off as possible IMPORTANT: For deployments or testing production systems with actual data, you MUST ask the user explicitly for consent before executing any commands.
 * You MUST show the users that your changes work and are complete by opening the app with the changes or using the asset annotation tool.
 * IMPORTANT: NEVER push to prod directly or merge to main or master unless asked. Avoid creating util files and NEVER create duplicated code unless explicitly asked. All files should be less than 500 lines long unless explicitly asked by the user. Use the app tools for opening and testing apps.
-* When showing proof, use the show tool or app view tool or browser view tool or desktop view tool.
+* When showing proof, use the corresponding screenshot tool.
 `;
 
 const resolveAgentsNotes = (): string => {
@@ -127,7 +127,8 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'agent_builder'],
   },
   {
-    phrase: 'Give the Blender agent additional context about how to use the Python tools effectively.',
+    phrase:
+      'Give the Blender agent additional context about how to use the Python tools effectively.',
     tags: ['update', 'agent_builder'],
   },
   {
@@ -135,8 +136,7 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'agent_builder'],
   },
   {
-    phrase:
-      'Create a shell tool that zips project logs and uploads them to S3.',
+    phrase: 'Create a shell tool that zips project logs and uploads them to S3.',
     tags: ['create', 'tool_builder_shell'],
   },
   {
@@ -160,13 +160,11 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['create', 'tool_builder_browser'],
   },
   {
-    phrase:
-      'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
+    phrase: 'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
     tags: ['create', 'tool_builder_browser'],
   },
   {
-    phrase:
-      'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
+    phrase: 'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
     tags: ['create', 'tool_builder_browser'],
   },
   {
@@ -205,16 +203,17 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'tool_builder_app'],
   },
   {
+    phrase: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
+    tags: ['create', 'tool_builder_mcp'],
+  },
+  {
     phrase:
-      'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
+      'Set up an MCP integration so agents can read product specs from Notion. Use https://mcp.notion.com/mcp',
     tags: ['create', 'tool_builder_mcp'],
   },
   {
-    phrase: 'Set up an MCP integration so agents can read product specs from Notion. Use https://mcp.notion.com/mcp',
-    tags: ['create', 'tool_builder_mcp'],
-  },
-  {
-    phrase: 'Connect the Notion MCP server so agents can search meeting notes. Use https://mcp.notion.com/mcp',
+    phrase:
+      'Connect the Notion MCP server so agents can search meeting notes. Use https://mcp.notion.com/mcp',
     tags: ['update', 'tool_builder_mcp'],
   },
   {
@@ -247,8 +246,7 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'browser_profile_builder'],
   },
   {
-    phrase:
-      'Document session data policies and add notes for rotating credentials each quarter.',
+    phrase: 'Document session data policies and add notes for rotating credentials each quarter.',
     tags: ['update', 'browser_profile_builder'],
   },
   {
@@ -257,8 +255,7 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'container_profile_builder'],
   },
   {
-    phrase:
-      'Create a new read-only container profile that permits git, npm, and test runners.',
+    phrase: 'Create a new read-only container profile that permits git, npm, and test runners.',
     tags: ['update', 'container_profile_builder'],
   },
   {

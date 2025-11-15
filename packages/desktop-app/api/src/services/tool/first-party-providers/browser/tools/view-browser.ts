@@ -1,10 +1,10 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { inject, injectable } from 'tsyringe';
+import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { BrowserService } from '../../../../core/browser-service';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
   webp: 'image/webp',
@@ -28,7 +28,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Capture a screenshot of the current browser page and embed it directly in the response for quick inspection. Prefer `1p_browser_execute_javascript` (or other DOM/JS tooling) when page structure or text is enough.';
+    return 'Avoid using this tool unless you need to explictily analyze the image. Only call this after DOM helpers (`1p_browser_execute_javascript`, accessibility parsing, network requests) cannot answer your question. Capture a screenshot, specify exactly what you need to confirm in that image (e.g., “Is the success toast visible?”), and return the answer plus capture metadata. Screenshots are resized/compressed for analysis, so prefer DOM/JS whenever possible.';
   }
 
   get shortDescription(): string {
@@ -57,13 +57,22 @@ export class ViewBrowserTool extends BaseBrowserTool {
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
           default: 'default',
         },
+        query: {
+          type: 'string',
+          description:
+            'What do you need to confirm from this screenshot? Example: "Is the LinkedIn composer visible at the top?" Be concise and specific.',
+        },
       },
-      required: [],
+      required: ['query'],
     };
   }
 
   validateArgs(args: any): void {
-    // browserId is optional
+    if (typeof args?.query !== 'string' || args.query.trim().length === 0) {
+      throw new Error(
+        'query is required and must describe the verification you need from the screenshot.'
+      );
+    }
   }
 
   protected async executeWithBrowser(
@@ -71,6 +80,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
+    const query = typeof args?.query === 'string' ? args.query.trim() : undefined;
     let sessionId: string | undefined;
 
     try {
@@ -138,7 +148,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
       const sessionAssetUri = this.browserService.toSessionAssetUri(screenshotPath);
       const resourceUri = sessionAssetUri ?? screenshotPath;
 
-      const summary = [
+      const summaryLines = [
         `📸 Browser screenshot captured`,
         `URL: ${currentUrl}`,
         `Title: ${title}`,
@@ -146,9 +156,16 @@ export class ViewBrowserTool extends BaseBrowserTool {
         `Session: ${sessionId}`,
         `Size: ${fileSizeLabel}`,
         resourceUri ? `File: ${resourceUri}` : 'File: (not available)',
+      ];
+      if (query) {
+        summaryLines.push(`Query: ${query}`);
+      }
+      summaryLines.push(
         '',
-        `Use 1p_terminal_read to inspect this screenshot (files must be ≤100KB).`,
-      ].join('\n');
+        'Inline screenshot is resized/compressed for analysis (target ≤50KB). Use the session asset path for full fidelity.',
+        'Prefer DOM/JS helpers before falling back to this tool.'
+      );
+      const summary = summaryLines.join('\n');
 
       const screenshotMeta = {
         browserId,
@@ -157,6 +174,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
         sessionAssetUri,
         url: currentUrl,
         title,
+        query,
       };
 
       const content: CallToolResult['content'] = [
@@ -177,6 +195,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
           title,
           screenshotPath,
           sessionAssetUri,
+          query,
         },
       };
 
@@ -200,6 +219,7 @@ export class ViewBrowserTool extends BaseBrowserTool {
           action: 'view_browser',
           browserId,
           agentId: args.agentId || context?.agentId,
+          query,
         },
       };
       return {
