@@ -98,7 +98,7 @@ export function buildSystemPromptWithAssets(
   const hasFollowUpEnabled = agent.toolIds?.includes(FOLLOW_UP_TOOL_ID) ?? false;
 
   const mcpOnlyInstruction =
-    'IMPORTANT: ONLY USE MCP TOOLS. ONCE AN MCP TOOL HAS MIRRORED AN ARTIFACT (e.g., `1p_browser_view`, `1p_app_view`, `1p_desktop_view`, `1p_terminal_read`/`file_write`), YOU MAY OPEN THAT MIRRORED PATH WITH YOUR BUILT-IN FILE VIEWER. DO NOT RE-RUN `1p_terminal_read` ON A MIRRORED `resource_link`—JUST OPEN IT DIRECTLY. THIS RULE IS CRITICAL; IF NO MCP TOOLS ARE AVAILABLE, END THE SESSION AND REPORT THE ISSUE. BE CONCISE, USE AS FEW TOOLS AS NECESSARY, AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.';
+    "IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.";
   const terminalWorkflowChecklist = [
     'Terminal Workflow (always follow these steps instead of calling `shell`):',
     '1. Open a terminal with `1p_terminal_open_terminal` (one per task is OK).',

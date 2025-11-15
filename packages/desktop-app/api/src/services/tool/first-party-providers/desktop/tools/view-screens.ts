@@ -1,6 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import * as fs from 'fs/promises';
-import * as path from 'path';
 import { container } from 'tsyringe';
 
 import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
@@ -8,47 +6,10 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
 import type { ScreenVisionPayload } from '../../../../vision/screen-vision-service';
-const FORMAT_MIME_TYPE: Record<string, string> = {
-  webp: 'image/webp',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-};
-
-const DEFAULT_MIME_TYPE = 'image/webp';
-
-const inferMimeType = (format?: string | null, filePath?: string): string => {
-  if (format) {
-    const normalized = format.toLowerCase();
-    if (FORMAT_MIME_TYPE[normalized]) {
-      return FORMAT_MIME_TYPE[normalized];
-    }
-  }
-  if (filePath) {
-    const ext = path.extname(filePath).replace('.', '').toLowerCase();
-    if (FORMAT_MIME_TYPE[ext]) {
-      return FORMAT_MIME_TYPE[ext];
-    }
-  }
-  return DEFAULT_MIME_TYPE;
-};
-
-const readScreenshotAsImageContent = async (
-  screenshotPath: string,
-  format?: string | null
-): Promise<{ data: string; mimeType: string } | null> => {
-  try {
-    const buffer = await fs.readFile(screenshotPath);
-    const mimeType = inferMimeType(format, screenshotPath);
-    return {
-      data: buffer.toString('base64'),
-      mimeType,
-    };
-  } catch (error) {
-    console.warn(`⚠️ [DesktopViewScreens] Failed to read screenshot ${screenshotPath}:`, error);
-    return null;
-  }
-};
+import {
+  analyzeImageAttachment,
+  prepareImageAttachment,
+} from '../../common/capture-analysis-helper';
 
 export class DesktopViewScreensTool extends BaseDesktopTool {
   get id(): string {
@@ -60,7 +21,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture the current state of every connected display and return per-screen screenshots plus metadata. Ideal for multi-monitor diagnostics or verifying desktop-wide automations. Each capture now includes an embedded MCP image plus the session-asset URI for downstream annotation workflows.';
+    return 'Only call this after targeted tools (browser/app view, execute_javascript, accessibility tree) cannot answer your question. Capture all desktop displays, state exactly what you need to confirm (e.g., “Is the VM installer paused on display 2?”), and return both the answer and capture metadata. Screenshots are resized/compressed (~≤50KB), so prefer targeted tooling whenever possible.';
   }
 
   get shortDescription(): string {
@@ -89,12 +50,35 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           description: 'Screenshot format for each display capture (default: webp).',
           default: 'webp',
         },
+        query: {
+          type: 'string',
+          description:
+            'What do you need to verify from this desktop capture? Example: "Is the security prompt still open on display 1?" Be concise and specific.',
+        },
       },
+      required: ['query'],
     };
+  }
+
+  validateArgs(args: any): void {
+    if (args?.format && !['webp', 'png', 'jpg'].includes(args.format)) {
+      throw new Error('format must be one of: webp, png, jpg');
+    }
+    if (typeof args?.query !== 'string' || args.query.trim().length === 0) {
+      throw new Error('query is required and must describe the verification you need.');
+    }
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     this.checkMacOS();
+    this.validateArgs(args);
+
+    if (!context?.agentId || !context?.sessionId) {
+      return this.formatErrorResult('Session context is required to capture desktop screens.');
+    }
+
+    const activeContext = context as ToolExecutionContext & { agentId: string; sessionId: string };
+    const query: string = args.query.trim();
 
     const reusedFrames = await this.collectLiveStreamFrames(context);
     if (reusedFrames.length > 0) {
@@ -119,6 +103,19 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         lines.push('');
       });
 
+      lines.push(`Query: ${query}`);
+      lines.push(
+        '',
+        'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.',
+        'Prefer targeted DOM/app helpers before taking full-desktop captures.'
+      );
+      lines.push(`Query: ${query}`);
+      lines.push(
+        '',
+        'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.',
+        'Prefer targeted DOM/app helpers before taking full-desktop captures.'
+      );
+
       const metadata = {
         displays: reusedFrames.map(frame => ({
           displayId: frame.displayId,
@@ -129,6 +126,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         })),
         reusedFromLiveStream: true,
         timestamp: new Date().toISOString(),
+        query,
       };
 
       const displayIds = reusedFrames
@@ -149,20 +147,61 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         ? [...baseResult.content]
         : [];
 
-      for (const frame of reusedFrames) {
-        await this.appendScreenshotContent(content, {
-          screenshotPath: frame.localPath ?? frame.screenshotPath,
-          sessionAssetUri: frame.sessionAssetUri,
-          format: undefined,
-          meta: {
-            reusedFromLiveStream: true,
-            streamId: frame.streamId,
-            displayId: frame.displayId,
-            bounds: frame.bounds,
-            metadata: frame.metadata ?? null,
-            label: frame.label,
-          },
+      const firstFrameWithPath = reusedFrames.find(frame =>
+        (frame.localPath ?? frame.screenshotPath)?.trim?.()
+      );
+
+      if (
+        !firstFrameWithPath ||
+        !(firstFrameWithPath.localPath || firstFrameWithPath.screenshotPath)
+      ) {
+        return this.formatErrorResult(
+          'Reused live-stream frames were found, but no accessible screenshot path could be located. Try capturing again.',
+          { reusedFrames: reusedFrames.length }
+        );
+      }
+
+      try {
+        const preparedAttachment = await prepareImageAttachment(
+          firstFrameWithPath.localPath ?? firstFrameWithPath.screenshotPath!,
+          { initialQuality: 65, minQuality: 35, qualityStep: 10 }
+        );
+
+        const analysisAnswer = await analyzeImageAttachment({
+          agentId: activeContext.agentId,
+          sessionId: activeContext.sessionId,
+          query,
+          attachmentLabel:
+            firstFrameWithPath.label ??
+            (typeof firstFrameWithPath.displayId === 'number'
+              ? `Display ${firstFrameWithPath.displayId}`
+              : 'Desktop display'),
+          attachment: preparedAttachment,
+          promptPreamble:
+            'You are being invoked via `1p_desktop_view_screens` to answer a question about a desktop capture.',
+          extraContextLines: [
+            typeof firstFrameWithPath.displayId === 'number'
+              ? `Display ID: ${firstFrameWithPath.displayId}`
+              : null,
+            firstFrameWithPath.bounds
+              ? `Bounds: x:${firstFrameWithPath.bounds.x}, y:${firstFrameWithPath.bounds.y}, width:${firstFrameWithPath.bounds.width}, height:${firstFrameWithPath.bounds.height}`
+              : null,
+          ].filter(Boolean) as string[],
         });
+
+        content.unshift({
+          type: 'text',
+          text: [`🧠 Desktop analysis for query:\n${query}`, '', analysisAnswer].join('\n'),
+        });
+      } catch (analysisError: any) {
+        console.error(
+          `❌ [DesktopViewScreens] Analysis failed for reused frame in session ${activeContext.sessionId}:`,
+          analysisError
+        );
+        return this.formatErrorResult(
+          `Reused frames were available, but analysis failed: ${analysisError?.message ?? analysisError}`,
+          { reusedFrames: reusedFrames.length }
+        );
       }
 
       const finalResult = {
@@ -172,6 +211,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
           ...baseResult._meta,
           action: 'view_screens',
           displayIds,
+          query,
         },
       };
 
@@ -290,13 +330,20 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       );
       if (screenshotRef) {
         lines.push(`- Screenshot: \`${screenshotRef}\``);
-        lines.push('  ℹ️ Use 1p_terminal_read to inspect this display (≤100KB per file).');
+        lines.push('  ℹ️ Screenshot stored under session assets for manual review if needed.');
       }
       if (visionIndexPath) {
         lines.push(`- Elements JSON: \`${visionIndexPath}\``);
       }
       lines.push('');
     }
+
+    lines.push(`Query: ${query}`);
+    lines.push(
+      '',
+      'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.',
+      'Prefer targeted DOM/app helpers before taking full-desktop captures.'
+    );
 
     const displayIds = captures.map(capture => capture.displayId);
     const metadata = {
@@ -308,6 +355,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       })),
       format,
       timestamp: new Date().toISOString(),
+      query,
     };
 
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
@@ -319,24 +367,56 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       desktopStreamLabel: 'Desktop Screen',
     });
 
-    // Mirror each capture for downstream viewing
     const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
       ? [...baseResult.content]
       : [];
 
-    for (const capture of captures) {
-      await this.appendScreenshotContent(content, {
-        screenshotPath: capture.screenshot.screenshotPath,
-        format: capture.screenshot.format,
-        sessionAssetUri: capture.screenshot.screenshotSessionAssetUri,
-        meta: {
-          displayId: capture.displayId,
-          primary: capture.primary,
-          bounds: capture.bounds,
-          source: 'desktop_view',
-        },
-        vision: capture.screenshot.vision ?? undefined,
+    const primaryCapture = captures[0];
+    if (!primaryCapture?.screenshot?.screenshotPath) {
+      return this.formatErrorResult(
+        'Captured the desktop displays, but no screenshot path was returned for the primary capture. Try again.',
+        { format }
+      );
+    }
+
+    try {
+      const preparedAttachment = await prepareImageAttachment(
+        primaryCapture.screenshot.screenshotPath,
+        { initialQuality: 65, minQuality: 35, qualityStep: 10 }
+      );
+
+      const analysisAnswer = await analyzeImageAttachment({
+        agentId: activeContext.agentId,
+        sessionId: activeContext.sessionId,
+        query,
+        attachmentLabel: primaryCapture.primary
+          ? 'Primary display'
+          : `Display ${primaryCapture.displayId}`,
+        attachment: preparedAttachment,
+        promptPreamble:
+          'You are being invoked via `1p_desktop_view_screens` to answer a question about a desktop capture.',
+        extraContextLines: [
+          `Display ID: ${primaryCapture.displayId}`,
+          `Bounds: x:${primaryCapture.bounds.x}, y:${primaryCapture.bounds.y}, width:${primaryCapture.bounds.width}, height:${primaryCapture.bounds.height}`,
+        ],
       });
+
+      content.unshift({
+        type: 'text',
+        text: [`🧠 Desktop analysis for query:\n${query}`, '', analysisAnswer].join('\n'),
+      });
+    } catch (analysisError: any) {
+      console.error(
+        `❌ [DesktopViewScreens] Analysis failed for primary capture in session ${activeContext.sessionId}:`,
+        analysisError
+      );
+      return this.formatErrorResult(
+        `Captured desktop displays, but analysis failed: ${analysisError?.message ?? analysisError}`,
+        {
+          displayId: primaryCapture.displayId,
+          screenshotPath: primaryCapture.screenshot.screenshotPath,
+        }
+      );
     }
 
     const finalResult = {
@@ -346,6 +426,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
         ...baseResult._meta,
         action: 'view_screens',
         displayIds,
+        query,
       },
     };
 
@@ -383,97 +464,6 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
     }
 
     return finalResult;
-  }
-
-  private async appendScreenshotContent(
-    target: NonNullable<CallToolResult['content']>,
-    params: {
-      screenshotPath?: string | null;
-      format?: string | null;
-      sessionAssetUri?: string | null;
-      meta?: Record<string, unknown> | null;
-      vision?: {
-        indexPath: string;
-        sessionAssetUri?: string;
-        payload: ScreenVisionPayload;
-      };
-    }
-  ): Promise<void> {
-    if (!params.screenshotPath) {
-      return;
-    }
-
-    const resolvedSessionAsset =
-      (params.sessionAssetUri && params.sessionAssetUri.trim().length > 0
-        ? params.sessionAssetUri
-        : this.toSessionAssetUri(params.screenshotPath)) ?? undefined;
-
-    const imageContent = await readScreenshotAsImageContent(
-      params.screenshotPath,
-      params.format ?? undefined
-    );
-
-    const sharedMeta = {
-      ...(params.meta ?? {}),
-      screenshotPath: params.screenshotPath,
-      sessionAssetUri: resolvedSessionAsset,
-    } as Record<string, unknown>;
-
-    if (imageContent) {
-      target.push({
-        type: 'image',
-        data: imageContent.data,
-        mimeType: imageContent.mimeType,
-        _meta: sharedMeta,
-      });
-    }
-
-    const resourceUri = resolvedSessionAsset ?? params.screenshotPath;
-    if (resourceUri) {
-      const fallbackMime = inferMimeType(
-        params.format ?? undefined,
-        params.screenshotPath ?? undefined
-      );
-      const resourcePayload = imageContent
-        ? {
-            uri: resourceUri,
-            blob: imageContent.data,
-            mimeType: imageContent.mimeType,
-          }
-        : {
-            uri: resourceUri,
-            text: 'Screenshot persisted to session assets.',
-            mimeType: fallbackMime,
-          };
-
-      target.push({
-        type: 'resource',
-        resource: resourcePayload,
-        _meta: sharedMeta,
-      });
-    }
-
-    if (params.vision?.indexPath) {
-      const visionUri =
-        params.vision.sessionAssetUri ??
-        this.toSessionAssetUri(params.vision.indexPath) ??
-        params.vision.indexPath;
-      if (visionUri) {
-        target.push({
-          type: 'resource_link',
-          name: 'Elements JSON (index.json)',
-          uri: visionUri,
-          description: 'Structured UI map extracted from the captured display (index.json).',
-          _meta: {
-            ...sharedMeta,
-            type: 'vision_index',
-            visionIndexPath: params.vision.indexPath,
-            visionSummary: params.vision.payload.analysisSummary,
-            visionElementCount: params.vision.payload.elements.length,
-          },
-        });
-      }
-    }
   }
 
   private async collectLiveStreamFrames(context?: ToolExecutionContext): Promise<

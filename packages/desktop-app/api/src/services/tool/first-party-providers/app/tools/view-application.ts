@@ -8,6 +8,10 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import {
+  analyzeImageAttachment,
+  prepareImageAttachment,
+} from '../../common/capture-analysis-helper';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
   webp: 'image/webp',
@@ -46,7 +50,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture the current window of a macOS application by bundle ID and embed the screenshot directly for verification. Also shows a live stream of the app for the user to see (recommended to use for viewing any application).';
+    return 'Only call this after native automation (click/type, execute_javascript, accessibility tree) cannot answer your question. Capture the current macOS app window, specify exactly what you need to confirm (e.g., “Is the export dialog visible?”), and return the answer plus capture metadata. Screenshots are resized/compressed (~≤50KB), so prefer native automation whenever possible.';
   }
 
   get shortDescription(): string {
@@ -80,8 +84,13 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           description: 'Screenshot format (default: webp).',
           default: 'webp',
         },
+        query: {
+          type: 'string',
+          description:
+            'What do you need to confirm from this window capture? Example: "Did Xcode finish compiling?" Be concise and specific.',
+        },
       },
-      required: ['bundleId'],
+      required: ['bundleId', 'query'],
     };
   }
 
@@ -91,6 +100,11 @@ export class AppViewApplicationTool extends BaseDesktopTool {
     }
     if (args.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
+    }
+    if (typeof args?.query !== 'string' || args.query.trim().length === 0) {
+      throw new Error(
+        'query is required and must describe the verification you need from the capture.'
+      );
     }
   }
 
@@ -105,6 +119,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
     }
 
     const bundleId: string = args.bundleId;
+    const query: string = args.query.trim();
     let appName: string | null = null;
     let streamErrorMarked = false;
 
@@ -274,6 +289,11 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       summaryLines.push(
         `Example: \`1p_app_click\` with \`windowId: ${captures[0]?.windowId}\` to click in "${captures[0]?.title || 'this window'}"`
       );
+      summaryLines.push(`Query: ${query}`);
+      summaryLines.push(
+        '',
+        'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.'
+      );
 
       const windowsData = captures.map(capture => ({
         windowId: capture.windowId,
@@ -309,71 +329,60 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         timestamp: new Date().toISOString(),
         desktopAppleBundleId: bundleId,
         latestScreenshot: captures[0]?.screenshot.screenshotPath,
+        query,
       };
 
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
       const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
 
-      for (const capture of captures) {
-        const screenshotPath = capture.screenshot?.screenshotPath;
-        if (!screenshotPath) {
-          continue;
-        }
+      const primaryCapture = captures[0];
+      if (!primaryCapture?.screenshot?.screenshotPath) {
+        return this.formatErrorResult(
+          'Captured windows, but the primary screenshot path is unavailable. Try again or inspect manually.',
+          { bundleId, appName }
+        );
+      }
 
-        const sessionAssetUri =
-          capture.screenshot.screenshotSessionAssetUri ?? this.toSessionAssetUri(screenshotPath);
-        const resourceUri = sessionAssetUri ?? screenshotPath;
-        const visionIndexPath = capture.screenshot.vision?.indexPath ?? null;
-        const visionSessionUri =
-          capture.screenshot.vision?.sessionAssetUri ??
-          (visionIndexPath ? this.toSessionAssetUri(visionIndexPath) : undefined) ??
-          visionIndexPath ??
-          undefined;
+      try {
+        const preparedAttachment = await prepareImageAttachment(
+          primaryCapture.screenshot.screenshotPath,
+          { initialQuality: 65, minQuality: 35, qualityStep: 10 }
+        );
 
-        const sharedMeta = {
-          desktopAppleBundleId: bundleId,
-          bundleId,
-          appName,
-          windowId: capture.windowId,
-          windowTitle: capture.title,
-          bounds: capture.bounds,
-          screenshotPath,
-          sessionAssetUri,
-          resourceUri,
-          visionIndexPath,
-        } as Record<string, unknown>;
+        const analysisAnswer = await analyzeImageAttachment({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          query,
+          attachmentLabel: primaryCapture.title
+            ? `App window – ${primaryCapture.title}`
+            : `App window (${bundleId})`,
+          attachment: preparedAttachment,
+          promptPreamble:
+            'You are being invoked via `1p_app_view` to answer a question about a captured macOS application window.',
+          extraContextLines: [
+            `App: ${appName ?? bundleId}`,
+            `Window ID: ${primaryCapture.windowId}`,
+            `Bounds: x:${primaryCapture.bounds.x}, y:${primaryCapture.bounds.y}, width:${primaryCapture.bounds.width}, height:${primaryCapture.bounds.height}`,
+          ],
+        });
 
-        if (resourceUri) {
-          content.push({
-            type: 'resource_link',
-            name: capture.title
-              ? `Window ${capture.windowId} Screenshot (${capture.title})`
-              : `Window ${capture.windowId} Screenshot`,
-            uri: resourceUri,
-            description: capture.title || 'Application window screenshot',
-            _meta: {
-              ...sharedMeta,
-              type: 'screenshot',
-            },
-          });
-        }
-
-        if (visionSessionUri) {
-          content.push({
-            type: 'resource_link',
-            name: capture.title
-              ? `Window ${capture.windowId} Elements (index.json)`
-              : `Window ${capture.windowId} Elements JSON`,
-            uri: visionSessionUri,
-            description: 'Structured UI map extracted from the screenshot (index.json)',
-            _meta: {
-              ...sharedMeta,
-              type: 'vision_index',
-              visionSummary: capture.screenshot.vision?.payload.analysisSummary,
-              visionElementCount: capture.screenshot.vision?.payload.elements.length,
-            },
-          });
-        }
+        content.unshift({
+          type: 'text',
+          text: [`🧠 Window analysis for query:\n${query}`, '', analysisAnswer].join('\n'),
+        });
+      } catch (analysisError: any) {
+        console.error(
+          `❌ [AppViewApplication] Analysis failed for ${bundleId} (${context.sessionId}):`,
+          analysisError
+        );
+        return this.formatErrorResult(
+          `Captured ${appName ?? bundleId}, but analysis failed: ${analysisError?.message ?? analysisError}`,
+          {
+            bundleId,
+            appName,
+            screenshotPath: primaryCapture.screenshot.screenshotPath,
+          }
+        );
       }
 
       const finalResult = {
@@ -385,6 +394,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
           appName,
           bundleId,
           windows: windowsData, // All windows metadata with their unique IDs
+          query,
         },
       };
 
