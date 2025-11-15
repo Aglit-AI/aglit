@@ -842,6 +842,7 @@ class CodexInvocationRuntime {
     const completeEvent = {
       type: 'tool_result',
       data: {
+        isError: Boolean(toolState.isError),
         id: toolState.id,
         toolName: toolState.toolName,
         arguments: toolState.arguments,
@@ -1272,6 +1273,56 @@ class CodexInvocationRuntime {
       },
     });
   }
+}
+
+function extractToolErrorText(input: unknown): string | undefined {
+  const normalize = (value?: string): string | undefined => {
+    if (!value) {
+      return undefined;
+    }
+    const trimmed = stripAnsi(value).trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    return trimmed.length > 400 ? `${trimmed.slice(0, 400).trimEnd()}…` : trimmed;
+  };
+
+  if (!input) {
+    return undefined;
+  }
+
+  if (typeof input === 'string') {
+    return normalize(input);
+  }
+
+  if (typeof input !== 'object') {
+    return undefined;
+  }
+
+  const record = input as Record<string, unknown>;
+
+  if (typeof record.error === 'string') {
+    return normalize(record.error);
+  }
+  if (typeof record.message === 'string') {
+    return normalize(record.message);
+  }
+  if (typeof record.response === 'string') {
+    return normalize(record.response);
+  }
+
+  if (record.response && typeof record.response === 'object') {
+    const nested = extractToolErrorText(record.response);
+    if (nested) {
+      return nested;
+    }
+  }
+
+  if (typeof record.details === 'string') {
+    return normalize(record.details);
+  }
+
+  return normalize(JSON.stringify(record));
 }
 
 export interface CodexToolExecutionState {

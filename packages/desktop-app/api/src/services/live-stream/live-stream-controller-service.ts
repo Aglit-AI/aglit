@@ -22,6 +22,14 @@ import type { TerminalService } from '../core/terminal-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 import type { RemoteAccessService } from '../remote/remote-access-service';
+import { createBrowserStreamController } from '../provider/handlers/browser-stream-controller';
+import type { BrowserStreamController } from '../provider/handlers/browser-stream-controller';
+import { createDesktopStreamController } from '../provider/handlers/desktop-stream-controller';
+import type { DesktopStreamController } from '../provider/handlers/desktop-stream-controller';
+import { createAppStreamController } from '../provider/handlers/app-stream-controller';
+import type { AppStreamController } from '../provider/handlers/app-stream-controller';
+import { InvocationStreamRegistry } from '../provider/handlers/stream-registry';
+import { FrameThrottleState } from '../provider/utils/stream-throttle';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 
@@ -79,6 +87,13 @@ export interface StreamSnapshotPayload {
 export interface StreamController {
   readonly type: ManagedStreamType;
   persistSnapshot(context: StreamControllerContext, payload: StreamSnapshotPayload): Promise<void>;
+}
+
+export interface SessionStreamControllers {
+  streamRegistry: InvocationStreamRegistry;
+  browser: BrowserStreamController;
+  desktop: DesktopStreamController;
+  app: AppStreamController;
 }
 
 abstract class BaseStreamController implements StreamController {
@@ -153,6 +168,8 @@ export class LiveStreamControllerService {
   private readonly placeholderPreparedSessions = new Set<string>();
   private readonly placeholderPreparationPromises = new Map<string, Promise<void>>();
   private readonly backgroundFinalizationJobs = new Map<string, Promise<void>>();
+  private readonly browserFrameThrottle = new Map<string, FrameThrottleState>();
+  private readonly desktopFrameThrottle = new Map<string, FrameThrottleState>();
 
   constructor(
     @inject(StreamStateRepository)
@@ -169,6 +186,135 @@ export class LiveStreamControllerService {
 
   registerController(controller: StreamController): void {
     this.controllers.set(controller.type, controller);
+  }
+
+  createSessionStreamControllers(params: {
+    agentId: string;
+    sessionId: string;
+    safeWrite: (event: Record<string, unknown>) => void;
+    browserService?: BrowserService;
+    desktopService?: DesktopService;
+    desktopCapturerService?: DesktopCapturerService;
+  }): SessionStreamControllers {
+    const {
+      agentId,
+      sessionId,
+      safeWrite,
+      browserService,
+      desktopService,
+      desktopCapturerService,
+    } = params;
+
+    const streamRegistry = new InvocationStreamRegistry();
+
+    const browser = createBrowserStreamController({
+      agentId,
+      sessionId,
+      streamRegistry,
+      browserService,
+      liveStreamStateService: this.streamStateRepository,
+      streamControllerService: this,
+      browserFrameThrottle: this.browserFrameThrottle,
+      clearFrameThrottle: this.clearFrameThrottle.bind(this),
+      enqueueFrameEmission: this.enqueueFrameEmission.bind(this),
+      safeWrite,
+    });
+
+    const desktop = createDesktopStreamController({
+      agentId,
+      sessionId,
+      streamRegistry,
+      desktopCapturerService,
+      desktopService,
+      browserService,
+      liveStreamStateService: this.streamStateRepository,
+      streamControllerService: this,
+      storageManager: this.storageManager,
+      desktopFrameThrottle: this.desktopFrameThrottle,
+      clearFrameThrottle: this.clearFrameThrottle.bind(this),
+      enqueueFrameEmission: this.enqueueFrameEmission.bind(this),
+      safeWrite,
+    });
+
+    const app = createAppStreamController({
+      agentId,
+      sessionId,
+      streamRegistry,
+      desktopCapturerService,
+      desktopService,
+      browserService,
+      liveStreamStateService: this.streamStateRepository,
+      streamControllerService: this,
+      storageManager: this.storageManager,
+      desktopFrameThrottle: this.desktopFrameThrottle,
+      clearFrameThrottle: this.clearFrameThrottle.bind(this),
+      enqueueFrameEmission: this.enqueueFrameEmission.bind(this),
+      safeWrite,
+    });
+
+    return {
+      streamRegistry,
+      browser,
+      desktop,
+      app,
+    };
+  }
+
+  private clearFrameThrottle(map: Map<string, FrameThrottleState>, sessionKey: string): void {
+    const state = map.get(sessionKey);
+    if (!state) {
+      return;
+    }
+    if (state.timeout) {
+      clearTimeout(state.timeout);
+    }
+    map.delete(sessionKey);
+  }
+
+  private enqueueFrameEmission(
+    map: Map<string, FrameThrottleState>,
+    sessionKey: string,
+    interval: number,
+    emit: () => void | Promise<void>
+  ): void {
+    const existing = map.get(sessionKey) ?? {
+      lastSent: 0,
+      pending: null,
+      timeout: null,
+    };
+    map.set(sessionKey, existing);
+
+    const now = Date.now();
+    const elapsed = now - existing.lastSent;
+    const delay = Math.max(interval - elapsed, 0);
+
+    const schedule = () => {
+      if (existing.timeout) {
+        return;
+      }
+      existing.timeout = setTimeout(() => {
+        existing.timeout = null;
+        const pendingEmit = existing.pending;
+        existing.pending = null;
+        existing.lastSent = Date.now();
+        if (!pendingEmit) {
+          return;
+        }
+        try {
+          const result = pendingEmit();
+          if (result && typeof (result as Promise<void>).then === 'function') {
+            (result as Promise<void>).catch(error => {
+              console.error('❌ [LiveStreamControllerService] Error emitting frame:', error);
+            });
+          }
+        } catch (error) {
+          console.error('❌ [LiveStreamControllerService] Error emitting frame:', error);
+        }
+      }, delay);
+    };
+
+    existing.pending = emit;
+    schedule();
   }
 
   async publishEvent(
@@ -191,11 +337,12 @@ export class LiveStreamControllerService {
 
     // Debug logging to detect duplicate publications
     if (event.type === 'terminal_stream_data') {
-      const framePreview = event.frame
-        ? event.frame.length > 50
-          ? event.frame.substring(0, 50) + '...'
-          : event.frame
-        : '';
+      const framePreview =
+        event.frame && event.frame.length > 0
+          ? event.frame.length > 50
+            ? event.frame.substring(0, 50) + '...'
+            : event.frame
+          : '[binary frame omitted]';
       console.log(
         `[LiveStreamControllerService] Publishing ${event.type} for ${event.streamId}: ${JSON.stringify(framePreview)}`
       );
@@ -329,7 +476,7 @@ export class LiveStreamControllerService {
     }
 
     const actionDescription = this.buildActionDescription(
-      toolResult._meta.action,
+      String(toolResult._meta.action || fallbackStreamType),
       toolResult._meta
     );
     if (!actionDescription) {
@@ -388,7 +535,7 @@ export class LiveStreamControllerService {
         : undefined;
 
     const actionData = {
-      type: toolResult._meta.action,
+      type: String(toolResult._meta.action || fallbackStreamType),
       timestamp: now,
       coordinates: this.extractClickCoordinates(toolResult._meta),
       description: actionDescription,
