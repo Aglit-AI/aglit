@@ -747,7 +747,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           const adapterRuntimeState: Record<string, unknown> = {};
           const toolUseDir = path.join(sessionPath, 'tool-use');
           let adapterContext: AdapterInvocationContext | null = null;
-          const requestAbortDueToToolErrorRef: (toolName?: string) => void = () => undefined;
+          let requestAbortDueToToolErrorRef: (toolName?: string) => void = () => undefined;
 
           const appendProviderLog = (channel: 'stdout' | 'stderr', data: string) => {
             if (!data) {
@@ -1030,6 +1030,26 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             verboseLog,
             runtimeState: adapterRuntimeState,
           };
+
+          if (
+            adapterContext &&
+            typeof providerAdapter.handleInvocationStart === 'function'
+          ) {
+            try {
+              providerAdapter.handleInvocationStart(
+                {
+                  prompt: effectiveQuery,
+                  conversationPrefill,
+                },
+                adapterContext
+              );
+            } catch (error) {
+              console.warn(
+                `⚠️ [ProviderInvocationRouter] Provider adapter failed to handle invocation start:`,
+                error
+              );
+            }
+          }
 
           // Function to check if all conditions are met to send complete event
           const ensureCompletionDetails = () => {
@@ -1913,6 +1933,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               scheduleForceKill('tool_error');
             }, 250);
           };
+          requestAbortDueToToolErrorRef = requestAbortDueToToolError;
 
           registerProviderInvocation(registryStreamId, {
             process: { kill: invocationHandle.kill },
@@ -1982,11 +2003,25 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             pendingToolFileTimers.set(filename, timer);
           };
 
-          const isCodexProvider = effectiveProvider === 'codex';
-          const isClaudeProvider = effectiveProvider === 'claude';
-
-          const shouldWatchToolFiles = isCodexProvider || isClaudeProvider;
+          const shouldWatchToolFiles =
+            typeof providerAdapter.handleToolFileUpdate === 'function';
           if (shouldWatchToolFiles) {
+            try {
+              if (!fs.existsSync(toolUseDir)) {
+                fs.mkdirSync(toolUseDir, { recursive: true });
+                verboseLog('📁 [ProviderInvocationRouter] Created tool-use directory:', toolUseDir);
+              } else {
+                verboseLog(
+                  '📁 [ProviderInvocationRouter] Tool-use directory already exists:',
+                  toolUseDir
+                );
+              }
+            } catch (mkdirError) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to ensure tool-use directory:',
+                mkdirError
+              );
+            }
             try {
               watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
                 verboseLog(
@@ -2020,12 +2055,29 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           let plainTextBuffer = '';
           let plainTextTimestamp: Date | null = null;
           let plainTextTail = '';
-          const codexDiagnosticFilter = createCodexDiagnosticFilter();
+
+          const shouldFilterPlainTextLine = (line: string): boolean => {
+            if (
+              !adapterContext ||
+              typeof providerAdapter.shouldFilterPlainTextLine !== 'function'
+            ) {
+              return false;
+            }
+            try {
+              return providerAdapter.shouldFilterPlainTextLine(line, adapterContext);
+            } catch (error) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Provider adapter failed to filter plain text line:',
+                error
+              );
+              return false;
+            }
+          };
 
           const flushPlainTextBuffer = () => {
-            if (isCodexProvider && !plainTextTail.includes('\n')) {
+            if (!plainTextTail.includes('\n')) {
               const sanitizedTail = stripAnsi(plainTextTail.trim());
-              if (sanitizedTail.length > 0 && codexDiagnosticFilter.shouldSkip(sanitizedTail)) {
+              if (sanitizedTail.length > 0 && shouldFilterPlainTextLine(sanitizedTail)) {
                 plainTextTail = '';
                 return;
               }
@@ -2086,8 +2138,21 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               });
             }
 
-            if (isCodexProvider) {
-              processCodexChunk(strippedChunk);
+            if (
+              adapterContext &&
+              typeof providerAdapter.handleStdoutChunk === 'function'
+            ) {
+              try {
+                providerAdapter.handleStdoutChunk(
+                  { raw: rawChunk, stripped: strippedChunk },
+                  adapterContext
+                );
+              } catch (error) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Provider adapter failed to handle stdout chunk:',
+                  error
+                );
+              }
             }
 
             if (!strippedChunk.trim()) {
@@ -2110,7 +2175,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 if (line.length > 0) {
                   const normalizedLine = stripAnsi(line);
 
-                  if (isCodexProvider && codexDiagnosticFilter.shouldSkip(normalizedLine)) {
+                  if (shouldFilterPlainTextLine(normalizedLine)) {
                     const rawLineLength = rawLine.length;
                     const consumeLength = rawLineLength + 1;
                     if (consumeLength > 0) {
@@ -2197,507 +2262,35 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   });
                 }
 
-                if (isClaudeProvider) {
-                  // Handle Claude JSON events
-                  if (event.type === 'system' && event.subtype === 'init') {
-                    // Session initialization (debug only, don't send to frontend)
-                    verboseLog('✅ [Claude] Session init:', event.session_id);
-                  } else if (event.type === 'assistant' && event.message?.content) {
-                    // Process message content array
-                    for (const content of event.message.content) {
-                      if (content.type === 'tool_use') {
-                        verboseLog(
-                          `⏭️  [Claude] Ignoring provider-reported tool invocation ${content.name}`
-                        );
-                        continue;
-                      } else if (content.type === 'text' && content.text) {
-                        // Assistant text output - log immediately as separate message
-                        logAssistantMessage(content.text);
-                        assistantOutput += content.text;
-
-                        // Send as message_added event (like Codex) to avoid concatenation
-                        safeWrite({
-                          type: 'message_added',
-                          message: {
-                            role: 'assistant',
-                            content: content.text,
-                            timestamp: new Date(),
-                          },
-                        });
-                      }
-                    }
-                  } else if (event.type === 'user' && event.message?.content) {
-                    // Handle user messages (which contain tool_result)
-                    for (const content of event.message.content) {
-                      if (content.type === 'tool_result') {
-                        verboseLog(
-                          `⏭️  [Claude] Ignoring provider-reported tool result for ${content.tool_use_id}`
-                        );
-                        continue;
-                      }
-                    }
-                  } else if (event.type === 'result') {
-                    // Final result with usage/cost
-                    verboseLog('💰 [Claude] Cost:', event.total_cost_usd, 'Usage:', event.usage);
-                  }
-                } else if (isCodexProvider) {
-                  // Handle Codex JSON events
-                  if (event.type === 'session.created') {
-                    verboseLog('✅ [Codex] Session created:', event.session_id);
-                  } else if (event.type === 'item.completed' && event.item) {
-                    const item = event.item;
-                    const rawItemType =
-                      (typeof item.item_type === 'string' ? item.item_type : undefined) ??
-                      (typeof item.type === 'string' ? item.type : undefined) ??
-                      '';
-                    const normalizedItemType = rawItemType.toLowerCase();
-                    verboseLog(
-                      `🔍 [Codex] item.completed - item_type: ${rawItemType || 'undefined'}, keys: ${Object.keys(item).join(', ')}`
+                let adapterEventHandled = false;
+                if (
+                  adapterContext &&
+                  typeof providerAdapter.handleInvocationEvent === 'function'
+                ) {
+                  try {
+                    const adapterResult = providerAdapter.handleInvocationEvent(
+                      event,
+                      adapterContext
                     );
-
-                    const isReasoning =
-                      normalizedItemType === 'reasoning' ||
-                      (typeof item.is_thinking === 'boolean' && item.is_thinking === true);
-                    const isCommandExecution =
-                      normalizedItemType === 'command_execution' ||
-                      normalizedItemType === 'command_result' ||
-                      normalizedItemType === 'command' ||
-                      typeof item.command === 'string';
-                    const isMcpToolExecution =
-                      normalizedItemType === 'mcp_tool_execution' ||
-                      normalizedItemType === 'mcp_tool' ||
-                      typeof item.tool_name === 'string';
-                    const isAssistantMessage =
-                      normalizedItemType === 'assistant_message' ||
-                      normalizedItemType === 'message' ||
-                      (!isReasoning &&
-                        !isCommandExecution &&
-                        !isMcpToolExecution &&
-                        typeof item.text === 'string');
-
-                    const isFileChange =
-                      normalizedItemType === 'file_change' ||
-                      (Array.isArray(item.changes) && item.changes.length > 0);
-
-                    if (isCommandExecution) {
-                      const commandKey =
-                        (typeof item.id === 'string' && item.id) ||
-                        (typeof item.command === 'string' && item.command
-                          ? `command:${item.command}`
-                          : undefined) ||
-                        crypto.randomUUID();
-
-                      if (!blockedCommandIds.has(commandKey)) {
-                        blockedCommandIds.add(commandKey);
-                        handleBlockedCommandExecution({
-                          toolId: commandKey,
-                          commandText: typeof item.command === 'string' ? item.command : undefined,
-                        });
+                    if (adapterResult?.handled) {
+                      adapterEventHandled = true;
+                      if (adapterResult.suppressDefault) {
+                        newlineIndex = jsonLineBuffer.indexOf('\n');
+                        continue;
                       }
-
-                      continue;
                     }
-
-                    if (isReasoning && item.text) {
-                      // Reasoning/thinking output - log as assistant message
-                      verboseLog('💭 [Codex] Reasoning:', item.text);
-                      logAssistantMessage(item.text, {
-                        metadata: { isReasoning: true },
-                      });
-                      assistantOutput += item.text + '\n\n';
-
-                      // Send SSE event for this reasoning message as a separate message
-                      safeWrite({
-                        type: 'message_added',
-                        message: {
-                          role: 'assistant',
-                          content: item.text,
-                          timestamp: new Date(),
-                        },
-                      });
-                    } else if (isMcpToolExecution) {
-                      const toolId =
-                        (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-                      const toolArguments = item.arguments || {};
-                      const argumentsHash = computeArgumentsHash(toolArguments);
-
-                      if (argumentsHash) {
-                        const existingList = codexMcpToolIndex.get(argumentsHash);
-                        if (existingList) {
-                          const matchIndex = existingList.findIndex(
-                            entry => entry.toolId === toolId
-                          );
-                          if (matchIndex !== -1) {
-                            existingList.splice(matchIndex, 1);
-                          }
-                          if (existingList.length === 0) {
-                            codexMcpToolIndex.delete(argumentsHash);
-                          } else {
-                            codexMcpToolIndex.set(argumentsHash, existingList);
-                          }
-                        }
-                      }
-                    } else if (isFileChange) {
-                      const toolId =
-                        (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-                      const timestamp = new Date();
-                      const changes: Array<{
-                        path?: string;
-                        kind?: string;
-                        status?: string;
-                      }> = Array.isArray(item.changes) ? item.changes : [];
-
-                      const summaryLines = changes.map(change => {
-                        const changeRecord = change as Record<string, unknown>;
-                        const kind =
-                          (typeof changeRecord.kind === 'string' && changeRecord.kind) ||
-                          (typeof changeRecord.status === 'string' && changeRecord.status) ||
-                          'update';
-                        const pathValue =
-                          (typeof changeRecord.path === 'string' && changeRecord.path) ||
-                          (typeof changeRecord.file === 'string' && changeRecord.file) ||
-                          (typeof changeRecord.target === 'string' && changeRecord.target) ||
-                          'unknown file';
-                        const statusValue =
-                          change.status && change.status !== kind ? ` (${change.status})` : '';
-                        return `${kind}${statusValue}: ${pathValue}`;
-                      });
-                      const resultText =
-                        summaryLines.length > 0
-                          ? summaryLines.join('\n')
-                          : typeof item.text === 'string'
-                            ? item.text
-                            : 'Files modified.';
-
-                      const metadata: Record<string, unknown> = {
-                        provider: effectiveProvider,
-                        source: 'codex_file_change',
-                        sessionId: actualSessionId,
-                      };
-                      metadata.isExecuting = false;
-
-                      const argumentsPayload = {
-                        changes: changes.map(raw => {
-                          const change = raw as Record<string, unknown>;
-                          return {
-                            path:
-                              (typeof change.path === 'string' && change.path) ||
-                              (typeof change.file === 'string' && change.file) ||
-                              (typeof change.target === 'string' && change.target) ||
-                              undefined,
-                            kind: typeof change.kind === 'string' ? change.kind : undefined,
-                            status: typeof change.status === 'string' ? change.status : undefined,
-                          };
-                        }),
-                      };
-
-                      const existingIndex = toolExecutions.findIndex(
-                        tool => typeof tool?.id === 'string' && tool.id === toolId
-                      );
-
-                      if (existingIndex === -1) {
-                        toolExecutions.push({
-                          id: toolId,
-                          toolName: 'File Change',
-                          arguments: argumentsPayload,
-                          result: resultText,
-                          isError: false,
-                          timestamp,
-                          metadata,
-                          sessionId: actualSessionId,
-                        });
-                      } else {
-                        toolExecutions[existingIndex] = {
-                          ...toolExecutions[existingIndex],
-                          toolName: 'File Change',
-                          arguments: argumentsPayload,
-                          result: resultText,
-                          isError: false,
-                          timestamp,
-                          sessionId: actualSessionId,
-                          metadata: {
-                            ...(toolExecutions[existingIndex].metadata || {}),
-                            ...metadata,
-                          },
-                        };
-                      }
-
-                      safeWrite({
-                        type: 'tool_complete',
-                        data: {
-                          id: toolId,
-                          toolName: 'File Change',
-                          arguments: argumentsPayload,
-                          result: resultText,
-                          isError: false,
-                          timestamp,
-                          metadata,
-                        },
-                      });
-
-                      // Log to conversation for history parity
-                      try {
-                        const toolLogEntry = {
-                          role: 'tool',
-                          tool_name: 'File Change',
-                          tool_use_id: toolId,
-                          content: resultText,
-                          arguments: argumentsPayload,
-                          is_error: false,
-                          timestamp: timestamp.toISOString(),
-                          metadata: {
-                            provider: effectiveProvider,
-                            mode: 'one-shot',
-                          },
-                        };
-                        fs.appendFileSync(
-                          conversationLogPath,
-                          JSON.stringify(toolLogEntry) + '\n',
-                          'utf-8'
-                        );
-                      } catch (error) {
-                        console.warn(
-                          '⚠️  [ProviderInvocationRouter] Failed to log file change execution:',
-                          error
-                        );
-                      }
-                    } else if (isAssistantMessage && item.text) {
-                      // Assistant message - log immediately as separate message
-                      logAssistantMessage(item.text);
-                      assistantOutput += item.text;
-
-                      // Send SSE event for final assistant message
-                      safeWrite({
-                        type: 'message_added',
-                        message: {
-                          role: 'assistant',
-                          content: item.text,
-                          timestamp: new Date(),
-                        },
-                      });
-                    }
-                  } else if (event.type === 'item.started' && event.item) {
-                    // Tool execution started
-                    const item = event.item;
-                    const rawItemType =
-                      (typeof item.item_type === 'string' ? item.item_type : undefined) ??
-                      (typeof item.type === 'string' ? item.type : undefined) ??
-                      '';
-                    const normalizedItemType = rawItemType.toLowerCase();
-                    const isCommandExecution =
-                      normalizedItemType === 'command_execution' ||
-                      normalizedItemType === 'command_result' ||
-                      normalizedItemType === 'command' ||
-                      typeof item.command === 'string';
-                    const isMcpToolExecution =
-                      normalizedItemType === 'mcp_tool_execution' ||
-                      normalizedItemType === 'mcp_tool' ||
-                      typeof item.tool_name === 'string';
-                    const isFileChange =
-                      normalizedItemType === 'file_change' ||
-                      (Array.isArray(item.changes) && item.changes.length > 0);
-
-                    if (isCommandExecution) {
-                      const commandKey =
-                        (typeof item.id === 'string' && item.id) ||
-                        (typeof item.command === 'string' && item.command
-                          ? `command:${item.command}`
-                          : undefined) ||
-                        crypto.randomUUID();
-
-                      if (!blockedCommandIds.has(commandKey)) {
-                        blockedCommandIds.add(commandKey);
-                        handleBlockedCommandExecution({
-                          toolId: commandKey,
-                          commandText: typeof item.command === 'string' ? item.command : undefined,
-                        });
-                      }
-
-                      continue;
-                    }
-
-                    if (isMcpToolExecution || isFileChange) {
-                      const toolId =
-                        (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-                      const toolName = isFileChange ? 'File Change' : item.tool_name || 'Unknown';
-                      const toolArguments = isFileChange
-                        ? {
-                            changes: Array.isArray(item.changes)
-                              ? item.changes.map((raw: unknown) => {
-                                  const change = raw as Record<string, unknown>;
-                                  return {
-                                    path:
-                                      (typeof change.path === 'string' && change.path) ||
-                                      (typeof change.file === 'string' && change.file) ||
-                                      (typeof change.target === 'string' && change.target) ||
-                                      undefined,
-                                    kind:
-                                      (typeof change.kind === 'string' && change.kind) ||
-                                      (typeof change.status === 'string' && change.status) ||
-                                      undefined,
-                                  };
-                                })
-                              : [],
-                          }
-                        : item.arguments || {};
-                      const timestampIso =
-                        (typeof item.created_at === 'string' && item.created_at) ||
-                        new Date().toISOString();
-
-                      const metadata: Record<string, unknown> = {
-                        provider: effectiveProvider,
-                        source: isFileChange
-                          ? 'codex_file_change'
-                          : isMcpToolExecution
-                            ? 'codex_mcp'
-                            : 'codex_command',
-                        isExecuting: true,
-                        sessionId: actualSessionId,
-                      };
-
-                      let argumentsHash: string | undefined;
-                      if (isMcpToolExecution) {
-                        argumentsHash = computeArgumentsHash(toolArguments);
-                        if (argumentsHash) {
-                          metadata.argumentsHash = argumentsHash;
-
-                          const newEntry: CodexMcpToolStartInfo = {
-                            toolId,
-                            toolName,
-                            argumentsHash,
-                            startedAt: Date.now(),
-                          };
-                          const existingList = codexMcpToolIndex.get(argumentsHash);
-                          if (existingList) {
-                            existingList.push(newEntry);
-                          } else {
-                            codexMcpToolIndex.set(argumentsHash, [newEntry]);
-                          }
-                        }
-                      }
-
-                      const existingIndex = toolExecutions.findIndex(
-                        tool => typeof tool?.id === 'string' && tool.id === toolId
-                      );
-
-                      if (existingIndex === -1) {
-                        toolExecutions.push({
-                          id: toolId,
-                          toolName,
-                          arguments: toolArguments,
-                          result: null,
-                          isError: false,
-                          timestamp: new Date(timestampIso),
-                          metadata,
-                        });
-                      } else {
-                        toolExecutions[existingIndex] = {
-                          ...toolExecutions[existingIndex],
-                          toolName,
-                          arguments: toolArguments,
-                          result: null,
-                          isError: false,
-                          timestamp: new Date(timestampIso),
-                          metadata: {
-                            ...(toolExecutions[existingIndex].metadata || {}),
-                            ...metadata,
-                          },
-                        };
-                      }
-
-                      safeWrite({
-                        type: 'tool_start',
-                        data: {
-                          id: toolId,
-                          toolName,
-                          arguments: toolArguments,
-                          timestamp: timestampIso,
-                          metadata,
-                        },
-                      });
-                    }
+                  } catch (error) {
+                    console.warn(
+                      '⚠️ [ProviderInvocationRouter] Provider adapter failed to handle invocation event:',
+                      error
+                    );
                   }
                 }
-              } catch (parseError) {
-                if (parseError instanceof SyntaxError) {
-                  // Likely incomplete JSON chunk; restore to buffer and wait for more data
-                  jsonLineBuffer = rawLine + '\n' + jsonLineBuffer;
-                  awaitingJsonContinuation = true;
-                  break;
+
+                if (adapterEventHandled) {
+                  newlineIndex = jsonLineBuffer.indexOf('\n');
+                  continue;
                 }
-
-                console.warn('⚠️ [JSON Parse Error]', line, parseError);
-              }
-
-              newlineIndex = jsonLineBuffer.indexOf('\n');
-            }
-
-            if (!jsonLineBuffer.trim().length) {
-              awaitingJsonContinuation = false;
-            }
-          };
-
-          verboseLog(
-            `🎯 [ProviderInvocationRouter] About to attach stdout listener for ${effectiveProvider}`
-          );
-          invocationHandle.stdout.on('data', (data: string | Buffer) => {
-            const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-            appendProviderLog('stdout', chunk);
-            const preview = chunk.length > 200 ? `${chunk.slice(0, 200)}…` : chunk;
-            verboseLog(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
-            handleStdoutChunk(chunk);
-
-            // Handle backpressure: if response buffer is full, pause the stdout stream
-            if (res.writableLength > 1024 * 1024) {
-              // 1MB buffer threshold
-              if (typeof (invocationHandle.stdout as any).pause === 'function') {
-                (invocationHandle.stdout as any).pause();
-                verboseLog('⏸️ [ProviderInvocationRouter] Paused stdout due to backpressure');
-
-                // Resume when response drains
-                const onDrain = () => {
-                  if (typeof (invocationHandle.stdout as any).resume === 'function') {
-                    (invocationHandle.stdout as any).resume();
-                    verboseLog('▶️ [ProviderInvocationRouter] Resumed stdout after drain');
-                  }
-                  res.off('drain', onDrain);
-                };
-                res.once('drain', onDrain);
-              }
-            }
-          });
-
-          // Stream stderr chunks in real-time
-          invocationHandle.stderr.on('data', (data: string | Buffer) => {
-            const rawErrorChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-            const chunk = stripAnsi(rawErrorChunk);
-            appendProviderLog('stderr', rawErrorChunk);
-
-            // JSON mode: stderr is only for debug logs, don't send to frontend
-            // All important events (tool executions, output) come through stdout as JSON
-            verboseLog(`⚠️ [stderr:${effectiveProvider}]`, chunk.replace(/\n/g, '\\n'));
-          });
-
-          // Clean up function for bypassPermissionsModeAccepted flag
-          const cleanupBypassFlag = () => {
-            if (effectiveProvider === 'claude') {
-              try {
-                const claudeConfigPath = path.join(os.homedir(), '.claude.json');
-                if (fs.existsSync(claudeConfigPath)) {
-                  const configContent = fs.readFileSync(claudeConfigPath, 'utf-8');
-                  const config = JSON.parse(configContent);
-
-                  if (config.projects?.[sessionPath]?.bypassPermissionsModeAccepted) {
-                    delete config.projects[sessionPath].bypassPermissionsModeAccepted;
-                    fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
-                    verboseLog('📄 Removed bypassPermissionsModeAccepted flag from ~/.claude.json');
-                  }
-                }
-              } catch (error) {
-                console.warn('⚠️  Failed to clean up bypassPermissionsModeAccepted flag:', error);
-              }
-            }
-          };
 
           let resourcesCleaned = false;
           const cleanupResources = () => {
@@ -2722,19 +2315,21 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               );
             });
 
+            const providerLogStream = adapterRuntimeState
+              .providerLogStream as fs.WriteStream | null | undefined;
             if (providerLogStream) {
               try {
-                providerLogStream?.write(
-                  `=== Codex invocation ended ${new Date().toISOString()} (exitCode=${childExitCode ?? 'unknown'}) ===\n`
+                providerLogStream.write(
+                  `=== ${providerAdapter.displayName ?? effectiveProvider} invocation ended ${new Date().toISOString()} (exitCode=${childExitCode ?? 'unknown'}) ===\n`
                 );
-                providerLogStream?.end();
+                providerLogStream.end();
               } catch (error) {
                 console.warn(
                   '⚠️ [ProviderInvocationRouter] Failed to close provider log stream:',
                   error
                 );
               } finally {
-                providerLogStream = null;
+                adapterRuntimeState.providerLogStream = null;
               }
             }
 
@@ -2751,8 +2346,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             pendingToolFileTimers.forEach(timer => clearTimeout(timer));
             pendingToolFileTimers.clear();
-            processedToolFiles.clear();
-
             cleanupBypassFlag();
           };
 
@@ -2771,36 +2364,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             childExitSignal = signal;
 
             const duration = Date.now() - startTime;
-
-            if (isCodexProvider) {
-              if (codexLineBuffer.trim()) {
-                processCodexOutputLine(codexLineBuffer);
-                codexLineBuffer = '';
-              }
-
-              if (codexPendingTool && codexPendingTool.resultLines.length > 0) {
-                const parsed = safeParseJson(codexPendingTool.resultLines.join('\n'));
-                finalizeCodexTool(
-                  codexPendingTool,
-                  parsed ?? codexPendingTool.resultLines.join('\n')
-                );
-                codexPendingTool = null;
-              }
-            }
-
-            if (isClaudeProvider) {
-              const snapshot = (pendingClaudeSnapshot || stripAnsi(claudeBuffer).trim()) ?? '';
-              if (snapshot && snapshot !== lastClaudeThinkingSnapshot) {
-                lastClaudeThinkingSnapshot = snapshot;
-                safeWrite({
-                  type: 'thinking_full_replace',
-                  data: snapshot,
-                  provider: effectiveProvider,
-                });
-              }
-              pendingClaudeSnapshot = null;
-              claudeBuffer = '';
-            }
 
             cleanupResources();
 
@@ -2832,24 +2395,21 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             let assistantResponse = assistantOutput;
 
-            if (isCodexProvider) {
-              const finalMessage = extractFinalCodexMessage(assistantOutput);
-              if (finalMessage) {
-                assistantResponse = finalMessage;
-                const finalForEvent = stripAnsi(finalMessage).replace(/[\s\u00A0]+$/, '');
-                if (finalForEvent.trim()) {
-                  safeWrite({ type: 'output', data: `${finalForEvent}\n` });
+            if (
+              adapterContext &&
+              typeof providerAdapter.handleProcessExit === 'function'
+            ) {
+              try {
+                const exitResult = providerAdapter.handleProcessExit(adapterContext);
+                if (exitResult?.assistantResponse) {
+                  assistantResponse = exitResult.assistantResponse;
                 }
+              } catch (error) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Provider adapter failed during process exit handling:',
+                  error
+                );
               }
-            }
-
-            if (isClaudeProvider && lastClaudeThinkingSnapshot) {
-              assistantResponse = lastClaudeThinkingSnapshot;
-              safeWrite({
-                type: 'thinking_full_replace',
-                data: lastClaudeThinkingSnapshot,
-                provider: effectiveProvider,
-              });
             }
 
             // Assistant messages are now logged immediately as they arrive (see logAssistantMessage)

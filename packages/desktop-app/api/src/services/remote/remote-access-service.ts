@@ -18,7 +18,7 @@ import {
 } from '../core/oauth-storage-schema';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
-import { TunnelProvider, TryCloudflareTunnelProvider } from './providers';
+import { TunnelProvider, TryCloudflareTunnelProvider } from './tunnel-providers';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
