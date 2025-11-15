@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import * as path from 'path';
 import { container } from 'tsyringe';
-import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
+import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/utils/tool-event-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
@@ -411,10 +411,10 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
       // Annotate even if captures failed, so the tool action appears in frame history
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
-          const { LiveStreamActionService } = await import(
-            '../../../../live-stream/live-stream-action-service'
+          const { LiveStreamControllerService } = await import(
+            '../../../../live-stream/live-stream-controller-service'
           );
-          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamControllerService = container.resolve(LiveStreamControllerService);
 
           // Annotate windows - use captures if successful, otherwise use prioritizedWindows
           const windowsToAnnotate = captures.length > 0 ? captures : prioritizedWindows;
@@ -454,12 +454,13 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
             };
 
             // Annotate the app stream
-            await liveStreamActionService.annotateLiveStreamWithAction(
-              context.agentId,
-              context.sessionId,
-              appStreamId,
-              annotationResult
-            );
+            await streamControllerService.annotateStreamAction({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+              streamId: appStreamId,
+              streamType: 'app',
+              toolResult: annotationResult,
+            });
 
             // Also annotate the desktop stream (for desktop full screen view)
             // Find which display contains the window's center point
@@ -483,12 +484,13 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
                       displayId: display.id,
                       metadata: finalResult._meta,
                     });
-                    await liveStreamActionService.annotateLiveStreamWithAction(
-                      context.agentId,
-                      context.sessionId,
-                      desktopStreamId,
-                      annotationResult
-                    );
+                    await streamControllerService.annotateStreamAction({
+                      agentId: context.agentId,
+                      sessionId: context.sessionId,
+                      streamId: desktopStreamId,
+                      streamType: 'desktop',
+                      toolResult: annotationResult,
+                    });
                     console.log(
                       `✅ [AppVisualAnalysis] Annotated desktop stream ${desktopStreamId} for display ${display.id}`
                     );
@@ -538,7 +540,7 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
     }
     try {
       const liveStreamStateService =
-        container.resolve<LiveStreamStateService>(LiveStreamStateService);
+        container.resolve<StreamStateRepository>(StreamStateRepository);
       const targets = windows.length > 0 ? windows : [{ id: 'window:0:0' }];
       for (const window of targets) {
         // Ensure windowId is the full identifier string, not just the numeric ID

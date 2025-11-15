@@ -25,7 +25,7 @@ import { MacOSDesktopAutomation } from '../tool/first-party-providers/desktop/pl
 import { WindowsDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/windows/WindowsDesktopAutomation';
 import { LinuxDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation';
 import { DesktopCapturerService } from './desktop-capturer-service';
-import { LiveStreamStateService } from '../live-stream/live-stream-state-service';
+import { StreamStateRepository } from '../live-stream/stream-state-repository';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -44,19 +44,19 @@ export class DesktopService {
   private storageManager: FileStorageManager;
   private automationPrewarmPromise: Promise<void> | null = null;
   public desktopCapturerService: DesktopCapturerService | null = null;
-  private liveStreamStateService: LiveStreamStateService | null = null;
+  private liveStreamStateService: StreamStateRepository | null = null;
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
     desktopCapturerService?: DesktopCapturerService,
-    @inject(LiveStreamStateService) liveStreamStateService?: LiveStreamStateService
+    @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository
   ) {
     this.storageManager = storageManager;
     this.desktopCapturerService = desktopCapturerService || null;
     this.liveStreamStateService =
       liveStreamStateService ??
-      (container.isRegistered(LiveStreamStateService)
-        ? container.resolve(LiveStreamStateService)
+      (container.isRegistered(StreamStateRepository)
+        ? container.resolve(StreamStateRepository)
         : null);
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();

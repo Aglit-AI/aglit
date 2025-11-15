@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
+import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
@@ -229,11 +229,11 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
           const { deriveDesktopStreamId } = await import(
             '../../../../provider/utils/tool-event-utils'
           );
-          const { LiveStreamActionService } = await import(
-            '../../../../live-stream/live-stream-action-service'
+          const { LiveStreamControllerService } = await import(
+            '../../../../live-stream/live-stream-controller-service'
           );
           const { container } = await import('tsyringe');
-          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamControllerService = container.resolve(LiveStreamControllerService);
 
           // Annotate each display's stream
           for (const displayId of displayIds) {
@@ -241,12 +241,13 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
               displayId,
               metadata: finalResult._meta,
             });
-            await liveStreamActionService.annotateLiveStreamWithAction(
-              context.agentId,
-              context.sessionId,
+            await streamControllerService.annotateStreamAction({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
               streamId,
-              finalResult
-            );
+              streamType: 'desktop',
+              toolResult: finalResult,
+            });
           }
         } catch (error: any) {
           console.warn(
@@ -455,11 +456,11 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
         const { deriveDesktopStreamId } = await import(
           '../../../../provider/utils/tool-event-utils'
         );
-        const { LiveStreamActionService } = await import(
-          '../../../../live-stream/live-stream-action-service'
+        const { LiveStreamControllerService } = await import(
+          '../../../../live-stream/live-stream-controller-service'
         );
         const { container } = await import('tsyringe');
-        const liveStreamActionService = container.resolve(LiveStreamActionService);
+        const streamControllerService = container.resolve(LiveStreamControllerService);
 
         // Annotate each display's stream
         for (const displayId of displayIds) {
@@ -467,12 +468,13 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
             displayId,
             metadata: finalResult._meta,
           });
-          await liveStreamActionService.annotateLiveStreamWithAction(
-            context.agentId,
-            context.sessionId,
+          await streamControllerService.annotateStreamAction({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
             streamId,
-            finalResult
-          );
+            streamType: 'desktop',
+            toolResult: finalResult,
+          });
         }
       } catch (error: any) {
         console.warn(
@@ -503,7 +505,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
 
     try {
       const liveStreamStateService =
-        container.resolve<LiveStreamStateService>(LiveStreamStateService);
+        container.resolve<StreamStateRepository>(StreamStateRepository);
       const state = liveStreamStateService.loadState(context.agentId, context.sessionId);
       const entries = Object.entries(state ?? {});
 

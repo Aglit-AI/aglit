@@ -1,11 +1,12 @@
 import { BrowserService } from '../../core/browser-service';
-import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
+import { StreamStateRepository } from '../../live-stream/stream-state-repository';
+import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import {
-    BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS,
-    BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS,
-    BROWSER_STREAM_SAMPLE_RATE_DEFAULT,
-    BROWSER_STREAM_SAMPLE_RATE_FOCUSED,
-    FrameThrottleState,
+  BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS,
+  BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS,
+  BROWSER_STREAM_SAMPLE_RATE_DEFAULT,
+  BROWSER_STREAM_SAMPLE_RATE_FOCUSED,
+  FrameThrottleState,
 } from '../utils/stream-throttle';
 import { deriveBrowserStreamId } from '../utils/tool-event-utils';
 import { InvocationStreamRegistry } from './stream-registry';
@@ -18,7 +19,8 @@ export interface BrowserStreamControllerDeps {
   sessionId: string;
   streamRegistry: InvocationStreamRegistry;
   browserService?: BrowserService;
-  liveStreamStateService: LiveStreamStateService;
+  liveStreamStateService: StreamStateRepository;
+  streamControllerService: LiveStreamControllerService;
   browserFrameThrottle: Map<string, FrameThrottleState>;
   clearFrameThrottle: (map: Map<string, FrameThrottleState>, key: string) => void;
   enqueueFrameEmission: (
@@ -47,6 +49,7 @@ export const createBrowserStreamController = (
     streamRegistry,
     browserService,
     liveStreamStateService,
+    streamControllerService,
     browserFrameThrottle,
     clearFrameThrottle,
     enqueueFrameEmission,
@@ -224,12 +227,12 @@ export const createBrowserStreamController = (
 
                     // Update state snapshot with frame path and URL
                     try {
-                      liveStreamStateService.persistLiveStreamSnapshot(
+                      await streamControllerService.persistStreamSnapshot({
                         agentId,
                         sessionId,
                         streamId,
-                        {
-                          streamType: 'browser',
+                        streamType: 'browser',
+                        snapshot: {
                           title: toolLabel,
                           status: 'running',
                           updatedAt: now,
@@ -244,8 +247,8 @@ export const createBrowserStreamController = (
                               previewCapturedAt: now,
                             },
                           },
-                        }
-                      );
+                        },
+                      });
                     } catch (snapshotError) {
                       console.warn(
                         `⚠️ [BrowserStreamController] Failed to update snapshot for ${streamId}:`,

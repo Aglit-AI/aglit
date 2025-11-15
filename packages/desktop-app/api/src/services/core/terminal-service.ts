@@ -10,8 +10,7 @@ import { promisify } from 'util';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { LiveStreamBroadcaster } from '../live-stream/live-stream-broadcaster';
-import { LiveStreamStateService } from '../live-stream/live-stream-state-service';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
@@ -285,8 +284,8 @@ export class TerminalService {
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject('ContainerBackendManager') private containerManager: ContainerBackendManager,
     @inject('WarmSessionManager') private warmSessionManager: WarmSessionManager,
-    @inject(LiveStreamBroadcaster) private readonly liveStreamBroadcaster: LiveStreamBroadcaster,
-    @inject(LiveStreamStateService) private readonly liveStreamStateService: LiveStreamStateService
+    @inject(LiveStreamControllerService)
+    private readonly liveStreamControllerService: LiveStreamControllerService
   ) {
     this.storageManager = storageManager;
     console.log(
@@ -3625,7 +3624,11 @@ This README is generated once per session and provides guidance for analyzing te
       );
     }
 
-    await this.liveStreamBroadcaster.publish(context.agentId, context.sessionId, payload);
+    await this.liveStreamControllerService.publishEvent(
+      context.agentId,
+      context.sessionId,
+      payload
+    );
   }
 
   private async handleLiveStreamChunk(session: TerminalSession, chunk: string): Promise<void> {
@@ -3651,12 +3654,12 @@ This README is generated once per session and provides guidance for analyzing te
 
       // Persist the numbered terminal title to state.json so it survives app restarts
       if (context.agentId && context.sessionId) {
-        this.liveStreamStateService.persistLiveStreamSnapshot(
-          context.agentId,
-          context.sessionId,
-          context.streamId,
-          {
-            streamType: 'terminal',
+        void this.liveStreamControllerService.persistStreamSnapshot({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          streamId: context.streamId,
+          streamType: 'terminal',
+          snapshot: {
             title: context.streamName, // This is the numbered title like "Terminal #1"
             status: 'running',
             updatedAt: Date.now(),
@@ -3672,8 +3675,8 @@ This README is generated once per session and provides guidance for analyzing te
                 terminalStreamId: context.streamId,
               },
             },
-          }
-        );
+          },
+        });
       }
     }
 
@@ -3774,17 +3777,17 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Persist the final state as "ended" while keeping the numbered title
     if (context.agentId && context.sessionId) {
-      this.liveStreamStateService.persistLiveStreamSnapshot(
-        context.agentId,
-        context.sessionId,
-        context.streamId,
-        {
-          streamType: 'terminal',
+      void this.liveStreamControllerService.persistStreamSnapshot({
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        streamId: context.streamId,
+        streamType: 'terminal',
+        snapshot: {
           title: context.streamName,
           status: 'ended',
           updatedAt: Date.now(),
-        }
-      );
+        },
+      });
     }
 
     await this.publishTerminalEvent(session, {

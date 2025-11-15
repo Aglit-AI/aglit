@@ -15,8 +15,8 @@ import { TerminalService } from '../services/core/terminal-service';
 import { LiveStreamChannelRegistry } from '../services/live-stream/channels/live-stream-channel-registry';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { LiveStreamInteractivityService } from '../services/live-stream/live-stream-interactivity-service';
-import { LiveStreamStateService } from '../services/live-stream/live-stream-state-service';
-import { SessionReplayService } from '../services/live-stream/session-replay-service';
+import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 import { createExecuteInvocationHandler } from '../services/provider/execute-invocation-handler';
 import {
   SessionOrchestratorService,
@@ -40,10 +40,10 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 export interface ProviderInvocationRouterDependencies {
   agentManagementService?: AgentManagementService;
   sessionOrchestratorService?: SessionOrchestratorService;
-  liveStreamStateService?: LiveStreamStateService;
+  liveStreamStateService?: StreamStateRepository;
   liveStreamInteractivityService?: LiveStreamInteractivityService;
   liveStreamChannelRegistry?: LiveStreamChannelRegistry;
-  sessionReplayService?: SessionReplayService;
+  liveStreamControllerService?: LiveStreamControllerService;
   storageManager?: FileStorageManager;
   browserService?: BrowserService;
   desktopService?: DesktopService;
@@ -63,12 +63,13 @@ export function createProviderInvocationRouter(
   const sessionOrchestratorService =
     deps.sessionOrchestratorService || container.resolve(SessionOrchestratorService);
   const liveStreamStateService =
-    deps.liveStreamStateService || container.resolve(LiveStreamStateService);
+    deps.liveStreamStateService || container.resolve(StreamStateRepository);
   const liveStreamInteractivityService =
     deps.liveStreamInteractivityService || container.resolve(LiveStreamInteractivityService);
   const liveStreamChannelRegistry =
     deps.liveStreamChannelRegistry || container.resolve(LiveStreamChannelRegistry);
-  const sessionReplayService = deps.sessionReplayService || container.resolve(SessionReplayService);
+  const liveStreamControllerService =
+    deps.liveStreamControllerService || container.resolve(LiveStreamControllerService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
   const toolApprovalService = deps.toolApprovalService || container.resolve(ToolApprovalService);
@@ -165,7 +166,7 @@ export function createProviderInvocationRouter(
       toolsProviderService,
       liveStreamInteractivityService,
       liveStreamChannelRegistry,
-      sessionReplayService,
+      liveStreamControllerService,
       browserService,
       desktopService,
       terminalService,
@@ -382,7 +383,9 @@ export function createProviderInvocationRouter(
 
         if (!sessionId) {
           // SSE headers are already set by BaseRouter, so use SSE format for errors
-          res.write(`data: ${JSON.stringify({ type: 'error', error: 'Session ID is required' })}\n\n`);
+          res.write(
+            `data: ${JSON.stringify({ type: 'error', error: 'Session ID is required' })}\n\n`
+          );
           res.end();
           return;
         }
@@ -393,13 +396,17 @@ export function createProviderInvocationRouter(
 
         if (!session) {
           // SSE headers are already set by BaseRouter, so use SSE format for errors
-          res.write(`data: ${JSON.stringify({ type: 'error', error: `No active session found with ID: ${sessionId}` })}\n\n`);
+          res.write(
+            `data: ${JSON.stringify({ type: 'error', error: `No active session found with ID: ${sessionId}` })}\n\n`
+          );
           res.end();
           return;
         }
 
         // Note: BaseRouter already sets SSE headers for streaming: true endpoints
-        console.log(`✅ [SessionEventsStream] Client connected to session: ${sessionId}, streamId: ${session.streamId}`);
+        console.log(
+          `✅ [SessionEventsStream] Client connected to session: ${sessionId}, streamId: ${session.streamId}`
+        );
         verboseLog(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
 
         // Create event writer
@@ -412,9 +419,7 @@ export function createProviderInvocationRouter(
         // Subscribe to the session's stream
         const subscribed = addSubscriber(session.streamId, writeEvent);
         if (!subscribed) {
-          verboseLog(
-            `⚠️ [SessionEventsStream] Failed to subscribe to stream: ${session.streamId}`
-          );
+          verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${session.streamId}`);
           res.write(
             `data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to session events' })}\n\n`
           );
@@ -422,7 +427,9 @@ export function createProviderInvocationRouter(
           return;
         }
 
-        console.log(`✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`);
+        console.log(
+          `✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`
+        );
         verboseLog(
           `✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`
         );
@@ -485,7 +492,7 @@ export function createProviderInvocationRouter(
 
         setImmediate(async () => {
           try {
-            await sessionReplayService.finalizeSessionBeforeCancel({
+            await liveStreamControllerService.finalizeSessionBeforeCancel({
               sessionId,
               agentId: resolvedAgentId ?? undefined,
               browserService,

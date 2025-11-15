@@ -5,7 +5,7 @@ import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
 import type { BrowserToolMetadata } from '../../../core/browser-service';
-import { LiveStreamActionService } from '../../../live-stream/live-stream-action-service';
+import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../provider/utils/tool-event-utils';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
@@ -559,13 +559,14 @@ export abstract class BaseBrowserTool extends BaseTool {
         metadata: annotatedResult._meta as Record<string, unknown>,
       });
 
-      const liveStreamActionService = container.resolve(LiveStreamActionService);
-      await liveStreamActionService.annotateLiveStreamWithAction(
+      const streamControllerService = container.resolve(LiveStreamControllerService);
+      await streamControllerService.annotateStreamAction({
         agentId,
         sessionId,
         streamId,
-        annotatedResult
-      );
+        streamType: 'browser',
+        toolResult: annotatedResult,
+      });
     } catch (error) {
       console.warn('⚠️ [BaseBrowserTool] Failed to annotate browser action:', error);
     }

@@ -20,7 +20,6 @@ import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
 import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { SessionReplayService } from '../live-stream/session-replay-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
 import { deriveBrowserStreamId } from '../provider/utils/tool-event-utils';
 import { DesktopService } from './desktop-service';
@@ -391,8 +390,7 @@ export class BrowserService {
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject('DesktopService') private desktopService: DesktopService,
-    @inject(SessionReplayService) private sessionReplayService: SessionReplayService
+    @inject('DesktopService') private desktopService: DesktopService
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
@@ -8510,8 +8508,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Start screen recording by subscribing to the active screencast feed and piping frames
-   * through the SessionReplayService encoder.
+   * Start screen recording by subscribing to the active screencast feed. Frames are persisted
+   * through the live-stream controller pipeline rather than an ffmpeg encoder.
    */
   async startScreenRecording(sessionId: string, agentId: string): Promise<void> {
     const session = this.requireSession(sessionId);

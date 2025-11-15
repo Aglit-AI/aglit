@@ -1,10 +1,13 @@
 import { Request, Response } from 'express';
 
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
-import { LiveStreamStateService, type StreamLayoutState } from '../services/live-stream/live-stream-state-service';
+import {
+  StreamStateRepository,
+  type StreamLayoutState,
+} from '../services/live-stream/stream-state-repository';
 
 export interface SessionLayoutRouterDependencies {
-  liveStreamStateService: LiveStreamStateService;
+  liveStreamStateService: StreamStateRepository;
 }
 
 const sanitizeLayoutPayload = (payload: unknown): StreamLayoutState => {

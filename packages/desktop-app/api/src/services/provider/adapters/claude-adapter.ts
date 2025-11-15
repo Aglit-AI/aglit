@@ -718,4 +718,92 @@ export class ClaudeAdapter implements ProviderAdapter {
 
     return null;
   }
+
+  attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
+    // For Claude, we need to use stream-json input format
+    const cliArgs = [...sanitizedArgs.cliArgs];
+    let promptText: string | undefined;
+
+    // If in print mode, remove the prompt argument (last argument) and extract it
+    if (cliArgs.includes('--print')) {
+      // The prompt is the last argument after all flags
+      // Find the last argument that doesn't start with --
+      let promptIndex = -1;
+      for (let i = cliArgs.length - 1; i >= 0; i--) {
+        if (!cliArgs[i].startsWith('-')) {
+          promptIndex = i;
+          break;
+        }
+      }
+
+      if (promptIndex !== -1) {
+        promptText = cliArgs[promptIndex];
+        cliArgs.splice(promptIndex, 1);
+      }
+
+      // Ensure stream-json input format
+      const inputFormatIndex = cliArgs.findIndex(arg => arg === '--input-format');
+      if (inputFormatIndex !== -1) {
+        cliArgs[inputFormatIndex + 1] = 'stream-json';
+      } else {
+        cliArgs.push('--input-format', 'stream-json');
+      }
+
+      // Ensure stream-json output format
+      const outputFormatIndex = cliArgs.findIndex(arg => arg === '--output-format');
+      if (outputFormatIndex !== -1) {
+        cliArgs[outputFormatIndex + 1] = 'stream-json';
+      } else {
+        cliArgs.push('--output-format', 'stream-json');
+      }
+    }
+
+    return {
+      ...sanitizedArgs,
+      cliArgs,
+      imageAttachment: {
+        path: imagePath,
+        mimeType,
+        prompt: promptText,
+      },
+    };
+  }
+
+  buildStdinContent(imageAttachment: {
+    path: string;
+    mimeType: string;
+    prompt?: string;
+  }): string | null {
+    // For Claude with stream-json, build the structured message
+    const fs = require('fs');
+    try {
+      const imageData = fs.readFileSync(imageAttachment.path, { encoding: 'base64' });
+
+      const message = {
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: imageAttachment.prompt || 'Analyze this image',
+            },
+            {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: imageAttachment.mimeType,
+                data: imageData,
+              },
+            },
+          ],
+        },
+      };
+
+      return JSON.stringify(message) + '\n';
+    } catch (error) {
+      console.error('[ClaudeAdapter] Failed to read image for stdin:', error);
+      return null;
+    }
+  }
 }

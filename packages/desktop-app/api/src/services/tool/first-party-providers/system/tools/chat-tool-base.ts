@@ -213,6 +213,10 @@ export abstract class ChatInvocationTool extends BaseTool {
     sessionPath: string;
     prompt: string;
     agentConfig?: AgentConfig | null;
+    imageAttachment?: {
+      path: string;
+      mimeType: string;
+    };
   }): Promise<string> {
     const handle = await this.sessionOrchestrator.startInvocation({
       provider: params.provider,
@@ -222,6 +226,7 @@ export abstract class ChatInvocationTool extends BaseTool {
       prompt: params.prompt,
       workingDirectory: params.sessionPath,
       agentConfig: params.agentConfig,
+      imageAttachment: params.imageAttachment,
     });
 
     try {

@@ -26,13 +26,16 @@ interface SpawnInvocationOptions {
   displayCommand: string;
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
+  stdinContent?: string | null;
 }
 
 @injectable()
 export class ProviderInvocationService {
   private async retryWithDelay(attemptNumber: number): Promise<void> {
     const delay = attemptNumber * 500; // 500ms, 1000ms, 1500ms
-    verboseLog(`[ProviderInvocationService] Waiting ${delay}ms before retry attempt ${attemptNumber}...`);
+    verboseLog(
+      `[ProviderInvocationService] Waiting ${delay}ms before retry attempt ${attemptNumber}...`
+    );
     return new Promise(resolve => setTimeout(resolve, delay));
   }
 
@@ -98,9 +101,7 @@ export class ProviderInvocationService {
       }
     };
 
-    verboseLog(
-      `🚀 [ProviderInvocationService] Spawning child process for provider=${provider}`
-    );
+    verboseLog(`🚀 [ProviderInvocationService] Spawning child process for provider=${provider}`);
     verboseLog(`   Command: ${command}`);
     verboseLog(`   Args: ${args.join(' ')}`);
     verboseLog(`   CWD: ${cwd}`);
@@ -109,7 +110,9 @@ export class ProviderInvocationService {
     // This helps with intermittent MCP initialization failures
     const preSpawnDelay = parseInt(process.env.AGLIT_MCP_PRE_SPAWN_DELAY_MS || '100', 10);
     if (preSpawnDelay > 0) {
-      verboseLog(`[ProviderInvocationService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`);
+      verboseLog(
+        `[ProviderInvocationService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`
+      );
       const delayPromise = new Promise(resolve => setTimeout(resolve, preSpawnDelay));
       // Note: This is a sync delay using a sleep-like pattern
       const start = Date.now();
@@ -155,6 +158,17 @@ export class ProviderInvocationService {
 
     const isNonInteractive = args.includes('--print');
     if (child.stdin && isNonInteractive) {
+      // Write stdin content if provided (e.g., for Claude with stream-json images)
+      if (options.stdinContent) {
+        verboseLog(`🖼️  [ProviderInvocationService] Writing provider-specific stdin content`);
+        try {
+          child.stdin.write(options.stdinContent);
+          verboseLog(`✅ [ProviderInvocationService] Stdin content written successfully`);
+        } catch (error) {
+          console.error(`❌ [ProviderInvocationService] Failed to write stdin content:`, error);
+        }
+      }
+
       verboseLog(`🔒 [ProviderInvocationService] Closing stdin for non-interactive --print mode`);
       child.stdin.end();
     }
@@ -180,7 +194,9 @@ export class ProviderInvocationService {
 
     if (child.stdout) {
       child.stdout.setEncoding('utf8');
-      verboseLog(`🎯 [ProviderInvocationService] Attached stdout listener for provider=${provider}`);
+      verboseLog(
+        `🎯 [ProviderInvocationService] Attached stdout listener for provider=${provider}`
+      );
 
       child.stdout.on('data', (chunk: string | Buffer) => {
         respondToCursor(chunk);
@@ -209,7 +225,9 @@ export class ProviderInvocationService {
 
     if (child.stderr) {
       child.stderr.setEncoding('utf8');
-      verboseLog(`🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`);
+      verboseLog(
+        `🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`
+      );
 
       child.stderr.on('data', (chunk: string | Buffer) => {
         const payload = chunk.toString();

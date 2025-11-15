@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { DesktopService } from '../../../../core/desktop-service';
-import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
   AppleScriptTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
@@ -308,7 +308,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           const { deriveDesktopStreamId } = await import(
             '../../../../provider/utils/tool-event-utils'
           );
-          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamControllerService = container.resolve(LiveStreamControllerService);
 
           // If no windowId provided, get the frontmost window for this app
           let finalWindowId = originalWindowId ?? windowId;
@@ -341,12 +341,13 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
               windowId: finalWindowId,
               metadata: successResult._meta,
             });
-            await liveStreamActionService.annotateLiveStreamWithAction(
-              context.agentId,
-              context.sessionId,
-              appStreamId,
-              successResult
-            );
+            await streamControllerService.annotateStreamAction({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+              streamId: appStreamId,
+              streamType: 'app',
+              toolResult: successResult,
+            });
           } else {
             console.warn(
               `⚠️  [AppType] Skipping app stream annotation - no windowId available for ${bundleId}`
@@ -382,12 +383,13 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
                   displayId: targetDisplay.id,
                   metadata: successResult._meta,
                 });
-                await liveStreamActionService.annotateLiveStreamWithAction(
-                  context.agentId,
-                  context.sessionId,
-                  desktopStreamId,
-                  successResult
-                );
+                await streamControllerService.annotateStreamAction({
+                  agentId: context.agentId,
+                  sessionId: context.sessionId,
+                  streamId: desktopStreamId,
+                  streamType: 'desktop',
+                  toolResult: successResult,
+                });
                 console.log(
                   `✅ [AppType] Annotated desktop stream ${desktopStreamId} for display ${targetDisplay.id}`
                 );

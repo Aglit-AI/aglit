@@ -35,6 +35,10 @@ export interface ProviderInvocationRequest {
   additionalEnv?: Record<string, string>;
   workingDirectory?: string;
   toolCatalogSection?: string | null;
+  imageAttachment?: {
+    path: string;
+    mimeType: string;
+  };
 }
 
 export interface ProviderInvocationHandle {
@@ -794,6 +798,10 @@ export class SessionOrchestratorService {
     }
   }
 
+  getAdapter(provider: ProviderIdentifier): ProviderAdapter {
+    return this.getProviderAdapter(provider);
+  }
+
   handleStreamEvent(
     provider: ProviderIdentifier,
     event: any,
@@ -930,7 +938,17 @@ export class SessionOrchestratorService {
     });
 
     const adapter = this.getProviderAdapter(provider);
-    const sanitized = adapter.sanitizeArgs(providerArgs, effectivePrompt);
+    let sanitized = adapter.sanitizeArgs(providerArgs, effectivePrompt);
+
+    // Handle image attachment if provided
+    if (request.imageAttachment) {
+      sanitized = adapter.attachImage(
+        request.imageAttachment.path,
+        request.imageAttachment.mimeType,
+        sanitized
+      );
+    }
+
     const commandSpec = adapter.getCommandSpec(nodeExecutable, sanitized);
     const { commandExecutable, commandArgs } = commandSpec;
 
@@ -1088,6 +1106,11 @@ export class SessionOrchestratorService {
       }
     }
 
+    // Build stdin content if image attachment is present
+    const stdinContent = sanitized.imageAttachment
+      ? adapter.buildStdinContent(sanitized.imageAttachment)
+      : null;
+
     const handle = this.providerInvocationService.spawnInvocation({
       provider,
       command: commandExecutable,
@@ -1095,6 +1118,7 @@ export class SessionOrchestratorService {
       env: hostEnv,
       cwd,
       displayCommand,
+      stdinContent,
       cleanupFn: async () => {
         for (const cleanupCallback of cleanupCallbacks) {
           await cleanupCallback();

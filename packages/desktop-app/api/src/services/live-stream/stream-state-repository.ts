@@ -21,7 +21,7 @@ interface SnapshotRecordingAsset {
   turnIndex?: number;
 }
 
-interface SnapshotRecordingInfo {
+export interface SnapshotRecordingInfo {
   current?: SnapshotRecordingAsset | null;
   history?: SnapshotRecordingAsset[];
   pending?: boolean;
@@ -224,7 +224,7 @@ const ALLOWED_STREAM_TYPES = new Set([
 ]);
 
 @injectable()
-export class LiveStreamStateService {
+export class StreamStateRepository {
   // Increased from 20KB to 10MB to preserve complete terminal history
   // Terminal sessions can have extensive output that should be preserved for replay
   private static readonly MAX_LIVE_STREAM_TEXT_LENGTH = 10000000; // 10MB
@@ -274,7 +274,7 @@ export class LiveStreamStateService {
       return this.normalizeLegacyTerminalStateKeys(parsed);
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamStateService] Failed to read live stream state for ${agent}/${session}:`,
+        `⚠️ [StreamStateRepository] Failed to read live stream state for ${agent}/${session}:`,
         error
       );
       return {};
@@ -352,7 +352,7 @@ export class LiveStreamStateService {
       const normalizedStreamId = this.normalizeStreamIdentifier(streamId, incomingStreamType);
       if (!normalizedStreamId) {
         console.warn(
-          `⚠️ [LiveStreamStateService] Missing stream identifier for ${agent}/${session}/${streamId}`
+          `⚠️ [StreamStateRepository] Missing stream identifier for ${agent}/${session}/${streamId}`
         );
         return;
       }
@@ -388,7 +388,7 @@ export class LiveStreamStateService {
       const finalizedWithVideo = existingFinalized && existingMediaKind === 'video';
       if (!ALLOWED_STREAM_TYPES.has(incomingStreamType)) {
         console.warn(
-          `⚠️ [LiveStreamStateService] Ignoring unsupported stream type "${incomingStreamType}" for ${agent}/${session}/${streamId}`
+          `⚠️ [StreamStateRepository] Ignoring unsupported stream type "${incomingStreamType}" for ${agent}/${session}/${streamId}`
         );
         return;
       }
@@ -414,7 +414,7 @@ export class LiveStreamStateService {
 
       if (finalizedWithVideo && incomingMediaKind && incomingMediaKind !== 'video') {
         console.log(
-          `⏭️  [LiveStreamStateService] Preserving finalized video snapshot for ${agent}/${session}/${streamId}; ignoring ${incomingMediaKind} media update`
+          `⏭️  [StreamStateRepository] Preserving finalized video snapshot for ${agent}/${session}/${streamId}; ignoring ${incomingMediaKind} media update`
         );
         nextMedia = existing.media as LiveStreamMedia | undefined;
       }
@@ -519,8 +519,8 @@ export class LiveStreamStateService {
           : [existingText, incomingText].filter(text => text.length > 0).join('\n');
 
         const trimmedText =
-          combinedText.length > LiveStreamStateService.MAX_LIVE_STREAM_TEXT_LENGTH
-            ? combinedText.slice(-LiveStreamStateService.MAX_LIVE_STREAM_TEXT_LENGTH)
+          combinedText.length > StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH
+            ? combinedText.slice(-StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH)
             : combinedText;
         next.media = {
           kind: 'text',
@@ -545,11 +545,11 @@ export class LiveStreamStateService {
         next.media &&
         next.media.kind === 'text' &&
         typeof next.media.text === 'string' &&
-        next.media.text.length > LiveStreamStateService.MAX_LIVE_STREAM_TEXT_LENGTH
+        next.media.text.length > StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH
       ) {
         next.media = {
           ...next.media,
-          text: next.media.text.slice(-LiveStreamStateService.MAX_LIVE_STREAM_TEXT_LENGTH),
+          text: next.media.text.slice(-StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH),
         };
       }
 
@@ -558,7 +558,9 @@ export class LiveStreamStateService {
 
       // Preserve action-related metadata from existing state
       const existingMetadata =
-        existingMedia && typeof existingMedia.metadata === 'object' && existingMedia.metadata !== null
+        existingMedia &&
+        typeof existingMedia.metadata === 'object' &&
+        existingMedia.metadata !== null
           ? (existingMedia.metadata as Record<string, unknown>)
           : {};
 
@@ -593,7 +595,7 @@ export class LiveStreamStateService {
       // Debug: Log action history preservation
       if (mediaMetadataRecord.actionHistory) {
         console.log(
-          `🔍 [LiveStreamStateService] mediaMetadataRecord has actionHistory:`,
+          `🔍 [StreamStateRepository] mediaMetadataRecord has actionHistory:`,
           `${Array.isArray(mediaMetadataRecord.actionHistory) ? mediaMetadataRecord.actionHistory.length : 'not an array'} entries`
         );
       }
@@ -721,38 +723,13 @@ export class LiveStreamStateService {
       if (normalizedRecordingInfo?.history && normalizedRecordingInfo.history.length > 0) {
         const sharedRecordingMetadata: Record<string, unknown> = {};
 
-        const metadataStringKeys = [
-          'streamKind',
-          'streamMode',
-          'streamLabel',
-          'streamSanitizedId',
-          'desktopAppleBundleId',
-          'appBundleId',
-          'bundleId',
-          'browserId',
-          'tabId',
-          'pageId',
-          'targetId',
-          'windowId',
-          'windowIdentifier',
-        ] as const;
-        const metadataNumberKeys = [
-          'windowIndex',
-          'windowNumber',
-          'displayId',
-          'turnIndex',
-        ] as const;
-
-        for (const key of metadataStringKeys) {
-          const value = (mediaMetadataRecord as Record<string, unknown>)[key];
-          if (typeof value === 'string' && value.trim().length > 0) {
-            sharedRecordingMetadata[key] = value;
-          }
-        }
-
-        for (const key of metadataNumberKeys) {
-          const value = (mediaMetadataRecord as Record<string, unknown>)[key];
-          if (typeof value === 'number' && Number.isFinite(value)) {
+        for (const [key, value] of Object.entries(mediaMetadataRecord)) {
+          if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.length > 0) {
+              sharedRecordingMetadata[key] = trimmed;
+            }
+          } else if (typeof value === 'number' && Number.isFinite(value)) {
             sharedRecordingMetadata[key] = value;
           }
         }
@@ -791,7 +768,7 @@ export class LiveStreamStateService {
       // Debug: Log final metadata before assignment
       if (mediaMetadataRecord.actionHistory) {
         console.log(
-          `✅ [LiveStreamStateService] Final mediaMetadataRecord DOES have actionHistory (${
+          `✅ [StreamStateRepository] Final mediaMetadataRecord DOES have actionHistory (${
             Array.isArray(mediaMetadataRecord.actionHistory)
               ? mediaMetadataRecord.actionHistory.length
               : 'not an array'
@@ -799,7 +776,7 @@ export class LiveStreamStateService {
         );
       } else if ((next.media as any)?.metadata?.actionHistory) {
         console.log(
-          `⚠️ [LiveStreamStateService] Incoming metadata had actionHistory but mediaMetadataRecord does NOT!`
+          `⚠️ [StreamStateRepository] Incoming metadata had actionHistory but mediaMetadataRecord does NOT!`
         );
       }
 
@@ -820,7 +797,7 @@ export class LiveStreamStateService {
       this.syncSnapshotWithRemote(agent, session, normalizedStreamId, next);
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamStateService] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,
+        `⚠️ [StreamStateRepository] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,
         error
       );
     }
@@ -850,13 +827,13 @@ export class LiveStreamStateService {
       return;
     }
 
-    const timer = setTimeout(flush, LiveStreamStateService.STATE_WRITE_DEBOUNCE_MS);
+    const timer = setTimeout(flush, StreamStateRepository.STATE_WRITE_DEBOUNCE_MS);
     this.pendingStateWrites.set(cacheKey, { timer, state });
   }
 
   private writeStateToDisk(agent: string, session: string, state: Record<string, any>): void {
     const { statePath } = this.getStatePaths(agent, session);
-    LiveStreamStateService.enqueueFileWrite(
+    StreamStateRepository.enqueueFileWrite(
       `state:${statePath}`,
       async () => {
         const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
@@ -866,7 +843,7 @@ export class LiveStreamStateService {
       },
       error => {
         console.warn(
-          `⚠️ [LiveStreamStateService] Failed to persist live stream state for ${agent}/${session}:`,
+          `⚠️ [StreamStateRepository] Failed to persist live stream state for ${agent}/${session}:`,
           error
         );
       }
@@ -961,7 +938,7 @@ export class LiveStreamStateService {
       const latestPath = path.join(streamDir, `latest.${extension}`);
       const timestamp = Date.now();
 
-      LiveStreamStateService.enqueueFileWrite(
+      StreamStateRepository.enqueueFileWrite(
         `frame:${assetPath}`,
         async () => {
           await fs.promises.mkdir(path.dirname(assetPath), { recursive: true });
@@ -975,7 +952,7 @@ export class LiveStreamStateService {
         },
         error => {
           console.warn(
-            `⚠️ [LiveStreamStateService] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
+            `⚠️ [StreamStateRepository] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
             error
           );
         }
@@ -984,7 +961,7 @@ export class LiveStreamStateService {
       return { path: sessionUri, mimeType, localPath: assetPath };
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamStateService] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
+        `⚠️ [StreamStateRepository] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
         error
       );
       return null;
@@ -1054,7 +1031,7 @@ export class LiveStreamStateService {
       // Write back
       await fs.promises.writeFile(metadataPath, JSON.stringify(metadata, null, 2));
     } catch (error) {
-      console.warn(`⚠️ [LiveStreamStateService] Failed to store frame timestamp:`, error);
+      console.warn(`⚠️ [StreamStateRepository] Failed to store frame timestamp:`, error);
     }
   }
 
@@ -1084,7 +1061,7 @@ export class LiveStreamStateService {
 
     // Find all pending frame write promises for this stream
     const pendingPromises: Promise<unknown>[] = [];
-    for (const [key, promise] of LiveStreamStateService.fileWriteQueues.entries()) {
+    for (const [key, promise] of StreamStateRepository.fileWriteQueues.entries()) {
       if (key.startsWith(`frame:${framesDir}`)) {
         pendingPromises.push(promise);
       }
@@ -1095,12 +1072,12 @@ export class LiveStreamStateService {
     }
 
     console.log(
-      `⏳ [LiveStreamStateService] Waiting for ${pendingPromises.length} pending frame writes for ${streamId}...`
+      `⏳ [StreamStateRepository] Waiting for ${pendingPromises.length} pending frame writes for ${streamId}...`
     );
 
     // Wait for all pending writes to complete
     await Promise.all(pendingPromises.map(p => p.catch(() => undefined)));
-    console.log(`✅ [LiveStreamStateService] All frame writes completed for ${streamId}`);
+    console.log(`✅ [StreamStateRepository] All frame writes completed for ${streamId}`);
   }
 
   /**
@@ -1152,7 +1129,7 @@ export class LiveStreamStateService {
       return frames;
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamStateService] Failed to collect frame metadata for ${agent}/${session}/${streamId}:`,
+        `⚠️ [StreamStateRepository] Failed to collect frame metadata for ${agent}/${session}/${streamId}:`,
         error
       );
       return [];
@@ -1172,7 +1149,7 @@ export class LiveStreamStateService {
       return sanitizeLayoutStateRecord(JSON.parse(raw));
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamStateService] Failed to load stream layout for ${agent}/${session}:`,
+        `⚠️ [StreamStateRepository] Failed to load stream layout for ${agent}/${session}:`,
         error
       );
       return null;
@@ -1201,7 +1178,7 @@ export class LiveStreamStateService {
       fs.writeFileSync(layoutPath, JSON.stringify(payload, null, 2), 'utf-8');
     } catch (error) {
       console.warn(
-        `⚠️ [LiveStreamStateService] Failed to persist stream layout for ${agent}/${session}:`,
+        `⚠️ [StreamStateRepository] Failed to persist stream layout for ${agent}/${session}:`,
         error
       );
     }
@@ -1225,7 +1202,7 @@ export class LiveStreamStateService {
         asset.recordingPath.trim().length === 0
       ) {
         console.warn(
-          `⚠️ [LiveStreamStateService] promoteRecordingAsset called with invalid asset for ${streamId}`
+          `⚠️ [StreamStateRepository] promoteRecordingAsset called with invalid asset for ${streamId}`
         );
         return;
       }
@@ -1234,13 +1211,13 @@ export class LiveStreamStateService {
       const existingSnapshot = currentState?.[streamId];
       if (!existingSnapshot) {
         console.warn(
-          `⚠️ [LiveStreamStateService] No existing snapshot found for ${streamId} during promotion`
+          `⚠️ [StreamStateRepository] No existing snapshot found for ${streamId} during promotion`
         );
         return;
       }
 
       console.log(
-        `🔄 [LiveStreamStateService] Promoting recording asset for ${streamId}: ${asset.recordingPath}`
+        `🔄 [StreamStateRepository] Promoting recording asset for ${streamId}: ${asset.recordingPath}`
       );
 
       const now = Date.now();
@@ -1330,10 +1307,10 @@ export class LiveStreamStateService {
       });
 
       console.log(
-        `✅ [LiveStreamStateService] Successfully promoted recording to video snapshot for ${streamId}, status: ended`
+        `✅ [StreamStateRepository] Successfully promoted recording to video snapshot for ${streamId}, status: ended`
       );
     } catch (error) {
-      console.warn('⚠️ [LiveStreamStateService] Failed to promote recording asset:', error);
+      console.warn('⚠️ [StreamStateRepository] Failed to promote recording asset:', error);
     }
   }
 
@@ -1359,7 +1336,7 @@ export class LiveStreamStateService {
         return container.resolve<RemoteAccessService>('RemoteAccessService');
       }
     } catch (error) {
-      console.warn('⚠️ [LiveStreamStateService] Failed to resolve RemoteAccessService:', error);
+      console.warn('⚠️ [StreamStateRepository] Failed to resolve RemoteAccessService:', error);
     }
     return null;
   }
@@ -1399,10 +1376,10 @@ export class LiveStreamStateService {
       if (cacheEntry) {
         const interval = now - cacheEntry.lastSentAt;
         const unchanged = cacheEntry.lastHash === snapshotHash;
-        if (unchanged && interval < LiveStreamStateService.REMOTE_SNAPSHOT_MIN_INTERVAL_MS) {
+        if (unchanged && interval < StreamStateRepository.REMOTE_SNAPSHOT_MIN_INTERVAL_MS) {
           return;
         }
-        if (!unchanged && interval < LiveStreamStateService.REMOTE_SNAPSHOT_MIN_INTERVAL_MS / 4) {
+        if (!unchanged && interval < StreamStateRepository.REMOTE_SNAPSHOT_MIN_INTERVAL_MS / 4) {
           return;
         }
       }
@@ -1512,7 +1489,7 @@ export class LiveStreamStateService {
     task: () => Promise<void>,
     onError?: (error: unknown) => void
   ): void {
-    const previous = LiveStreamStateService.fileWriteQueues.get(key) ?? Promise.resolve();
+    const previous = StreamStateRepository.fileWriteQueues.get(key) ?? Promise.resolve();
     const next = previous
       .catch(() => undefined)
       .then(task)
@@ -1520,10 +1497,10 @@ export class LiveStreamStateService {
         if (onError) {
           onError(error);
         } else {
-          console.warn('⚠️ [LiveStreamStateService] File write failed:', error);
+          console.warn('⚠️ [StreamStateRepository] File write failed:', error);
         }
       });
-    LiveStreamStateService.fileWriteQueues.set(key, next);
+    StreamStateRepository.fileWriteQueues.set(key, next);
   }
 }
 

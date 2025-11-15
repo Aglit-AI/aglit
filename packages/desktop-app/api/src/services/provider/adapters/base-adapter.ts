@@ -5,6 +5,11 @@ export interface SanitizedArgs {
   isInteractive: boolean;
   interactivePreferred: boolean;
   sandboxBehavior?: 'bypass' | 'sandbox';
+  imageAttachment?: {
+    path: string;
+    mimeType: string;
+    prompt?: string; // The text prompt to send with the image
+  };
 }
 
 export interface CommandSpec {
@@ -37,6 +42,42 @@ export interface StreamEventContext {
   appendAssistantOutput: (chunk: string) => void;
 }
 
+export interface AdapterInvocationContext {
+  agentId: string;
+  sessionId: string;
+  sessionPath: string;
+  toolUseDir: string;
+  conversationLogPath: string;
+  safeWrite: (payload: Record<string, unknown>) => void;
+  logAssistantMessage: (
+    content: string,
+    options?: { metadata?: Record<string, unknown>; skipConversationLog?: boolean }
+  ) => void;
+  appendAssistantOutput: (chunk: string) => void;
+  getAssistantOutput: () => string;
+  requestAbortDueToToolError: (toolName?: string) => void;
+  verboseLog: (...args: Parameters<typeof console.log>) => void;
+  runtimeState: Record<string, unknown>;
+}
+
+export interface InvocationStartPayload {
+  prompt?: string;
+  conversationPrefill?: string | null;
+}
+
+export interface ToolFileEventPayload {
+  filename: string;
+}
+
+export interface StdoutChunkPayload {
+  raw: string;
+  stripped: string;
+}
+
+export interface ProcessExitResult {
+  assistantResponse?: string;
+}
+
 export interface StreamEventResult {
   handled: boolean;
   suppressDefault?: boolean;
@@ -56,6 +97,7 @@ export interface EnvironmentContext {
  */
 export interface ProviderAdapter {
   readonly provider: ProviderIdentifier;
+  readonly displayName?: string;
 
   /**
    * Sanitize and prepare CLI arguments for the provider
@@ -103,4 +145,50 @@ export interface ProviderAdapter {
    * Optional hook to normalize provider-specific streaming events
    */
   handleStreamEvent?(event: any, context: StreamEventContext): StreamEventResult | null;
+
+  /**
+   * Attach an image to the provider invocation
+   * Returns modified args/config for the provider to handle the image
+   */
+  attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs;
+
+  /**
+   * Write initial stdin content for non-interactive mode with image attachments
+   * Returns the content to write, or null if no stdin write needed
+   */
+  buildStdinContent(imageAttachment: {
+    path: string;
+    mimeType: string;
+    prompt?: string;
+  }): string | null;
+
+  /**
+   * Optional hook invoked when an invocation is about to start
+   */
+  handleInvocationStart?(payload: InvocationStartPayload, context: AdapterInvocationContext): void;
+
+  /**
+   * Optional hook invoked when a tool file is updated
+   */
+  handleToolFileUpdate?(payload: ToolFileEventPayload, context: AdapterInvocationContext): void;
+
+  /**
+   * Optional hook to decide whether to drop a plain text line from stdout
+   */
+  shouldFilterPlainTextLine?(line: string, context: AdapterInvocationContext): boolean;
+
+  /**
+   * Optional hook invoked for each stdout chunk
+   */
+  handleStdoutChunk?(payload: StdoutChunkPayload, context: AdapterInvocationContext): void;
+
+  /**
+   * Optional hook invoked for provider-emitted JSON events
+   */
+  handleInvocationEvent?(event: any, context: AdapterInvocationContext): StreamEventResult | null;
+
+  /**
+   * Optional hook invoked when the provider process exits
+   */
+  handleProcessExit?(context: AdapterInvocationContext): ProcessExitResult | void;
 }

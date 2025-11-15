@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { BrowserService } from '../../../../core/browser-service';
-import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
@@ -244,14 +244,15 @@ Session: ${metadata.sessionId}`;
       const annotationSessionId = sessionId ?? context?.sessionId;
       if (annotationAgentId && annotationSessionId && browserId) {
         try {
-          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamControllerService = container.resolve(LiveStreamControllerService);
           const streamId = deriveBrowserStreamId(annotationSessionId, { browserId });
-          await liveStreamActionService.annotateLiveStreamWithAction(
-            annotationAgentId,
-            annotationSessionId,
+          await streamControllerService.annotateStreamAction({
+            agentId: annotationAgentId,
+            sessionId: annotationSessionId,
             streamId,
-            finalResult
-          );
+            streamType: 'browser',
+            toolResult: finalResult,
+          });
         } catch (error) {
           console.warn('⚠️  [BrowserClick] Failed to annotate live stream:', error);
         }

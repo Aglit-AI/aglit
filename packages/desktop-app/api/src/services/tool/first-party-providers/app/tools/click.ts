@@ -3,7 +3,7 @@ import { container } from 'tsyringe';
 import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { DesktopService } from '../../../../core/desktop-service';
-import { LiveStreamActionService } from '../../../../live-stream/live-stream-action-service';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
@@ -454,7 +454,7 @@ export class AppClickTool extends BaseDesktopTool {
           const { deriveDesktopStreamId } = await import(
             '../../../../provider/utils/tool-event-utils'
           );
-          const liveStreamActionService = container.resolve(LiveStreamActionService);
+          const streamControllerService = container.resolve(LiveStreamControllerService);
 
           // If no windowId provided, get the frontmost window for this app
           let finalWindowId = originalWindowId ?? windowId;
@@ -481,12 +481,13 @@ export class AppClickTool extends BaseDesktopTool {
               windowId: finalWindowId,
               metadata: finalResult._meta,
             });
-            await liveStreamActionService.annotateLiveStreamWithAction(
-              context.agentId,
-              context.sessionId,
-              appStreamId,
-              finalResult
-            );
+            await streamControllerService.annotateStreamAction({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+              streamId: appStreamId,
+              streamType: 'app',
+              toolResult: finalResult,
+            });
           } else {
             console.warn(
               `⚠️  [AppClick] Skipping app stream annotation - no windowId available for ${bundleId}`
@@ -518,12 +519,13 @@ export class AppClickTool extends BaseDesktopTool {
                 displayId: targetDisplay.id,
                 metadata: finalResult._meta,
               });
-              await liveStreamActionService.annotateLiveStreamWithAction(
-                context.agentId,
-                context.sessionId,
-                desktopStreamId,
-                finalResult
-              );
+              await streamControllerService.annotateStreamAction({
+                agentId: context.agentId,
+                sessionId: context.sessionId,
+                streamId: desktopStreamId,
+                streamType: 'desktop',
+                toolResult: finalResult,
+              });
               console.log(
                 `✅ [AppClick] Annotated desktop stream ${desktopStreamId} for display ${targetDisplay.id}`
               );

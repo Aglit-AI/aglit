@@ -11,9 +11,9 @@ import {
 import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from '../desktop/types';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
-import { LiveStreamActionService } from '../../../live-stream/live-stream-action-service';
 import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
 import { container } from 'tsyringe';
+import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 
 // Import app-specific tools
 import { AppClickTool } from './tools/click';
@@ -233,13 +233,14 @@ export class AppProvider implements FirstPartyToolProvider {
         _meta: metadata,
       };
 
-      const liveStreamActionService = container.resolve(LiveStreamActionService);
-      await liveStreamActionService.annotateLiveStreamWithAction(
+      const streamControllerService = container.resolve(LiveStreamControllerService);
+      await streamControllerService.annotateStreamAction({
         agentId,
         sessionId,
         streamId,
-        annotatedResult
-      );
+        streamType: 'app',
+        toolResult: annotatedResult,
+      });
     } catch (error) {
       logger.warn('⚠️ [AppProvider] Failed to annotate live stream action:', error);
     }
