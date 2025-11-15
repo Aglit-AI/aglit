@@ -3,7 +3,7 @@ import { DesktopCapturerService } from '../../core/desktop-capturer-service';
 import { DesktopService } from '../../core/desktop-service';
 import { FileStorageManager } from '../../core/file-storage-manager';
 import { StreamStateRepository } from '../../live-stream/stream-state-repository';
-import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
+import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
 import { resolveDesktopMediaLocalPath } from './stream-controller-utils';

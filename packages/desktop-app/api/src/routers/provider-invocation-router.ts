@@ -14,7 +14,6 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal-service';
 import { LiveStreamChannelRegistry } from '../services/live-stream/channels/live-stream-channel-registry';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
-import { LiveStreamInteractivityService } from '../services/live-stream/live-stream-interactivity-service';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 import { createExecuteInvocationHandler } from '../services/provider/execute-invocation-handler';
@@ -41,7 +40,6 @@ export interface ProviderInvocationRouterDependencies {
   agentManagementService?: AgentManagementService;
   sessionOrchestratorService?: SessionOrchestratorService;
   liveStreamStateService?: StreamStateRepository;
-  liveStreamInteractivityService?: LiveStreamInteractivityService;
   liveStreamChannelRegistry?: LiveStreamChannelRegistry;
   liveStreamControllerService?: LiveStreamControllerService;
   storageManager?: FileStorageManager;
@@ -64,8 +62,6 @@ export function createProviderInvocationRouter(
     deps.sessionOrchestratorService || container.resolve(SessionOrchestratorService);
   const liveStreamStateService =
     deps.liveStreamStateService || container.resolve(StreamStateRepository);
-  const liveStreamInteractivityService =
-    deps.liveStreamInteractivityService || container.resolve(LiveStreamInteractivityService);
   const liveStreamChannelRegistry =
     deps.liveStreamChannelRegistry || container.resolve(LiveStreamChannelRegistry);
   const liveStreamControllerService =
@@ -164,7 +160,6 @@ export function createProviderInvocationRouter(
       storageManager,
       toolApprovalService,
       toolsProviderService,
-      liveStreamInteractivityService,
       liveStreamChannelRegistry,
       liveStreamControllerService,
       browserService,

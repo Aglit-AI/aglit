@@ -1,49 +1,39 @@
 import * as crypto from 'crypto';
-import { Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
-import { AgentConfig } from '@aglit-ai/types';
+import type { AgentConfig } from '@aglit-ai/types';
 
-import { LiveStreamChannelRegistry } from '../live-stream/channels/live-stream-channel-registry';
-import { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
-import { LiveStreamInteractivityService } from '../live-stream/live-stream-interactivity-service';
-import { StreamStateRepository } from '../live-stream/stream-state-repository';
+import type { LiveStreamChannelRegistry } from '../live-stream/channels/live-stream-channel-registry';
+import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
+import type { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { ChatContextBuilder } from '../session/chat-context-builder';
 import type { AdapterInvocationContext } from './adapters/base-adapter';
-import { stripAnsi } from './utils/ansi-utils';
 import { handleReconnection } from './handlers/reconnect-handler';
-import { FrameThrottleState } from './utils/stream-throttle';
-import {
-  isAppToolEvent,
-  isBrowserToolEvent,
-  isDesktopToolEvent,
-  resolveToolIdentifier,
-} from './utils/tool-event-utils';
+import { stripAnsi } from './utils/ansi-utils';
 
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from '../../utils/session-config-utils';
 import { buildSystemPromptWithAssets } from '../agent/agent-asset-utils';
-import { AgentManagementService } from '../agent/agent-management-service';
-import { ToolApprovalService } from '../agent/tool-approval-service';
-import { ApiKeyService } from '../auth/api-key-service';
-import { BrowserService } from '../core/browser-service';
-import { DesktopCapturerService } from '../core/desktop-capturer-service';
-import { DesktopService } from '../core/desktop-service';
-import { FileStorageManager } from '../core/file-storage-manager';
-import { TerminalService } from '../core/terminal-service';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import type { AgentManagementService } from '../agent/agent-management-service';
+import type { ToolApprovalService } from '../agent/tool-approval-service';
+import type { ApiKeyService } from '../auth/api-key-service';
+import type { BrowserService } from '../core/browser-service';
+import type { DesktopCapturerService } from '../core/desktop-capturer-service';
+import type { DesktopService } from '../core/desktop-service';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import type { TerminalService } from '../core/terminal-service';
+import type { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import type { SessionOrchestratorService } from '../session/session-orchestrator-service';
 import {
   broadcastToSubscribers,
   getActiveProviderInvocations,
-  getProviderInvocationEntry,
   ProviderInvocationHandle,
   registerProviderInvocation,
-  SessionOrchestratorService,
   unregisterProviderInvocation,
 } from '../session/session-orchestrator-service';
-import { SessionQueueService } from '../session/session-queue-service';
+import type { SessionQueueService } from '../session/session-queue-service';
 import { emitEventToSession } from './provider-invocation-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -51,7 +41,18 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 
-// Legacy global output clamps removed; individual tools manage their own payload sizes.
+/**
+ * Normalize provider names from UI/user settings to backend provider identifiers
+ * Maps: 'anthropic' -> 'claude', 'openai' -> 'codex'
+ */
+const normalizeProvider = (provider: string | undefined): 'claude' | 'codex' | undefined => {
+  if (!provider) return undefined;
+  const normalized = provider.toLowerCase();
+  if (normalized === 'anthropic') return 'claude';
+  if (normalized === 'openai') return 'codex';
+  if (normalized === 'claude' || normalized === 'codex') return normalized as 'claude' | 'codex';
+  return undefined; // Unknown provider
+};
 
 export interface ExecuteInvocationHandlerDependencies {
   agentManagementService: AgentManagementService;
@@ -59,7 +60,6 @@ export interface ExecuteInvocationHandlerDependencies {
   storageManager: FileStorageManager;
   toolApprovalService: ToolApprovalService;
   toolsProviderService: any;
-  liveStreamInteractivityService: LiveStreamInteractivityService;
   liveStreamChannelRegistry: LiveStreamChannelRegistry;
   liveStreamControllerService: LiveStreamControllerService;
   browserService?: BrowserService;
@@ -79,32 +79,19 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
     storageManager,
     toolApprovalService,
     toolsProviderService,
-    liveStreamInteractivityService,
-    liveStreamChannelRegistry,
+    // liveStreamChannelRegistry,      // kept in deps for API compatibility
     liveStreamControllerService,
     browserService,
     desktopService,
     terminalService,
     desktopCapturerService,
     apiKeyService,
-    liveStreamStateService,
-    liveStreamEventStore,
+    // liveStreamStateService,
+    // liveStreamEventStore,
     sessionQueueService,
   } = deps;
-  const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
-  /**
-   * Normalize provider names from UI/user settings to backend provider identifiers
-   * Maps: 'anthropic' -> 'claude', 'openai' -> 'codex'
-   */
-  const normalizeProvider = (provider: string | undefined): 'claude' | 'codex' | undefined => {
-    if (!provider) return undefined;
-    const normalized = provider.toLowerCase();
-    if (normalized === 'anthropic') return 'claude';
-    if (normalized === 'openai') return 'codex';
-    if (normalized === 'claude' || normalized === 'codex') return normalized as 'claude' | 'codex';
-    return undefined; // Unknown provider
-  };
+  const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
   const queueProcessingSessions = new Set<string>();
 
@@ -220,11 +207,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       }
 
       const reader = queueResponse.body.getReader();
+      // Drain the SSE stream; actual events will be handled by the SSE endpoint.
+      // We just need to consume it so the request completes.
+      // eslint-disable-next-line no-constant-condition
       while (true) {
         const { done } = await reader.read();
-        if (done) {
-          break;
-        }
+        if (done) break;
       }
 
       await sessionQueueService.markCompleted(agentId, sessionId, claimed.id);
@@ -245,11 +233,15 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
     verboseLog('🎯 [ProviderInvocationRouter] Request params:', req.params);
     verboseLog('🎯 [ProviderInvocationRouter] Request body:', req.body);
 
+    // Ensure SSE headers
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+
     let queuedMessageFinalized = false;
     let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
 
     try {
-      const providerDebug = process.env.AGLIT_PROVIDER_DEBUG === '1';
       const { agentId } = req.params;
       const {
         provider: rawProvider,
@@ -259,7 +251,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         streamId,
         suppressUserMessageLog,
         reconnect,
-      } = req.body;
+      } = req.body ?? {};
 
       const queuedMessageId =
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
@@ -273,23 +265,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           `🔄 [ProviderInvocationRouter] Normalized provider '${rawProvider}' -> '${provider}'`
         );
       }
-      const enableBrowserStreamFlag = Boolean(
-        typeof req.body?.enableBrowserStream === 'boolean'
-          ? req.body.enableBrowserStream
-          : req.body?.enableBrowserStreaming
-      );
-      const enableAppStreamFlag = Boolean(
-        typeof req.body?.enableAppStream === 'boolean'
-          ? req.body.enableAppStream
-          : typeof req.body?.enableDesktopStream === 'boolean'
-            ? req.body.enableDesktopStream
-            : typeof req.body?.enableAppStreaming === 'boolean'
-              ? req.body.enableAppStreaming
-              : req.body?.enableDesktopStreaming
-      );
 
       // Check for API key if x-api-key header is present (for remote access)
-      const apiKey = req.headers['x-api-key'] as string;
+      const apiKey = req.headers['x-api-key'] as string | undefined;
       if (apiKey) {
         verboseLog('🔐 [ProviderInvocationRouter] API key provided, validating...');
         const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
@@ -318,7 +296,10 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         verboseLog('   Raw provider:', rawProvider);
         // Send error as SSE event
         res.write(
-          `data: ${JSON.stringify({ type: 'error', error: 'Valid provider (claude/anthropic or codex/openai) and query are required' })}\n\n`
+          `data: ${JSON.stringify({
+            type: 'error',
+            error: 'Valid provider (claude/anthropic or codex/openai) and query are required',
+          })}\n\n`
         );
         res.end();
         return;
@@ -367,8 +348,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         }
       };
 
-      const originalQuery: string = query;
-
       let agentConfig: AgentConfig | undefined;
       try {
         const fetched = await agentManagementService.getAgent(agentId);
@@ -381,13 +360,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       }
 
       // Provider/Model Precedence:
-      // When explicitly provided via CLI/API request, those take precedence over agent config.
-      // This allows users to override agent defaults when needed (e.g., testing with different providers).
-      // Agent config serves as a fallback only when no explicit provider/model is specified.
       const agentProvider = agentConfig?.provider as 'claude' | 'codex' | undefined;
       const agentModel = agentConfig?.model;
 
-      // CLI/API provider argument takes precedence over agent configuration
       const effectiveProviderForAgent = provider || agentProvider || 'claude';
       const effectiveModelForAgent = model || agentModel;
 
@@ -412,2097 +387,558 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         toolCatalogSection
       );
       const agentVersion = agentConfig?.version ?? null;
+      void agentVersion; // currently unused in simplified handler
 
-      // Execute CLI with streaming output
-      await new Promise<void>(resolve => {
-        const { spawn } = require('child_process');
-        const nodeExecutable = PathManager.getNodeExecutablePath();
-        const fs = require('fs');
+      // Ensure session directory
+      const sessionPath = storageManager.getFullFilePath([
+        'agents',
+        agentId,
+        'sessions',
+        actualSessionId,
+      ]);
+      if (!fs.existsSync(sessionPath)) {
+        fs.mkdirSync(sessionPath, { recursive: true });
+      }
 
-        // Use StorageManager to get the correct session path
-        const sessionPath = storageManager.getFullFilePath([
-          'agents',
-          agentId,
-          'sessions',
-          actualSessionId,
-        ]);
-        const sessionDirectoryAlreadyExisted = fs.existsSync(sessionPath);
+      // Append session context, if any
+      const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+      let sessionContextValue: string | null = null;
 
-        if (!sessionDirectoryAlreadyExisted) {
-          fs.mkdirSync(sessionPath, { recursive: true });
-        }
-
-        let pendingSystemMessage: string | null = null;
-
-        const sessionConfigPath = path.join(sessionPath, 'session-config.json');
-        type SessionConfig = {
-          provider: 'claude' | 'codex';
-          model?: string | null;
-          agentVersion?: number | null;
-          createdAt: string;
-          updatedAt: string;
-          context?: string | null;
-        };
-
-        const normalizeModel = (value: unknown): string | undefined => {
-          if (typeof value !== 'string') {
-            return undefined;
+      if (fs.existsSync(sessionConfigPath)) {
+        try {
+          const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
+          const parsed = JSON.parse(rawConfig) as { context?: string | null };
+          if (typeof parsed.context === 'string') {
+            sessionContextValue = parsed.context;
+          } else if (parsed.context === null) {
+            sessionContextValue = null;
           }
-          const trimmed = value.trim();
-          return trimmed.length > 0 ? trimmed : undefined;
-        };
-
-        const requestedModel = normalizeModel(effectiveModelForAgent);
-
-        let effectiveProvider = effectiveProviderForAgent as 'claude' | 'codex';
-        let effectiveModel = requestedModel;
-
-        let sessionContextValue: string | null = null;
-
-        const persistSessionConfig = (config: SessionConfig) => {
-          const payload: SessionConfig = {
-            ...config,
-            context: config.context !== undefined ? config.context : (sessionContextValue ?? null),
-            updatedAt: new Date().toISOString(),
-          };
-          fs.writeFileSync(sessionConfigPath, JSON.stringify(payload, null, 2), 'utf-8');
-          return payload;
-        };
-
-        let sessionConfig: SessionConfig | null = null;
-
-        if (fs.existsSync(sessionConfigPath)) {
-          try {
-            const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
-            const parsed = JSON.parse(rawConfig) as Partial<SessionConfig>;
-
-            if (typeof parsed.context === 'string') {
-              sessionContextValue = parsed.context;
-            } else if (parsed.context === null) {
-              sessionContextValue = null;
-            }
-
-            let storedProvider: 'claude' | 'codex' | undefined;
-            if (parsed.provider && ['claude', 'codex'].includes(parsed.provider)) {
-              storedProvider = parsed.provider as 'claude' | 'codex';
-            }
-
-            const desiredProvider = effectiveProvider;
-            if (!storedProvider) {
-              storedProvider = desiredProvider;
-            } else if (storedProvider !== desiredProvider) {
-              verboseLog(
-                `ℹ️ [ProviderInvocationRouter] Updating session provider from ${storedProvider} to ${desiredProvider}`
-              );
-              storedProvider = desiredProvider;
-            }
-
-            effectiveProvider = storedProvider;
-            parsed.provider = storedProvider;
-
-            if (typeof parsed.model === 'string' && parsed.model.trim().length > 0) {
-              effectiveModel = parsed.model.trim();
-            } else if (effectiveModel) {
-              parsed.model = effectiveModel;
-            }
-
-            const createdAt =
-              typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString();
-
-            sessionConfig = persistSessionConfig({
-              provider: effectiveProvider,
-              model: parsed.model ?? null,
-              agentVersion,
-              createdAt,
-              updatedAt: createdAt,
-              context: sessionContextValue ?? null,
-            });
-          } catch (configError) {
-            console.warn(
-              '⚠️ [ProviderInvocationRouter] Failed to read session-config.json, regenerating:',
-              configError
-            );
-            const createdAt = new Date().toISOString();
-            sessionContextValue = sessionContextValue ?? null;
-            sessionConfig = persistSessionConfig({
-              provider: effectiveProvider,
-              model: effectiveModel ?? null,
-              agentVersion,
-              createdAt,
-              updatedAt: createdAt,
-              context: sessionContextValue,
-            });
-          }
-        } else {
-          const createdAt = new Date().toISOString();
-          sessionContextValue = sessionContextValue ?? null;
-          sessionConfig = persistSessionConfig({
-            provider: effectiveProvider,
-            model: effectiveModel ?? null,
-            agentVersion,
-            createdAt,
-            updatedAt: createdAt,
-            context: sessionContextValue,
-          });
-        }
-
-        const sessionContextForPrompt =
-          typeof sessionContextValue === 'string' ? sessionContextValue.trim() : null;
-        systemPromptForSession = appendSessionContext(
-          systemPromptForSession,
-          sessionContextForPrompt
-        );
-
-        if (effectiveModel && effectiveModel !== requestedModel) {
-          verboseLog(
-            `ℹ️ [ProviderInvocationRouter] Enforcing existing session model ${effectiveModel}${requestedModel ? ` (requested ${requestedModel})` : ''}`
+        } catch (configError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to read existing session-config.json:',
+            configError
           );
         }
+      }
 
-        verboseLog('🚀 [ProviderInvocationRouter] Provider (effective):', effectiveProvider);
-        if (effectiveModel) {
-          verboseLog('🚀 [ProviderInvocationRouter] Model (effective):', effectiveModel);
-        }
+      const sessionContextForPrompt =
+        typeof sessionContextValue === 'string' ? sessionContextValue.trim() : null;
+      systemPromptForSession = appendSessionContext(
+        systemPromptForSession,
+        sessionContextForPrompt
+      );
 
-        const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-        let hasConversationHistory = false;
+      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
-        if (sessionDirectoryAlreadyExisted) {
-          try {
-            if (fs.existsSync(conversationLogPath)) {
-              const conversationStat = fs.statSync(conversationLogPath);
-              hasConversationHistory = conversationStat.size > 0;
-            }
-          } catch (conversationStatError) {
-            console.warn(
-              '⚠️ [ProviderInvocationRouter] Failed to inspect existing conversation log:',
-              conversationStatError
-            );
-          }
-        }
-
-        // Build conversation history prefill for both Claude and Codex
-        const buildConversationPrefill = (providerName: string): string | null => {
-          const TOOL_RESPONSE_PREVIEW_LIMIT = 500;
-          try {
-            const fsSync = require('fs');
-
-            if (!fsSync.existsSync(conversationLogPath)) {
-              return null;
-            }
-
-            const raw = fsSync.readFileSync(conversationLogPath, 'utf-8').trim();
-            if (!raw) {
-              return null;
-            }
-
-            const lines = raw.split(/\r?\n/);
-            const transcriptParts: string[] = [];
-
-            for (const line of lines) {
-              if (!line.trim()) {
-                continue;
-              }
-
-              try {
-                const entry = JSON.parse(line);
-                if (!entry || typeof entry !== 'object') {
-                  continue;
-                }
-
-                const role = typeof entry.role === 'string' ? entry.role.toLowerCase() : '';
-                const isToolEntry = role === 'tool';
-                const roleLabel =
-                  role === 'assistant'
-                    ? 'Assistant'
-                    : role === 'user'
-                      ? 'User'
-                      : isToolEntry
-                        ? 'Tool'
-                        : 'System';
-
-                let content = '';
-                if (typeof entry.content === 'string') {
-                  content = entry.content;
-                } else if (Array.isArray(entry.content)) {
-                  content = entry.content
-                    .map((chunk: any) => (typeof chunk?.text === 'string' ? chunk.text : ''))
-                    .filter(Boolean)
-                    .join('\n');
-                }
-
-                if (!content.trim()) {
-                  continue;
-                }
-
-                if (isToolEntry && content.length > TOOL_RESPONSE_PREVIEW_LIMIT) {
-                  content =
-                    content.slice(0, TOOL_RESPONSE_PREVIEW_LIMIT) +
-                    '… [tool output truncated to 500 chars]';
-                }
-
-                transcriptParts.push(`${roleLabel}: ${content}`);
-              } catch (parseError) {
-                // Skip invalid lines
-              }
-            }
-
-            if (transcriptParts.length === 0) {
-              return null;
-            }
-
-            const transcript = transcriptParts.join('\n');
-            return [
-              `You are resuming an ongoing Aglit ${providerName} session.`,
-              'Use the following conversation transcript to continue seamlessly:',
-              '',
-              transcript,
-              '',
-              'Continue the conversation naturally from this context.',
-            ].join('\n');
-          } catch (error) {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Failed to build ${providerName} conversation prefill:`,
-              error
-            );
-            return null;
-          }
+      // Log user message to conversation.jsonl (unless suppressed)
+      if (!suppressUserMessageLog) {
+        const userLogEntry = {
+          role: 'user',
+          content: query,
+          timestamp: new Date().toISOString(),
+          metadata: {
+            provider: effectiveProviderForAgent,
+            mode: 'one-shot',
+            ...(effectiveModelForAgent ? { model: effectiveModelForAgent } : {}),
+          },
         };
+        try {
+          fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
+          verboseLog('📝 [ProviderInvocationRouter] Logged user message to conversation.jsonl');
+        } catch (error) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to log user message to conversation.jsonl:',
+            error
+          );
+        }
+      } else {
+        verboseLog(
+          '🔇 [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
+        );
+      }
 
-        const conversationPrefill = hasConversationHistory
-          ? buildConversationPrefill(effectiveProvider === 'claude' ? 'Claude' : 'Codex')
+      const startTime = Date.now();
+      const registryStreamId = streamId || actualSessionId;
+
+      const safeWrite = (event: Record<string, unknown>) => {
+        try {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          }
+        } catch (writeError) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to write SSE event:', writeError);
+        }
+
+        // Broadcast to any additional subscribers
+        try {
+          broadcastToSubscribers(registryStreamId, event);
+        } catch (broadcastError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to broadcast SSE event:',
+            broadcastError
+          );
+        }
+      };
+
+      // Send start event
+      safeWrite({
+        type: 'start',
+        sessionId: actualSessionId,
+        agentId,
+      });
+
+      // Effective prompt: system prompt + context + user query
+      const promptParts: string[] = [];
+      if (systemPromptForSession) {
+        promptParts.push(`System: ${systemPromptForSession}`);
+      }
+      if (sessionContextForPrompt) {
+        promptParts.push(sessionContextForPrompt);
+      }
+      promptParts.push(String(query));
+      const effectivePrompt = promptParts.join('\n\n');
+
+      const streamControllers =
+        liveStreamControllerService && (browserService || desktopService || desktopCapturerService)
+          ? liveStreamControllerService.createSessionStreamControllers({
+              agentId,
+              sessionId: actualSessionId,
+              safeWrite: payload => safeWrite(payload),
+              browserService,
+              desktopService,
+              desktopCapturerService,
+            })
           : null;
 
-        if (conversationPrefill) {
-          verboseLog(
-            `📜 [ProviderInvocationRouter] Conversation prefill built (${conversationPrefill.length} chars)`
-          );
+      const handleToolStreamEvent = (event: any) => {
+        if (!streamControllers || !event || typeof event !== 'object') {
+          return;
+        }
+        const eventType = typeof event.type === 'string' ? event.type : '';
+        if (!eventType) {
+          return;
+        }
+        const eventData =
+          event.data && typeof event.data === 'object'
+            ? (event.data as Record<string, unknown>)
+            : null;
+        if (!eventData) {
+          return;
+        }
+        const toolName =
+          typeof eventData.toolName === 'string'
+            ? eventData.toolName
+            : typeof eventData.name === 'string'
+              ? eventData.name
+              : '';
+        if (!toolName) {
+          return;
         }
 
-        // Build the effective query with conversation history and/or system prompt
-        let effectiveQuery = query;
-        const promptParts: string[] = [];
-        if (systemPromptForSession) {
-          promptParts.push(`System: ${systemPromptForSession}`);
+        if (toolName.startsWith('1p_browser_')) {
+          if (eventType === 'tool_start') {
+            void streamControllers.browser.startBrowserStream(eventData);
+          } else if (eventType === 'tool_result' || eventType === 'tool_complete') {
+            void streamControllers.browser.stopBrowserStream();
+          } else if (eventType === 'tool_error') {
+            void streamControllers.browser.stopBrowserStream('error');
+          }
         }
-        if (conversationPrefill) {
-          promptParts.push(conversationPrefill);
+      };
+
+      const stopAllStreams = (reason?: string) => {
+        if (!streamControllers) {
+          return;
         }
-        promptParts.push(query);
-        effectiveQuery = promptParts.join('\n\n');
+        void streamControllers.browser.stopBrowserStream(reason);
+      };
 
-        if (!['claude', 'codex'].includes(effectiveProvider)) {
-          throw new Error(`Unknown provider: ${effectiveProvider}`);
-        }
-
-        // Ensure provider invocation runs inside the session directory so all tools share it
-        const workingDir = path.resolve(sessionPath);
-
+      await new Promise<void>(resolve => {
         sessionOrchestratorService
           .startInvocation({
-            provider: effectiveProvider,
+            provider: effectiveProviderForAgent,
             agentId,
             sessionId: actualSessionId,
             sessionPath,
-            prompt: effectiveQuery,
+            prompt: effectivePrompt,
             agentConfig,
-            workingDirectory: workingDir,
+            workingDirectory: sessionPath,
             toolCatalogSection,
           })
-          .then(invocationHandle => {
-            startProviderInvocation(invocationHandle);
-          })
-          .catch(specError => {
-            console.error(
-              '❌ [ProviderInvocationRouter] Failed to create provider invocation spec:',
-              specError
-            );
-            const errorPayload = {
-              type: 'error',
-              error:
-                specError instanceof Error ? specError.message : 'Failed to create invocation spec',
-            };
-
-            if (!res.headersSent && !res.writableEnded) {
-              try {
-                res.write(`data: ${JSON.stringify(errorPayload)}\n\n`);
-              } catch (writeError) {
-                console.warn(
-                  '⚠️ [ProviderInvocationRouter] Failed to send invocation spec error:',
-                  writeError
-                );
-              }
-            }
-
-            if (!res.writableEnded) {
-              res.end();
-            }
-
-            resolve();
-          });
-
-        const startProviderInvocation = (invocationHandle: ProviderInvocationHandle) => {
-          const appPath = PathManager.getAppInstallationPath();
-          const providerAdapter = sessionOrchestratorService.getAdapter(effectiveProvider);
-          const adapterRuntimeState: Record<string, unknown> = {};
-          const toolUseDir = path.join(sessionPath, 'tool-use');
-          let adapterContext: AdapterInvocationContext | null = null;
-          let requestAbortDueToToolErrorRef: (toolName?: string) => void = () => undefined;
-
-          const appendProviderLog = (channel: 'stdout' | 'stderr', data: string) => {
-            if (!data) {
-              return;
-            }
-            const logStream = adapterRuntimeState.providerLogStream as
-              | fs.WriteStream
-              | null
-              | undefined;
-            if (!logStream) {
-              return;
-            }
+          .then((invocationHandle: ProviderInvocationHandle) => {
+            const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);
+            const toolUseDir = path.join(sessionPath, 'tool-use');
             try {
-              const timestamp = new Date().toISOString();
-              logStream.write(`[${channel.toUpperCase()} ${timestamp}] ${data}`);
-              if (!data.endsWith('\n')) {
-                logStream.write('\n');
-              }
-            } catch (error) {
-              console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to write provider log chunk:',
-                error
-              );
-            }
-          };
-
-          // Log the user's message to conversation.jsonl (unless suppressed)
-          if (!suppressUserMessageLog) {
-            const userLogEntry = {
-              role: 'user',
-              content: query,
-              timestamp: new Date().toISOString(),
-              metadata: {
-                provider: effectiveProvider,
-                mode: 'one-shot',
-                ...(effectiveModel ? { model: effectiveModel } : {}),
-              },
-            };
-            fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
-            verboseLog('📝 [ProviderInvocationRouter] Logged user message to conversation.jsonl');
-          } else {
-            verboseLog(
-              '🔇 [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
-            );
-          }
-
-          const startTime = Date.now();
-          let finished = false;
-          const spawnReadyTimeout: NodeJS.Timeout | null = null;
-          let assistantOutput = ''; // Accumulate assistant response for logging
-          const logAssistantMessage = (
-            content: string,
-            options?: {
-              metadata?: Record<string, unknown>;
-              skipConversationLog?: boolean;
-            }
-          ) => {
-            if (!content.trim()) return;
-
-            const baseMetadata: Record<string, unknown> = {
-              provider: effectiveProvider,
-              mode: 'one-shot',
-            };
-
-            const mergedMetadata =
-              options?.metadata && Object.keys(options.metadata).length > 0
-                ? { ...baseMetadata, ...options.metadata }
-                : baseMetadata;
-
-            if (options?.skipConversationLog) {
-              return;
-            }
-
-            try {
-              const assistantLogEntry = {
-                role: 'assistant',
-                content,
-                timestamp: new Date().toISOString(),
-                metadata: mergedMetadata,
-              };
-              fs.appendFileSync(
-                conversationLogPath,
-                JSON.stringify(assistantLogEntry) + '\n',
-                'utf-8'
-              );
-            } catch (error) {
-              console.warn('⚠️ [ProviderInvocationRouter] Failed to log assistant message:', error);
-            }
-          };
-          let primaryResponseClosed = false;
-          let primaryWriteFailed = false;
-          let terminationTimeout: NodeJS.Timeout | null = null;
-          let childExitCode: number | null = null;
-          let childExitSignal: NodeJS.Signals | null = null;
-          const autoStartBrowserStream = enableBrowserStreamFlag;
-          const autoStartDesktopStream = enableAppStreamFlag;
-          let browserStreamAutoStarted = false;
-          let completionDetails: { exitCode: number; duration: number } | null = null;
-          let sessionStopDispatched = false;
-          let agentRequestedStop = false;
-          let agentRequestedStopReason: string | null = null;
-          type CompletionCause = 'agent_stop' | 'provider_exit' | 'process_error' | 'manual_cancel';
-          let sessionCompletionCause: CompletionCause | null = null;
-          let sessionFinalizationPromise: Promise<void> | null = null;
-          let toolErrorAbortTimer: NodeJS.Timeout | null = null;
-          const browserFrameThrottle = new Map<string, FrameThrottleState>();
-          const desktopFrameThrottle = new Map<string, FrameThrottleState>();
-          // Always use actualSessionId as registry key to match emitEventToSession lookup
-          const registryStreamId = actualSessionId;
-
-          const flushPendingThrottle = (state: FrameThrottleState | undefined) => {
-            if (!state?.pending) {
-              return;
-            }
-            const pendingEmit = state.pending;
-            state.pending = null;
-            try {
-              const result = pendingEmit();
-              if (result && typeof (result as Promise<unknown>).then === 'function') {
-                (result as Promise<unknown>).catch(error => {
-                  console.error('❌ [FrameEmission] Error flushing pending frame:', error);
-                });
-              }
-            } catch (error) {
-              console.error('❌ [FrameEmission] Error flushing pending frame:', error);
-            }
-          };
-
-          const clearFrameThrottle = (map: Map<string, FrameThrottleState>, sessionKey: string) => {
-            const state = map.get(sessionKey);
-            if (!state) {
-              return;
-            }
-            if (state.timeout) {
-              clearTimeout(state.timeout);
-              state.timeout = null;
-            }
-            flushPendingThrottle(state);
-            map.delete(sessionKey);
-          };
-
-          const enqueueFrameEmission = (
-            map: Map<string, FrameThrottleState>,
-            sessionKey: string,
-            interval: number,
-            emit: () => void | Promise<void>
-          ) => {
-            const now = Date.now();
-            let existingState = map.get(sessionKey);
-            if (!existingState) {
-              existingState = { lastSent: 0, pending: null, timeout: null };
-              map.set(sessionKey, existingState);
-            }
-            const state = existingState;
-
-            const safeEmit = () => {
-              try {
-                const result = emit();
-                // Handle both sync and async callbacks
-                if (result && typeof result.then === 'function') {
-                  result.catch((error: Error) => {
-                    console.error('❌ [FrameEmission] Error in async frame emission:', error);
-                  });
-                }
-              } catch (error) {
-                console.error('❌ [FrameEmission] Error in frame emission:', error);
-              }
-            };
-
-            if (now - state.lastSent >= interval) {
-              state.lastSent = now;
-              safeEmit();
-              return;
-            }
-
-            state.pending = emit;
-            if (!state.timeout) {
-              const delay = Math.max(0, interval - (now - state.lastSent));
-              state.timeout = setTimeout(() => {
-                state.timeout = null;
-                const pendingEmit = state.pending;
-                state.pending = null;
-                if (pendingEmit) {
-                  state.lastSent = Date.now();
-                  try {
-                    const result = pendingEmit();
-                    if (result && typeof result.then === 'function') {
-                      result.catch((error: Error) => {
-                        console.error('❌ [FrameEmission] Error in async frame emission:', error);
-                      });
-                    }
-                  } catch (error) {
-                    console.error('❌ [FrameEmission] Error in frame emission:', error);
-                  }
-                }
-              }, delay);
-            }
-          };
-
-          // eslint-disable-next-line prefer-const
-          let safeWrite: (
-            event: Record<string, unknown>,
-            options?: { skipDispatch?: boolean }
-          ) => void;
-          const safeWriteWrapper = (
-            event: Record<string, unknown>,
-            options?: { skipDispatch?: boolean }
-          ) => safeWrite(event, options);
-
-          const {
-            streamRegistry,
-            browser: { startBrowserStream, stopBrowserStream },
-            desktop: {
-              resolveStreamKeyFromPayload: resolveDesktopStreamKey,
-              startDesktopStream,
-              stopDesktopStream,
-            },
-            app: {
-              resolveStreamKeyFromPayload: resolveAppStreamKey,
-              startAppStream,
-              stopAppStream,
-            },
-          } = liveStreamInteractivityService.createSessionInteractivity({
-            sessionId: actualSessionId,
-            agentId,
-            browserService,
-            desktopCapturerService,
-            desktopService,
-            liveStreamStateService,
-            streamControllerService: liveStreamControllerService,
-            storageManager,
-            browserFrameThrottle,
-            desktopFrameThrottle,
-            clearFrameThrottle,
-            enqueueFrameEmission,
-            safeWrite: safeWriteWrapper,
-          });
-
-          const startSessionFinalization = (): Promise<void> | null => {
-            if (!agentId) {
-              return null;
-            }
-
-            if (!sessionFinalizationPromise) {
-              sessionFinalizationPromise = liveStreamControllerService
-                .finalizeSessionBeforeCancel({
-                  sessionId: actualSessionId,
-                  agentId,
-                  browserService,
-                  desktopService,
-                  desktopCapturerService,
-                  terminalService,
-                  storageManager,
-                })
-                .catch(error => {
-                  console.warn(
-                    `⚠️ [ProviderInvocationRouter] Failed to finalize session replay for ${actualSessionId}:`,
-                    error
-                  );
-                })
-                .finally(() => {
-                  sessionFinalizationPromise = null;
-                });
-            }
-
-            return sessionFinalizationPromise;
-          };
-
-          adapterContext = {
-            agentId: agentId ?? '',
-            sessionId: actualSessionId,
-            sessionPath,
-            toolUseDir,
-            conversationLogPath,
-            safeWrite: payload => safeWrite(payload),
-            logAssistantMessage,
-            appendAssistantOutput,
-            getAssistantOutput: () => assistantOutput,
-            requestAbortDueToToolError: toolName => requestAbortDueToToolErrorRef(toolName),
-            verboseLog,
-            runtimeState: adapterRuntimeState,
-          };
-
-          if (
-            adapterContext &&
-            typeof providerAdapter.handleInvocationStart === 'function'
-          ) {
-            try {
-              providerAdapter.handleInvocationStart(
-                {
-                  prompt: effectiveQuery,
-                  conversationPrefill,
-                },
-                adapterContext
-              );
-            } catch (error) {
-              console.warn(
-                `⚠️ [ProviderInvocationRouter] Provider adapter failed to handle invocation start:`,
-                error
-              );
-            }
-          }
-
-          // Function to check if all conditions are met to send complete event
-          const ensureCompletionDetails = () => {
-            if (!completionDetails) {
-              completionDetails = {
-                exitCode: agentRequestedStop ? -1 : 0,
-                duration: Date.now() - startTime,
-              };
-            }
-          };
-
-          const checkAndSendSessionStop = async () => {
-            if (sessionStopDispatched) {
-              return;
-            }
-            const hasAgentStop = agentRequestedStop;
-            const hasProcessCompleted = finished && completionDetails;
-
-            if (!hasAgentStop && !hasProcessCompleted) {
-              return;
-            }
-
-            ensureCompletionDetails();
-
-            if (!finished) {
-              finished = true;
-              try {
-                invocationHandle.kill('SIGTERM');
-              } catch (killError) {
-                verboseLog(
-                  '⚠️ [ProviderInvocationRouter] Failed to kill invocation on stop request',
-                  killError
-                );
-              }
-              cleanupResources();
-            }
-
-            const pendingApprovals =
-              toolApprovalService.listPendingApprovalsForSession(actualSessionId);
-            const hasPendingApproval = pendingApprovals.length > 0;
-
-            // Once the provider process has exited (`finished === true`), we no longer
-            // block session_stop on awaited first frames. Any lingering desktop streams
-            // (for example, streams preserved after a tool error) should not keep the UI
-            // from marking the session complete.
-            const hasDesktopStreamWaiting = false;
-            const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
-
-            if ((hasAgentStop || !hasPendingApproval) && !hasDesktopStreamWaiting) {
-              const completionCauseLabel =
-                sessionCompletionCause ?? (hasAgentStop ? 'agent_stop' : 'provider_exit');
-              console.log(
-                `🛑 [ProviderInvocationRouter] Session ${actualSessionId} completed, stopping all streams (desktop count: ${activeDesktopStreamCount}, cause: ${completionCauseLabel}, pendingApproval: ${hasPendingApproval})`
-              );
-              try {
-                await Promise.all([
-                  stopDesktopStream('session_complete'),
-                  stopAppStream('session_complete'),
-                ]);
-                console.log(
-                  `✅ [ProviderInvocationRouter] All streams stopped for session ${actualSessionId}`
-                );
-              } catch (streamStopError) {
-                console.warn(
-                  `⚠️ [ProviderInvocationRouter] Failed to stop streams during session completion for ${actualSessionId}:`,
-                  streamStopError
-                );
-              } finally {
-                if (desktopCapturerService) {
-                  try {
-                    await desktopCapturerService.stopAllCaptures();
-                  } catch (cleanupError) {
-                    console.warn(
-                      `⚠️ [ProviderInvocationRouter] Failed to cleanup desktop captures for ${actualSessionId}:`,
-                      cleanupError
-                    );
-                  }
-                }
-              }
-              const preparationPromise = startSessionFinalization();
-              if (preparationPromise) {
-                try {
-                  await preparationPromise;
-                } catch {
-                  // Errors already logged inside startSessionFinalization()
-                }
-              }
-
-              // All conditions satisfied - send stop notification
-              verboseLog(
-                '✅ [ProviderInvocationRouter] All conditions met, sending session_stop:',
-                {
-                  sessionId: actualSessionId,
-                  agentId,
-                  hasPendingApproval,
-                  hasDesktopStreamWaiting,
-                  completionCause: completionCauseLabel,
-                }
-              );
-
-              // Mark session as completed in registry
-              const finalCompletionDetails = completionDetails as {
-                exitCode: number;
-                duration: number;
-              };
-
-              const stopReason =
-                (agentRequestedStop && agentRequestedStopReason) ||
-                (finalCompletionDetails.exitCode === 0 ? 'completed' : 'failed');
-
-              safeWrite({
-                type: 'session_stop',
-                completionCause: completionCauseLabel,
-                reason: stopReason,
-                success: finalCompletionDetails.exitCode === 0,
-                exitCode: finalCompletionDetails.exitCode,
-                duration: finalCompletionDetails.duration,
-                sessionId: actualSessionId,
-                agentId,
-                status: 'ended',
-              });
-              // NOTE: Do NOT clear terminal streams here - they need to remain visible in replay mode
-              // The terminal backlog has already been finalized and saved to state.json via finalizeTerminalStreams()
-              // streamRegistry.clearTerminalStreams(actualSessionId); // REMOVED
-
-              await finalizeQueuedMessage('completed');
-
-              // Fully remove the invocation so it no longer appears as active
-              unregisterProviderInvocation(registryStreamId);
-              if (agentId && actualSessionId) {
-                try {
-                  liveStreamStateService.clearSessionState(agentId, actualSessionId);
-                } catch (cleanupError) {
-                  console.warn(
-                    `⚠️ [ProviderInvocationRouter] Failed to clear live-stream state for ${actualSessionId}:`,
-                    cleanupError
-                  );
-                }
-              }
-
-              sessionStopDispatched = true;
-
-              if (!res.writableEnded) {
-                res.end();
-              }
-            } else {
-              verboseLog('⏸️ [ProviderInvocationRouter] Cannot send session_stop yet:', {
-                sessionId: actualSessionId,
-                hasPendingApproval,
-                hasDesktopStreamWaiting,
-                activeDesktopStreamsCount: activeDesktopStreamCount,
-              });
-            }
-          };
-
-          const isDesktopStreamPayload = (payload: any): boolean => {
-            if (!payload || typeof payload !== 'object') {
-              return false;
-            }
-
-            // Check streamMode first (desktop_stream_begin/frame events have this)
-            const streamMode = payload.streamMode as string | undefined;
-            if (streamMode === 'desktop') {
-              return true;
-            }
-
-            // Check tool provider name for tool events
-            const toolName = payload.toolName as string | undefined;
-            if (toolName && typeof toolName === 'string') {
-              // Desktop provider tools (1p_desktop_*) -> desktop stream
-              if (toolName.startsWith('1p_desktop_')) {
-                return true;
-              }
-              // App provider tools (1p_app_*) -> app stream (not desktop)
-              if (toolName.startsWith('1p_app_')) {
-                return false;
-              }
-            }
-
-            return false;
-          };
-
-          const startAppOrDesktopStream = (payload: any) => {
-            if (!payload || typeof payload !== 'object') {
-              return;
-            }
-            const isDesktop = isDesktopStreamPayload(payload);
-            const isAppTool = payload.toolName?.startsWith('1p_app_');
-            verboseLog(
-              `🖥️ [ProviderInvocationRouter] Starting ${isDesktop ? 'desktop' : 'app'} stream`,
-              {
-                toolName: payload.toolName,
-                isDesktop,
-                isAppTool,
-                sessionId: actualSessionId,
-                startDesktopStreamType: typeof startDesktopStream,
-                startAppStreamType: typeof startAppStream,
-              }
-            );
-            try {
-              if (isDesktop) {
-                verboseLog('🔍 [ProviderInvocationRouter] About to call startDesktopStream');
-                void startDesktopStream(payload);
-                verboseLog('✅ [ProviderInvocationRouter] startDesktopStream call completed');
-              } else {
-                verboseLog('🔍 [ProviderInvocationRouter] About to call startAppStream');
-                void startAppStream(payload);
-                verboseLog('✅ [ProviderInvocationRouter] startAppStream call completed');
-
-                // Also start desktop stream when app tools are used
-                // This allows debugging by showing full desktop context alongside app window
-                if (isAppTool) {
-                  verboseLog(
-                    '🖥️ [ProviderInvocationRouter] Also starting desktop stream for app tool'
-                  );
-                  void startDesktopStream(payload);
-                  verboseLog(
-                    '✅ [ProviderInvocationRouter] Desktop stream started alongside app stream'
-                  );
-                }
-              }
-            } catch (error) {
-              console.error('❌ [ProviderInvocationRouter] Error calling stream start:', error);
-            }
-          };
-
-          safeWrite = (
-            event: Record<string, unknown>,
-            options: { skipDispatch?: boolean } = {}
-          ) => {
-            try {
-              const now = Date.now();
-              const extractTimestamp = (value: unknown): number | null => {
-                if (typeof value === 'number' && Number.isFinite(value)) {
-                  return value;
-                }
-                if (typeof value === 'string' && value.trim().length > 0) {
-                  const parsed = Date.parse(value);
-                  return Number.isNaN(parsed) ? null : parsed;
-                }
-                return null;
-              };
-
-              let sourceTimestamp: number | null = null;
-              if (typeof event?.timestamp !== 'undefined') {
-                sourceTimestamp = extractTimestamp((event as any).timestamp);
-              }
-              if (sourceTimestamp === null && typeof (event as any)?.message === 'object') {
-                sourceTimestamp = extractTimestamp((event as any).message?.timestamp as unknown);
-              }
-              if (sourceTimestamp === null && typeof (event as any)?.data === 'object') {
-                const eventData = (event as any).data as Record<string, unknown>;
-                sourceTimestamp = extractTimestamp(eventData?.timestamp);
-                if (sourceTimestamp === null && typeof eventData?.metadata === 'object') {
-                  sourceTimestamp = extractTimestamp(
-                    (eventData.metadata as Record<string, unknown>)?.timestamp
-                  );
-                }
-              }
-
-              const serverTiming: Record<string, number> = {
-                emittedAt: now,
-              };
-              if (sourceTimestamp !== null) {
-                serverTiming.sourceTimestamp = sourceTimestamp;
-                const delta = now - sourceTimestamp;
-                if (Number.isFinite(delta) && delta >= 0) {
-                  serverTiming.ingestLagMs = delta;
-                }
-              }
-
-              (
-                event as Record<string, unknown> & {
-                  __serverTiming?: Record<string, number>;
-                }
-              ).__serverTiming = serverTiming;
-
-              // Only log non-verbose events (skip thinking_full_replace spam)
-              const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
-              const normalizedEventType = eventType;
-              const shouldLog = !['thinking_full_replace', 'thinking'].includes(
-                normalizedEventType
-              );
-              if (normalizedEventType === 'message_added') {
-                try {
-                  const payload = (event as any).message ?? (event as any).data ?? {};
-                  const rawTimestamp = payload.timestamp;
-                  const messageTimestamp =
-                    typeof rawTimestamp === 'number'
-                      ? rawTimestamp
-                      : typeof rawTimestamp === 'string'
-                        ? Date.parse(rawTimestamp)
-                        : NaN;
-                  if (!Number.isNaN(messageTimestamp)) {
-                    const lagMs = Date.now() - messageTimestamp;
-                    if (lagMs > 500) {
-                      verboseLog(
-                        `⏱️ [ProviderInvocationRouter] message_added lag: ${lagMs}ms (session ${actualSessionId})`
-                      );
-                    }
-                  }
-                } catch {
-                  // ignore metadata parsing failures
-                }
-              }
-
-              if (
-                shouldLog &&
-                ![
-                  'browser_stream_frame',
-                  'browser_stream_begin',
-                  'browser_stream_end',
-                  'browser_console_stream_frame',
-                  'browser_console_stream_begin',
-                  'browser_console_stream_end',
-                  'desktop_stream_frame',
-                  'desktop_stream_begin',
-                  'desktop_stream_end',
-                ].includes(normalizedEventType)
-              ) {
-                verboseLog(
-                  '[One-shot][SSE]',
-                  normalizedEventType,
-                  JSON.stringify(event).slice(0, 200)
-                );
-              }
-
-              if (!primaryResponseClosed && !res.writableEnded) {
-                try {
-                  res.write(`data: ${JSON.stringify(event)}\n\n`);
-                } catch (writeError) {
-                  primaryResponseClosed = true;
-                  if (!primaryWriteFailed) {
-                    primaryWriteFailed = true;
-                    console.warn(
-                      '⚠️ [ProviderInvocationRouter] Primary response stream closed; continuing session via SSE subscribers.'
-                    );
-                  }
-                }
-              }
-
-              // Broadcast to subscribers (e.g., per-session SSE endpoints)
-              // Use broadcastToSubscribers to avoid infinite loop (safeWrite IS the primary writeEvent)
-              broadcastToSubscribers(registryStreamId, event);
-
-              // Update lastActivity in registry for this session
-              if (actualSessionId) {
-                const allInvocations = getActiveProviderInvocations();
-                const sessionInvocation = allInvocations.find(
-                  inv => inv.sessionId === actualSessionId
-                );
-                if (sessionInvocation) {
-                  const registryEntry = getProviderInvocationEntry(sessionInvocation.streamId);
-                  if (registryEntry) {
-                    registryEntry.lastActivity = now;
-                  }
-                }
-              }
-
-              if (!options.skipDispatch && agentId && actualSessionId) {
-                const payload = (event as any).data ?? (event as any);
-                liveStreamChannelRegistry
-                  .dispatch(
-                    normalizedEventType,
-                    (payload ?? null) as Record<string, unknown> | null,
-                    event as Record<string, unknown>,
-                    {
-                      agentId,
-                      sessionId: actualSessionId,
-                    }
-                  )
-                  .then(async producedEvents => {
-                    if (normalizedEventType === 'browser_stream_end') {
-                      // Browser stream ended - no additional action needed
-                    }
-
-                    for (const liveEvent of producedEvents) {
-                      try {
-                        await liveStreamEventStore.appendEvent(agentId, actualSessionId, liveEvent);
-                      } catch (persistError) {
-                        console.warn(
-                          `⚠️ [LiveStream] Failed to append event for ${actualSessionId}:`,
-                          persistError
-                        );
-                      }
-
-                      safeWrite(
-                        {
-                          type: 'live_stream_event',
-                          sessionId: actualSessionId,
-                          agentId,
-                          event: liveEvent,
-                        },
-                        { skipDispatch: true }
-                      );
-                    }
-                  })
-                  .catch(channelError => {
-                    console.warn(
-                      `⚠️ [LiveStreamChannelRegistry] Failed to process ${normalizedEventType}:`,
-                      channelError
-                    );
-                  });
-              }
-
-              // After forwarding paused_action_resolved event, check if we can complete session
-              if (normalizedEventType === 'paused_action_resolved') {
-                verboseLog(
-                  '✅ [ProviderInvocationRouter] Approval resolved, checking if can complete:',
-                  {
-                    sessionId: actualSessionId,
-                    finished,
-                  }
-                );
-                checkAndSendSessionStop();
-              }
-
-              if (browserService) {
-                const eventPayload = event as any;
-                if (
-                  normalizedEventType === 'tool_start' &&
-                  isBrowserToolEvent(eventPayload?.data)
-                ) {
-                  if (toolsProviderService && eventPayload?.data?.toolName) {
-                    void (async () => {
-                      try {
-                        const tool = await toolsProviderService.findTool(
-                          eventPayload.data.toolName
-                        );
-                        if (tool?.browserStreamLabel) {
-                          if (!eventPayload.data.metadata) {
-                            eventPayload.data.metadata = {};
-                          }
-                          eventPayload.data.metadata.browserStreamLabel = tool.browserStreamLabel;
-                        }
-                      } catch (lookupError) {
-                        console.warn('⚠️ [Browser] Failed to enrich tool metadata:', lookupError);
-                      } finally {
-                        await startBrowserStream(eventPayload?.data);
-                      }
-                    })();
-                  } else {
-                    void startBrowserStream(eventPayload?.data);
-                  }
-                } else if (normalizedEventType === 'browser_stream_enable') {
-                  const requestData =
-                    eventPayload?.data && typeof eventPayload.data === 'object'
-                      ? eventPayload.data
-                      : eventPayload;
-                  const force = requestData?.force === true;
-                  const label =
-                    typeof requestData?.toolName === 'string' ? requestData.toolName : null;
-                  void startBrowserStream(requestData, { force, label: label ?? undefined });
-                } else if (normalizedEventType === 'browser_stream_disable') {
-                  const reason =
-                    typeof eventPayload?.data?.reason === 'string'
-                      ? eventPayload.data.reason
-                      : undefined;
-                  void stopBrowserStream(reason ?? 'disabled');
-                } else if (
-                  normalizedEventType === 'tool_error' &&
-                  isBrowserToolEvent(eventPayload?.data)
-                ) {
-                  void stopBrowserStream(normalizedEventType);
-                } else if (normalizedEventType === 'error') {
-                  void stopBrowserStream('error');
-                } else if (normalizedEventType === 'session_stop') {
-                  if (!autoStartBrowserStream) {
-                    const stopReason =
-                      typeof (event as any)?.reason === 'string'
-                        ? ((event as any).reason as string)
-                        : 'session_stop';
-                    void stopBrowserStream(stopReason);
-                  }
-                }
-              }
-
-              if (desktopCapturerService) {
-                const eventPayload = event as any;
-                // Debug logging disabled to reduce console spam
-                // verboseLog(
-                //   `🔍 [App Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
-                // );
-
-                if (normalizedEventType === 'tool_start' && eventPayload?.data) {
-                  const toolData = eventPayload.data;
-                  const toolName =
-                    typeof toolData?.toolName === 'string' ? toolData.toolName : undefined;
-
-                  const invokeStreamStart = () => {
-                    if (!isDesktopToolEvent(toolData)) {
-                      verboseLog(
-                        '❌ [Stream] Not a desktop/app tool event, skipping stream start',
-                        {
-                          toolName,
-                          toolData: JSON.stringify(toolData).substring(0, 200),
-                        }
-                      );
-                      return;
-                    }
-                    verboseLog('✅ [App Stream] Starting stream for tool_start event', {
-                      toolName,
-                      hasMetadata: !!toolData?.metadata,
-                      metadata: toolData?.metadata,
-                      arguments: toolData?.arguments,
-                    });
-                    startAppOrDesktopStream(toolData);
-                  };
-
-                  const metadataBundle =
-                    toolData &&
-                    toolData.metadata &&
-                    typeof toolData.metadata === 'object' &&
-                    toolData.metadata !== null &&
-                    typeof (toolData.metadata as Record<string, unknown>).desktopAppleBundleId ===
-                      'string';
-
-                  const needsEnrichment = toolsProviderService && toolName && !metadataBundle;
-
-                  if (needsEnrichment) {
-                    void (async () => {
-                      try {
-                        if (
-                          !toolData.metadata ||
-                          typeof toolData.metadata !== 'object' ||
-                          toolData.metadata === null
-                        ) {
-                          toolData.metadata = {};
-                        }
-
-                        // Allow open_application to pass bundleId via arguments.
-                        if (toolName === '1p_app_open' && toolData.arguments) {
-                          const args = toolData.arguments as Record<string, unknown>;
-                          const bundleIdArg =
-                            typeof args.bundleId === 'string'
-                              ? args.bundleId
-                              : typeof args.appBundleId === 'string'
-                                ? args.appBundleId
-                                : undefined;
-
-                          if (bundleIdArg && bundleIdArg.trim().length > 0) {
-                            toolData.metadata.desktopAppleBundleId = bundleIdArg.trim();
-                            verboseLog(
-                              `🔧 [App Stream] Using bundleId from arguments: ${bundleIdArg}`
-                            );
-                          }
-                        }
-
-                        if (!toolData.metadata.desktopAppleBundleId) {
-                          const toolDefinition = await toolsProviderService.findTool(toolName);
-                          if (
-                            toolDefinition &&
-                            typeof toolDefinition.desktopAppleBundleId === 'string'
-                          ) {
-                            toolData.metadata.desktopAppleBundleId =
-                              toolDefinition.desktopAppleBundleId;
-                            verboseLog(
-                              `🔧 [App Stream] Enriched tool metadata with bundleId: ${toolDefinition.desktopAppleBundleId}`
-                            );
-                          }
-                        }
-                      } catch (error) {
-                        console.warn('⚠️  [App Stream] Failed to enrich tool metadata:', error);
-                      } finally {
-                        invokeStreamStart();
-                      }
-                    })();
-                  } else {
-                    invokeStreamStart();
-                  }
-                } else if (
-                  (normalizedEventType === 'tool_result' ||
-                    normalizedEventType === 'tool_complete') &&
-                  eventPayload?.data &&
-                  isDesktopToolEvent(eventPayload.data)
-                ) {
-                  // Desktop/app streams are already started on tool_start
-                  // Don't restart them on tool_complete to avoid duplicate listeners
-                  verboseLog(
-                    `ℹ️  [Stream] Skipping stream start for ${normalizedEventType} (already started on tool_start)`,
-                    { toolName: eventPayload.data.toolName }
-                  );
-                } else if (
-                  normalizedEventType === 'tool_error' &&
-                  isDesktopToolEvent(eventPayload?.data)
-                ) {
-                  const toolNameForLog =
-                    typeof eventPayload?.data?.toolName === 'string'
-                      ? eventPayload.data.toolName
-                      : 'unknown_desktop_tool';
-                  console.warn(
-                    `⚠️  [Stream] Received tool_error for ${toolNameForLog}; marking desktop/app stream as error.`
-                  );
-                  if (isAppToolEvent(eventPayload?.data)) {
-                    try {
-                      const targetStreamKey = resolveAppStreamKey(eventPayload.data);
-                      void stopAppStream('error', targetStreamKey);
-                    } catch (stopError) {
-                      console.warn(
-                        `⚠️ [Stream] Failed to flag app stream error for ${toolNameForLog}:`,
-                        stopError
-                      );
-                    }
-                  }
-                } else if (normalizedEventType === 'error') {
-                  void Promise.all([stopDesktopStream('error'), stopAppStream('error')]).then(
-                    () => {
-                      // After stopping streams, check if session can complete
-                      checkAndSendSessionStop();
-                    }
-                  );
-                } else if (normalizedEventType === 'session_stop') {
-                  const stopReason =
-                    typeof (event as any)?.reason === 'string'
-                      ? ((event as any).reason as string)
-                      : 'session_stop';
-                  agentRequestedStop = true;
-                  agentRequestedStopReason = stopReason;
-                  sessionCompletionCause = sessionCompletionCause ?? 'agent_stop';
-                  void stopDesktopStream(stopReason);
-                  void stopAppStream(stopReason);
-                  if (!finished) {
-                    try {
-                      invocationHandle.kill('SIGTERM');
-                    } catch (killError) {
-                      verboseLog(
-                        '⚠️ [ProviderInvocationRouter] Failed to kill invocation after agent stop request',
-                        killError
-                      );
-                    }
-                  }
-                  checkAndSendSessionStop();
-                }
-              }
-            } catch (writeError) {
-              console.warn('⚠️ [ProviderInvocationRouter] Failed to send SSE event:', writeError);
-            }
-          };
-
-          if (pendingSystemMessage) {
-            safeWrite({
-              type: 'system_message',
-              data: pendingSystemMessage,
-              provider: effectiveProvider,
-            });
-            pendingSystemMessage = null;
-          }
-
-          if (effectiveProvider === 'codex') {
-            const previewSource =
-              codexPromptForLogging ?? (typeof originalQuery === 'string' ? originalQuery : '');
-            const previewPrompt = previewSource.replace(/\s+/g, ' ').slice(0, 200);
-            // verboseLog('🔧 [ProviderInvocationRouter] Executing Codex command', {
-            //   command: invocationHandle.displayCommand,
-            //   aglitSessionId: actualSessionId,
-            //   promptPreview: previewPrompt,
-            // });
-          } else {
-            // verboseLog(
-            //   '🔧 [ProviderInvocationRouter] Executing:',
-            //   invocationHandle.displayCommand
-            // );
-          }
-          verboseLog('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
-
-          // Send start event
-          safeWrite({ type: 'start' });
-          if (autoStartBrowserStream && !browserStreamAutoStarted) {
-            browserStreamAutoStarted = true;
-            void startBrowserStream({ toolName: 'browser_auto_stream' });
-          }
-
-          if (effectiveProvider === 'codex') {
-            try {
-              const codexServerName = `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-              const spawnSync = require('child_process').spawnSync;
-              const codexCliExecutable = PathManager.getCodexCliPath();
-              const mcpStandalonePath = PathManager.getMCPStandalonePath();
-              const codexNodeExecutable = PathManager.getNodeExecutablePath();
-
-              const removeCodexServers = () => {
-                const serversToRemove = new Set<string>();
-
-                const collectServersFromJson = () => {
-                  try {
-                    const listResult = spawnSync(
-                      codexNodeExecutable,
-                      [codexCliExecutable, 'mcp', 'list', '--json'],
-                      {
-                        env: process.env,
-                        stdio: ['ignore', 'pipe', 'pipe'],
-                        encoding: 'utf8',
-                      }
-                    );
-
-                    if (
-                      !listResult.error &&
-                      typeof listResult.stdout === 'string' &&
-                      listResult.stdout.trim()
-                    ) {
-                      try {
-                        const parsed = JSON.parse(listResult.stdout.trim());
-                        const extract = (value: any): string[] => {
-                          if (Array.isArray(value)) {
-                            return value
-                              .map(entry =>
-                                typeof entry?.name === 'string' ? entry.name.trim() : null
-                              )
-                              .filter((name): name is string => Boolean(name));
-                          }
-                          return [];
-                        };
-
-                        const fromRoot = extract(parsed);
-                        const fromServersArray = extract((parsed as any)?.servers);
-
-                        [...fromRoot, ...fromServersArray].forEach(name => {
-                          if (name) {
-                            serversToRemove.add(name);
-                          }
-                        });
-                      } catch (parseError) {
-                        console.warn(
-                          '⚠️ [ProviderInvocationRouter] Failed to parse Codex MCP list JSON:',
-                          parseError
-                        );
-                      }
-                    }
-                  } catch (jsonError) {
-                    console.warn(
-                      '⚠️ [ProviderInvocationRouter] Failed to list Codex MCP servers with --json:',
-                      jsonError
-                    );
-                  }
-                };
-
-                const collectServersFromText = () => {
-                  try {
-                    const listResult = spawnSync(
-                      codexNodeExecutable,
-                      [codexCliExecutable, 'mcp', 'list'],
-                      {
-                        env: process.env,
-                        stdio: ['ignore', 'pipe', 'pipe'],
-                        encoding: 'utf8',
-                      }
-                    );
-
-                    const stdout = typeof listResult.stdout === 'string' ? listResult.stdout : '';
-                    stdout
-                      .split(/\r?\n/)
-                      .map((line: string) => line.trim())
-                      .forEach((line: string) => {
-                        const match = line.match(/^([A-Za-z0-9._-]+):/);
-                        if (match && match[1]) {
-                          serversToRemove.add(match[1]);
-                        }
-                      });
-                  } catch (textError) {
-                    console.warn(
-                      '⚠️ [ProviderInvocationRouter] Failed to list Codex MCP servers (text mode):',
-                      textError
-                    );
-                  }
-                };
-
-                collectServersFromJson();
-                if (serversToRemove.size === 0) {
-                  collectServersFromText();
-                }
-
-                // Ensure the target server is removed even if listing returned nothing
-                serversToRemove.add(codexServerName);
-
-                for (const serverName of serversToRemove) {
-                  try {
-                    spawnSync(
-                      codexNodeExecutable,
-                      [codexCliExecutable, 'mcp', 'remove', serverName],
-                      {
-                        env: {
-                          ...process.env,
-                          AGLIT_AI_PATH: appPath,
-                          AGLIT_MCP_ORIGINAL_PATH: mcpStandalonePath,
-                          AGLIT_MCP_ORIGINAL_NODE: codexNodeExecutable,
-                        },
-                        stdio: 'ignore',
-                      }
-                    );
-                  } catch (removeError) {
-                    console.warn(
-                      `⚠️ [ProviderInvocationRouter] Failed to remove Codex MCP server ${serverName}:`,
-                      removeError
-                    );
-                  }
-                }
-              };
-
-              removeCodexServers();
-
-              try {
-                const setupResult = spawnSync(
-                  codexNodeExecutable,
-                  [
-                    codexCliExecutable,
-                    'mcp',
-                    'add',
-                    codexServerName,
-                    codexNodeExecutable,
-                    '--',
-                    mcpStandalonePath,
-                    '--agent-id',
-                    agentId,
-                  ],
-                  {
-                    env: {
-                      ...process.env,
-                      AGLIT_AI_PATH: appPath,
-                      AGLIT_SESSION_PATH: sessionPath,
-                      AGLIT_MCP_ORIGINAL_PATH: mcpStandalonePath,
-                      AGLIT_MCP_ORIGINAL_NODE: codexNodeExecutable,
-                    },
-                    stdio: 'ignore',
-                  }
-                );
-
-                if (setupResult.error) {
-                  console.warn(
-                    '⚠️ [ProviderInvocationRouter] Codex MCP add process error:',
-                    setupResult.error
-                  );
-                }
-              } catch (setupError) {
-                console.warn(
-                  '⚠️ [ProviderInvocationRouter] Failed to configure Codex MCP server:',
-                  setupError
-                );
-              }
-            } catch (codexEnvError) {
-              console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to prepare Codex environment directories:',
-                codexEnvError
-              );
-            }
-          }
-
-          const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
-            invocationHandle.kill(signal);
-          };
-
-          const scheduleForceKill = (reason: string) => {
-            if (terminationTimeout) {
-              return;
-            }
-            terminationTimeout = setTimeout(() => {
-              terminationTimeout = null;
-              if (childExitCode === null && childExitSignal === null && !finished) {
-                verboseLog(
-                  `🛑 [ProviderInvocationRouter] Force killing CLI process after ${reason}`
-                );
-                terminateChild('SIGKILL');
-              }
-            }, 5000);
-          };
-
-          const requestAbortDueToToolError = (toolName?: string) => {
-            if (finished || toolErrorAbortTimer) {
-              return;
-            }
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Tool error reported by ${
-                toolName ?? 'unknown tool'
-              }; terminating one-shot session`
-            );
-            toolErrorAbortTimer = setTimeout(() => {
-              toolErrorAbortTimer = null;
-              if (finished) {
-                return;
-              }
-              terminateChild('SIGTERM');
-              scheduleForceKill('tool_error');
-            }, 250);
-          };
-          requestAbortDueToToolErrorRef = requestAbortDueToToolError;
-
-          registerProviderInvocation(registryStreamId, {
-            process: { kill: invocationHandle.kill },
-            agentId,
-            startTime: Date.now(),
-            sessionId: actualSessionId,
-            writeEvent: safeWrite,
-            terminate: terminateChild,
-            pid: invocationHandle.pid,
-            lastActivity: Date.now(),
-            agentName: agentConfig?.name,
-            title: query || agentConfig?.name,
-            provider: effectiveProviderForAgent,
-          });
-          verboseLog(
-            `📦 [ProviderInvocationRouter] Stored CLI process for streamId: ${registryStreamId}`
-          );
-
-          invocationHandle.onExit((code, signal) => {
-            childExitCode = typeof code === 'number' ? code : null;
-            childExitSignal = signal;
-          });
-
-          const handleClientDisconnect = () => {
-            if (primaryResponseClosed) {
-              return;
-            }
-
-            primaryResponseClosed = true;
-            verboseLog(
-              '⚠️ [ProviderInvocationRouter] Primary response stream disconnected; continuing session in background'
-            );
-          };
-
-          req.on('aborted', handleClientDisconnect);
-          res.on('close', handleClientDisconnect);
-
-          // Watch for tool-use/*.json files to stream MCP tool execution events when supported
-          const pendingToolFileTimers = new Map<string, NodeJS.Timeout>();
-          let watcher: fs.FSWatcher | null = null;
-
-          const processToolFile = (filename: string) => {
-            if (!adapterContext || typeof providerAdapter.handleToolFileUpdate !== 'function') {
-              return;
-            }
-            try {
-              providerAdapter.handleToolFileUpdate({ filename }, adapterContext);
-            } catch (error) {
-              console.warn(
-                `⚠️ [ProviderInvocationRouter] Provider adapter failed to process tool file ${filename}:`,
-                error
-              );
-            }
-          };
-
-          const scheduleToolFileProcessing = (filename: string) => {
-            const existingTimer = pendingToolFileTimers.get(filename);
-            if (existingTimer) {
-              clearTimeout(existingTimer);
-            }
-
-            const timer = setTimeout(() => {
-              pendingToolFileTimers.delete(filename);
-              processToolFile(filename);
-            }, 50);
-
-            pendingToolFileTimers.set(filename, timer);
-          };
-
-          const shouldWatchToolFiles =
-            typeof providerAdapter.handleToolFileUpdate === 'function';
-          if (shouldWatchToolFiles) {
-            try {
-              if (!fs.existsSync(toolUseDir)) {
-                fs.mkdirSync(toolUseDir, { recursive: true });
-                verboseLog('📁 [ProviderInvocationRouter] Created tool-use directory:', toolUseDir);
-              } else {
-                verboseLog(
-                  '📁 [ProviderInvocationRouter] Tool-use directory already exists:',
-                  toolUseDir
-                );
-              }
-            } catch (mkdirError) {
+              fs.mkdirSync(toolUseDir, { recursive: true });
+            } catch (dirError) {
               console.warn(
                 '⚠️ [ProviderInvocationRouter] Failed to ensure tool-use directory:',
-                mkdirError
+                dirError
               );
             }
-            try {
-              watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
-                verboseLog(
-                  `📂 [ProviderInvocationRouter] File watcher triggered: eventType=${eventType}, filename=${filename}`
-                );
 
-                if (!filename || !filename.endsWith('.json')) {
-                  verboseLog(`⏭️ [ProviderInvocationRouter] Skipping non-JSON file: ${filename}`);
-                  return;
-                }
-
-                scheduleToolFileProcessing(filename);
-              });
-
-              verboseLog(
-                '👀 [ProviderInvocationRouter] Watching for MCP tool files in:',
-                toolUseDir
-              );
-            } catch (watchError) {
-              console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to setup file watcher:',
-                watchError
-              );
-            }
-          } else {
-            verboseLog(
-              `⏭️ [ProviderInvocationRouter] Skipping MCP tool file watcher for provider: ${effectiveProvider}`
-            );
-          }
-
-          let plainTextBuffer = '';
-          let plainTextTimestamp: Date | null = null;
-          let plainTextTail = '';
-
-          const shouldFilterPlainTextLine = (line: string): boolean => {
-            if (
-              !adapterContext ||
-              typeof providerAdapter.shouldFilterPlainTextLine !== 'function'
-            ) {
-              return false;
-            }
-            try {
-              return providerAdapter.shouldFilterPlainTextLine(line, adapterContext);
-            } catch (error) {
-              console.warn(
-                '⚠️ [ProviderInvocationRouter] Provider adapter failed to filter plain text line:',
-                error
-              );
-              return false;
-            }
-          };
-
-          const flushPlainTextBuffer = () => {
-            if (!plainTextTail.includes('\n')) {
-              const sanitizedTail = stripAnsi(plainTextTail.trim());
-              if (sanitizedTail.length > 0 && shouldFilterPlainTextLine(sanitizedTail)) {
-                plainTextTail = '';
+            let assistantOutputBuffer = '';
+            const appendAssistantOutput = (chunk: string) => {
+              if (!chunk) {
                 return;
               }
-            }
+              assistantOutputBuffer += chunk;
+              verboseLog('📤 [ProviderInvocationRouter] Assistant chunk:', chunk.slice(0, 200));
+            };
 
-            const tailToFlush = plainTextTail.trimEnd();
-            if (tailToFlush.length > 0) {
-              if (!plainTextTimestamp) {
-                plainTextTimestamp = new Date();
-              }
-              if (plainTextBuffer.length > 0) {
-                plainTextBuffer += '\n';
-              }
-              plainTextBuffer += tailToFlush;
-              assistantOutput += tailToFlush.endsWith('\n') ? tailToFlush : `${tailToFlush}\n`;
-              plainTextTail = '';
-            }
-
-            if (plainTextBuffer.length > 0) {
-              // Log to conversation.jsonl
-              logAssistantMessage(plainTextBuffer);
-
-              const timestamp = plainTextTimestamp || new Date();
-
-              // Send as single message to UI
-              safeWrite({
-                type: 'message_added',
-                message: {
-                  role: 'assistant',
-                  content: plainTextBuffer,
-                  timestamp,
-                },
-              });
-
-              plainTextBuffer = '';
-              plainTextTimestamp = null;
-            }
-          };
-
-          const handleStdoutChunk = (rawChunk: string) => {
-            const strippedChunk = stripAnsi(rawChunk);
-
-            const chunkWithoutCarriage = strippedChunk.replace(/\r/g, '');
-            const trimmedChunk = chunkWithoutCarriage.trim();
-            const containsJsonSyntax =
-              trimmedChunk.startsWith('{') ||
-              trimmedChunk.startsWith('[') ||
-              trimmedChunk.includes('{"') ||
-              trimmedChunk.includes('[{');
-            const hasPendingJson = awaitingJsonContinuation || jsonLineBuffer.trim().length > 0;
-
-            if (!hasPendingJson && trimmedChunk && !containsJsonSyntax) {
-              plainTextTail += chunkWithoutCarriage;
-              // Emit incremental chunk immediately for streaming feedback
-              safeWrite({
-                type: 'output',
-                data: chunkWithoutCarriage,
-              });
-            }
-
-            if (
-              adapterContext &&
-              typeof providerAdapter.handleStdoutChunk === 'function'
-            ) {
+            const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
               try {
-                providerAdapter.handleStdoutChunk(
-                  { raw: rawChunk, stripped: strippedChunk },
-                  adapterContext
-                );
+                invocationHandle.kill(signal);
               } catch (error) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Provider adapter failed to handle stdout chunk:',
+                  '⚠️ [ProviderInvocationRouter] Failed to terminate provider invocation:',
                   error
                 );
               }
+            };
+
+            const adapterContext: AdapterInvocationContext = {
+              agentId,
+              sessionId: actualSessionId,
+              sessionPath,
+              toolUseDir,
+              conversationLogPath,
+              safeWrite: payload => safeWrite(payload),
+              logAssistantMessage: (content, options) => {
+                if (!content || !content.trim()) return;
+                if (options?.skipConversationLog) {
+                  return;
+                }
+
+                const metadata = {
+                  provider: effectiveProviderForAgent,
+                  mode: 'one-shot',
+                  ...(options?.metadata ?? {}),
+                };
+
+                const assistantLogEntry = {
+                  role: 'assistant',
+                  content,
+                  timestamp: new Date().toISOString(),
+                  metadata,
+                };
+                try {
+                  fs.appendFileSync(
+                    conversationLogPath,
+                    JSON.stringify(assistantLogEntry) + '\n',
+                    'utf-8'
+                  );
+                } catch (error) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to log assistant message:',
+                    error
+                  );
+                }
+              },
+              appendAssistantOutput,
+              getAssistantOutput: () => assistantOutputBuffer,
+              requestAbortDueToToolError: () => terminateChild('SIGTERM'),
+              verboseLog,
+              runtimeState: {},
+            };
+
+            if (typeof adapter.handleInvocationStart === 'function') {
+              try {
+                adapter.handleInvocationStart(
+                  { prompt: effectivePrompt, conversationPrefill: null },
+                  adapterContext
+                );
+              } catch (adapterError) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Adapter failed to handle invocation start:',
+                  adapterError
+                );
+              }
             }
 
-            if (!strippedChunk.trim()) {
-              return;
-            }
+            const pendingToolFileTimers = new Map<string, NodeJS.Timeout>();
+            let toolFileWatcher: fs.FSWatcher | null = null;
+            const stopToolFileWatcher = () => {
+              pendingToolFileTimers.forEach(timer => clearTimeout(timer));
+              pendingToolFileTimers.clear();
+              if (toolFileWatcher) {
+                try {
+                  toolFileWatcher.close();
+                } catch (watcherError) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to close tool file watcher:',
+                    watcherError
+                  );
+                } finally {
+                  toolFileWatcher = null;
+                }
+              }
+            };
 
-            // Add to line buffer
-            jsonLineBuffer += strippedChunk;
+            if (typeof adapter.handleToolFileUpdate === 'function') {
+              try {
+                toolFileWatcher = fs.watch(toolUseDir, (_eventType, filename) => {
+                  if (!filename || !filename.endsWith('.json')) {
+                    return;
+                  }
 
-            // Process complete JSON lines
-            let newlineIndex = jsonLineBuffer.indexOf('\n');
-            while (newlineIndex !== -1) {
-              const rawLine = jsonLineBuffer.slice(0, newlineIndex);
-              jsonLineBuffer = jsonLineBuffer.slice(newlineIndex + 1);
+                  const existingTimer = pendingToolFileTimers.get(filename);
+                  if (existingTimer) {
+                    clearTimeout(existingTimer);
+                  }
 
-              const line = rawLine.trim();
-
-              // Handle non-JSON lines (plain text output from Claude/Codex)
-              if (!line.startsWith('{')) {
-                if (line.length > 0) {
-                  const normalizedLine = stripAnsi(line);
-
-                  if (shouldFilterPlainTextLine(normalizedLine)) {
-                    const rawLineLength = rawLine.length;
-                    const consumeLength = rawLineLength + 1;
-                    if (consumeLength > 0) {
-                      if (plainTextTail.length >= consumeLength) {
-                        plainTextTail = plainTextTail.slice(consumeLength);
-                      } else {
-                        plainTextTail = '';
-                      }
+                  const timer = setTimeout(() => {
+                    pendingToolFileTimers.delete(filename);
+                    try {
+                      adapter.handleToolFileUpdate?.({ filename }, adapterContext);
+                    } catch (toolError) {
+                      console.warn(
+                        '⚠️ [ProviderInvocationRouter] Adapter failed to handle tool file update:',
+                        toolError
+                      );
                     }
+                  }, 50);
 
-                    newlineIndex = jsonLineBuffer.indexOf('\n');
-                    continue;
-                  }
+                  pendingToolFileTimers.set(filename, timer);
+                });
+              } catch (watchError) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Failed to setup tool file watcher:',
+                  watchError
+                );
+              }
+            }
 
-                  // Track timestamp of first line
-                  if (!plainTextTimestamp) {
-                    plainTextTimestamp = new Date();
-                  }
+            registerProviderInvocation(registryStreamId, {
+              process: { kill: invocationHandle.kill },
+              agentId,
+              startTime,
+              sessionId: actualSessionId,
+              writeEvent: safeWrite,
+              terminate: terminateChild,
+              pid: invocationHandle.pid,
+              lastActivity: Date.now(),
+              agentName: agentConfig?.name,
+              title: String(query || agentConfig?.name || 'Session'),
+              provider: effectiveProviderForAgent,
+            });
 
-                  // Accumulate plain text
-                  if (plainTextBuffer.length > 0) {
-                    plainTextBuffer += '\n';
-                  }
-                  plainTextBuffer += normalizedLine;
+            let jsonLineBuffer = '';
 
-                  // Also accumulate in assistantOutput
-                  assistantOutput += normalizedLine + '\n';
-                }
-
-                const rawLineLength = rawLine.length;
-                const consumeLength = rawLineLength + 1; // include newline
-                if (consumeLength > 0) {
-                  if (plainTextTail.length >= consumeLength) {
-                    plainTextTail = plainTextTail.slice(consumeLength);
-                  } else {
-                    plainTextTail = '';
-                  }
-                }
-
-                newlineIndex = jsonLineBuffer.indexOf('\n');
-                continue;
+            const handleInvocationEvent = (event: any) => {
+              if (!event || typeof event !== 'object') {
+                return;
               }
 
-              // When we hit a JSON line, flush any accumulated plain text first
-              flushPlainTextBuffer();
+              handleToolStreamEvent(event);
 
-              // Parse JSON event
+              const streamResult = sessionOrchestratorService.handleStreamEvent(
+                effectiveProviderForAgent,
+                event,
+                {
+                  sessionId: actualSessionId,
+                  safeWrite,
+                  logAssistantMessage: (content: string) => {
+                    adapterContext.logAssistantMessage(content);
+                  },
+                  appendAssistantOutput,
+                }
+              );
+
+              if (streamResult?.suppressDefault) {
+                return;
+              }
+
               try {
-                const event = JSON.parse(line);
-                awaitingJsonContinuation = false;
-
-                const streamResult = sessionOrchestratorService.handleStreamEvent(
-                  effectiveProvider,
-                  event,
-                  {
-                    sessionId: actualSessionId,
-                    safeWrite,
-                    logAssistantMessage,
-                    appendAssistantOutput,
-                  }
+                const invocationResult = adapter.handleInvocationEvent?.(event, adapterContext);
+                if (invocationResult?.suppressDefault) {
+                  return;
+                }
+              } catch (adapterError) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Adapter failed to handle invocation event:',
+                  adapterError
                 );
-                if (streamResult?.handled) {
-                  if (streamResult.suppressDefault) {
-                    newlineIndex = jsonLineBuffer.indexOf('\n');
-                    continue;
-                  }
-                }
+              }
 
-                if (
-                  typeof event === 'object' &&
-                  event !== null &&
-                  event.type === 'message_delta' &&
-                  event.delta &&
-                  typeof event.delta === 'object' &&
-                  event.delta.stop_reason === 'end_turn'
-                ) {
-                  flushPlainTextBuffer();
+              const deltaStop =
+                typeof event === 'object' &&
+                event !== null &&
+                event.type === 'message_delta' &&
+                event.delta &&
+                typeof event.delta === 'object' &&
+                event.delta.stop_reason === 'end_turn';
 
-                  // Emit message_stream_end to signal the model finished generating
-                  safeWrite({
-                    type: 'message_stream_end',
-                    timestamp: new Date(),
-                    sessionId: actualSessionId,
-                  });
-                }
+              if (deltaStop) {
+                safeWrite({
+                  type: 'message_stream_end',
+                  timestamp: new Date(),
+                  sessionId: actualSessionId,
+                });
+              }
+            };
 
-                let adapterEventHandled = false;
-                if (
-                  adapterContext &&
-                  typeof providerAdapter.handleInvocationEvent === 'function'
-                ) {
-                  try {
-                    const adapterResult = providerAdapter.handleInvocationEvent(
-                      event,
-                      adapterContext
-                    );
-                    if (adapterResult?.handled) {
-                      adapterEventHandled = true;
-                      if (adapterResult.suppressDefault) {
-                        newlineIndex = jsonLineBuffer.indexOf('\n');
-                        continue;
-                      }
-                    }
-                  } catch (error) {
-                    console.warn(
-                      '⚠️ [ProviderInvocationRouter] Provider adapter failed to handle invocation event:',
-                      error
-                    );
-                  }
-                }
+            invocationHandle.stdout.on('data', (data: string | Buffer) => {
+              const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+              safeWrite({
+                type: 'output',
+                data: rawChunk,
+              });
 
-                if (adapterEventHandled) {
+              const strippedChunk = stripAnsi(rawChunk);
+
+              try {
+                adapter.handleStdoutChunk?.(
+                  { raw: rawChunk, stripped: strippedChunk },
+                  adapterContext
+                );
+              } catch (adapterError) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Adapter failed to handle stdout chunk:',
+                  adapterError
+                );
+              }
+
+              const chunkHasNewline = strippedChunk.includes('\n');
+              const chunkLooksJson =
+                strippedChunk.trim().startsWith('{') || strippedChunk.trim().startsWith('[');
+              if (chunkHasNewline || chunkLooksJson || jsonLineBuffer.length > 0) {
+                jsonLineBuffer += strippedChunk;
+              }
+
+              let newlineIndex = jsonLineBuffer.indexOf('\n');
+
+              while (newlineIndex !== -1) {
+                const rawLine = jsonLineBuffer.slice(0, newlineIndex);
+                jsonLineBuffer = jsonLineBuffer.slice(newlineIndex + 1);
+
+                const line = rawLine.trim();
+                if (!line) {
                   newlineIndex = jsonLineBuffer.indexOf('\n');
                   continue;
                 }
 
-          let resourcesCleaned = false;
-          const cleanupResources = () => {
-            if (resourcesCleaned) {
-              return;
-            }
-            resourcesCleaned = true;
+                const isPotentialJson = line.startsWith('{') || line.startsWith('[');
+                if (!isPotentialJson) {
+                  newlineIndex = jsonLineBuffer.indexOf('\n');
+                  continue;
+                }
 
-            if (!autoStartBrowserStream) {
-              void stopBrowserStream('cleanup');
-            }
+                try {
+                  const event = JSON.parse(line);
+                  handleInvocationEvent(event);
+                } catch (parseError) {
+                  if (parseError instanceof SyntaxError) {
+                    jsonLineBuffer = `${rawLine}\n${jsonLineBuffer}`;
+                    break;
+                  }
+                  console.warn('⚠️ [ProviderInvocationRouter] Failed to parse provider event:', {
+                    line,
+                    error: parseError,
+                  });
+                }
 
-            if (terminationTimeout) {
-              clearTimeout(terminationTimeout);
-              terminationTimeout = null;
-            }
+                newlineIndex = jsonLineBuffer.indexOf('\n');
+              }
+            });
 
-            invocationHandle.cleanup().catch(error => {
-              console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to run invocation cleanup:',
-                error
+            invocationHandle.stderr.on('data', (data: string | Buffer) => {
+              const chunk = data.toString();
+              if (!chunk.trim()) {
+                return;
+              }
+              verboseLog(
+                `⚠️ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
+                chunk
               );
             });
 
-            const providerLogStream = adapterRuntimeState
-              .providerLogStream as fs.WriteStream | null | undefined;
-            if (providerLogStream) {
-              try {
-                providerLogStream.write(
-                  `=== ${providerAdapter.displayName ?? effectiveProvider} invocation ended ${new Date().toISOString()} (exitCode=${childExitCode ?? 'unknown'}) ===\n`
-                );
-                providerLogStream.end();
-              } catch (error) {
-                console.warn(
-                  '⚠️ [ProviderInvocationRouter] Failed to close provider log stream:',
-                  error
-                );
-              } finally {
-                adapterRuntimeState.providerLogStream = null;
-              }
-            }
-
-            if (watcher) {
-              try {
-                watcher.close();
-                verboseLog('👀 [ProviderInvocationRouter] File watcher closed');
-              } catch (error) {
-                console.warn('⚠️ [ProviderInvocationRouter] Failed to close file watcher:', error);
-              } finally {
-                watcher = null;
-              }
-            }
-
-            pendingToolFileTimers.forEach(timer => clearTimeout(timer));
-            pendingToolFileTimers.clear();
-            cleanupBypassFlag();
-          };
-
-          // Handle completion
-          invocationHandle.onExit(async (code: number | null, signal: NodeJS.Signals | null) => {
-            // Flush any remaining plain text before processing exit
-            flushPlainTextBuffer();
-
-            // Keep all sessions in registry for replay purposes
-            // Sessions should only be removed when user explicitly deletes them from history
-            verboseLog(
-              `✅ [ProviderInvocationRouter] Process exited, keeping session in registry: ${registryStreamId}`
-            );
-
-            childExitCode = code;
-            childExitSignal = signal;
-
-            const duration = Date.now() - startTime;
-
-            cleanupResources();
-
-            if (!agentRequestedStop) {
-              sessionCompletionCause = sessionCompletionCause ?? 'provider_exit';
-              console.warn(
-                `⚠️ [ProviderInvocationRouter] Provider process for session ${actualSessionId} exited without session_stop (exitCode=${code}, signal=${signal})`
-              );
-            }
-
-            if (finished) {
-              return;
-            }
-
-            finished = true;
-
-            const effectiveExitCode = childExitCode ?? code ?? 0;
-
-            // Store completion details for checkAndSendComplete
-            completionDetails = {
-              exitCode: effectiveExitCode,
-              duration,
+            const cleanupResources = () => {
+              stopToolFileWatcher();
             };
 
-            verboseLog('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
-            verboseLog(
-              `✅ [ProviderInvocationRouter] Completed in ${duration}ms with exit code ${effectiveExitCode}`
-            );
+            // Handle process completion
+            invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
+              stopAllStreams(code === 0 ? undefined : 'error');
+              cleanupResources();
 
-            let assistantResponse = assistantOutput;
+              const duration = Date.now() - startTime;
+              const success = !code || code === 0;
 
-            if (
-              adapterContext &&
-              typeof providerAdapter.handleProcessExit === 'function'
-            ) {
+              let assistantResponse: string | undefined;
               try {
-                const exitResult = providerAdapter.handleProcessExit(adapterContext);
-                if (exitResult?.assistantResponse) {
-                  assistantResponse = exitResult.assistantResponse;
-                }
-              } catch (error) {
+                const processResult = adapter.handleProcessExit?.(adapterContext);
+                assistantResponse = processResult?.assistantResponse;
+              } catch (adapterError) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Provider adapter failed during process exit handling:',
-                  error
+                  '⚠️ [ProviderInvocationRouter] Adapter failed during process exit handling:',
+                  adapterError
                 );
               }
-            }
 
-            // Assistant messages are now logged immediately as they arrive (see logAssistantMessage)
-            // Tool executions are now logged immediately when tool_result arrives (see tool_result handler)
-            // No need for batch logging here
-
-            // Check if there are pending approvals
-            const pendingApprovals =
-              toolApprovalService.listPendingApprovalsForSession(actualSessionId);
-            const hasPendingApproval = pendingApprovals.length > 0;
-
-            // NOTE: We no longer wait for app streams to send their first frame
-            // Streams should continue independently after the LLM completes
-            // This prevents auto-continue when the LLM asks a question and is waiting for user input
-
-            if (hasPendingApproval) {
-              // Keep SSE alive - session is paused for approval
-              verboseLog('⏸️ [ProviderInvocationRouter] Session paused, keeping SSE alive:', {
-                sessionId: actualSessionId,
-                agentId,
-                exitCode: effectiveExitCode,
-                hasPendingApproval,
-                pendingApprovals: pendingApprovals.map(p => ({
-                  toolName: p.toolName,
-                  toolExecutionId: p.toolExecutionId,
-                })),
-              });
+              if (assistantResponse && assistantResponse.trim()) {
+                adapterContext.logAssistantMessage(assistantResponse.trim());
+                appendAssistantOutput(
+                  assistantResponse.endsWith('\n') ? assistantResponse : `${assistantResponse}\n`
+                );
+                safeWrite({
+                  type: 'message_added',
+                  message: {
+                    role: 'assistant',
+                    content: assistantResponse.trim(),
+                    timestamp: new Date(),
+                  },
+                });
+              }
 
               safeWrite({
-                type: 'session_paused',
+                type: 'session_stop',
+                success,
+                exitCode: code ?? 0,
+                signal,
+                duration,
                 sessionId: actualSessionId,
                 agentId,
-                exitCode: effectiveExitCode,
-                duration,
-                pendingApprovals: pendingApprovals.map(p => ({
-                  toolExecutionId: p.toolExecutionId,
-                  toolName: p.toolName,
-                })),
+                status: 'ended',
               });
 
-              // Keep SSE connection alive - don't call res.end()
-              // Connection will stay open for approval events from MCP stdio server
-              // checkAndSendSessionStop() will be called when approval completes
-              resolve();
-              return;
-            }
+              unregisterProviderInvocation(registryStreamId);
 
-            await checkAndSendSessionStop();
-
-            resolve();
-          });
-
-          // Handle process errors
-          invocationHandle.onError(async (error: Error) => {
-            if (finished) {
-              return;
-            }
-
-            finished = true;
-            sessionCompletionCause = sessionCompletionCause ?? 'process_error';
-            cleanupResources();
-
-            console.error('❌ [ProviderInvocationRouter] Process error:', error);
-
-            safeWrite({
-              type: 'error',
-              error: error.message,
+              void finalizeQueuedMessage(success ? 'completed' : 'failed').finally(() => {
+                cleanupResources();
+                if (!res.writableEnded) {
+                  res.end();
+                }
+                resolve();
+              });
             });
 
-            if (!primaryResponseClosed && !res.writableEnded) {
-              res.end();
-            }
+            // Handle process error
+            invocationHandle.onError((error: Error) => {
+              console.error('❌ [ProviderInvocationRouter] Process error:', error);
+              safeWrite({
+                type: 'error',
+                error: error.message,
+              });
+            });
+          })
+          .catch(err => {
+            console.error(
+              '❌ [ProviderInvocationRouter] Failed to create provider invocation spec:',
+              err
+            );
+            safeWrite({
+              type: 'error',
+              error: err instanceof Error ? err.message : 'Failed to create invocation spec',
+            });
 
-            startSessionFinalization();
-
-            completionDetails = completionDetails ?? {
-              exitCode: -1,
-              duration: Date.now() - startTime,
-            };
-            try {
-              await checkAndSendSessionStop();
-            } catch (stopError) {
-              console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to emit session_stop after process error:',
-                stopError
-              );
-            }
-
-            await finalizeQueuedMessage('failed');
-
-            resolve();
+            void finalizeQueuedMessage('failed').finally(() => {
+              if (!res.writableEnded) {
+                res.end();
+              }
+              resolve();
+            });
           });
-        };
       });
     } catch (error) {
       console.error('❌ [ProviderInvocationRouter] Handler error:', error);

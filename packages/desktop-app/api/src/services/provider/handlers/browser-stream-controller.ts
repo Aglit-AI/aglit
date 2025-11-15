@@ -1,6 +1,6 @@
 import { BrowserService } from '../../core/browser-service';
 import { StreamStateRepository } from '../../live-stream/stream-state-repository';
-import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
+import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import {
   BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS,
   BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS,
