@@ -64,10 +64,12 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   return undefined;
 };
 
-const statusToScreenStatus = (status?: LiveStreamEntry['status']): SessionScreenCard['status'] => {
-  switch (status) {
+const statusToScreenStatus = (
+  status?: LiveStreamEntry['status'] | string
+): SessionScreenCard['status'] => {
+  const normalized = typeof status === 'string' ? status.toLowerCase() : status;
+  switch (normalized) {
     case 'running':
-      return 'running';
     case 'pending':
     case 'queued':
     case 'starting':
@@ -354,6 +356,8 @@ export const mapLiveStreamEntryToScreenCard = (
     effectiveMediaMetadataRecord = fallbackMetadata;
   }
 
+  const screenStatus = statusToScreenStatus(entry.status);
+
   return {
     id: entry.streamId,
     streamId: entry.streamId,
@@ -377,11 +381,11 @@ export const mapLiveStreamEntryToScreenCard = (
                     : entry.streamType === 'video'
                       ? 'video'
                       : 'other',
-    status: statusToScreenStatus(entry.status),
+    status: screenStatus,
     timestamp,
     ...(statusMessage ? { description: statusMessage } : {}),
     media: effectiveMedia,
-    isLive: entry.status === 'running',
+    isLive: screenStatus === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
     recordingPath: resolvedRecordingSrc,

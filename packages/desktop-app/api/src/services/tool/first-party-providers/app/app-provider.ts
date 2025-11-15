@@ -11,6 +11,9 @@ import {
 import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from '../desktop/types';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
+import { LiveStreamActionService } from '../../../live-stream/live-stream-action-service';
+import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
+import { container } from 'tsyringe';
 
 // Import app-specific tools
 import { AppClickTool } from './tools/click';
@@ -161,7 +164,9 @@ export class AppProvider implements FirstPartyToolProvider {
     }
 
     try {
-      return await tool.execute(args, context);
+      const result = await tool.execute(args, context);
+      await this.annotateDesktopAction(id, result, args, context);
+      return result;
     } catch (error: any) {
       logger.error(`❌ [AppProvider] Error executing tool ${id}:`, error);
       return {
@@ -173,6 +178,70 @@ export class AppProvider implements FirstPartyToolProvider {
         ],
         isError: true,
       };
+    }
+  }
+
+  private async annotateDesktopAction(
+    toolId: string,
+    result: CallToolResult,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    try {
+      if (result._meta && (result._meta as any).skipAutoAnnotation) {
+        return;
+      }
+      const sessionId = context?.sessionId;
+      const agentId = context?.agentId;
+      if (!sessionId || !agentId) {
+        return;
+      }
+
+      const metadata: Record<string, unknown> = {
+        ...(result._meta as Record<string, unknown> | undefined),
+      };
+      if (!metadata.action) {
+        metadata.action = toolId;
+      }
+      if (!metadata.toolId) {
+        metadata.toolId = toolId;
+      }
+      const bundleId =
+        (typeof metadata.bundleId === 'string' ? metadata.bundleId : undefined) ??
+        (typeof metadata.desktopAppleBundleId === 'string'
+          ? (metadata.desktopAppleBundleId as string)
+          : undefined) ??
+        (typeof args?.bundleId === 'string' ? args.bundleId : undefined);
+      if (bundleId) {
+        metadata.bundleId = bundleId;
+        if (!metadata.desktopAppleBundleId) {
+          metadata.desktopAppleBundleId = bundleId;
+        }
+      }
+
+      const streamId = deriveDesktopStreamId(sessionId, {
+        metadata,
+        bundleId,
+        windowId: args?.windowId,
+        display: args?.display ?? args?.displayId,
+        displayId: args?.displayId,
+        screenId: args?.screenId,
+      });
+
+      const annotatedResult: CallToolResult = {
+        ...result,
+        _meta: metadata,
+      };
+
+      const liveStreamActionService = container.resolve(LiveStreamActionService);
+      await liveStreamActionService.annotateLiveStreamWithAction(
+        agentId,
+        sessionId,
+        streamId,
+        annotatedResult
+      );
+    } catch (error) {
+      logger.warn('⚠️ [AppProvider] Failed to annotate live stream action:', error);
     }
   }
 }

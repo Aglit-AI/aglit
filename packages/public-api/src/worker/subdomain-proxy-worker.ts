@@ -5,9 +5,7 @@
  * It looks up registered subdomains and proxies requests to their corresponding tunnel URLs.
  */
 
-import {
-  SubdomainRegistration
-} from '@aglit-ai/types';
+import { SubdomainRegistration } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 
@@ -33,7 +31,7 @@ function logEvent(c: any, eventType: string, data: any) {
   const logData = {
     timestamp,
     eventType,
-    ...data
+    ...data,
   };
 
   // Log to console for wrangler tail
@@ -45,7 +43,7 @@ function logEvent(c: any, eventType: string, data: any) {
       c.env.SUBDOMAIN_ANALYTICS.writeDataPoint({
         blobs: [eventType, data.hostname || '', data.subdomainHash || '', data.status || ''],
         doubles: [Date.now(), data.responseTime || 0],
-        indexes: [data.hostname || 'unknown']
+        indexes: [data.hostname || 'unknown'],
       });
     } catch (error) {
       console.error('[SubdomainProxy] Analytics logging error:', error);
@@ -64,24 +62,24 @@ app.use('*', async (c, next) => {
     namespace: 'SUBDOMAIN_REGISTRY',
     accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
     apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
-    kv: c.env.SUBDOMAIN_REGISTRY
+    kv: c.env.SUBDOMAIN_REGISTRY,
   });
   c.set('storage', storage);
   await next();
 });
 
 // Health check endpoint
-app.get('/health', async (c) => {
+app.get('/health', async c => {
   return c.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
     service: 'subdomain-proxy',
-    version: '1.0.0'
+    version: '1.0.0',
   });
 });
 
 // Main subdomain proxy handler - catch all routes for subdomain access
-app.all('*', async (c) => {
+app.all('*', async c => {
   const startTime = Date.now();
   const url = new URL(c.req.url);
   const hostname = url.hostname;
@@ -91,6 +89,16 @@ app.all('*', async (c) => {
     return fetch(c.req.raw);
   }
 
+  // Redirect www.aglit.ai to aglit.ai
+  if (hostname === 'www.aglit.ai') {
+    const redirectUrl = `https://aglit.ai${url.pathname}${url.search}`;
+    logEvent(c, 'WWW_REDIRECT', {
+      hostname,
+      redirectUrl,
+    });
+    return Response.redirect(redirectUrl, 301);
+  }
+
   logEvent(c, 'REQUEST_START', {
     hostname,
     path: url.pathname,
@@ -98,7 +106,7 @@ app.all('*', async (c) => {
     method: c.req.method,
     userAgent: c.req.header('user-agent'),
     referer: c.req.header('referer'),
-    ip: c.req.header('cf-connecting-ip')
+    ip: c.req.header('cf-connecting-ip'),
   });
 
   // Extract subdomain hash from hostname
@@ -109,43 +117,52 @@ app.all('*', async (c) => {
     logEvent(c, 'REQUEST_BLOCKED', {
       hostname,
       reason: 'invalid_domain',
-      responseTime: Date.now() - startTime
+      responseTime: Date.now() - startTime,
     });
-    return c.json({
-      error: 'Invalid domain',
-      hostname,
-      allowedDomains: ['*.aglit.ai']
-    }, 400);
+    return c.json(
+      {
+        error: 'Invalid domain',
+        hostname,
+        allowedDomains: ['*.aglit.ai'],
+      },
+      400
+    );
   }
 
   logEvent(c, 'SUBDOMAIN_EXTRACTED', {
     hostname,
-    subdomainHash
+    subdomainHash,
   });
 
   // Look up subdomain registration
   try {
     const storage = c.get('storage');
-    const registration = await storage.get<SubdomainRegistration>('subdomain-registry', subdomainHash);
+    const registration = await storage.get<SubdomainRegistration>(
+      'subdomain-registry',
+      subdomainHash
+    );
 
     if (!registration) {
       logEvent(c, 'SUBDOMAIN_NOT_FOUND', {
         hostname,
         subdomainHash,
-        responseTime: Date.now() - startTime
+        responseTime: Date.now() - startTime,
       });
-      return c.json({
-        error: 'Subdomain not found',
-        subdomainHash,
-        message: 'Subdomain not registered'
-      }, 404);
+      return c.json(
+        {
+          error: 'Subdomain not found',
+          subdomainHash,
+          message: 'Subdomain not registered',
+        },
+        404
+      );
     }
 
     logEvent(c, 'SUBDOMAIN_FOUND', {
       hostname,
       subdomainHash,
       status: registration.status,
-      tunnelUrl: registration.mcpServerInfo?.tunnelUrl
+      tunnelUrl: registration.mcpServerInfo?.tunnelUrl,
     });
 
     if (registration.status !== 'active') {
@@ -153,32 +170,38 @@ app.all('*', async (c) => {
         hostname,
         subdomainHash,
         status: registration.status,
-        responseTime: Date.now() - startTime
+        responseTime: Date.now() - startTime,
       });
-      return c.json({
-        error: 'Subdomain not active',
-        subdomainHash,
-        status: registration.status,
-        message: `Subdomain status: ${registration.status}`
-      }, 404);
+      return c.json(
+        {
+          error: 'Subdomain not active',
+          subdomainHash,
+          status: registration.status,
+          message: `Subdomain status: ${registration.status}`,
+        },
+        404
+      );
     }
 
     // Check if we have a tunnel URL to proxy to
     // The tunnel URL is stored in mcpServerInfo.tunnelUrl
-    let tunnelUrl = registration.mcpServerInfo?.tunnelUrl;
+    const tunnelUrl = registration.mcpServerInfo?.tunnelUrl;
 
     if (!tunnelUrl) {
       logEvent(c, 'NO_TUNNEL_URL', {
         hostname,
         subdomainHash,
         registration: JSON.stringify(registration),
-        responseTime: Date.now() - startTime
+        responseTime: Date.now() - startTime,
       });
-      return c.json({
-        error: 'No tunnel URL available',
-        subdomainHash,
-        message: 'Subdomain registered but no tunnel URL available'
-      }, 503);
+      return c.json(
+        {
+          error: 'No tunnel URL available',
+          subdomainHash,
+          message: 'Subdomain registered but no tunnel URL available',
+        },
+        503
+      );
     }
 
     // Construct the proxy URL - ensure it starts with https://
@@ -200,7 +223,7 @@ app.all('*', async (c) => {
       subdomainHash,
       originalUrl: `${hostname}${url.pathname}${url.search}`,
       proxyUrl,
-      tunnelUrl: tunnelUrl
+      tunnelUrl: tunnelUrl,
     });
 
     // Proxy the request with exact pass-through
@@ -210,7 +233,11 @@ app.all('*', async (c) => {
     const requestHeaders = c.req.raw.headers;
     requestHeaders.forEach((value, key) => {
       // Only skip Cloudflare internal headers that would cause proxy loops or errors
-      if (!['cf-ray', 'cf-connecting-ip', 'cf-ipcountry', 'cf-visitor', 'cf-worker'].includes(key.toLowerCase())) {
+      if (
+        !['cf-ray', 'cf-connecting-ip', 'cf-ipcountry', 'cf-visitor', 'cf-worker'].includes(
+          key.toLowerCase()
+        )
+      ) {
         headers.set(key, value);
       }
     });
@@ -239,7 +266,7 @@ app.all('*', async (c) => {
       body,
       // Don't follow redirects automatically - we want to handle them manually
       // so we can rewrite Location headers appropriately
-      redirect: 'manual'
+      redirect: 'manual',
     });
     const proxyEndTime = Date.now();
 
@@ -250,7 +277,7 @@ app.all('*', async (c) => {
       status: response.status,
       statusText: response.statusText,
       proxyTime: proxyEndTime - proxyStartTime,
-      contentType: response.headers.get('content-type')
+      contentType: response.headers.get('content-type'),
     });
 
     // Create a new response with the proxied content
@@ -269,7 +296,7 @@ app.all('*', async (c) => {
           hostname,
           subdomainHash,
           originalLocation: locationHeader,
-          status: response.status
+          status: response.status,
         });
 
         // For OAuth flows and external redirects, we want the client to be redirected
@@ -285,7 +312,7 @@ app.all('*', async (c) => {
             hostname,
             subdomainHash,
             locationUrl: locationUrl.toString(),
-            tunnelHost
+            tunnelHost,
           });
         } else {
           // This is an internal redirect - rewrite to use subdomain
@@ -299,7 +326,7 @@ app.all('*', async (c) => {
             hostname,
             subdomainHash,
             originalLocation: locationHeader,
-            rewrittenLocation
+            rewrittenLocation,
           });
         }
       }
@@ -310,7 +337,7 @@ app.all('*', async (c) => {
       subdomainHash,
       status: response.status,
       responseTime: Date.now() - startTime,
-      proxyTime: proxyEndTime - proxyStartTime
+      proxyTime: proxyEndTime - proxyStartTime,
     });
 
     return new Response(response.body, {
@@ -318,42 +345,50 @@ app.all('*', async (c) => {
       statusText: response.statusText,
       headers: responseHeaders,
     });
-
   } catch (error) {
     logEvent(c, 'ERROR', {
       hostname,
       subdomainHash,
       error: error instanceof Error ? error.message : 'Unknown error',
       stack: error instanceof Error ? error.stack : undefined,
-      responseTime: Date.now() - startTime
+      responseTime: Date.now() - startTime,
     });
     console.error('[SubdomainProxy] Lookup error:', error);
-    return c.json({
-      error: 'Failed to verify subdomain',
-      subdomainHash,
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Failed to verify subdomain',
+        subdomainHash,
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // Remove OPTIONS handler - let it be proxied like any other request for exact pass-through
 
 // 404 handler
-app.notFound((c) => {
-  return c.json({
-    error: 'Not found',
-    path: c.req.path,
-    method: c.req.method
-  }, 404);
+app.notFound(c => {
+  return c.json(
+    {
+      error: 'Not found',
+      path: c.req.path,
+      method: c.req.method,
+    },
+    404
+  );
 });
 
 // Error handler
 app.onError((err, c) => {
   console.error('[SubdomainProxy] Hono error:', err);
-  return c.json({
-    error: 'Internal Server Error',
-    message: err.message
-  }, 500);
+  return c.json(
+    {
+      error: 'Internal Server Error',
+      message: err.message,
+    },
+    500
+  );
 });
 
 export default app;

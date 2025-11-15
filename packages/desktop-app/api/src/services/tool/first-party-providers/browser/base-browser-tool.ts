@@ -1,8 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { container } from 'tsyringe';
+
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
 import type { BrowserToolMetadata } from '../../../core/browser-service';
+import { LiveStreamActionService } from '../../../live-stream/live-stream-action-service';
+import { deriveBrowserStreamId } from '../../../provider/utils/tool-event-utils';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
@@ -265,6 +269,8 @@ export abstract class BaseBrowserTool extends BaseTool {
       runResult.sessionId
     );
 
+    await this.annotateBrowserAction(resultWithCapture, runResult.sessionId, args, context);
+
     return this.stripScreenshotMetadata(resultWithCapture);
   }
 
@@ -502,5 +508,66 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     return captureMeta;
+  }
+
+  private async annotateBrowserAction(
+    result: CallToolResult,
+    sessionIdentifier: string | string[] | undefined,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    try {
+      if (result._meta && (result._meta as any).skipAutoAnnotation) {
+        return;
+      }
+      const actionType =
+        (result._meta && typeof (result._meta as any).action === 'string'
+          ? ((result._meta as any).action as string)
+          : undefined) ?? this.id;
+
+      const sessionIdCandidate = Array.isArray(sessionIdentifier)
+        ? sessionIdentifier[0]
+        : sessionIdentifier;
+      const sessionId = sessionIdCandidate ?? context?.sessionId;
+      const agentId = (args?.agentId as string | undefined) ?? context?.agentId;
+
+      if (!sessionId || !agentId || !actionType) {
+        return;
+      }
+
+      const browserId =
+        (result._meta && typeof (result._meta as any).browserId === 'string'
+          ? ((result._meta as any).browserId as string)
+          : undefined) ??
+        (typeof args?.browserId === 'string' ? args.browserId : undefined) ??
+        (typeof (context as any)?.browserId === 'string'
+          ? ((context as any).browserId as string)
+          : undefined) ??
+        'default';
+
+      const annotatedResult: CallToolResult = {
+        ...result,
+        _meta: {
+          ...(result._meta as Record<string, unknown> | undefined),
+          action: actionType,
+          browserId,
+        },
+      };
+
+      const streamId = deriveBrowserStreamId(sessionId, {
+        browserId,
+        metadata: annotatedResult._meta as Record<string, unknown>,
+      });
+
+      const liveStreamActionService = container.resolve(LiveStreamActionService);
+      await liveStreamActionService.annotateLiveStreamWithAction(
+        agentId,
+        sessionId,
+        streamId,
+        annotatedResult
+      );
+    } catch (error) {
+      console.warn('⚠️ [BaseBrowserTool] Failed to annotate browser action:', error);
+    }
   }
 }

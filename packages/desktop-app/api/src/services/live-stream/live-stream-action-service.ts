@@ -1,5 +1,7 @@
 import { inject, injectable } from 'tsyringe';
 import { LiveStreamStateService } from './live-stream-state-service';
+import { LiveStreamBroadcaster } from './live-stream-broadcaster';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
 /**
  * Service for annotating live streams with action descriptions
@@ -9,7 +11,9 @@ import { LiveStreamStateService } from './live-stream-state-service';
 export class LiveStreamActionService {
   constructor(
     @inject(LiveStreamStateService)
-    private liveStreamStateService: LiveStreamStateService
+    private liveStreamStateService: LiveStreamStateService,
+    @inject(LiveStreamBroadcaster)
+    private liveStreamBroadcaster: LiveStreamBroadcaster
   ) {}
 
   /**
@@ -45,14 +49,17 @@ export class LiveStreamActionService {
     const state = this.liveStreamStateService.loadState(agentId, sessionId);
     let currentStream = state[streamId];
 
+    const streamExisted = Boolean(currentStream);
+
     if (!currentStream) {
-      // Stream doesn't exist yet - create a minimal entry
-      // This happens when tools execute before the first frame is captured
+      // Stream may not exist yet if the first tool finishes before the screencast starts.
+      // In that case, create a metadata-only placeholder so the annotation is persisted,
+      // but avoid fabricating thumbnail/media data that would spawn a phantom stream.
       console.log(
-        `[LiveStreamActionService] Stream ${streamId} doesn't exist yet, creating minimal entry`
+        `[LiveStreamActionService] Stream ${streamId} not found; creating metadata placeholder for annotation`
       );
 
-      // Infer stream type from streamId
+      // Infer stream type from streamId for better diagnostics.
       const streamType = streamId.includes(':app_')
         ? 'app'
         : streamId.includes(':desktop')
@@ -61,27 +68,22 @@ export class LiveStreamActionService {
             ? 'browser'
             : 'other';
 
-      // Extract window title from metadata if available
       const windowTitle =
         typeof toolResult._meta?.windowTitle === 'string' && toolResult._meta.windowTitle.trim()
           ? toolResult._meta.windowTitle.trim()
           : null;
 
-      // Use window title if available, otherwise fall back to generic stream type title
-      const streamTitle =
-        windowTitle || `${streamType.charAt(0).toUpperCase() + streamType.slice(1)} Stream`;
-
       currentStream = {
         streamId,
         streamType,
-        title: streamTitle,
+        title: windowTitle || `${streamType.charAt(0).toUpperCase() + streamType.slice(1)} Stream`,
         status: 'running',
         updatedAt: Date.now(),
         recordingPath: null,
         thumbnailPath: null,
         media: {
-          kind: 'image',
-          src: '',
+          kind: 'text',
+          text: '',
           metadata: {},
         },
         interaction: null,
@@ -144,6 +146,17 @@ export class LiveStreamActionService {
     console.log(
       `[LiveStreamActionService] Successfully persisted annotation to disk for streamId: ${streamId}`
     );
+
+    if (!streamExisted && !currentStream.media) {
+      return;
+    }
+
+    await this.broadcastAnnotationEvent(agentId, sessionId, streamId, currentStream, {
+      statusMessage: actionDescription,
+      lastAction: actionData,
+      actionHistory,
+      ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
+    });
   }
 
   /**
@@ -229,9 +242,39 @@ export class LiveStreamActionService {
       }
 
       case 'scroll': {
-        const { direction, clicks } = meta;
-        const amount = clicks ? ` (${clicks} clicks)` : '';
-        return `Scrolled ${direction}${amount}`;
+        const { direction, clicks } = meta ?? {};
+        const deltaX = typeof meta?.deltaX === 'number' ? meta.deltaX : undefined;
+        const deltaY = typeof meta?.deltaY === 'number' ? meta.deltaY : undefined;
+
+        if (deltaX !== undefined || deltaY !== undefined) {
+          const horizontal =
+            deltaX !== undefined && deltaY !== undefined
+              ? Math.abs(deltaX) >= Math.abs(deltaY)
+              : deltaX !== undefined;
+          if (horizontal) {
+            if (!deltaX) {
+              return 'Scrolled horizontally';
+            }
+            const directionLabel = deltaX > 0 ? 'right' : 'left';
+            return `Scrolled ${directionLabel} ${Math.abs(deltaX)}px`;
+          }
+          if (deltaY === undefined || deltaY === 0) {
+            return 'Scrolled vertically';
+          }
+          const directionLabel = deltaY > 0 ? 'down' : 'up';
+          return `Scrolled ${directionLabel} ${Math.abs(deltaY)}px`;
+        }
+
+        if (typeof direction === 'string' && direction.trim().length > 0) {
+          const amount = clicks ? ` (${clicks} clicks)` : '';
+          return `Scrolled ${direction}${amount}`;
+        }
+
+        if (clicks) {
+          return `Scrolled (${clicks} clicks)`;
+        }
+
+        return 'Scrolled page';
       }
 
       case 'execute_javascript': {
@@ -291,44 +334,57 @@ export class LiveStreamActionService {
       }
 
       case 'view_app':
-      case 'view_application': {
-        const { appName, windowTitle } = meta;
-        if (windowTitle && typeof windowTitle === 'string') {
-          return `Viewing: ${windowTitle}`;
-        }
-        if (appName && typeof appName === 'string') {
-          return `Viewing app: ${appName}`;
-        }
-        return 'Viewed application';
-      }
-
+      case 'view_application':
       case 'view_desktop':
-      case 'view_screens': {
-        const { displayId, screenId } = meta;
-        if (displayId !== undefined) {
-          return `Viewing desktop display ${displayId}`;
+      case 'view_screens':
+      case 'view_browser':
+      case 'visual_analysis': {
+        const visualTarget =
+          typeof meta.visualTarget === 'string' ? meta.visualTarget.toLowerCase() : null;
+        const action =
+          actionType === 'visual_analysis' ? visualTarget : actionType.replace('view_', '');
+        if (action === 'application' || action === 'app') {
+          const { appName, windowTitle } = meta;
+          if (windowTitle && typeof windowTitle === 'string') {
+            return `Visual check: ${windowTitle}`;
+          }
+          if (appName && typeof appName === 'string') {
+            return `Visual check: ${appName}`;
+          }
+          return 'Visual analysis (app)';
         }
-        if (screenId !== undefined) {
-          return `Viewing screen ${screenId}`;
+        if (action === 'desktop' || action === 'screens') {
+          const { displayId, screenId } = meta;
+          if (displayId !== undefined) {
+            return `Visual check: desktop display ${displayId}`;
+          }
+          if (screenId !== undefined) {
+            return `Visual check: screen ${screenId}`;
+          }
+          return 'Visual analysis (desktop)';
         }
-        return 'Viewed desktop';
+        if (action === 'browser') {
+          const { url, title } = meta;
+          if (url && typeof url === 'string') {
+            const maxLength = 60;
+            const displayUrl = url.length > maxLength ? `${url.substring(0, maxLength)}...` : url;
+            return `Visual check: ${displayUrl}`;
+          }
+          if (title && typeof title === 'string') {
+            return `Visual check: ${title}`;
+          }
+          return 'Visual analysis (browser)';
+        }
+        return 'Visual analysis';
       }
 
-      case 'view_browser': {
-        const { url, title } = meta;
-        if (url && typeof url === 'string') {
-          const maxLength = 60;
-          const displayUrl = url.length > maxLength ? `${url.substring(0, maxLength)}...` : url;
-          return `Viewing: ${displayUrl}`;
-        }
-        if (title && typeof title === 'string') {
-          return `Viewing: ${title}`;
-        }
-        return 'Viewed browser';
+      default: {
+        const normalized = actionType
+          .replace(/^1p_/, '')
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, match => match.toUpperCase());
+        return normalized || 'Action performed';
       }
-
-      default:
-        return null;
     }
   }
 
@@ -353,5 +409,34 @@ export class LiveStreamActionService {
       windowCoordinates,
       windowBounds,
     };
+  }
+
+  private async broadcastAnnotationEvent(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    streamSnapshot: {
+      title?: string;
+      status?: string;
+      media?: { kind: 'text' | 'image' | 'video'; metadata?: Record<string, unknown> | null };
+    },
+    metadata: Record<string, unknown>
+  ): Promise<void> {
+    try {
+      const event: LiveStreamEvent = {
+        type: 'live_stream_action',
+        streamId,
+        streamName: streamSnapshot.title || 'Live Stream',
+        timestamp: Date.now(),
+        status: (streamSnapshot.status as 'running' | 'ended' | 'error') ?? 'running',
+        metadata,
+      };
+      await this.liveStreamBroadcaster.publish(agentId, sessionId, event);
+    } catch (error) {
+      console.warn(
+        '[LiveStreamActionService] Failed to broadcast live stream annotation event:',
+        error
+      );
+    }
   }
 }

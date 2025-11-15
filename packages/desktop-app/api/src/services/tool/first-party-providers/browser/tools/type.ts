@@ -25,7 +25,7 @@ export class TypeTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return `Type text into the currently focused element. IMPORTANT: Click the input field first to ensure focus. Waits 300ms by default after typing - increase waitAfter for slower form validation.
+    return `Type text into the currently focused element. IMPORTANT: Click the input field first to ensure focus. Waits 300ms by default after typing - increase waitAfter for slower form validation. By default the tool clears any existing text via Select All + Backspace; set "clearBeforeType": false if you want to append instead.
 
 ${TYPING_TOOL_DESCRIPTION_TEMPLATE}
 
@@ -84,6 +84,12 @@ Examples:
           items: { type: 'string' },
           default: [],
         },
+        clearBeforeType: {
+          type: 'boolean',
+          description:
+            'When true (default), selects all existing text and clears it before typing. Set to false if you need to append without clearing.',
+          default: true,
+        },
         waitAfter: {
           type: 'number',
           description: 'Milliseconds to wait after typing (for form validation)',
@@ -139,9 +145,12 @@ Examples:
       );
 
       // Perform the typing using enhanced method
+      const clearBeforeType =
+        args.clearBeforeType !== undefined ? Boolean(args.clearBeforeType) : true;
       const typeResult = await this.browserService.typeWithSpecialKeys(sessionId, args.text, {
         pressEnter: args.pressEnter || false,
         specialKeys: args.specialKeys || [],
+        clearBehavior: clearBeforeType ? 'selectAllDelete' : 'none',
       });
 
       // Wait for any form validation or page changes
@@ -188,6 +197,7 @@ Session: ${metadata.sessionId}`;
       }
       const metadataRecord = metadata as unknown as Record<string, unknown>;
       metadataRecord.browserId = browserId;
+      metadataRecord.clearBeforeType = clearBeforeType;
 
       const result: CallToolResult = {
         content: [
@@ -250,13 +260,20 @@ Session: ${metadata.sessionId}`;
         },
       };
 
-      if (context?.agentId && context?.sessionId && browserId) {
+      if (!finalResult._meta) {
+        finalResult._meta = {};
+      }
+      (finalResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
+
+      const annotationAgentId = agentId ?? context?.agentId;
+      const annotationSessionId = sessionId ?? context?.sessionId;
+      if (annotationAgentId && annotationSessionId && browserId) {
         try {
           const liveStreamActionService = container.resolve(LiveStreamActionService);
-          const streamId = deriveBrowserStreamId(context.sessionId, { browserId });
+          const streamId = deriveBrowserStreamId(annotationSessionId, { browserId });
           await liveStreamActionService.annotateLiveStreamWithAction(
-            context.agentId,
-            context.sessionId,
+            annotationAgentId,
+            annotationSessionId,
             streamId,
             finalResult
           );

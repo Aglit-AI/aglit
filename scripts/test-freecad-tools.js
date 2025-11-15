@@ -94,7 +94,7 @@ async function runTests() {
 
     // Test 2: View application windows
     console.log('\n📍 TEST 2: View FreeCAD Windows');
-    const viewResult = await sendMCPRequest('1p_app_view', {
+    const viewResult = await sendMCPRequest('1p_app_visual_analysis', {
       bundleId: 'org.freecad.FreeCAD'
     });
 
@@ -132,7 +132,7 @@ async function runTests() {
 
         // Verify window moved
         console.log('\n📍 Verify window moved:');
-        await sendMCPRequest('1p_app_view', {
+        await sendMCPRequest('1p_app_visual_analysis', {
           bundleId: 'org.freecad.FreeCAD'
         });
       }

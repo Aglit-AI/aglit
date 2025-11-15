@@ -126,6 +126,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
         timestamp: timestampIso,
         query,
         streamLabel,
+        visualTarget: 'desktop',
       };
 
       const displayIds = reusedFrames
@@ -179,7 +180,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
               : 'Desktop display'),
           attachment: preparedAttachment,
           promptPreamble:
-            'You are being invoked via `1p_desktop_view_screens` to answer a question about a desktop capture.',
+            'You are being invoked via `1p_desktop_visual_analysis` to answer a question about a desktop capture.',
           extraContextLines: [
             typeof firstFrameWithPath.displayId === 'number'
               ? `Display ID: ${firstFrameWithPath.displayId}`
@@ -206,16 +207,20 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
         });
       }
 
+      const finalMeta: Record<string, unknown> = {
+        ...(baseResult._meta ?? {}),
+        action: 'visual_analysis',
+        visualTarget: 'desktop',
+        displayIds,
+        query,
+        analysisFailure,
+      };
+      finalMeta.skipAutoAnnotation = true;
+
       const finalResult = {
         ...baseResult,
         content,
-        _meta: {
-          ...baseResult._meta,
-          action: 'view_screens',
-          displayIds,
-          query,
-          analysisFailure,
-        },
+        _meta: finalMeta,
       };
 
       // Annotate desktop live streams with the view action (reused frames path)
@@ -364,6 +369,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
       timestamp: timestampIso,
       query,
       streamLabel,
+      visualTarget: 'desktop',
     };
 
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
@@ -404,7 +410,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
           : `Display ${primaryCapture.displayId}`,
         attachment: preparedAttachment,
         promptPreamble:
-          'You are being invoked via `1p_desktop_view_screens` to answer a question about a desktop capture.',
+          'You are being invoked via `1p_desktop_visual_analysis` to answer a question about a desktop capture.',
         extraContextLines: [
           `Display ID: ${primaryCapture.displayId}`,
           `Bounds: x:${primaryCapture.bounds.x}, y:${primaryCapture.bounds.y}, width:${primaryCapture.bounds.width}, height:${primaryCapture.bounds.height}`,
@@ -427,16 +433,20 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
       });
     }
 
+    const finalMeta: Record<string, unknown> = {
+      ...(baseResult._meta ?? {}),
+      action: 'visual_analysis',
+      visualTarget: 'desktop',
+      displayIds,
+      query,
+      analysisFailure,
+    };
+    finalMeta.skipAutoAnnotation = true;
+
     const finalResult = {
       ...baseResult,
       content,
-      _meta: {
-        ...baseResult._meta,
-        action: 'view_screens',
-        displayIds,
-        query,
-        analysisFailure,
-      },
+      _meta: finalMeta,
     };
 
     // Annotate desktop live streams with the view action

@@ -690,14 +690,20 @@ const buildConversationFromEvents = (
                   itemMeta && 'autoOpen' in itemMeta && itemMeta.autoOpen === true;
 
                 if (shouldAutoOpen) {
-                  console.log('🔗 [SessionDialogController] Auto-opening resource URL:', item.resource.uri);
+                  console.log(
+                    '🔗 [SessionDialogController] Auto-opening resource URL:',
+                    item.resource.uri
+                  );
                   window.open(item.resource.uri, '_blank');
                 }
               }
             }
           }
         } catch (autoOpenError) {
-          console.error('❌ [SessionDialogController] Error handling auto-open URL:', autoOpenError);
+          console.error(
+            '❌ [SessionDialogController] Error handling auto-open URL:',
+            autoOpenError
+          );
         }
 
         break;
@@ -2970,8 +2976,8 @@ export function useSessionDialogController({
   const markComplete = useSessionStreamingStore(state => state.markComplete);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   const effectiveSessionId = sessionId ?? currentSession?.id ?? null;
-  const liveStreamMap = useSessionLiveStreams(effectiveSessionId);
-  const deferredLiveStreamMap = useDeferredValue(liveStreamMap);
+  const liveStreamMapRaw = useSessionLiveStreams(effectiveSessionId);
+  const deferredLiveStreamMap = useDeferredValue(liveStreamMapRaw);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
 
   const refreshQueuedMessages = useCallback(
@@ -3021,6 +3027,22 @@ export function useSessionDialogController({
   const storeSessionStopped =
     Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
   const isStoppedSession = storeSessionEnded || storeSessionStopped;
+
+  const lastLiveStreamMapRef = useRef<SessionLiveStreamMap | null>(null);
+  const liveStreamMap = useMemo(() => {
+    const candidate = deferredLiveStreamMap;
+    if (candidate && Object.keys(candidate).length > 0) {
+      lastLiveStreamMapRef.current = candidate;
+      return candidate;
+    }
+
+    if (storeSessionEnded || storeSessionStopped) {
+      lastLiveStreamMapRef.current = candidate ?? null;
+      return candidate ?? null;
+    }
+
+    return lastLiveStreamMapRef.current ?? candidate ?? null;
+  }, [deferredLiveStreamMap, storeSessionEnded, storeSessionStopped]);
 
   const updateStreamingOutput = useCallback((updater: (prev: string) => string) => {
     setStreamingOutput(prev => updater(prev));
@@ -5653,6 +5675,33 @@ export function useSessionDialogController({
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);
       }
+
+      // Proactively cancel any remaining live stream providers so clicks/typing stop immediately
+      const streams = liveStreamMap ? Object.values(liveStreamMap) : [];
+      await Promise.all(
+        streams
+          .map(stream => {
+            if (!stream?.streamId) {
+              return null;
+            }
+            const path = resolveCancelStreamPath(stream.streamId, agentIdentifier);
+            if (!path) {
+              return null;
+            }
+            return api
+              .call({
+                method: 'POST',
+                path,
+              })
+              .catch(error => {
+                console.warn(
+                  `⚠️ [abortStreaming] Failed to cancel stream ${stream.streamId}:`,
+                  error
+                );
+              });
+          })
+          .filter(Boolean)
+      );
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
       shouldPollForReplay = false;
@@ -5667,10 +5716,12 @@ export function useSessionDialogController({
   }, [
     api,
     resolveCancelSessionPath,
+    resolveCancelStreamPath,
     resolvedAgent?.id,
     agentId,
     storeSessionKey,
     markSessionStoppedLocally,
+    liveStreamMap,
   ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;

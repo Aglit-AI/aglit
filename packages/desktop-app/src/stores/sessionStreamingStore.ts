@@ -669,6 +669,11 @@ const buildMediaFromEvent = (
 ): LiveStreamMedia | null => {
   const frame = typeof event.frame === 'string' ? event.frame : '';
 
+  const previousMetadata =
+    existing?.media && typeof existing.media === 'object' && 'metadata' in existing.media
+      ? ((existing.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
+
   if (streamType === 'terminal') {
     const previousText = existing?.media?.kind === 'text' ? (existing.media.text ?? '') : '';
     const nextText = frame ? appendTerminalText(previousText, frame) : previousText;
@@ -731,23 +736,54 @@ const buildMediaFromEvent = (
   if (event.media) {
     const mediaPayload = event.media as LiveStreamMedia;
     if (mediaPayload.kind === 'video' || mediaPayload.kind === 'image') {
+      const metadataCandidate =
+        (mediaPayload.metadata as Record<string, unknown> | null) ?? previousMetadata ?? null;
       return {
         kind: mediaPayload.kind,
         path: mediaPayload.path ?? null,
         mimeType:
           mediaPayload.mimeType ?? (mediaPayload.kind === 'video' ? 'video/mp4' : 'image/png'),
         label: mediaPayload.label ?? title,
-        metadata: mediaPayload.metadata ?? null,
+        metadata: metadataCandidate,
       };
     }
 
     if (mediaPayload.kind === 'text') {
+      const metadataCandidate =
+        (mediaPayload.metadata as Record<string, unknown> | null) ?? previousMetadata ?? null;
       return {
         kind: 'text',
         text: mediaPayload.text ?? '',
         label: mediaPayload.label ?? title,
         format: mediaPayload.format ?? 'plain',
-        metadata: mediaPayload.metadata ?? null,
+        metadata: metadataCandidate,
+      };
+    }
+  }
+
+  const metadataUpdate =
+    event.metadata && typeof event.metadata === 'object'
+      ? (event.metadata as Record<string, unknown>)
+      : null;
+
+  if (!frame && !event.media && metadataUpdate && existing?.media) {
+    const mergedMetadata = mergeMetadata(previousMetadata, metadataUpdate);
+
+    if (metadataShallowEqual(previousMetadata, mergedMetadata)) {
+      return existing.media;
+    }
+
+    if (existing.media.kind === 'text') {
+      return {
+        ...existing.media,
+        metadata: mergedMetadata,
+      };
+    }
+
+    if (existing.media.kind === 'image' || existing.media.kind === 'video') {
+      return {
+        ...existing.media,
+        metadata: mergedMetadata,
       };
     }
   }
@@ -756,7 +792,9 @@ const buildMediaFromEvent = (
     const parsed = parseDataUrl(frame);
     if (parsed) {
       const kind = parsed.mimeType.startsWith('video/') ? 'video' : 'image';
-      const metadata = existing?.media?.kind === kind ? (existing.media.metadata ?? null) : null;
+      const metadataCandidate =
+        existing?.media?.kind === kind ? (existing.media.metadata ?? null) : null;
+      const metadata = metadataCandidate ?? previousMetadata ?? null;
       return {
         kind,
         path: frame,
@@ -771,7 +809,10 @@ const buildMediaFromEvent = (
       text: frame,
       label: title,
       format: 'plain',
-      metadata: existing?.media?.kind === 'text' ? (existing.media.metadata ?? null) : null,
+      metadata:
+        (existing?.media?.kind === 'text' ? (existing.media.metadata ?? null) : null) ??
+        previousMetadata ??
+        null,
     };
   }
 
@@ -1250,9 +1291,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         }
 
         const assignedSequence =
-          normalizedSequence !== undefined
-            ? normalizedSequence
-            : (previousSequence ?? 0) + 1;
+          normalizedSequence !== undefined ? normalizedSequence : (previousSequence ?? 0) + 1;
 
         sessionChunks[normalizedId] = {
           chunk: sanitizedChunk,

@@ -452,6 +452,11 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         },
       };
 
+      if (!toolResult._meta) {
+        toolResult._meta = {};
+      }
+      (toolResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
+
       const captureUrl =
         metadata?.url ??
         fallbackUrl ??
@@ -464,13 +469,15 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         })();
 
       // Annotate the browser live stream with the execute_javascript action
-      if (context?.agentId && context?.sessionId && browserId) {
+      const annotationAgentId = agentId ?? context?.agentId;
+      const annotationSessionId = sessionId ?? context?.sessionId;
+      if (annotationAgentId && annotationSessionId && browserId) {
         try {
           const liveStreamActionService = container.resolve(LiveStreamActionService);
-          const streamId = deriveBrowserStreamId(context.sessionId, { browserId });
+          const streamId = deriveBrowserStreamId(annotationSessionId, { browserId });
           await liveStreamActionService.annotateLiveStreamWithAction(
-            context.agentId,
-            context.sessionId,
+            annotationAgentId,
+            annotationSessionId,
             streamId,
             toolResult
           );

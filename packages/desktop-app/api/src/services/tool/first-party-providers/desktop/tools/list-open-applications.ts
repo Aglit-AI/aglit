@@ -88,10 +88,16 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
         .filter(Boolean)
         .join('\n');
 
-      return this.formatSuccessResult(message, {
+      const result = this.formatSuccessResult(message, {
         applications,
         timestamp: new Date().toISOString(),
       });
+
+      if (result._meta) {
+        (result._meta as Record<string, unknown>).skipAutoAnnotation = true;
+      }
+
+      return result;
     } catch (error: any) {
       console.error('❌ [ListOpenApplications] Error:', error);
       return this.formatErrorResult(error.message || 'Failed to list running applications');

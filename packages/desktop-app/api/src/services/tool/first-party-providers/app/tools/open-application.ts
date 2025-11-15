@@ -174,9 +174,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         );
         resolvedBundleId = stdout.trim() || null;
       } catch {
-        console.warn(
-          `[AppOpenApplicationTool] Could not resolve bundle ID for ${resolvedAppName}`
-        );
+        console.warn(`[AppOpenApplicationTool] Could not resolve bundle ID for ${resolvedAppName}`);
       }
     } else if (resolvedBundleId && !resolvedAppName) {
       try {
@@ -284,6 +282,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       ...result._meta,
       action: 'view_app', // open_app would annotate as "Opened app"
     };
+    (result._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
     // Annotate live stream with open action
     if (context?.agentId && context?.sessionId && resolvedBundleId) {
@@ -357,12 +356,12 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       options;
 
     const identifier = appName || bundleId || 'Application';
-    // Skip screenshot capture for faster return - screenshots can be captured via view_application
+    // Skip screenshot capture for faster return - screenshots can be captured via app_visual_analysis
     const screenshot = null;
 
     const contentLines: string[] = [
       `✅ App opened: ${identifier}${activateApp && frontmost === true ? ' (active)' : ''}`,
-      'ℹ️ Note: Some apps might take a while to fully open. Use `view_application` to verify the app window is ready.',
+      'ℹ️ Note: Some apps might take a while to fully open. Use `1p_app_visual_analysis` to verify the app window is ready.',
     ];
 
     if (!launchConfirmed) {

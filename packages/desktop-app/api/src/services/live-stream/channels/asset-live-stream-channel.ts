@@ -56,6 +56,8 @@ const ALLOWED_ASSET_STREAM_TOOLS = new Set([
   '1p_app_start_recording', // App start recording
   '1p_app_stop_recording', // App stop recording
   '1p_app_screenshot', // App screenshot
+  '1p_app_visual_analysis', // App visual analysis capture
+  '1p_browser_visual_analysis', // Browser visual analysis capture
   '1p_browser_snapshot', // Browser snapshot (screenshot equivalent)
   '1p_desktop_visual_analysis', // Desktop screenshot helper
 ]);

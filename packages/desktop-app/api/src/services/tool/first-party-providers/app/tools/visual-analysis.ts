@@ -390,18 +390,21 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         });
       }
 
+      const finalMeta: Record<string, unknown> = {
+        ...(baseResult._meta ?? {}),
+        action: 'view_app',
+        appName,
+        bundleId,
+        windows: windowsData, // All windows metadata with their unique IDs
+        query,
+        analysisFailure,
+      };
+      finalMeta.skipAutoAnnotation = true;
+
       const finalResult = {
         ...baseResult,
         content,
-        _meta: {
-          ...baseResult._meta,
-          action: 'view_app',
-          appName,
-          bundleId,
-          windows: windowsData, // All windows metadata with their unique IDs
-          query,
-          analysisFailure,
-        },
+        _meta: finalMeta,
       };
 
       // Annotate both app and desktop live streams with the view action
