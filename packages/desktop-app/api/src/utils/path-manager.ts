@@ -162,7 +162,10 @@ export class PathManager {
         fs.mkdirSync(directory, { recursive: true });
       }
     } catch (error) {
-      console.warn(`⚠️ [PathManager] Failed to ensure self-automation directory ${directory}:`, error);
+      console.warn(
+        `⚠️ [PathManager] Failed to ensure self-automation directory ${directory}:`,
+        error
+      );
     }
     return directory;
   }
@@ -173,6 +176,19 @@ export class PathManager {
     return path.join(directory, `${sanitizedId}.json`);
   }
 
+  static getDesktopResourcesPath(...segments: string[]): string {
+    const baseCandidates = [
+      path.join(this.getAppInstallationPath(), 'packages', 'desktop-app', 'resources'),
+      path.join(this.getAppInstallationPath(), 'resources'),
+    ];
+
+    let base = baseCandidates.find(candidate => fs.existsSync(candidate));
+    if (!base) {
+      base = baseCandidates[0];
+    }
+
+    return segments && segments.length > 0 ? path.join(base, ...segments) : base;
+  }
 
   static getMCPStandalonePath(): string {
     const userDataRuntimeDir = path.join(this.getUserDataPath(), 'runtime');
@@ -235,9 +251,7 @@ export class PathManager {
         console.warn(`⚠️ [PathManager] Bundled Node exists but is not usable: ${stableNodePath}`);
       }
     } else {
-      console.warn(
-        `⚠️ [PathManager] Bundled Node runtime not found at: ${stableNodePath}`
-      );
+      console.warn(`⚠️ [PathManager] Bundled Node runtime not found at: ${stableNodePath}`);
     }
 
     // Fallback to system node
@@ -251,7 +265,7 @@ export class PathManager {
 
     console.error(
       `❌ [PathManager] FATAL: Neither bundled nor system Node is usable! ` +
-      `Bundled: ${stableNodePath}, System: ${systemNode}`
+        `Bundled: ${stableNodePath}, System: ${systemNode}`
     );
 
     // Return system node as last resort

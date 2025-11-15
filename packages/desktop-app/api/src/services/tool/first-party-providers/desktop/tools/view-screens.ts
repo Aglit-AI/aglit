@@ -7,7 +7,7 @@ import { LiveStreamStateService } from '../../../../live-stream/live-stream-stat
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
-import type { ScreenVisionPayload } from '../../../vision/screen-vision-service';
+import type { ScreenVisionPayload } from '../../../../vision/screen-vision-service';
 const FORMAT_MIME_TYPE: Record<string, string> = {
   webp: 'image/webp',
   png: 'image/png',

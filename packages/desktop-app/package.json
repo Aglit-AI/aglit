@@ -28,7 +28,7 @@
     "build:skip": "echo \"Reusing existing dist artifacts (npm run build if out of date)\"",
     "rebuild": "electron-rebuild -f -w better-sqlite3,node-pty && node scripts/fix-node-pty-debug.js",
     "rebuild:dev": "electron-rebuild -f -w better-sqlite3,node-pty && node scripts/fix-node-pty-debug.js",
-    "postinstall": "npm run geoip:update && electron-builder install-app-deps && node scripts/fix-node-pty-debug.js",
+    "postinstall": "npm run geoip:update && electron-builder install-app-deps && node scripts/setup-vision-assets.js && node scripts/fix-node-pty-debug.js",
     "geoip:update": "node scripts/update-geoip-data.js",
     "package": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac --win --linux\"",
@@ -200,6 +200,13 @@
       {
         "from": "resources/assets",
         "to": "assets",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "resources/vision",
+        "to": "vision",
         "filter": [
           "**/*"
         ]

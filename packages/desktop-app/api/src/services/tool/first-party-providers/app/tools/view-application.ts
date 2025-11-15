@@ -18,6 +18,8 @@ const FORMAT_MIME_TYPE: Record<string, string> = {
 
 const DEFAULT_MIME_TYPE = 'image/webp';
 
+type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
+
 const inferMimeType = (format?: string | null, filePath?: string): string => {
   if (format) {
     const normalized = format.toLowerCase();
@@ -157,18 +159,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         title: string;
         isFrontmost: boolean;
         bounds: { x: number; y: number; width: number; height: number };
-        screenshot: {
-          outputPath: string;
-          filename: string;
-          format: 'webp' | 'png' | 'jpg';
-          windowTitle: string;
-          appName: string;
-          bundleId: string;
-          windowId: number;
-          bounds: { x: number; y: number; width: number; height: number };
-          isFrontmost: boolean;
-          screenshotPath: string;
-        };
+        screenshot: WindowScreenshotCapture;
       }> = [];
       const failures: Array<{ windowId: number; title: string; reason: string }> = [];
 
