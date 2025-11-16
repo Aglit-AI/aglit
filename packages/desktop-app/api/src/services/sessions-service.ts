@@ -19,6 +19,7 @@ import { FileStorageManager } from './core/file-storage-manager';
 import { readSessionConfig } from '../utils/session-config-utils';
 import { WarmSessionManager } from './core/warm-session-manager';
 import { PerformanceMetricsService } from './core/performance-metrics-service';
+import { LiveStreamControllerService } from './live-stream/live-stream-controller-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -59,6 +60,7 @@ export class SessionsService {
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject(LiveStreamControllerService) private liveStreamController: LiveStreamControllerService,
     @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
     @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
   ) {}
@@ -67,14 +69,18 @@ export class SessionsService {
    * Get recent conversations across all agents
    */
   async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
-    return this.performanceMetrics?.time(
-      'SessionsService.getRecentConversations',
-      async () => this._getRecentConversationsImpl(query),
-      { agentId: query.agentId, limit: query.limit }
-    ) ?? this._getRecentConversationsImpl(query);
+    return (
+      this.performanceMetrics?.time(
+        'SessionsService.getRecentConversations',
+        async () => this._getRecentConversationsImpl(query),
+        { agentId: query.agentId, limit: query.limit }
+      ) ?? this._getRecentConversationsImpl(query)
+    );
   }
 
-  private async _getRecentConversationsImpl(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
+  private async _getRecentConversationsImpl(
+    query: SessionHistoryQuery = {}
+  ): Promise<SessionHistoryResponse> {
     const {
       agentId,
       limit = 20,
@@ -563,8 +569,10 @@ ${toolsList}
 
                 // Debug logging for file tools
                 if (toolRecord.toolName?.includes('file')) {
-                  const beforeSnapshot = parsedToolData?.response?._meta?.assetEvent?.media?.metadata?.beforeSnapshot;
-                  const diffText = parsedToolData?.response?._meta?.assetEvent?.media?.metadata?.diffText;
+                  const beforeSnapshot =
+                    parsedToolData?.response?._meta?.assetEvent?.media?.metadata?.beforeSnapshot;
+                  const diffText =
+                    parsedToolData?.response?._meta?.assetEvent?.media?.metadata?.diffText;
                   console.log(`[SessionsService] Loaded fullToolData for ${toolRecord.toolName}:`, {
                     toolUseId: toolRecord.id,
                     hasFullToolData: !!parsedToolData,
@@ -660,17 +668,9 @@ ${toolsList}
     sessionId: string
   ): Record<string, SessionLiveStreamSnapshot> {
     try {
-      const snapshotsPath = path.join(sessionPath, 'live-streams', 'state.json');
-      if (!fs.existsSync(snapshotsPath)) {
-        return {};
-      }
-
-      const raw = fs.readFileSync(snapshotsPath, 'utf-8');
-      if (!raw.trim()) {
-        return {};
-      }
-
-      const parsed = JSON.parse(raw) as Record<string, any>;
+      // Use LiveStreamControllerService to get in-memory state instead of reading file directly
+      // This ensures we get the latest state even if not yet flushed to disk
+      const parsed = this.liveStreamController.getStreamState(agentId, sessionId);
       const result: Record<string, SessionLiveStreamSnapshot> = {};
 
       for (const [streamId, entry] of Object.entries(parsed)) {
@@ -712,9 +712,7 @@ ${toolsList}
             typeof entry.title === 'string' && entry.title.length > 0 ? entry.title : 'Live Stream',
           toolName: typeof entry.toolName === 'string' ? entry.toolName : null,
           status:
-            entry.status === 'running' ||
-            entry.status === 'ended' ||
-            entry.status === 'error'
+            entry.status === 'running' || entry.status === 'ended' || entry.status === 'error'
               ? entry.status
               : 'ended',
           updatedAt:
@@ -859,11 +857,7 @@ ${toolsList}
       }
       const ts = parsed.timestamp;
       const timestamp =
-        typeof ts === 'number'
-          ? ts
-          : typeof ts === 'string'
-            ? Date.parse(ts)
-            : Date.now();
+        typeof ts === 'number' ? ts : typeof ts === 'string' ? Date.parse(ts) : Date.now();
       latest.set(streamId, {
         event: parsed,
         timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
@@ -972,7 +966,8 @@ ${toolsList}
                   ? record.name.trim()
                   : 'attachment';
               const sessionAssetUri =
-                typeof record.sessionAssetUri === 'string' && record.sessionAssetUri.trim().length > 0
+                typeof record.sessionAssetUri === 'string' &&
+                record.sessionAssetUri.trim().length > 0
                   ? record.sessionAssetUri.trim()
                   : undefined;
               const relativePath =
@@ -1435,15 +1430,12 @@ const normalizeSnapshotFileHistory = (value: unknown): FileStreamHistoryEntry[] 
     }
     const record = item as Record<string, unknown>;
     const id =
-      typeof record.id === 'string' && record.id.trim().length > 0
-        ? record.id.trim()
-        : null;
+      typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : null;
     const summary =
       typeof record.summary === 'string' && record.summary.trim().length > 0
         ? record.summary.trim()
         : null;
-    const snapshotText =
-      typeof record.snapshotText === 'string' ? record.snapshotText : null;
+    const snapshotText = typeof record.snapshotText === 'string' ? record.snapshotText : null;
     if (!id || !summary || snapshotText === null) {
       continue;
     }
@@ -1459,14 +1451,9 @@ const normalizeSnapshotFileHistory = (value: unknown): FileStreamHistoryEntry[] 
           ? (record.updatedAt as number)
           : Date.now(),
       snapshotText,
-      snapshotFormat:
-        typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
-      diffText:
-        typeof record.diffText === 'string' ? (record.diffText as string) : null,
-      diffFormat:
-        typeof record.diffFormat === 'string'
-          ? (record.diffFormat as string)
-          : null,
+      snapshotFormat: typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
+      diffText: typeof record.diffText === 'string' ? (record.diffText as string) : null,
+      diffFormat: typeof record.diffFormat === 'string' ? (record.diffFormat as string) : null,
       metadata:
         record.metadata && typeof record.metadata === 'object'
           ? (record.metadata as Record<string, unknown>)

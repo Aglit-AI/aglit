@@ -1497,8 +1497,18 @@ async function initializeServices() {
       container.registerInstance('BrowserCredentialService', browserCredentialService);
       console.log('✅ BrowserCredentialService initialized and registered');
 
-      const liveStreamControllerService = container.resolve(LiveStreamControllerService);
-      container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
+      // Use existing singleton if already registered, otherwise create and register
+      const liveStreamControllerService = container.isRegistered('LiveStreamControllerService')
+        ? container.resolve<LiveStreamControllerService>('LiveStreamControllerService')
+        : container.resolve(LiveStreamControllerService);
+
+      // Register with both tokens if not already registered
+      if (!container.isRegistered('LiveStreamControllerService')) {
+        container.registerInstance('LiveStreamControllerService', liveStreamControllerService);
+      }
+      if (!container.isRegistered(LiveStreamControllerService)) {
+        container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
+      }
 
       // Initialize and register DesktopService (needed by BrowserService)
       const desktopService = new DesktopService(storageManager, liveStreamControllerService);
@@ -2036,11 +2046,18 @@ async function initializeServices() {
 
       console.log('🔧 Creating session live stream router...');
       const liveStreamEventStore = container.resolve(LiveStreamEventStore);
-      const liveStreamStateService = container.resolve(StreamStateRepository);
 
-      // Register with string token for BrowserService dependency injection
+      // Use existing singleton if already registered, otherwise create and register
+      const liveStreamStateService = container.isRegistered('StreamStateRepository')
+        ? container.resolve<StreamStateRepository>('StreamStateRepository')
+        : container.resolve(StreamStateRepository);
+
+      // Register with both tokens if not already registered
       if (!container.isRegistered('StreamStateRepository')) {
         container.registerInstance('StreamStateRepository', liveStreamStateService);
+      }
+      if (!container.isRegistered(StreamStateRepository)) {
+        container.registerInstance(StreamStateRepository, liveStreamStateService);
       }
 
       const sessionLiveStreamRouter = createSessionLiveStreamRouter(
