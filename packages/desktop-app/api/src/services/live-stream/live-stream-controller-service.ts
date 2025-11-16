@@ -16,20 +16,12 @@ import {
 import { buildReplaySnapshot } from '../../streams/replay-snapshot';
 import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
 import type { BrowserService } from '../core/browser-service';
-import { DesktopService } from '../core/desktop-service';
-import type { DesktopCapturerService } from '../core/desktop-capturer-service';
 import type { TerminalService } from '../core/terminal-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 import type { RemoteAccessService } from '../remote/remote-access-service';
-import { createBrowserStreamController } from '../provider/handlers/browser-stream-controller';
-import type { BrowserStreamController } from '../provider/handlers/browser-stream-controller';
-import { createDesktopStreamController } from '../provider/handlers/desktop-stream-controller';
-import type { DesktopStreamController } from '../provider/handlers/desktop-stream-controller';
-import { createAppStreamController } from '../provider/handlers/app-stream-controller';
-import type { AppStreamController } from '../provider/handlers/app-stream-controller';
-import { InvocationStreamRegistry } from '../provider/handlers/stream-registry';
-import { FrameThrottleState } from '../provider/utils/stream-throttle';
+import { DesktopService } from '../core/desktop-service';
+import type { DesktopCapturerService } from '../core/desktop-capturer-service';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 
@@ -53,6 +45,7 @@ export interface ReplaySnapshotOptions {
   statusMessage?: string | null;
   timestampMs?: number;
   turnIndex?: number | null;
+  recordingInfo?: { recordingPath?: string; thumbnailPath?: string } | null;
 }
 
 export interface FinalizeSessionBeforeCancelOptions {
@@ -87,13 +80,6 @@ export interface StreamSnapshotPayload {
 export interface StreamController {
   readonly type: ManagedStreamType;
   persistSnapshot(context: StreamControllerContext, payload: StreamSnapshotPayload): Promise<void>;
-}
-
-export interface SessionStreamControllers {
-  streamRegistry: InvocationStreamRegistry;
-  browser: BrowserStreamController;
-  desktop: DesktopStreamController;
-  app: AppStreamController;
 }
 
 abstract class BaseStreamController implements StreamController {
@@ -165,11 +151,15 @@ export class LiveStreamControllerService {
     { mtime: number; turns: Array<{ timestamp: number }> }
   >();
   private readonly finalizedSessions = new Set<string>();
-  private readonly placeholderPreparedSessions = new Set<string>();
-  private readonly placeholderPreparationPromises = new Map<string, Promise<void>>();
   private readonly backgroundFinalizationJobs = new Map<string, Promise<void>>();
-  private readonly browserFrameThrottle = new Map<string, FrameThrottleState>();
-  private readonly desktopFrameThrottle = new Map<string, FrameThrottleState>();
+
+  // Immediate persistence with throttling per stream
+  private readonly browserFrameCounters = new Map<string, number>();
+  private readonly lastFramePersistTime = new Map<string, number>();
+  private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Max 2 frames per second
+
+  // Session-level locks to prevent race conditions on state.json writes
+  private readonly persistLocks = new Map<string, Promise<void>>();
 
   constructor(
     @inject(StreamStateRepository)
@@ -186,135 +176,6 @@ export class LiveStreamControllerService {
 
   registerController(controller: StreamController): void {
     this.controllers.set(controller.type, controller);
-  }
-
-  createSessionStreamControllers(params: {
-    agentId: string;
-    sessionId: string;
-    safeWrite: (event: Record<string, unknown>) => void;
-    browserService?: BrowserService;
-    desktopService?: DesktopService;
-    desktopCapturerService?: DesktopCapturerService;
-  }): SessionStreamControllers {
-    const {
-      agentId,
-      sessionId,
-      safeWrite,
-      browserService,
-      desktopService,
-      desktopCapturerService,
-    } = params;
-
-    const streamRegistry = new InvocationStreamRegistry();
-
-    const browser = createBrowserStreamController({
-      agentId,
-      sessionId,
-      streamRegistry,
-      browserService,
-      liveStreamStateService: this.streamStateRepository,
-      streamControllerService: this,
-      browserFrameThrottle: this.browserFrameThrottle,
-      clearFrameThrottle: this.clearFrameThrottle.bind(this),
-      enqueueFrameEmission: this.enqueueFrameEmission.bind(this),
-      safeWrite,
-    });
-
-    const desktop = createDesktopStreamController({
-      agentId,
-      sessionId,
-      streamRegistry,
-      desktopCapturerService,
-      desktopService,
-      browserService,
-      liveStreamStateService: this.streamStateRepository,
-      streamControllerService: this,
-      storageManager: this.storageManager,
-      desktopFrameThrottle: this.desktopFrameThrottle,
-      clearFrameThrottle: this.clearFrameThrottle.bind(this),
-      enqueueFrameEmission: this.enqueueFrameEmission.bind(this),
-      safeWrite,
-    });
-
-    const app = createAppStreamController({
-      agentId,
-      sessionId,
-      streamRegistry,
-      desktopCapturerService,
-      desktopService,
-      browserService,
-      liveStreamStateService: this.streamStateRepository,
-      streamControllerService: this,
-      storageManager: this.storageManager,
-      desktopFrameThrottle: this.desktopFrameThrottle,
-      clearFrameThrottle: this.clearFrameThrottle.bind(this),
-      enqueueFrameEmission: this.enqueueFrameEmission.bind(this),
-      safeWrite,
-    });
-
-    return {
-      streamRegistry,
-      browser,
-      desktop,
-      app,
-    };
-  }
-
-  private clearFrameThrottle(map: Map<string, FrameThrottleState>, sessionKey: string): void {
-    const state = map.get(sessionKey);
-    if (!state) {
-      return;
-    }
-    if (state.timeout) {
-      clearTimeout(state.timeout);
-    }
-    map.delete(sessionKey);
-  }
-
-  private enqueueFrameEmission(
-    map: Map<string, FrameThrottleState>,
-    sessionKey: string,
-    interval: number,
-    emit: () => void | Promise<void>
-  ): void {
-    const existing = map.get(sessionKey) ?? {
-      lastSent: 0,
-      pending: null,
-      timeout: null,
-    };
-    map.set(sessionKey, existing);
-
-    const now = Date.now();
-    const elapsed = now - existing.lastSent;
-    const delay = Math.max(interval - elapsed, 0);
-
-    const schedule = () => {
-      if (existing.timeout) {
-        return;
-      }
-      existing.timeout = setTimeout(() => {
-        existing.timeout = null;
-        const pendingEmit = existing.pending;
-        existing.pending = null;
-        existing.lastSent = Date.now();
-        if (!pendingEmit) {
-          return;
-        }
-        try {
-          const result = pendingEmit();
-          if (result && typeof (result as Promise<void>).then === 'function') {
-            (result as Promise<void>).catch(error => {
-              console.error('❌ [LiveStreamControllerService] Error emitting frame:', error);
-            });
-          }
-        } catch (error) {
-          console.error('❌ [LiveStreamControllerService] Error emitting frame:', error);
-        }
-      }, delay);
-    };
-
-    existing.pending = emit;
-    schedule();
   }
 
   async publishEvent(
@@ -355,6 +216,29 @@ export class LiveStreamControllerService {
         `⚠️ [LiveStreamControllerService] Failed to append event for ${agentId}/${sessionId}:`,
         error
       );
+    }
+
+    // Persist stream content immediately (with throttling to prevent excessive writes)
+    if (event.streamId) {
+      if (event.type === 'browser_stream_frame' || event.type === 'browser_stream_begin') {
+        await this.persistVisualStreamFrameContinuously(
+          agentId,
+          sessionId,
+          event.streamId,
+          'browser'
+        );
+      } else if (event.type === 'desktop_stream_frame' || event.type === 'desktop_stream_begin') {
+        await this.persistVisualStreamFrameContinuously(
+          agentId,
+          sessionId,
+          event.streamId,
+          'desktop'
+        );
+      } else if (event.type === 'app_stream_frame' || event.type === 'app_stream_begin') {
+        await this.persistVisualStreamFrameContinuously(agentId, sessionId, event.streamId, 'app');
+      } else if (event.type === 'terminal_stream_data') {
+        await this.persistTerminalBacklogContinuously(agentId, sessionId, event.streamId);
+      }
     }
 
     try {
@@ -460,6 +344,303 @@ export class LiveStreamControllerService {
     });
   }
 
+  /**
+   * Persist visual stream frames (browser/desktop/app) immediately with throttling.
+   * Copies the latest frame to the numbered frames directory.
+   * Uses session-level lock to prevent race conditions on state.json writes.
+   */
+  private async persistVisualStreamFrameContinuously(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    streamType: 'browser' | 'desktop' | 'app'
+  ): Promise<void> {
+    // Session-level lock to prevent concurrent state.json writes
+    const sessionKey = `${agentId}:${sessionId}`;
+
+    // Wait for any in-progress persistence operations on this session
+    const previousLock = this.persistLocks.get(sessionKey) ?? Promise.resolve();
+
+    // Create new lock by chaining to previous
+    const currentLock = previousLock.then(() =>
+      this._persistVisualStreamFrameContinuouslyImpl(agentId, sessionId, streamId, streamType)
+    );
+
+    // Update lock map
+    this.persistLocks.set(sessionKey, currentLock);
+
+    // Cleanup after completion
+    currentLock.finally(() => {
+      if (this.persistLocks.get(sessionKey) === currentLock) {
+        this.persistLocks.delete(sessionKey);
+      }
+    });
+
+    // Wait for this operation to complete
+    await currentLock;
+  }
+
+  /**
+   * Implementation of visual stream frame persistence.
+   * Called by persistVisualStreamFrameContinuously with session lock held.
+   */
+  private async _persistVisualStreamFrameContinuouslyImpl(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    streamType: 'browser' | 'desktop' | 'app'
+  ): Promise<void> {
+    try {
+      console.log(
+        `🎥 [ContinuousPersistence] Starting frame persistence for ${streamType} ${streamId}`
+      );
+      const cacheKey = `${agentId}:${sessionId}:${streamId}`;
+      const now = Date.now();
+
+      // Throttle to prevent excessive writes
+      const lastPersist = this.lastFramePersistTime.get(cacheKey) ?? 0;
+      if (now - lastPersist < LiveStreamControllerService.FRAME_PERSIST_THROTTLE_MS) {
+        console.log(
+          `⏭️  [ContinuousPersistence] Skipping - throttled (${now - lastPersist}ms since last)`
+        );
+        return; // Skip - too soon since last persist
+      }
+      this.lastFramePersistTime.set(cacheKey, now);
+
+      // Extract resource ID from stream ID (browser ID, desktop ID, or app ID)
+      const resourceId = streamId.split(':').pop();
+      if (!resourceId) {
+        return;
+      }
+
+      const sanitizedStreamId = sanitizeStreamId(streamId);
+
+      // Find source frames directory based on stream type
+      const sourcePathParts =
+        streamType === 'browser'
+          ? [
+              'agents',
+              agentId,
+              'sessions',
+              sessionId,
+              'browsers',
+              resourceId,
+              'live-stream',
+              streamType,
+              streamId,
+            ]
+          : [
+              'agents',
+              agentId,
+              'sessions',
+              sessionId,
+              streamType,
+              resourceId,
+              'live-stream',
+              streamType,
+              streamId,
+            ];
+
+      const sourcePath = this.storageManager.getFullFilePath(sourcePathParts, {
+        ensureDirectory: false,
+      });
+
+      console.log(`🔍 [ContinuousPersistence] Checking source path: ${sourcePath}`);
+      if (!fs.existsSync(sourcePath)) {
+        console.warn(`⚠️  [ContinuousPersistence] Source path does not exist: ${sourcePath}`);
+        return;
+      }
+      console.log(`✅ [ContinuousPersistence] Source path exists`);
+
+      // Get the latest frame file
+      const frameFiles = fs
+        .readdirSync(sourcePath)
+        .filter(f => f.startsWith('frame-') && f.endsWith('.webp'))
+        .map(filename => {
+          const match = filename.match(/frame-([\d.]+)-/);
+          const timestamp = match ? parseFloat(match[1]) : 0;
+          return { filename, timestamp, path: path.join(sourcePath, filename) };
+        })
+        .sort((a, b) => b.timestamp - a.timestamp); // Sort descending to get latest first
+
+      console.log(`🔍 [ContinuousPersistence] Found ${frameFiles.length} frames`);
+      if (frameFiles.length === 0) {
+        console.warn(`⚠️  [ContinuousPersistence] No frames found in ${sourcePath}`);
+        return;
+      }
+
+      const latestFrame = frameFiles[0];
+      console.log(`📸 [ContinuousPersistence] Using latest frame: ${latestFrame.filename}`);
+
+      // Get or initialize frame counter
+      const frameCounter = this.browserFrameCounters.get(cacheKey) ?? 0;
+
+      // Create destination frames directory
+      const destPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
+        { ensureDirectory: true }
+      );
+
+      // Copy latest frame with numbered name
+      const frameNum = String(frameCounter).padStart(6, '0');
+      const destFilename = `frame-${frameNum}.jpg`;
+      const destFilePath = path.join(destPath, destFilename);
+
+      fs.copyFileSync(latestFrame.path, destFilePath);
+      console.log(`✅ [ContinuousPersistence] Copied frame to ${destFilePath}`);
+
+      // Increment counter for next frame
+      this.browserFrameCounters.set(cacheKey, frameCounter + 1);
+      console.log(`🔢 [ContinuousPersistence] Frame counter now at ${frameCounter + 1}`);
+
+      // Update stream state with the new frame
+      const state = this.streamStateRepository.loadState(agentId, sessionId);
+      const currentStream = state[streamId];
+
+      if (currentStream) {
+        const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
+
+        await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+          ...currentStream,
+          updatedAt: now,
+          recordingPath: aglitSessionUrl,
+          media: {
+            ...currentStream.media,
+            kind: 'image',
+            path: aglitSessionUrl,
+            mimeType: 'image/jpeg',
+            metadata: {
+              ...currentStream.media?.metadata,
+              previewFramePath: aglitSessionUrl,
+              recordingPath: aglitSessionUrl,
+              recordingUpdatedAt: now,
+            },
+          },
+          recording: {
+            current: {
+              src: aglitSessionUrl,
+              thumbnail: currentStream.recording?.current?.thumbnail ?? aglitSessionUrl,
+              updatedAt: now,
+            },
+          },
+        });
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamControllerService] Failed to persist ${streamType} frame continuously for ${streamId}:`,
+        error
+      );
+    }
+  }
+
+  /**
+   * Persist terminal backlog immediately.
+   * Writes the terminal backlog to .ansi file.
+   * Uses session-level lock to prevent race conditions on state.json writes.
+   */
+  private async persistTerminalBacklogContinuously(
+    agentId: string,
+    sessionId: string,
+    streamId: string
+  ): Promise<void> {
+    // Session-level lock to prevent concurrent state.json writes
+    const sessionKey = `${agentId}:${sessionId}`;
+
+    // Wait for any in-progress persistence operations on this session
+    const previousLock = this.persistLocks.get(sessionKey) ?? Promise.resolve();
+
+    // Create new lock by chaining to previous
+    const currentLock = previousLock.then(() =>
+      this._persistTerminalBacklogContinuouslyImpl(agentId, sessionId, streamId)
+    );
+
+    // Update lock map
+    this.persistLocks.set(sessionKey, currentLock);
+
+    // Cleanup after completion
+    currentLock.finally(() => {
+      if (this.persistLocks.get(sessionKey) === currentLock) {
+        this.persistLocks.delete(sessionKey);
+      }
+    });
+
+    // Wait for this operation to complete
+    await currentLock;
+  }
+
+  /**
+   * Implementation of terminal backlog persistence.
+   * Called by persistTerminalBacklogContinuously with session lock held.
+   */
+  private async _persistTerminalBacklogContinuouslyImpl(
+    agentId: string,
+    sessionId: string,
+    streamId: string
+  ): Promise<void> {
+    try {
+      const terminalService = container.resolve<TerminalService>('TerminalService');
+
+      // Extract raw terminal ID from stream metadata
+      // streamId is sanitized (terminal_uuid), but storage expects raw format (terminal-uuid)
+      const state = this.streamStateRepository.loadState(agentId, sessionId);
+      const currentStream = state[streamId];
+      const metadata = (currentStream?.media as any)?.metadata ?? {};
+      const rawTerminalId =
+        metadata.terminalSessionId || // Prefer raw terminal ID from metadata
+        terminalService.normalizeTerminalId(streamId); // Fallback: convert sanitized to raw
+
+      console.log(
+        `🔍 [LiveStreamControllerService] Terminal backlog persistence for ${streamId}:`,
+        { rawTerminalId, streamId }
+      );
+
+      const backlog = await terminalService.getTerminalBacklogSnapshot(
+        rawTerminalId,
+        sessionId,
+        agentId
+      );
+
+      if (!backlog || backlog.length === 0) {
+        return;
+      }
+
+      // Determine backlog file path
+      const backlogFilename = `${streamId}.ansi`;
+      const backlogPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
+        { ensureParent: true } // Only ensure parent directory, not the file itself
+      );
+
+      // Write backlog to file
+      fs.writeFileSync(backlogPath, backlog, 'utf-8');
+
+      // Update stream state with backlog path
+      const updatedState = this.streamStateRepository.loadState(agentId, sessionId);
+      const streamToUpdate = updatedState[streamId];
+
+      if (streamToUpdate) {
+        const backlogPathUrl = `/session-assets/${agentId}/${sessionId}/terminal-assets/${backlogFilename}`;
+
+        await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+          ...streamToUpdate,
+          updatedAt: Date.now(),
+          media: {
+            ...streamToUpdate.media,
+            metadata: {
+              ...streamToUpdate.media?.metadata,
+              terminalBacklogPath: backlogPathUrl,
+            },
+          },
+        });
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamControllerService] Failed to persist terminal backlog continuously for ${streamId}:`,
+        error
+      );
+    }
+  }
+
   private async annotateLiveStreamWithAction(
     agentId: string,
     sessionId: string,
@@ -498,6 +679,12 @@ export class LiveStreamControllerService {
           ? toolResult._meta.windowTitle.trim()
           : null;
 
+      // Create placeholder with appropriate media type based on stream type
+      const isVisualStream =
+        inferredStreamType === 'browser' ||
+        inferredStreamType === 'desktop' ||
+        inferredStreamType === 'app';
+
       currentStream = {
         streamId,
         streamType: inferredStreamType,
@@ -508,11 +695,19 @@ export class LiveStreamControllerService {
         updatedAt: Date.now(),
         recordingPath: null,
         thumbnailPath: null,
-        media: {
-          kind: 'text',
-          text: '',
-          metadata: {},
-        },
+        media: isVisualStream
+          ? {
+              kind: 'image',
+              path: '',
+              mimeType: 'image/jpeg',
+              metadata: {},
+            }
+          : {
+              kind: 'text',
+              text: '',
+              format: inferredStreamType === 'terminal' ? 'ansi' : 'plain',
+              metadata: {},
+            },
         interaction: null,
         recording: null,
       } as any;
@@ -895,8 +1090,25 @@ export class LiveStreamControllerService {
       return snapshotResult;
     }
 
+    // Merge with existing state to preserve fields not handled by buildReplaySnapshot
+    const existingState = currentState?.[streamId] ?? {};
+
+    // Now that we flush before finalization and pass recordingInfo correctly,
+    // buildReplaySnapshot returns the authoritative state. Just preserve:
+    // - recording.history (buildReplaySnapshot doesn't manage history)
+    // - interaction, url (buildReplaySnapshot doesn't touch these)
     this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
       ...snapshotResult.update,
+      // Preserve recording history if it exists
+      recording: snapshotResult.update.recording
+        ? {
+            ...snapshotResult.update.recording,
+            history: existingState.recording?.history ?? snapshotResult.update.recording.history,
+          }
+        : existingState.recording,
+      // Preserve fields buildReplaySnapshot doesn't manage
+      interaction: existingState.interaction ?? null,
+      url: existingState.url,
     });
 
     void this.broadcastSnapshotEvent(
@@ -949,9 +1161,8 @@ export class LiveStreamControllerService {
       return;
     }
 
-    await this.preparePendingReplaySnapshots(resolvedAgentId, sessionId);
-
-    this.scheduleBackgroundFinalization({
+    // Run finalization synchronously to ensure it completes before terminal/browser sessions are closed
+    await this.performFullSessionFinalization({
       sessionId,
       agentId: resolvedAgentId,
       browserService,
@@ -959,137 +1170,6 @@ export class LiveStreamControllerService {
       desktopCapturerService,
       terminalService,
       storageManager,
-    });
-  }
-
-  private async preparePendingReplaySnapshots(agentId: string, sessionId: string): Promise<void> {
-    const cacheKey = `${agentId}:${sessionId}`;
-    if (this.placeholderPreparedSessions.has(cacheKey)) {
-      return;
-    }
-
-    const existingPromise = this.placeholderPreparationPromises.get(cacheKey);
-    if (existingPromise) {
-      await existingPromise;
-      return;
-    }
-
-    const preparation = (async () => {
-      try {
-        const state = this.streamStateRepository.loadState(agentId, sessionId);
-        let updated = false;
-
-        for (const [streamId, entry] of Object.entries(state)) {
-          if (!this.shouldMarkStreamPending(entry)) {
-            continue;
-          }
-
-          this.markStreamRecordingPending(agentId, sessionId, streamId, entry);
-          updated = true;
-        }
-
-        if (updated) {
-          notifyActiveSessionsChanged();
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️ [LiveStreamControllerService] Failed to prepare pending replay snapshots for ${sessionId}:`,
-          error
-        );
-      }
-    })().finally(() => {
-      this.placeholderPreparationPromises.delete(cacheKey);
-      this.placeholderPreparedSessions.add(cacheKey);
-    });
-
-    this.placeholderPreparationPromises.set(cacheKey, preparation);
-    await preparation;
-  }
-
-  private shouldMarkStreamPending(entry: any): boolean {
-    if (!entry || typeof entry !== 'object') {
-      return false;
-    }
-
-    const streamType = typeof entry.streamType === 'string' ? entry.streamType : 'other';
-    if (!['browser', 'app', 'desktop'].includes(streamType)) {
-      return false;
-    }
-
-    const recordingInfo = entry.recording ?? null;
-    const hasRecording =
-      Boolean(recordingInfo?.current?.src) ||
-      (entry.media &&
-        typeof entry.media === 'object' &&
-        entry.media.kind === 'video' &&
-        entry.media.path);
-
-    const metadata =
-      entry.media && typeof entry.media === 'object'
-        ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-        : null;
-
-    const alreadyPending =
-      recordingInfo?.pending === true ||
-      (metadata && (metadata as Record<string, unknown>).recordingPending === true);
-
-    return !hasRecording && !alreadyPending;
-  }
-
-  private markStreamRecordingPending(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    entry: Record<string, any>
-  ): void {
-    const streamType =
-      (typeof entry.streamType === 'string' ? entry.streamType : null) ?? 'desktop';
-    const title =
-      (typeof entry.title === 'string' && entry.title.trim().length > 0
-        ? entry.title.trim()
-        : undefined) ?? this.defaultTitleForStream(streamType);
-
-    const existingMedia =
-      entry.media && typeof entry.media === 'object'
-        ? ({ ...entry.media } as LiveStreamMedia)
-        : ({
-            kind: 'text',
-            label: title,
-            text: 'Replay is still rendering. This view will refresh automatically once ready.',
-            format: 'plain',
-            metadata: {},
-          } as LiveStreamMedia);
-
-    const metadata =
-      existingMedia && typeof (existingMedia as any).metadata === 'object'
-        ? { ...((existingMedia as any).metadata as Record<string, unknown>) }
-        : {};
-    metadata.recordingPending = true;
-    metadata.streamKind = (metadata.streamKind as string | undefined) ?? streamType;
-
-    const desktopService = this.resolveDesktopService();
-    const targetCategory = streamType === 'app' ? 'app' : 'desktop';
-    const expectedRecordingPath = desktopService
-      ? desktopService.generateExpectedRecordingPath(sessionId, agentId, streamId, targetCategory)
-      : this.buildSessionAssetUri(agentId, sessionId, [
-          targetCategory === 'app' ? 'apps' : 'desktop',
-          `${sanitizeStreamId(streamId) || streamId}.webm`,
-        ]);
-    metadata.recordingPath = expectedRecordingPath;
-
-    (existingMedia as any).metadata = metadata;
-
-    this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-      streamType: streamType as 'browser' | 'app' | 'desktop',
-      title,
-      status: entry.status ?? 'ended',
-      updatedAt: Date.now(),
-      media: existingMedia,
-      recording: {
-        current: entry.recording?.current ?? null,
-        history: entry.recording?.history ?? undefined,
-        pending: true,
-      },
     });
   }
 
@@ -1143,9 +1223,22 @@ export class LiveStreamControllerService {
       storageManager,
     } = options;
 
-    console.log(
-      `🎬 [LiveStreamControllerService] Starting deferred finalization for session: ${sessionId}`
-    );
+    // Skip if already finalized
+    if (this.finalizedSessions.has(sessionId) || this.backgroundFinalizationJobs.has(sessionId)) {
+      console.log(
+        `⏭️  [LiveStreamControllerService] Session ${sessionId} already finalized, skipping`
+      );
+      return;
+    }
+
+    this.backgroundFinalizationJobs.set(sessionId, Promise.resolve());
+
+    console.log(`🎬 [LiveStreamControllerService] Starting finalization for session: ${sessionId}`);
+
+    // Flush all pending continuous persistence writes before finalization
+    console.log(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);
+    await this.streamStateRepository.flushAllPendingWrites();
+    console.log(`✅ [LiveStreamControllerService] All writes flushed for ${sessionId}`);
 
     if (browserService) {
       try {
@@ -1159,51 +1252,28 @@ export class LiveStreamControllerService {
       }
     }
 
-    try {
-      await this.finalizeDesktopStreams(
-        agentId,
-        sessionId,
-        storageManager,
-        desktopCapturerService,
-        desktopService
-      );
-    } catch (error) {
-      console.warn(
-        `⚠️ [LiveStreamControllerService] Failed to finalize desktop session ${sessionId}:`,
-        error
-      );
-    }
-
-    if (terminalService) {
+    // Stop desktop captures before finalizing
+    if (desktopCapturerService) {
       try {
-        const terminalIds = terminalService.getTerminalIdsFromStorage(agentId, sessionId);
-        console.log(
-          `🔍 [LiveStreamControllerService] Found ${terminalIds.length} terminal(s) in storage for session ${sessionId}`
-        );
-        for (const terminalId of terminalIds) {
-          try {
-            const backlog = await terminalService.getTerminalBacklogSnapshot(
-              terminalId,
-              sessionId,
-              agentId
-            );
-            await this.finalizeTerminalStreams(agentId, sessionId, terminalId, backlog);
-          } catch (terminalError) {
-            console.warn(
-              `⚠️ [LiveStreamControllerService] Failed to capture terminal backlog for ${terminalId}:`,
-              terminalError
-            );
-          }
-        }
+        await desktopCapturerService.stopAllCaptures();
       } catch (error) {
         console.warn(
-          `⚠️ [LiveStreamControllerService] Failed to capture terminal backlog for ${sessionId}:`,
+          `⚠️ [LiveStreamControllerService] Failed to stop desktop captures for ${sessionId}:`,
           error
         );
       }
     }
 
-    this.finalizeResidualStreams(agentId, sessionId);
+    // Finalize all remaining streams (terminals, desktop, app, etc.)
+    await this.finalizeResidualStreams(agentId, sessionId, terminalService);
+
+    // Flush all pending state writes to ensure persistence before session ends
+    console.log(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);
+    await this.streamStateRepository.flushAllPendingWrites();
+    console.log(`✅ [LiveStreamControllerService] All writes flushed for ${sessionId}`);
+
+    this.backgroundFinalizationJobs.delete(sessionId);
+    this.finalizedSessions.add(sessionId);
 
     console.log(
       `🔔 [LiveStreamControllerService] Session finalization complete, broadcasting updated state for ${sessionId}`
@@ -1237,6 +1307,121 @@ export class LiveStreamControllerService {
     return null;
   }
 
+  private async finalizeBrowserFrames(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    entry: any
+  ): Promise<{ frameCount: number; framePaths: string[]; localPaths: string[] } | null> {
+    try {
+      const sanitizedStreamId = sanitizeStreamId(streamId);
+      const browserId = streamId.split(':').pop();
+      if (!browserId) {
+        console.warn(
+          `⚠️ [LiveStreamControllerService] Could not extract browserId from streamId: ${streamId}`
+        );
+        return null;
+      }
+
+      // Find source frames in browsers directory
+      const sourcePath = this.storageManager.getFullFilePath(
+        [
+          'agents',
+          agentId,
+          'sessions',
+          sessionId,
+          'browsers',
+          browserId,
+          'live-stream',
+          'browser',
+          streamId,
+        ],
+        { ensureDirectory: false }
+      );
+
+      if (!fs.existsSync(sourcePath)) {
+        console.log(
+          `ℹ️ [LiveStreamControllerService] No browser frames directory found at ${sourcePath}`
+        );
+        return null;
+      }
+
+      // Collect all frame files and sort by timestamp
+      const frameFiles = fs
+        .readdirSync(sourcePath)
+        .filter(f => f.startsWith('frame-') && f.endsWith('.webp'))
+        .map(filename => {
+          const match = filename.match(/frame-([\d.]+)-/);
+          const timestamp = match ? parseFloat(match[1]) : 0;
+          return { filename, timestamp, path: path.join(sourcePath, filename) };
+        })
+        .sort((a, b) => a.timestamp - b.timestamp);
+
+      if (frameFiles.length === 0) {
+        console.log(
+          `ℹ️ [LiveStreamControllerService] No frames found for browser stream ${streamId}`
+        );
+        return null;
+      }
+
+      // Create destination frames directory
+      const destPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
+        { ensureDirectory: true }
+      );
+
+      // Copy frames with numbered names and preserve timestamps
+      const framePaths: string[] = [];
+      const localPaths: string[] = [];
+      const frameTimestamps: Record<string, number> = {};
+
+      for (let i = 0; i < frameFiles.length; i++) {
+        const frameNum = String(i).padStart(6, '0');
+        const destFilename = `frame-${frameNum}.jpg`;
+        const destFilePath = path.join(destPath, destFilename);
+
+        // Copy file (convert webp to jpg if needed)
+        fs.copyFileSync(frameFiles[i].path, destFilePath);
+
+        // Store frame timestamp for metadata.json
+        frameTimestamps[String(i)] = frameFiles[i].timestamp;
+
+        // Generate aglit-session:// URL
+        const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
+        framePaths.push(aglitSessionUrl);
+        localPaths.push(destFilePath);
+      }
+
+      // Write metadata.json with frame timestamps
+      try {
+        const metadataPath = path.join(destPath, 'metadata.json');
+        await fs.promises.writeFile(metadataPath, JSON.stringify(frameTimestamps, null, 2));
+        console.log(`✅ [LiveStreamControllerService] Wrote frame timestamps to ${metadataPath}`);
+      } catch (metadataError) {
+        console.warn(
+          `⚠️ [LiveStreamControllerService] Failed to write frame metadata:`,
+          metadataError
+        );
+      }
+
+      console.log(
+        `✅ [LiveStreamControllerService] Copied ${frameFiles.length} browser frames to ${destPath}`
+      );
+
+      return {
+        frameCount: frameFiles.length,
+        framePaths,
+        localPaths,
+      };
+    } catch (error) {
+      console.error(
+        `❌ [LiveStreamControllerService] Failed to finalize browser frames for ${streamId}:`,
+        error
+      );
+      return null;
+    }
+  }
+
   private async promoteBrowserStreamsToReplay(agentId: string, sessionId: string): Promise<void> {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     const entries = Object.entries(state).filter(([, entry]) => entry.streamType === 'browser');
@@ -1246,7 +1431,17 @@ export class LiveStreamControllerService {
 
     const statusMessage = 'App closed.';
 
-    for (const [streamId, entry] of entries) {
+    // Sort browser entries by creation time to ensure consistent numbering
+    const sortedEntries = entries.sort(([, a], [, b]) => {
+      const aTime = typeof a.updatedAt === 'number' ? a.updatedAt : 0;
+      const bTime = typeof b.updatedAt === 'number' ? b.updatedAt : 0;
+      return aTime - bTime;
+    });
+
+    for (let i = 0; i < sortedEntries.length; i++) {
+      const [streamId, entry] = sortedEntries[i];
+      const browserNumber = i + 1; // Always number browsers
+
       const baseTitle =
         (typeof entry?.title === 'string' && entry.title.trim().length > 0
           ? entry.title.trim()
@@ -1256,7 +1451,31 @@ export class LiveStreamControllerService {
         entry.media.label.trim().length > 0
           ? entry.media.label.trim()
           : undefined) ??
-        'Browser';
+        `Browser #${browserNumber}`;
+
+      // Copy browser frames to numbered sequence for playback
+      const framesResult = await this.finalizeBrowserFrames(agentId, sessionId, streamId, entry);
+
+      // Update media paths if frames were created
+      let updatedMedia = entry.media;
+      if (framesResult && framesResult.frameCount > 0) {
+        const metadata = (entry.media as any)?.metadata || {};
+        const lastFrameIndex = framesResult.frameCount - 1;
+
+        updatedMedia = {
+          kind: 'image',
+          path: framesResult.framePaths[lastFrameIndex],
+          mimeType: 'image/jpeg',
+          label: baseTitle,
+          metadata: {
+            ...metadata,
+            previewFramePath: framesResult.framePaths[lastFrameIndex],
+            previewFrameLocalPath: framesResult.localPaths[lastFrameIndex],
+            recordingPath: framesResult.framePaths[0],
+            recordingUpdatedAt: Date.now(),
+          },
+        };
+      }
 
       this.persistReplaySnapshot({
         agentId,
@@ -1266,7 +1485,15 @@ export class LiveStreamControllerService {
         title: baseTitle,
         status: 'ended',
         statusMessage,
-        existingMedia: entry.media,
+        existingMedia: updatedMedia,
+        // Pass recordingInfo so buildReplaySnapshot knows to create image media
+        recordingInfo:
+          framesResult && framesResult.frameCount > 0
+            ? {
+                recordingPath: framesResult.framePaths[0], // First frame for playback
+                thumbnailPath: framesResult.framePaths[framesResult.frameCount - 1], // Last frame for preview
+              }
+            : undefined,
       });
     }
   }
@@ -1340,6 +1567,14 @@ export class LiveStreamControllerService {
 
       const timestampMs = typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now();
 
+      // Extract recordingPath from existing media if available
+      const existingPath =
+        sanitizedExistingMedia &&
+        (sanitizedExistingMedia.kind === 'image' || sanitizedExistingMedia.kind === 'video') &&
+        typeof sanitizedExistingMedia.path === 'string'
+          ? sanitizedExistingMedia.path
+          : (entry.recording?.current?.src ?? entry.recordingPath ?? undefined);
+
       this.persistReplaySnapshot({
         agentId,
         sessionId,
@@ -1350,12 +1585,55 @@ export class LiveStreamControllerService {
         statusMessage,
         existingMedia: sanitizedExistingMedia,
         timestampMs,
+        // Pass recordingInfo so buildReplaySnapshot knows to preserve image media
+        recordingInfo: existingPath ? { recordingPath: existingPath } : undefined,
       });
     }
   }
 
-  private finalizeResidualStreams(agentId: string, sessionId: string): void {
+  private async finalizeResidualStreams(
+    agentId: string,
+    sessionId: string,
+    terminalService?: TerminalService
+  ): Promise<void> {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
+
+    // Get all terminal IDs that need backlog finalization
+    const terminalBacklogs = new Map<string, string>();
+    if (terminalService) {
+      try {
+        const terminalIds = terminalService.getTerminalIdsFromStorage(agentId, sessionId);
+        console.log(
+          `🔍 [LiveStreamControllerService] Found ${terminalIds.length} terminal(s) in storage for session ${sessionId}`
+        );
+        for (const terminalId of terminalIds) {
+          try {
+            const backlog = await terminalService.getTerminalBacklogSnapshot(
+              terminalId,
+              sessionId,
+              agentId
+            );
+            console.log(`🔍 [LiveStreamControllerService] Got backlog for ${terminalId}:`, {
+              backlogLength: backlog?.length ?? 0,
+              hasBacklog: Boolean(backlog && backlog.trim().length > 0),
+            });
+            if (backlog && backlog.trim().length > 0) {
+              terminalBacklogs.set(terminalId, backlog);
+            }
+          } catch (terminalError) {
+            console.warn(
+              `⚠️ [LiveStreamControllerService] Failed to capture terminal backlog for ${terminalId}:`,
+              terminalError
+            );
+          }
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [LiveStreamControllerService] Failed to capture terminal backlogs for ${sessionId}:`,
+          error
+        );
+      }
+    }
 
     for (const [streamId, entry] of Object.entries(state)) {
       if (!entry || typeof entry !== 'object') {
@@ -1386,6 +1664,108 @@ export class LiveStreamControllerService {
           ? entry.recording.current.turnIndex
           : undefined;
 
+      // Handle terminal streams specially with backlog
+      if (streamType === 'terminal') {
+        // Extract terminal ID from stream metadata or streamId
+        const metadata = (entry.media as any)?.metadata ?? {};
+        let terminalId =
+          metadata.terminalSessionId || metadata.terminalStreamId || streamId.split(':').pop();
+
+        // Ensure terminal ID is in raw format (terminal-uuid) for backlog lookup
+        // terminalBacklogs Map is indexed by raw IDs from getTerminalIdsFromStorage
+        const terminalService = container.resolve<TerminalService>('TerminalService');
+        terminalId = terminalService.normalizeTerminalId(terminalId || streamId);
+
+        console.log(`🔍 [LiveStreamControllerService] Finalizing terminal stream ${streamId}:`, {
+          terminalId,
+          hasBacklog: Boolean(terminalBacklogs.get(terminalId)),
+          backlogLength: terminalBacklogs.get(terminalId)?.length ?? 0,
+        });
+
+        const backlog = terminalId ? terminalBacklogs.get(terminalId) : undefined;
+        await this.finalizeTerminalStream(agentId, sessionId, streamId, entry, backlog);
+        continue;
+      }
+
+      // Handle desktop/app streams - clean up metadata
+      if (streamType === 'desktop' || streamType === 'app') {
+        const existingMedia = entry.media as Record<string, unknown> | null | undefined;
+        const hasExistingMedia =
+          existingMedia && typeof existingMedia === 'object' && existingMedia !== null;
+
+        // Check if existing media has meaningful content
+        const hasMeaningfulContent =
+          hasExistingMedia &&
+          ((typeof existingMedia.text === 'string' && existingMedia.text.trim().length > 0) ||
+            (typeof existingMedia.label === 'string' && existingMedia.label.trim().length > 0));
+
+        let sanitizedExistingMedia: Record<string, unknown> | undefined;
+        if (existingMedia && typeof existingMedia === 'object' && hasMeaningfulContent) {
+          sanitizedExistingMedia = { ...existingMedia };
+          if (
+            sanitizedExistingMedia.metadata &&
+            typeof sanitizedExistingMedia.metadata === 'object' &&
+            sanitizedExistingMedia.metadata !== null
+          ) {
+            const metadata = {
+              ...(sanitizedExistingMedia.metadata as Record<string, unknown>),
+            };
+            delete metadata.recordingPending;
+            sanitizedExistingMedia.metadata = metadata;
+          }
+          // Ensure label is set
+          if (!sanitizedExistingMedia.label || typeof sanitizedExistingMedia.label !== 'string') {
+            const defaultLabel = streamType === 'app' ? 'App Stream' : 'Desktop Stream';
+            sanitizedExistingMedia.label = entry.title ?? defaultLabel;
+          }
+        }
+
+        if (!hasMeaningfulContent) {
+          const defaultLabel = streamType === 'app' ? 'App Stream' : 'Desktop Stream';
+          const statusMessage = 'Desktop stream ended.';
+          const existingMetadata =
+            existingMedia &&
+            typeof existingMedia.metadata === 'object' &&
+            existingMedia.metadata !== null
+              ? (existingMedia.metadata as Record<string, unknown>)
+              : {};
+
+          sanitizedExistingMedia = {
+            kind: 'text',
+            text: statusMessage ?? 'Desktop recording unavailable for this stream.',
+            label: entry.title ?? defaultLabel,
+            format: 'plain',
+            metadata: {
+              ...existingMetadata,
+              streamLabel: entry.title ?? defaultLabel,
+            },
+          };
+        }
+
+        this.persistReplaySnapshot({
+          agentId,
+          sessionId,
+          streamId,
+          streamType,
+          title,
+          status: 'ended',
+          statusMessage: 'Desktop stream ended.',
+          existingMedia: sanitizedExistingMedia,
+          timestampMs: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
+          turnIndex,
+        });
+        continue;
+      }
+
+      // Handle other stream types (browser, image_annotation, etc.)
+      const media = entry.media as Record<string, unknown> | null | undefined;
+      const mediaPath =
+        media &&
+        (media.kind === 'image' || media.kind === 'video') &&
+        typeof media.path === 'string'
+          ? media.path
+          : (entry.recording?.current?.src ?? entry.recordingPath ?? undefined);
+
       this.persistReplaySnapshot({
         agentId,
         sessionId,
@@ -1397,14 +1777,120 @@ export class LiveStreamControllerService {
           status === 'error'
             ? `${title} stream encountered an error and was finalized automatically.`
             : `${title} stream ended without additional frames.`,
-        existingMedia: (entry.media as Record<string, unknown> | null | undefined) ?? undefined,
+        existingMedia: media ?? undefined,
         timestampMs: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
         turnIndex,
+        // Pass recordingInfo for visual streams
+        recordingInfo: mediaPath ? { recordingPath: mediaPath } : undefined,
       });
     }
   }
 
-  private async finalizeTerminalStreams(
+  private async finalizeTerminalStream(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    entry: any,
+    backlog: string | undefined
+  ): Promise<void> {
+    const existingMediaRecord =
+      entry.media && typeof entry.media === 'object'
+        ? (entry.media as Record<string, unknown>)
+        : null;
+
+    const baseMetadata =
+      existingMediaRecord &&
+      typeof existingMediaRecord.metadata === 'object' &&
+      existingMediaRecord.metadata !== null
+        ? { ...(existingMediaRecord.metadata as Record<string, unknown>) }
+        : {};
+
+    const metadata = (entry.media as any)?.metadata ?? {};
+    const terminalId =
+      metadata.terminalSessionId || metadata.terminalStreamId || streamId.split(':').pop();
+    const sanitizedTerminalId = terminalId ? sanitizeStreamId(terminalId) : null;
+
+    const terminalMetadata: Record<string, unknown> = {
+      ...baseMetadata,
+      isTerminalStream: true,
+      streamSubtype:
+        typeof baseMetadata.streamSubtype === 'string'
+          ? baseMetadata.streamSubtype
+          : 'terminal_log',
+    };
+
+    if (terminalId) {
+      terminalMetadata.terminalSessionId = terminalId;
+    }
+    if (sanitizedTerminalId) {
+      terminalMetadata.terminalStreamId = sanitizedTerminalId;
+    }
+
+    let combinedMedia: Record<string, unknown> | null = null;
+    const normalizedBacklog = backlog && backlog.trim().length > 0 ? backlog : undefined;
+
+    if (normalizedBacklog) {
+      const backlogAsset = await this.persistTerminalBacklogAsset(
+        agentId,
+        sessionId,
+        streamId,
+        normalizedBacklog
+      );
+      console.log(`🔍 [LiveStreamControllerService] backlogAsset for ${streamId}:`, backlogAsset);
+
+      if (backlogAsset && backlogAsset.assetUri) {
+        terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
+      }
+
+      combinedMedia = {
+        kind: 'text',
+        text: this.truncateTerminalBacklog(normalizedBacklog),
+        label: entry.title ?? 'Terminal',
+        format:
+          typeof existingMediaRecord?.format === 'string'
+            ? (existingMediaRecord.format as string)
+            : 'ansi',
+        metadata: terminalMetadata,
+      };
+    } else if (existingMediaRecord) {
+      combinedMedia = {
+        ...existingMediaRecord,
+        metadata: terminalMetadata,
+      };
+    } else {
+      combinedMedia = {
+        kind: 'text',
+        text: 'Terminal exited.',
+        label: entry.title ?? 'Terminal',
+        format: 'ansi',
+        metadata: terminalMetadata,
+      };
+    }
+
+    const metadataRecord =
+      combinedMedia?.metadata && typeof combinedMedia.metadata === 'object'
+        ? (combinedMedia.metadata as Record<string, unknown>)
+        : null;
+    console.log(`🔍 [LiveStreamControllerService] Final combined media metadata for ${streamId}:`, {
+      hasTerminalBacklogPath: Boolean(metadataRecord?.terminalBacklogPath),
+      terminalBacklogPath: metadataRecord?.terminalBacklogPath,
+      metadataKeys: metadataRecord ? Object.keys(metadataRecord) : [],
+    });
+
+    this.persistReplaySnapshot({
+      agentId,
+      sessionId,
+      streamId,
+      streamType: 'terminal',
+      title: entry.title ?? 'Terminal',
+      status: 'ended',
+      statusMessage: 'Terminal exited.',
+      existingMedia: combinedMedia ?? undefined,
+    });
+  }
+
+  // Old method - can be removed
+  private async finalizeTerminalStreams_OLD(
     agentId: string,
     sessionId: string,
     terminalId: string | undefined,
@@ -1521,6 +2007,12 @@ export class LiveStreamControllerService {
           streamId,
           normalizedBacklog
         );
+        console.log(`🔍 [LiveStreamControllerService] backlogAsset for ${streamId}:`, backlogAsset);
+
+        if (backlogAsset && backlogAsset.assetUri) {
+          terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
+        }
+
         combinedMedia = {
           kind: 'text',
           text: this.truncateTerminalBacklog(normalizedBacklog),
@@ -1546,9 +2038,18 @@ export class LiveStreamControllerService {
         };
       }
 
-      if (backlogAsset) {
-        terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
-      }
+      const metadataRecord =
+        combinedMedia?.metadata && typeof combinedMedia.metadata === 'object'
+          ? (combinedMedia.metadata as Record<string, unknown>)
+          : null;
+      console.log(
+        `🔍 [LiveStreamControllerService] Final combined media metadata for ${streamId}:`,
+        {
+          hasTerminalBacklogPath: Boolean(metadataRecord?.terminalBacklogPath),
+          terminalBacklogPath: metadataRecord?.terminalBacklogPath,
+          metadataKeys: metadataRecord ? Object.keys(metadataRecord) : [],
+        }
+      );
 
       this.persistReplaySnapshot({
         agentId,
@@ -1595,6 +2096,20 @@ export class LiveStreamControllerService {
       const fileName = `${sanitizedStream}.ansi`;
       const filePath = path.join(directory, fileName);
       await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+
+      // Check if path exists as a directory and remove it (legacy cleanup)
+      try {
+        const stats = await fs.promises.stat(filePath);
+        if (stats.isDirectory()) {
+          console.warn(
+            `⚠️ [LiveStreamControllerService] Removing directory at ${filePath} to write backlog file`
+          );
+          await fs.promises.rm(filePath, { recursive: true, force: true });
+        }
+      } catch (err) {
+        // File doesn't exist, that's fine
+      }
+
       await fs.promises.writeFile(filePath, backlog, 'utf-8');
 
       const assetUri = this.buildSessionAssetUri(agentId, sessionId, ['terminal-assets', fileName]);

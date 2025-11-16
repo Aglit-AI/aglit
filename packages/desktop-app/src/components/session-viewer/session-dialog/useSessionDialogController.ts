@@ -98,7 +98,10 @@ const canonicalTerminalId = (value: string | null | undefined): string | null =>
   if (!trimmed) {
     return null;
   }
-  const sanitized = sanitizeTerminalStreamId(trimmed);
+  // Strip 'terminal-' prefix to avoid double-prefixing (backend generates IDs as 'terminal-UUID')
+  const stripped = trimmed.replace(/^terminal[-_:]?/i, '');
+  const resolved = stripped && stripped.length > 0 ? stripped : trimmed;
+  const sanitized = sanitizeTerminalStreamId(resolved);
   return sanitized.length > 0 ? sanitized : null;
 };
 
@@ -1500,7 +1503,11 @@ const snapshotToLiveStreamEntry = (
   const isReplayableStream =
     streamType === 'browser' || streamType === 'app' || streamType === 'desktop';
   const replayMissing =
-    isReplayableStream && isComplete && finalMedia.kind !== 'video' && finalMedia.kind !== 'text';
+    isReplayableStream &&
+    isComplete &&
+    finalMedia.kind !== 'video' &&
+    finalMedia.kind !== 'image' &&
+    finalMedia.kind !== 'text';
 
   if (rawStreamId && derivedTerminalId && rawStreamId !== derivedTerminalId) {
     const currentMetadata =
@@ -5423,11 +5430,33 @@ export function useSessionDialogController({
       }
     };
 
+    console.log('[liveStreams] Processing entries', {
+      sessionId,
+      storeEntriesCount: storeEntries.length,
+      snapshotEntriesCount: snapshotEntries.length,
+      storeTerminals: storeEntries.filter(e => e.streamType === 'terminal').map(e => e.streamId),
+      snapshotTerminals: snapshotEntries
+        .filter(e => e.streamType === 'terminal')
+        .map(e => e.streamId),
+    });
+
     storeEntries.forEach(insertEntry);
     snapshotEntries.forEach(insertEntry);
 
-    if (merged.size > 0) {
-      return normalizeAndSort(Array.from(merged.values()));
+    const finalStreams = merged.size > 0 ? normalizeAndSort(Array.from(merged.values())) : [];
+    console.log('[liveStreams] Merged and normalized', {
+      mergedSize: merged.size,
+      finalCount: finalStreams.length,
+      mergedTerminals: Array.from(merged.values())
+        .filter(e => e.streamType === 'terminal')
+        .map(e => ({ streamId: e.streamId, status: e.status })),
+      finalTerminals: finalStreams
+        .filter(e => e.streamType === 'terminal')
+        .map(e => ({ streamId: e.streamId, status: e.status })),
+    });
+
+    if (finalStreams.length > 0) {
+      return finalStreams;
     }
 
     // No live streams available

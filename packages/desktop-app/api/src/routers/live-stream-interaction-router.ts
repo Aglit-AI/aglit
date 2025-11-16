@@ -10,6 +10,7 @@ import { AppScrollTool } from '../services/tool/first-party-providers/app/tools/
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { container } from 'tsyringe';
+import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 
 const extractErrorMessage = (error: unknown): string => {
   if (error instanceof Error) {
@@ -132,11 +133,14 @@ export function createLiveStreamInteractionRouter(
 
   const storageManager =
     deps.storageManager ?? container.resolve<FileStorageManager>('StorageManager');
-  const desktopService = deps.desktopService ?? new DesktopService(storageManager, undefined);
+  const liveStreamControllerService = container.resolve(LiveStreamControllerService);
+  const desktopCapturerService = deps.desktopCapturerService;
+  const desktopService =
+    deps.desktopService ??
+    new DesktopService(storageManager, liveStreamControllerService, desktopCapturerService);
   const desktopClickTool = new AppClickTool(desktopService);
   const desktopTypeTool = new AppTypeTool(desktopService);
   const desktopScrollTool = new AppScrollTool(desktopService);
-  const desktopCapturerService = deps.desktopCapturerService;
   const toolsProviderService = deps.toolsProviderService ?? container.resolve(ToolsProviderService);
 
   const runBrowserTool = async (
@@ -543,10 +547,8 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const normalizedSessionId =
-          typeof sessionId === 'string' ? sessionId.trim() : '';
-        const normalizedAgentId =
-          typeof agentId === 'string' ? agentId.trim() : '';
+        const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+        const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
 
         if (!normalizedSessionId || !normalizedAgentId) {
           return res.status(400).json({
@@ -556,16 +558,19 @@ export function createLiveStreamInteractionRouter(
         }
 
         try {
-          const result = await desktopClickTool.execute({
-            bundleId,
-            x,
-            y,
-            clickType,
-            initiatedBy: 'user',
-          }, {
-            agentId: normalizedAgentId,
-            sessionId: normalizedSessionId,
-          });
+          const result = await desktopClickTool.execute(
+            {
+              bundleId,
+              x,
+              y,
+              clickType,
+              initiatedBy: 'user',
+            },
+            {
+              agentId: normalizedAgentId,
+              sessionId: normalizedSessionId,
+            }
+          );
           if (result.isError) {
             return res.status(400).json({
               success: false,
@@ -610,10 +615,8 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const normalizedSessionId =
-          typeof sessionId === 'string' ? sessionId.trim() : '';
-        const normalizedAgentId =
-          typeof agentId === 'string' ? agentId.trim() : '';
+        const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+        const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
 
         if (!normalizedSessionId || !normalizedAgentId) {
           return res.status(400).json({
@@ -623,15 +626,18 @@ export function createLiveStreamInteractionRouter(
         }
 
         try {
-          const result = await desktopTypeTool.execute({
-            bundleId,
-            text,
-            delay,
-            initiatedBy: 'user',
-          }, {
-            agentId: normalizedAgentId,
-            sessionId: normalizedSessionId,
-          });
+          const result = await desktopTypeTool.execute(
+            {
+              bundleId,
+              text,
+              delay,
+              initiatedBy: 'user',
+            },
+            {
+              agentId: normalizedAgentId,
+              sessionId: normalizedSessionId,
+            }
+          );
           if (result.isError) {
             return res.status(400).json({
               success: false,
@@ -677,10 +683,8 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const normalizedSessionId =
-          typeof sessionId === 'string' ? sessionId.trim() : '';
-        const normalizedAgentId =
-          typeof agentId === 'string' ? agentId.trim() : '';
+        const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+        const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
 
         if (!normalizedSessionId || !normalizedAgentId) {
           return res.status(400).json({
@@ -701,17 +705,20 @@ export function createLiveStreamInteractionRouter(
         }
 
         try {
-          const result = await desktopScrollTool.execute({
-            bundleId,
-            direction,
-            amount: normalizedAmount,
-            x,
-            y,
-            initiatedBy: 'user',
-          }, {
-            agentId: normalizedAgentId,
-            sessionId: normalizedSessionId,
-          });
+          const result = await desktopScrollTool.execute(
+            {
+              bundleId,
+              direction,
+              amount: normalizedAmount,
+              x,
+              y,
+              initiatedBy: 'user',
+            },
+            {
+              agentId: normalizedAgentId,
+              sessionId: normalizedSessionId,
+            }
+          );
 
           if (result.isError) {
             return res.status(400).json({

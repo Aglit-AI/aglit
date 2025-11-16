@@ -37,6 +37,9 @@ except Exception:  # pragma: no cover
     easyocr = None  # type: ignore
 
 
+DEFAULT_MODEL_PATH = Path(__file__).resolve().parent / 'models' / 'yolov8n.pt'
+
+
 @dataclass
 class Detection:
     id: str
@@ -157,6 +160,19 @@ def run_ocr(reader: Any, image_path: str) -> List[Dict[str, Any]]:
     return entries
 
 
+def convert_to_python_types(obj: Any) -> Any:
+    """Convert numpy types to Python native types for JSON serialization."""
+    if hasattr(obj, 'item'):
+        return obj.item()
+    if hasattr(obj, 'tolist'):
+        return obj.tolist()
+    if isinstance(obj, dict):
+        return {k: convert_to_python_types(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [convert_to_python_types(item) for item in obj]
+    return obj
+
+
 def fallback_elements(width: float, height: float) -> List[Dict[str, Any]]:
     if width <= 0 or height <= 0:
         return []
@@ -165,8 +181,8 @@ def fallback_elements(width: float, height: float) -> List[Dict[str, Any]]:
         {
             "id": "screen",
             "type": "screen",
-            "bbox": {"x": 0, "y": 0, "width": width, "height": height},
-            "normalizedBBox": {"x": 0, "y": 0, "width": 1, "height": 1},
+            "bbox": {"x": 0.0, "y": 0.0, "width": float(width), "height": float(height)},
+            "normalizedBBox": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
             "confidence": 0.6,
             "text": None,
             "iconLabel": None,
@@ -175,17 +191,17 @@ def fallback_elements(width: float, height: float) -> List[Dict[str, Any]]:
     ]
 
     if height >= 48:
-        menu_bar_height = min(80, math.floor(height * 0.07))
+        menu_bar_height = float(min(80, math.floor(height * 0.07)))
         elements.append(
             {
                 "id": "menu-bar",
                 "type": "menu_bar",
-                "bbox": {"x": 0, "y": 0, "width": width, "height": menu_bar_height},
+                "bbox": {"x": 0.0, "y": 0.0, "width": float(width), "height": menu_bar_height},
                 "normalizedBBox": {
-                    "x": 0,
-                    "y": 0,
-                    "width": 1,
-                    "height": menu_bar_height / max(height, 1),
+                    "x": 0.0,
+                    "y": 0.0,
+                    "width": 1.0,
+                    "height": menu_bar_height / max(height, 1.0),
                 },
                 "confidence": 0.35,
                 "text": None,
@@ -215,13 +231,13 @@ def build_payload(
                 "id": det.id,
                 "type": classify_label(det.label),
                 "bbox": {
-                    "x": det.bbox[0],
-                    "y": det.bbox[1],
-                    "width": det.bbox[2] - det.bbox[0],
-                    "height": det.bbox[3] - det.bbox[1],
+                    "x": float(det.bbox[0]),
+                    "y": float(det.bbox[1]),
+                    "width": float(det.bbox[2] - det.bbox[0]),
+                    "height": float(det.bbox[3] - det.bbox[1]),
                 },
                 "normalizedBBox": normalize_bbox(det.bbox, width, height),
-                "confidence": det.confidence,
+                "confidence": float(det.confidence),
                 "text": None,
                 "iconLabel": det.label,
                 "source": "detector",
@@ -235,13 +251,13 @@ def build_payload(
                 "id": ocr_entry["id"],
                 "type": "text",
                 "bbox": {
-                    "x": bbox[0],
-                    "y": bbox[1],
-                    "width": bbox[2] - bbox[0],
-                    "height": bbox[3] - bbox[1],
+                    "x": float(bbox[0]),
+                    "y": float(bbox[1]),
+                    "width": float(bbox[2] - bbox[0]),
+                    "height": float(bbox[3] - bbox[1]),
                 },
                 "normalizedBBox": normalize_bbox(bbox, width, height),
-                "confidence": ocr_entry["confidence"],
+                "confidence": float(ocr_entry["confidence"]),
                 "text": ocr_entry["text"],
                 "iconLabel": None,
                 "source": "ocr",
@@ -268,14 +284,14 @@ def build_payload(
         "version": 1,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "imagePath": str(image_path),
-        "imageSize": {"width": width, "height": height},
+        "imageSize": {"width": int(width), "height": int(height)},
         "elements": elements,
         "ocrSummary": ocr_summary,
         "analysisSummary": {
             "status": "complete" if not fallback else "pending",
             "notes": analysis_notes,
         },
-        "metadata": metadata,
+        "metadata": convert_to_python_types(metadata) if metadata else {},
     }
 
     return payload
@@ -331,4 +347,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-DEFAULT_MODEL_PATH = Path(__file__).resolve().parent / 'models' / 'yolov8n.pt'

@@ -26,6 +26,8 @@ import { WindowsDesktopAutomation } from '../tool/first-party-providers/desktop/
 import { LinuxDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation';
 import { DesktopCapturerService } from './desktop-capturer-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import { deriveDesktopStreamId } from '../provider/utils/tool-event-utils';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -39,15 +41,18 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 @injectable()
 export class DesktopService {
   private recordings: Map<string, RecordingState> = new Map();
+  private readonly activeDesktopStreams = new Set<string>();
   private automation: IDesktopAutomation;
   private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
   private automationPrewarmPromise: Promise<void> | null = null;
   public desktopCapturerService: DesktopCapturerService | null = null;
   private liveStreamStateService: StreamStateRepository | null = null;
-
+  private readonly liveStreamControllerService: LiveStreamControllerService | null;
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
+    @inject(LiveStreamControllerService)
+    liveStreamControllerService?: LiveStreamControllerService,
     desktopCapturerService?: DesktopCapturerService,
     @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository
   ) {
@@ -58,6 +63,7 @@ export class DesktopService {
       (container.isRegistered(StreamStateRepository)
         ? container.resolve(StreamStateRepository)
         : null);
+    this.liveStreamControllerService = liveStreamControllerService ?? null;
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
     verboseLog(
@@ -86,6 +92,192 @@ export class DesktopService {
 
   private getMacAutomation(): MacOSDesktopAutomation | null {
     return this.automation instanceof MacOSDesktopAutomation ? this.automation : null;
+  }
+
+  private getDesktopStreamKey(agentId: string, sessionId: string, streamId: string): string {
+    return `${agentId}:${sessionId}:${streamId}`;
+  }
+
+  private toSessionAssetUri(hostPath: string | null | undefined): string | undefined {
+    if (!hostPath) {
+      return undefined;
+    }
+    const normalizedHost = path.resolve(hostPath);
+    const userDataRoot = path.resolve(this.storageManager.userDataPath);
+    if (!normalizedHost.startsWith(userDataRoot)) {
+      return undefined;
+    }
+    const relative = path.relative(userDataRoot, normalizedHost).split(path.sep).join('/');
+    if (!relative) {
+      return undefined;
+    }
+
+    const match = relative.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/?(.*)$/);
+    if (match) {
+      const [, agentId, sessionId, remaining] = match;
+      const encodedAgent = encodeURIComponent(agentId);
+      const encodedSession = encodeURIComponent(sessionId);
+      const encodedRest = remaining
+        ? remaining
+            .split('/')
+            .map(segment => encodeURIComponent(segment))
+            .join('/')
+        : '';
+      return encodedRest
+        ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
+        : `/session-assets/${encodedAgent}/${encodedSession}`;
+    }
+    return undefined;
+  }
+
+  private async ensureDesktopStreamStarted(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    label: string;
+    url?: string;
+  }): Promise<void> {
+    if (!this.liveStreamControllerService) {
+      return;
+    }
+    const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+    if (this.activeDesktopStreams.has(key)) {
+      return;
+    }
+
+    this.activeDesktopStreams.add(key);
+
+    await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
+      type: 'desktop_stream_begin',
+      streamId: params.streamId,
+      streamName: params.label,
+      frame: `${params.label} stream starting…`,
+      timestamp: Date.now(),
+    });
+
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId: params.agentId,
+      sessionId: params.sessionId,
+      streamId: params.streamId,
+      streamType: 'desktop',
+      snapshot: {
+        title: params.label,
+        status: 'running',
+        updatedAt: Date.now(),
+        ...(params.url ? { url: params.url } : {}),
+      },
+    });
+  }
+
+  async publishDesktopFrame(params: {
+    agentId?: string;
+    sessionId?: string;
+    streamId?: string;
+    label?: string;
+    hostPath: string;
+    metadata?: Record<string, unknown>;
+    finalize?: boolean;
+  }): Promise<void> {
+    if (!this.liveStreamControllerService) {
+      return;
+    }
+    const { agentId, sessionId, streamId, label, hostPath, metadata, finalize = true } = params;
+    if (!agentId || !sessionId || !streamId) {
+      return;
+    }
+    const streamLabel = label ?? 'Desktop';
+    await this.ensureDesktopStreamStarted({
+      agentId,
+      sessionId,
+      streamId,
+      label: streamLabel,
+    });
+
+    const framePath = this.toSessionAssetUri(hostPath) ?? hostPath;
+    const extension = path.extname(hostPath).toLowerCase();
+    const mimeType =
+      extension === '.jpg' || extension === '.jpeg'
+        ? 'image/jpeg'
+        : extension === '.png'
+          ? 'image/png'
+          : extension === '.webp'
+            ? 'image/webp'
+            : 'image/png';
+    const timestamp = Date.now();
+    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
+      type: 'desktop_stream_frame',
+      streamId,
+      streamName: streamLabel,
+      frame: framePath,
+      timestamp,
+      media: {
+        kind: 'image',
+        path: framePath,
+        mimeType,
+        label: streamLabel,
+        metadata: {
+          ...metadata,
+          previewFramePath: framePath,
+          capturedAt: timestamp,
+        },
+      },
+    });
+
+    // Note: Don't update media or paths here - continuous persistence manages everything
+    // Only update metadata like status
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId,
+      sessionId,
+      streamId,
+      streamType: 'desktop',
+      snapshot: {
+        title: streamLabel,
+        status: 'running',
+        updatedAt: timestamp,
+        // Don't pass media/recordingPath/thumbnailPath/recording - managed by continuous persistence
+      },
+    });
+
+    if (finalize) {
+      await this.stopDesktopStream(agentId, sessionId, streamId, undefined, streamLabel);
+    }
+  }
+
+  async stopDesktopStream(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    reason?: string,
+    label = 'Desktop'
+  ): Promise<void> {
+    if (!this.liveStreamControllerService) {
+      return;
+    }
+    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    if (!this.activeDesktopStreams.has(key)) {
+      return;
+    }
+    this.activeDesktopStreams.delete(key);
+
+    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
+      type: 'desktop_stream_end',
+      streamId,
+      streamName: label,
+      frame: reason === 'error' ? 'Desktop stream ended due to an error.' : 'Desktop stream ended.',
+      timestamp: Date.now(),
+    });
+
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId,
+      sessionId,
+      streamId,
+      streamType: 'desktop',
+      snapshot: {
+        title: label,
+        status: reason === 'error' ? 'error' : 'ended',
+        updatedAt: Date.now(),
+      },
+    });
   }
 
   private startAutomationPrewarm(): void {
@@ -297,6 +489,16 @@ export class DesktopService {
     }
 
     verboseLog(`🧹 [DesktopService] Cleaned up ${recordings.length} recordings`);
+
+    for (const key of Array.from(this.activeDesktopStreams.values())) {
+      if (!this.liveStreamControllerService) {
+        break;
+      }
+      const [agentId, sessionId, streamId] = key.split(':');
+      if (agentId && sessionId && streamId) {
+        await this.stopDesktopStream(agentId, sessionId, streamId);
+      }
+    }
   }
 
   /**

@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { container, inject, injectable } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import {
@@ -12,7 +12,6 @@ import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from './types';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
-import { container } from 'tsyringe';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 
 // Import desktop-level tools (not app-specific)
@@ -41,10 +40,16 @@ export class DesktopProvider {
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
-    @inject(DesktopCapturerService) desktopCapturerService: DesktopCapturerService
+    @inject(DesktopCapturerService) desktopCapturerService: DesktopCapturerService,
+    @inject(LiveStreamControllerService)
+    liveStreamControllerService: LiveStreamControllerService
   ) {
     // Initialize desktop service
-    this.desktopService = new DesktopService(storageManager, desktopCapturerService);
+    this.desktopService = new DesktopService(
+      storageManager,
+      liveStreamControllerService,
+      desktopCapturerService
+    );
 
     // Register desktop-level tools (app-specific tools moved to AppProvider)
     this.registerTools([

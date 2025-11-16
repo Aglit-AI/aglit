@@ -357,8 +357,19 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       options;
 
     const identifier = appName || bundleId || 'Application';
-    // Skip screenshot capture for faster return - screenshots can be captured via app_visual_analysis
-    const screenshot = null;
+
+    // Capture screenshot and vision data for opened app
+    let screenshotCapture = null;
+    if (bundleId && context) {
+      try {
+        screenshotCapture = await this.captureApplicationScreenshot(bundleId, context, {
+          appName: identifier,
+          format: 'webp',
+        });
+      } catch (error) {
+        console.warn('[AppOpenApplicationTool] Screenshot capture failed:', error);
+      }
+    }
 
     const contentLines: string[] = [
       `✅ App opened: ${identifier}${activateApp && frontmost === true ? ' (active)' : ''}`,
@@ -391,15 +402,64 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       contentLines.push(message);
     }
 
-    // Screenshot capture skipped for faster return
+    const content: any[] = [
+      {
+        type: 'text',
+        text: contentLines.join('\n\n'),
+      },
+    ];
+
+    // Add screenshot and vision resource_links if captured
+    if (screenshotCapture) {
+      const screenshotUri =
+        screenshotCapture.screenshotSessionAssetUri ??
+        this.toSessionAssetUri(screenshotCapture.screenshotPath) ??
+        screenshotCapture.screenshotPath;
+
+      content.push({
+        type: 'resource_link',
+        name: screenshotCapture.windowTitle || screenshotCapture.appName || 'Screenshot',
+        uri: screenshotUri,
+        description:
+          screenshotCapture.windowTitle || screenshotCapture.appName || 'Application screenshot',
+        _meta: {
+          'x-type-subtype': 'image',
+          sessionAssetUri: screenshotUri,
+          screenshotPath: screenshotCapture.screenshotPath,
+          bundleId: screenshotCapture.bundleId,
+          appName: screenshotCapture.appName,
+          windowId: screenshotCapture.windowId,
+        },
+      });
+
+      // Add vision index.json resource_link if available
+      if (screenshotCapture.vision?.indexPath) {
+        const visionUri =
+          screenshotCapture.vision.sessionAssetUri ??
+          this.toSessionAssetUri(screenshotCapture.vision.indexPath) ??
+          screenshotCapture.vision.indexPath;
+
+        content.push({
+          type: 'resource_link',
+          name: 'Vision index (index.json)',
+          uri: visionUri,
+          description: 'Structured UI elements plus OCR text extracted from this screenshot.',
+          _meta: {
+            bundleId: screenshotCapture.bundleId,
+            windowId: screenshotCapture.windowId,
+            windowTitle: screenshotCapture.windowTitle,
+            screenshotPath: screenshotCapture.screenshotPath,
+            sessionAssetUri: visionUri,
+            visionIndexPath: screenshotCapture.vision.indexPath,
+            visionSummary: screenshotCapture.vision.payload.analysisSummary,
+            visionElementCount: screenshotCapture.vision.payload.elements.length,
+          },
+        });
+      }
+    }
 
     return {
-      content: [
-        {
-          type: 'text',
-          text: contentLines.join('\n\n'),
-        },
-      ],
+      content,
       isError: false,
       _meta: {
         success: true,
@@ -409,6 +469,9 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         desktopAppleBundleId: bundleId || undefined,
         frontmost,
         launchConfirmed,
+        screenshotPath: screenshotCapture?.screenshotPath,
+        visionIndexPath: screenshotCapture?.vision?.indexPath,
+        visionElementCount: screenshotCapture?.vision?.payload.elements.length,
       },
     };
   }

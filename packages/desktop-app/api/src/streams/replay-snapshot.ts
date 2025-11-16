@@ -249,7 +249,11 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
 
   let media = normalizedExisting;
 
-  if (!media && recordingPath) {
+  // If existing media is visual (image/video), preserve it even without recordingPath
+  const hasVisualExisting = media && (media.kind === 'image' || media.kind === 'video');
+
+  if (!hasVisualExisting && recordingPath) {
+    // Create new media from recordingPath
     if (isVideoRecordingPath(recordingPath)) {
       media = {
         kind: 'video',
@@ -269,20 +273,48 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
     }
   }
 
+  // Only fall back to text if no media AND streamType is not visual
   if (!media) {
-    media = {
-      kind: 'text',
-      text: buildFallbackText(statusMessage),
-      label: title,
-      format: 'plain',
-      metadata: null,
-    };
+    const isVisualStreamType =
+      streamType === 'browser' || streamType === 'desktop' || streamType === 'app';
+
+    if (isVisualStreamType) {
+      // For visual stream types, create empty image placeholder instead of text
+      // This preserves the media type and prevents regression
+      media = {
+        kind: 'image',
+        path: '',
+        mimeType: 'image/jpeg',
+        label: title,
+        metadata: null,
+      };
+    } else {
+      // For non-visual streams (terminal, file, etc.), text is appropriate
+      media = {
+        kind: 'text',
+        text: buildFallbackText(statusMessage),
+        label: title,
+        format: 'plain',
+        metadata: null,
+      };
+    }
   }
+
+  console.log('🔍 [buildReplaySnapshot] Before merging metadata:', {
+    mediaMetadata: media.metadata,
+    metadataAdditions,
+    hasTerminalBacklogPath: Boolean(media.metadata && (media.metadata as any).terminalBacklogPath),
+  });
 
   const mergedMetadata = cloneMediaMetadata(media.metadata, {
     ...metadataAdditions,
     ...(recordingPath ? { recordingPath, recordingUpdatedAt: now } : {}),
     ...(thumbnailPath ? { thumbnailPath } : {}),
+  });
+
+  console.log('🔍 [buildReplaySnapshot] After merging metadata:', {
+    mergedMetadata,
+    hasTerminalBacklogPath: Boolean(mergedMetadata && (mergedMetadata as any).terminalBacklogPath),
   });
 
   const enrichedMedia: SnapshotMedia = {

@@ -221,8 +221,17 @@ export class NavigateTool extends BaseBrowserTool {
           '\n\n📸 Manual capture activated. Run 1p_browser_stop_capture when you want to collect the artifacts.';
       }
 
+      const navigationSummary =
+        navigationResult.url && navigationResult.url.trim().length > 0
+          ? `Navigated to ${navigationResult.url}`
+          : 'Navigation completed.';
+
       const result: CallToolResult = {
         content: [
+          {
+            type: 'text',
+            text: navigationSummary,
+          },
           {
             type: 'text',
             text: summaryMessage,

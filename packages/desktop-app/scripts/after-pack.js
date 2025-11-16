@@ -14,8 +14,7 @@ const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
 
-const SKIP_RUNTIME_INSTALL =
-  process.env.AGLIT_RUN_AFTER_PACK_INSTALL !== '1';
+const SKIP_RUNTIME_INSTALL = process.env.AGLIT_RUN_AFTER_PACK_INSTALL !== '1';
 
 module.exports = async function afterPack(context) {
   console.log('🔧 Running afterPack hook...');
@@ -82,6 +81,23 @@ module.exports = async function afterPack(context) {
         console.log('✅ Playwright browsers installed locally (not bundled into the app)');
       } else {
         console.warn('⚠️  Playwright browser installation failed, but continuing build');
+      }
+
+      // Setup vision dependencies (Python packages and YOLO model)
+      console.log('📦 Setting up vision dependencies...');
+      const setupVisionScript = path.join(__dirname, 'setup-vision-assets.js');
+      if (fs.existsSync(setupVisionScript)) {
+        const visionResult = spawnSync('node', [setupVisionScript], {
+          stdio: 'inherit',
+          cwd: path.dirname(__dirname),
+        });
+        if (visionResult.status === 0) {
+          console.log('✅ Vision dependencies installed successfully');
+        } else {
+          console.warn('⚠️  Vision setup failed, detector will use fallback mode');
+        }
+      } else {
+        console.warn('⚠️  Vision setup script not found, skipping');
       }
     }
 

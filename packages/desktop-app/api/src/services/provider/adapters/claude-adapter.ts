@@ -487,19 +487,60 @@ export class ClaudeAdapter implements ProviderAdapter {
     return {};
   }
 
+  private cleanupOldAglitProjects(config: any, currentSessionPath: string): any {
+    if (!config.projects || typeof config.projects !== 'object') {
+      return config;
+    }
+
+    const projects = config.projects;
+    const projectKeys = Object.keys(projects);
+
+    // Count Aglit AI projects to clean up
+    let aglitProjectCount = 0;
+    const cleanedProjects: any = {};
+
+    for (const key of projectKeys) {
+      // Check if this is an Aglit AI session project (path contains .aglit-ai)
+      if (key.includes('.aglit-ai')) {
+        aglitProjectCount++;
+        // Only keep the current session, remove all other Aglit AI projects
+        if (key === currentSessionPath) {
+          cleanedProjects[key] = projects[key];
+        }
+      } else {
+        // Keep all non-Aglit projects
+        cleanedProjects[key] = projects[key];
+      }
+    }
+
+    const removedCount = aglitProjectCount - (currentSessionPath.includes('.aglit-ai') ? 1 : 0);
+    if (removedCount > 0) {
+      console.log(`🧹 [ClaudeAdapter] Cleaned up ${removedCount} old Aglit AI session projects`);
+    }
+
+    return {
+      ...config,
+      projects: cleanedProjects,
+    };
+  }
+
   writeConfigToHost(params: HostConfigParams): void {
     try {
       const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
       const configPath = path.join(configDir, '.claude.json');
 
       // Build the merged config (only modifying the projects section, preserving everything else)
-      const mergedConfig = this.buildConfig({
+      let mergedConfig = this.buildConfig({
         agentId: params.agentId,
         sessionId: params.sessionId,
         commandPath: params.mcpStandalonePath,
         projectPath: params.sessionPath,
         env: params.env,
       });
+
+      // Cleanup old Aglit AI session projects to prevent config file bloat
+      // Removes all old Aglit AI sessions, keeps only the current one and user's real projects
+      mergedConfig = this.cleanupOldAglitProjects(mergedConfig, params.sessionPath);
 
       fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
       const serialized = JSON.stringify(mergedConfig, null, 2);
@@ -812,10 +853,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
-  handleInvocationStart(
-    _payload: InvocationStartPayload,
-    context: AdapterInvocationContext
-  ): void {
+  handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
     this.streamSessions.delete(context.sessionId);
   }
 
@@ -823,10 +861,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     // Claude currently doesn't emit additional stdout information outside of JSON events.
   }
 
-  handleInvocationEvent(
-    event: any,
-    context: AdapterInvocationContext
-  ): StreamEventResult | null {
+  handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
     if (!event || typeof event !== 'object') {
       return null;
     }
@@ -841,9 +876,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (event.type === 'assistant' && event.message?.content) {
       for (const content of event.message.content) {
         if (content.type === 'tool_use') {
-          verboseLog(
-            `⏭️  [Claude] Ignoring provider-reported tool invocation ${content.name}`
-          );
+          verboseLog(`⏭️  [Claude] Ignoring provider-reported tool invocation ${content.name}`);
           continue;
         }
 

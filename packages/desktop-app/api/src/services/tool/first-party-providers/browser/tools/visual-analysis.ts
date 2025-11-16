@@ -4,10 +4,7 @@ import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import {
-  analyzeImageAttachment,
-  prepareImageAttachment,
-} from '../../common/capture-analysis-helper';
+import { analyzeImageAttachment } from '../../common/capture-analysis-helper';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
@@ -213,25 +210,11 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
           );
         } else {
           try {
-            const preparedAttachment = await prepareImageAttachment(screenshotPath, {
-              initialQuality: 65,
-              minQuality: 35,
-              qualityStep: 10,
-            });
-
             const analysisAnswer = await analyzeImageAttachment({
               agentId: analysisAgentId,
               sessionId: analysisSessionId,
               query,
-              attachmentLabel: title ? `Browser screenshot – ${title}` : 'Browser screenshot',
-              attachment: preparedAttachment,
-              promptPreamble:
-                'You are being invoked via `1p_browser_visual_analysis` to answer a question about a captured browser page.',
-              extraContextLines: [
-                `URL: ${currentUrl}`,
-                `Browser ID: ${browserId}`,
-                `Session: ${analysisSessionId}`,
-              ],
+              imagePath: screenshotPath,
             });
 
             content.push({

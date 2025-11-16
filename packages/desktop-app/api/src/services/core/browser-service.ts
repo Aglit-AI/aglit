@@ -18,6 +18,7 @@ import type {
 import sharp from 'sharp';
 import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
@@ -25,6 +26,8 @@ import { deriveBrowserStreamId } from '../provider/utils/tool-event-utils';
 import { DesktopService } from './desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import { StreamStateRepository } from '../live-stream/stream-state-repository';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -113,6 +116,11 @@ export interface BrowserSession {
     streamId: string;
     startTime: number;
     fps: number;
+    unsubscribe: () => Promise<void>;
+  };
+  liveStream?: {
+    streamId: string;
+    label: string;
     unsubscribe: () => Promise<void>;
   };
   networkBlockingEnabled?: boolean;
@@ -390,7 +398,9 @@ export class BrowserService {
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject('DesktopService') private desktopService: DesktopService
+    @inject('DesktopService') private desktopService: DesktopService,
+    @inject(LiveStreamControllerService)
+    private readonly liveStreamControllerService: LiveStreamControllerService
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
@@ -1986,6 +1996,13 @@ export class BrowserService {
         console.log(`✅ [BrowserService] Electron session ready: ${sessionId}`);
       }
 
+      void this.startLiveStream(session).catch(error => {
+        console.warn(
+          `⚠️ [BrowserService] Failed to initialize live stream for session ${sessionId}:`,
+          error
+        );
+      });
+
       // Auto-start screen recording using macOS screencapture (separate process, non-blocking)
       const shouldStartNativeRecording = process.platform === 'darwin';
       if (shouldStartNativeRecording) {
@@ -2228,14 +2245,7 @@ export class BrowserService {
       throw error;
     }
 
-    if (previousFrontmostProcess) {
-      // Try immediately to put the previous app back on top
-      this.restorePreviousFocus(previousFrontmostProcess, true).catch(() => {});
-      // Retry shortly after in case Chrome activates late
-      setTimeout(() => {
-        this.restorePreviousFocus(previousFrontmostProcess, true).catch(() => {});
-      }, 150);
-    }
+    // Focus restoration removed - let user manage window focus manually
 
     const waitTimeout = Math.max(timeoutMs, 45000);
     const wsEndpoint = await this.waitForChromeReady(debuggingPort, waitTimeout);
@@ -2712,7 +2722,6 @@ app.on('window-all-closed', () => {
       await session.page.bringToFront();
     } catch (error) {
       console.warn('⚠️ [BrowserService] Unable to temporarily focus browser:', error);
-      void this.ensureBrowserStaysBackgrounded(previousProcess).catch(() => {});
       return;
     }
 
@@ -2726,75 +2735,10 @@ app.on('window-all-closed', () => {
       await this.delay(focusDuration);
     }
 
-    // After warmup completes, restore previous focus asynchronously
-    void (async () => {
-      await this.restorePreviousFocus(previousProcess).catch(() => {});
-      await this.ensureBrowserStaysBackgrounded(previousProcess).catch(() => {});
-    })();
+    // Focus restoration removed - let user manage window focus manually
   }
 
-  private async ensureBrowserStaysBackgrounded(previousProcess: string | null): Promise<void> {
-    if (process.platform !== 'darwin' || !previousProcess) {
-      return;
-    }
-
-    let restored = await this.restorePreviousFocus(previousProcess);
-
-    const retryDelays = [400, 1200, 2500];
-    for (const delay of retryDelays) {
-      setTimeout(() => {
-        if (restored) {
-          return;
-        }
-
-        this.restorePreviousFocus(previousProcess, true)
-          .then(result => {
-            if (result) {
-              restored = true;
-              console.log(
-                `🎛️ [BrowserService] Restored focus to ${previousProcess} after ${delay}ms retry`
-              );
-            }
-          })
-          .catch(() => {
-            // Ignore retry errors
-          });
-      }, delay);
-    }
-  }
-
-  /**
-   * Restore focus to the previously active application (macOS only)
-   */
-  private async restorePreviousFocus(
-    previousProcess: string | null,
-    suppressLogs = false
-  ): Promise<boolean> {
-    if (process.platform !== 'darwin' || !previousProcess) {
-      return false;
-    }
-
-    if (previousProcess === 'Google Chrome') {
-      // Avoid hiding user Chrome sessions
-      return false;
-    }
-
-    const quotedProcessName = JSON.stringify(previousProcess);
-    const script = `tell application "System Events" to if exists process ${quotedProcessName} then set frontmost of process ${quotedProcessName} to true`;
-
-    try {
-      await execFileAsync('osascript', ['-e', script]);
-      if (!suppressLogs) {
-        console.log(`🎛️ [BrowserService] Restored focus to: ${previousProcess}`);
-      }
-      return true;
-    } catch (error) {
-      if (!suppressLogs) {
-        console.warn(`⚠️ [BrowserService] Failed to restore focus to ${previousProcess}: ${error}`);
-      }
-      return false;
-    }
-  }
+  // Focus restoration methods removed - let user manage window focus manually
 
   /**
    * Navigate to a URL and return basic result
@@ -2875,10 +2819,7 @@ app.on('window-all-closed', () => {
         await this.delay(postNavDelay);
       }
 
-      // Restore previous application focus after navigation completes
-      if (session.previousFrontmostProcess) {
-        await this.restorePreviousFocus(session.previousFrontmostProcess, true).catch(() => {});
-      }
+      // Focus restoration removed - let user manage window focus manually
 
       let title = '';
       let currentUrl = url;
@@ -5654,6 +5595,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
+      await this.stopLiveStream(session).catch(error => {
+        console.warn(
+          `⚠️ [BrowserService] Failed to stop live stream during close for ${sessionId}:`,
+          error
+        );
+      });
+
       await this.stopScreencast(sessionId, session.agentId).catch(error => {
         console.warn(
           `⚠️ [BrowserService] Failed to stop screencast during close for ${sessionId}:`,
@@ -8551,6 +8499,255 @@ Remember: This data persists until the browser session is closed. Use it to unde
     };
 
     console.log(`✅ [BrowserService] Recording started for session ${sessionId}`);
+  }
+
+  private async startLiveStream(session: BrowserSession): Promise<void> {
+    if (session.liveStream) {
+      return;
+    }
+
+    const streamId = deriveBrowserStreamId(session.sessionId, { browserId: session.browserId });
+
+    // Count existing browser streams to number this one
+    // Use streamStateRepository to load current state
+    const streamStateRepository = container.resolve<StreamStateRepository>('StreamStateRepository');
+    const existingState = streamStateRepository.loadState(session.agentId, session.sessionId);
+    const existingBrowsers = Object.values(existingState || {}).filter(
+      entry => entry.streamType === 'browser'
+    );
+    const browserNumber = existingBrowsers.length + 1;
+    const streamLabel = `Browser #${browserNumber}`;
+
+    try {
+      await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
+        type: 'browser_stream_begin',
+        streamId,
+        streamName: streamLabel,
+        frame: `${streamLabel} stream starting…`,
+        timestamp: Date.now(),
+      });
+
+      await this.liveStreamControllerService.persistStreamSnapshot({
+        agentId: session.agentId,
+        sessionId: session.sessionId,
+        streamId,
+        streamType: 'browser',
+        snapshot: {
+          title: streamLabel,
+          status: 'running',
+          updatedAt: Date.now(),
+          url: safePageUrl(session.page),
+        },
+      });
+
+      const unsubscribe = await this.startScreencast(
+        session.sessionId,
+        frame => {
+          void this.handleBrowserLiveFrame(session, streamId, streamLabel, frame).catch(error => {
+            console.warn('⚠️ [BrowserService] Failed to process live stream frame:', error);
+          });
+        },
+        {
+          format: 'png',
+          everyNthFrame: 2,
+          maxWidth: 1280,
+          maxHeight: 720,
+        }
+      );
+
+      session.liveStream = {
+        streamId,
+        label: streamLabel,
+        unsubscribe,
+      };
+      console.log(`🎥 [BrowserService] Live stream started for session ${session.sessionId}`);
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to start live stream for ${session.sessionId}:`,
+        error
+      );
+    }
+  }
+
+  private async stopLiveStream(session: BrowserSession, reason?: string): Promise<void> {
+    if (!session.liveStream) {
+      return;
+    }
+
+    const { streamId, label, unsubscribe } = session.liveStream;
+    session.liveStream = undefined;
+
+    try {
+      await unsubscribe();
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to unsubscribe live stream for ${session.sessionId}:`,
+        error
+      );
+    }
+
+    const timestamp = Date.now();
+    const message =
+      reason === 'error' ? `${label} stream ended due to an error.` : `${label} stream ended.`;
+
+    await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
+      type: 'browser_stream_end',
+      streamId,
+      streamName: label,
+      frame: message,
+      timestamp,
+    });
+
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId: session.agentId,
+      sessionId: session.sessionId,
+      streamId,
+      streamType: 'browser',
+      snapshot: {
+        title: label,
+        status: 'ended',
+        updatedAt: timestamp,
+      },
+    });
+  }
+
+  private async persistBrowserStreamFrame(
+    session: BrowserSession,
+    streamId: string,
+    frameData: string,
+    format: string,
+    timestamp: number
+  ): Promise<{ assetPath?: string; hostPath?: string; mimeType?: string }> {
+    const sessionPath = this.getSessionFolderPath(
+      session.sessionId,
+      session.agentId,
+      session.browserId
+    );
+    const framesDir = path.join(sessionPath, 'live-stream', 'browser', streamId);
+    await fs.promises.mkdir(framesDir, { recursive: true });
+
+    const rawBuffer = Buffer.from(frameData, 'base64');
+
+    // Skip empty frames - prevents writing 0-byte files
+    if (rawBuffer.length === 0) {
+      console.warn(`⚠️ [BrowserService] Skipping empty frame for ${streamId}`);
+      return {};
+    }
+
+    const targetBytes = 100 * 1024;
+    const minQuality = 35;
+    const step = 5;
+    let quality = 80;
+
+    let bufferToWrite: Uint8Array = rawBuffer;
+    let extension = format === 'png' ? 'png' : 'jpg';
+    let mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
+
+    try {
+      let webpBuffer = await sharp(rawBuffer).webp({ quality, effort: 4 }).toBuffer();
+      while (webpBuffer.length > targetBytes && quality > minQuality) {
+        quality = Math.max(minQuality, quality - step);
+        webpBuffer = await sharp(rawBuffer).webp({ quality, effort: 4 }).toBuffer();
+        if (quality === minQuality) {
+          break;
+        }
+      }
+      bufferToWrite = webpBuffer;
+      extension = 'webp';
+      mimeType = 'image/webp';
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to convert browser frame to webp; falling back to raw format (${extension}):`,
+        error
+      );
+    }
+
+    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
+    const hostPath = path.join(framesDir, filename);
+    await fs.promises.writeFile(hostPath, bufferToWrite);
+
+    const assetPath = this.toSessionAssetUri(hostPath);
+    return { assetPath, hostPath, mimeType };
+  }
+
+  private async handleBrowserLiveFrame(
+    session: BrowserSession,
+    streamId: string,
+    streamLabel: string,
+    frame: { data: string; metadata: Record<string, any>; format: string }
+  ): Promise<void> {
+    if (!frame.data) {
+      return;
+    }
+
+    const timestamp =
+      typeof frame.metadata?.timestamp === 'number' ? frame.metadata.timestamp : Date.now();
+    const initialMimeType = frame.format === 'png' ? 'image/png' : 'image/jpeg';
+    session.latestStreamFrame = {
+      data: frame.data,
+      mimeType: initialMimeType,
+      capturedAt: timestamp,
+    };
+
+    const persistedFrame = await this.persistBrowserStreamFrame(
+      session,
+      streamId,
+      frame.data,
+      frame.format,
+      timestamp
+    );
+    const mimeType =
+      persistedFrame?.mimeType ??
+      (frame.format === 'png' ? 'image/png' : frame.format === 'jpeg' ? 'image/jpeg' : 'image/png');
+    session.latestStreamFrame.mimeType = mimeType;
+
+    const frameReference =
+      persistedFrame?.assetPath ??
+      persistedFrame?.hostPath ??
+      `data:${mimeType};base64,${frame.data}`;
+
+    const liveEvent: LiveStreamEvent = {
+      type: 'browser_stream_frame',
+      streamId,
+      streamName: streamLabel,
+      frame: frameReference,
+      timestamp,
+      media: persistedFrame?.assetPath
+        ? {
+            kind: 'image',
+            path: persistedFrame.assetPath,
+            mimeType,
+            label: streamLabel,
+            metadata: {
+              previewFramePath: persistedFrame.assetPath,
+              capturedAt: timestamp,
+              url: safePageUrl(session.page),
+            },
+          }
+        : undefined,
+    };
+
+    await this.liveStreamControllerService.publishEvent(
+      session.agentId,
+      session.sessionId,
+      liveEvent
+    );
+
+    // Note: Don't update media or paths here - continuous persistence manages everything
+    // Only update metadata like URL and status
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId: session.agentId,
+      sessionId: session.sessionId,
+      streamId,
+      streamType: 'browser',
+      snapshot: {
+        title: streamLabel,
+        status: 'running',
+        updatedAt: timestamp,
+        url: safePageUrl(session.page),
+        // Don't pass media/thumbnailPath/recordingPath - managed by continuous persistence
+      },
+    });
   }
 
   /**

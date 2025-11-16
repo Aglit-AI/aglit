@@ -12,7 +12,6 @@ import { DesktopCapturerService } from '../services/core/desktop-capturer-servic
 import { DesktopService } from '../services/core/desktop-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal-service';
-import { LiveStreamChannelRegistry } from '../services/live-stream/channels/live-stream-channel-registry';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
@@ -40,7 +39,6 @@ export interface ProviderInvocationRouterDependencies {
   agentManagementService?: AgentManagementService;
   sessionOrchestratorService?: SessionOrchestratorService;
   liveStreamStateService?: StreamStateRepository;
-  liveStreamChannelRegistry?: LiveStreamChannelRegistry;
   liveStreamControllerService?: LiveStreamControllerService;
   storageManager?: FileStorageManager;
   browserService?: BrowserService;
@@ -62,8 +60,6 @@ export function createProviderInvocationRouter(
     deps.sessionOrchestratorService || container.resolve(SessionOrchestratorService);
   const liveStreamStateService =
     deps.liveStreamStateService || container.resolve(StreamStateRepository);
-  const liveStreamChannelRegistry =
-    deps.liveStreamChannelRegistry || container.resolve(LiveStreamChannelRegistry);
   const liveStreamControllerService =
     deps.liveStreamControllerService || container.resolve(LiveStreamControllerService);
   const storageManager =
@@ -110,6 +106,20 @@ export function createProviderInvocationRouter(
     }
   }
 
+  let desktopCapturerService: DesktopCapturerService | undefined;
+  try {
+    desktopCapturerService = container.resolve<DesktopCapturerService>('DesktopCapturerService');
+  } catch (error) {
+    try {
+      desktopCapturerService = container.resolve(DesktopCapturerService);
+    } catch {
+      desktopCapturerService = undefined;
+      console.warn(
+        '⚠️ [ProviderInvocationRouter] DesktopCapturerService not available; desktop window streaming disabled.'
+      );
+    }
+  }
+
   let desktopService = deps.desktopService;
   if (!desktopService) {
     try {
@@ -119,7 +129,11 @@ export function createProviderInvocationRouter(
         desktopService = container.resolve(DesktopService);
       } catch {
         try {
-          desktopService = new DesktopService(storageManager, undefined);
+          desktopService = new DesktopService(
+            storageManager,
+            liveStreamControllerService,
+            desktopCapturerService
+          );
           container.registerInstance(DesktopService, desktopService);
           if (!container.isRegistered('DesktopService')) {
             container.registerInstance('DesktopService', desktopService);
@@ -135,20 +149,6 @@ export function createProviderInvocationRouter(
     }
   }
 
-  let desktopCapturerService: DesktopCapturerService | undefined;
-  try {
-    desktopCapturerService = container.resolve<DesktopCapturerService>('DesktopCapturerService');
-  } catch (error) {
-    try {
-      desktopCapturerService = container.resolve(DesktopCapturerService);
-    } catch {
-      desktopCapturerService = undefined;
-      console.warn(
-        '⚠️ [ProviderInvocationRouter] DesktopCapturerService not available; desktop window streaming disabled.'
-      );
-    }
-  }
-
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionQueueService = container.resolve(SessionQueueService);
@@ -160,8 +160,6 @@ export function createProviderInvocationRouter(
       storageManager,
       toolApprovalService,
       toolsProviderService,
-      liveStreamChannelRegistry,
-      liveStreamControllerService,
       browserService,
       desktopService,
       terminalService,
@@ -482,27 +480,28 @@ export function createProviderInvocationRouter(
 
         const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
 
+        // Finalize BEFORE killing to ensure backlog/frames are captured while sessions are still active
+        try {
+          await liveStreamControllerService.finalizeSessionBeforeCancel({
+            sessionId,
+            agentId: resolvedAgentId ?? undefined,
+            browserService,
+            desktopService,
+            desktopCapturerService,
+            terminalService,
+            storageManager,
+          });
+        } catch (error) {
+          console.warn(
+            `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} before cancel:`,
+            error
+          );
+        }
+
         const killed = killProcessBySessionId(sessionId, 'SIGTERM');
         res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
 
-        setImmediate(async () => {
-          try {
-            await liveStreamControllerService.finalizeSessionBeforeCancel({
-              sessionId,
-              agentId: resolvedAgentId ?? undefined,
-              browserService,
-              desktopService,
-              desktopCapturerService,
-              terminalService,
-              storageManager,
-            });
-          } catch (error) {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} after cancel:`,
-              error
-            );
-          }
-
+        setImmediate(() => {
           const stopTimestamp = Date.now();
           const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
 
