@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
@@ -7,11 +7,9 @@ import { BrowserService } from '../../../../core/browser-service';
 /**
  * List Tabs tool - displays all open tabs in a browser session
  */
-@injectable()
+@singleton()
 export class ListTabsTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -50,7 +48,7 @@ export class ListTabsTool extends BaseBrowserTool {
           default: 'default',
         },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -58,7 +56,10 @@ export class ListTabsTool extends BaseBrowserTool {
     // No arguments to validate
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
 
     try {
@@ -67,10 +68,12 @@ export class ListTabsTool extends BaseBrowserTool {
       const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `❌ No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `❌ No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`,
+            },
+          ],
           isError: true,
           _meta: {
             action: 'list_tabs',
@@ -87,15 +90,17 @@ export class ListTabsTool extends BaseBrowserTool {
 
       if (tabs.length === 0) {
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `📋 **No Tabs Found**
+          content: [
+            {
+              type: 'text',
+              text: `📋 **No Tabs Found**
 
 Session: ${sessionId}
 Browser ID: ${browserId}
 
-No tabs are currently open in this browser session.`
-          }],
+No tabs are currently open in this browser session.`,
+            },
+          ],
           isError: false,
           _meta: {
             sessionId: sessionId,
@@ -103,35 +108,38 @@ No tabs are currently open in this browser session.`
             action: 'list',
             tabs: [],
             totalTabs: 0,
-            activeTabIndex: -1
-          }
+            activeTabIndex: -1,
+          },
         };
         return {
           result,
           sessionId,
-          captureUrl: session.page.url()
+          captureUrl: session.page.url(),
         };
       }
 
       const activeTabIndex = tabs.findIndex(tab => tab.isActive);
 
       // Format tabs list with clear indicators
-      const tabsList = tabs.map(tab => {
-        const activeIndicator = tab.isActive ? '👉 **ACTIVE**' : '   ';
-        const title = tab.title || 'Untitled';
-        const url = tab.url || 'about:blank';
+      const tabsList = tabs
+        .map(tab => {
+          const activeIndicator = tab.isActive ? '👉 **ACTIVE**' : '   ';
+          const title = tab.title || 'Untitled';
+          const url = tab.url || 'about:blank';
 
-        // Truncate long titles and URLs for readability
-        const truncatedTitle = title.length > 50 ? title.substring(0, 47) + '...' : title;
-        const truncatedUrl = url.length > 60 ? url.substring(0, 57) + '...' : url;
+          // Truncate long titles and URLs for readability
+          const truncatedTitle = title.length > 50 ? title.substring(0, 47) + '...' : title;
+          const truncatedUrl = url.length > 60 ? url.substring(0, 57) + '...' : url;
 
-        return `**${tab.index}**: ${activeIndicator}\n   📄 ${truncatedTitle}\n   🔗 ${truncatedUrl}`;
-      }).join('\n\n');
+          return `**${tab.index}**: ${activeIndicator}\n   📄 ${truncatedTitle}\n   🔗 ${truncatedUrl}`;
+        })
+        .join('\n\n');
 
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `📋 **Browser Tabs**
+        content: [
+          {
+            type: 'text',
+            text: `📋 **Browser Tabs**
 
 Session: ${sessionId}
 Browser ID: ${browserId}
@@ -146,8 +154,9 @@ ${tabsList}
 - Use \`open_tab\` to create a new tab
 - Use \`close_tab\` with tabIndex to close a specific tab
 
-👉 = Currently active tab where actions like \`click\` and \`type\` will be performed`
-        }],
+👉 = Currently active tab where actions like \`click\` and \`type\` will be performed`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId: sessionId,
@@ -155,32 +164,34 @@ ${tabsList}
           action: 'list',
           tabs,
           totalTabs: tabs.length,
-          activeTabIndex
-        }
+          activeTabIndex,
+        },
       };
       return {
         result,
         sessionId,
-        captureUrl: session.page.url()
+        captureUrl: session.page.url(),
       };
     } catch (error) {
       const browserId = this.getBrowserId(args, context);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Failed to list tabs for browserId "${browserId}": ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Failed to list tabs for browserId "${browserId}": ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           action: 'list_tabs',
           browserId,
           agentId: args.agentId || context?.agentId,
-        }
+        },
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

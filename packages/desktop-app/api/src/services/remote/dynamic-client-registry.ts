@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthCredentialService } from './oauth-credential-service';
 
@@ -89,7 +89,7 @@ export interface RegisteredClient {
   expiresAt?: number;
 }
 
-@injectable()
+@singleton()
 export class DynamicClientRegistry {
   private registeredClients = new Map<string, RegisteredClient>();
   private clientsByAgent = new Map<string, Set<string>>();
@@ -126,7 +126,8 @@ export class DynamicClientRegistry {
       // Default values per RFC 7591
       const grantTypes = registrationRequest.grant_types || ['authorization_code'];
       const responseTypes = registrationRequest.response_types || ['code'];
-      const tokenEndpointAuthMethod = registrationRequest.token_endpoint_auth_method || 'client_secret_basic';
+      const tokenEndpointAuthMethod =
+        registrationRequest.token_endpoint_auth_method || 'client_secret_basic';
       const applicationType = registrationRequest.application_type || 'web';
       const subjectType = registrationRequest.subject_type || 'public';
 
@@ -139,7 +140,7 @@ export class DynamicClientRegistry {
         registrationAccessToken,
         createdAt: new Date(),
         issuedAt,
-        expiresAt: undefined // Clients don't expire by default
+        expiresAt: undefined, // Clients don't expire by default
       };
 
       this.registeredClients.set(clientId, registeredClient);
@@ -183,7 +184,7 @@ export class DynamicClientRegistry {
         token_endpoint_auth_signing_alg: registrationRequest.token_endpoint_auth_signing_alg,
         application_type: applicationType,
         subject_type: subjectType,
-        resource: registrationRequest.resource
+        resource: registrationRequest.resource,
       };
 
       return response;
@@ -196,7 +197,10 @@ export class DynamicClientRegistry {
   /**
    * Retrieve client configuration (RFC 7591 Section 3.1)
    */
-  async getClientConfiguration(clientId: string, registrationAccessToken: string): Promise<ClientRegistrationResponse> {
+  async getClientConfiguration(
+    clientId: string,
+    registrationAccessToken: string
+  ): Promise<ClientRegistrationResponse> {
     const client = this.registeredClients.get(clientId);
 
     if (!client) {
@@ -297,7 +301,6 @@ export class DynamicClientRegistry {
       .filter((client): client is RegisteredClient => client !== undefined);
   }
 
-
   /**
    * Validate registration request per RFC 7591
    */
@@ -332,7 +335,9 @@ export class DynamicClientRegistry {
     if (request.token_endpoint_auth_method) {
       const supportedMethods = ['client_secret_basic', 'client_secret_post', 'none'];
       if (!supportedMethods.includes(request.token_endpoint_auth_method)) {
-        throw new Error(`Unsupported token endpoint auth method: ${request.token_endpoint_auth_method}`);
+        throw new Error(
+          `Unsupported token endpoint auth method: ${request.token_endpoint_auth_method}`
+        );
       }
     }
   }
@@ -354,7 +359,6 @@ export class DynamicClientRegistry {
         if (url.hostname === 'localhost' && process.env.NODE_ENV === 'production') {
           throw new Error(`Localhost redirect URIs not allowed in production: ${uri}`);
         }
-
       } catch (error) {
         throw new Error(`Invalid redirect URI format: ${uri}`);
       }
@@ -424,7 +428,7 @@ export class DynamicClientRegistry {
       token_endpoint_auth_signing_alg: metadata.token_endpoint_auth_signing_alg,
       application_type: metadata.application_type,
       subject_type: metadata.subject_type,
-      resource: metadata.resource
+      resource: metadata.resource,
     };
   }
 
@@ -434,11 +438,15 @@ export class DynamicClientRegistry {
   private async loadPersistedClients(): Promise<void> {
     try {
       // Load client index to know which clients exist
-      const clientIndex = await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index') || [];
+      const clientIndex =
+        (await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index')) || [];
 
       for (const clientId of clientIndex) {
         try {
-          const client = await this.storageManager.get<RegisteredClient>(this.DATABASE_NAME, clientId);
+          const client = await this.storageManager.get<RegisteredClient>(
+            this.DATABASE_NAME,
+            clientId
+          );
           if (client) {
             // Restore client to memory
             this.registeredClients.set(clientId, client);
@@ -470,7 +478,8 @@ export class DynamicClientRegistry {
       await this.storageManager.put(this.DATABASE_NAME, client.clientId, client);
 
       // Update client index
-      const clientIndex = await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index') || [];
+      const clientIndex =
+        (await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index')) || [];
       if (!clientIndex.includes(client.clientId)) {
         clientIndex.push(client.clientId);
         await this.storageManager.put(this.DATABASE_NAME, 'client-index', clientIndex);
@@ -491,7 +500,8 @@ export class DynamicClientRegistry {
       await this.storageManager.delete(this.DATABASE_NAME, clientId);
 
       // Update client index
-      const clientIndex = await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index') || [];
+      const clientIndex =
+        (await this.storageManager.get<string[]>(this.DATABASE_NAME, 'client-index')) || [];
       const updatedIndex = clientIndex.filter(id => id !== clientId);
       await this.storageManager.put(this.DATABASE_NAME, 'client-index', updatedIndex);
 

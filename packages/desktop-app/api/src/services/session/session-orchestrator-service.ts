@@ -2,7 +2,7 @@ import type { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { ActiveSessionSnapshot, AgentConfig, TerminalSecuritySettings } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
@@ -768,7 +768,7 @@ export async function waitForSessionCompletion(
   return stillActive.length === 0;
 }
 
-@injectable()
+@singleton()
 export class SessionOrchestratorService {
   private readonly codexAdapter: CodexAdapter;
   private readonly claudeAdapter: ClaudeAdapter;

@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
@@ -64,7 +64,7 @@ export interface UpdateProfileRequest {
   settings?: { [key: string]: any };
 }
 
-@injectable()
+@singleton()
 export class BrowserProfileService {
   private readonly databaseKey = 'browser-profiles';
   private readonly metadataKey = '__metadata__';
@@ -98,11 +98,16 @@ export class BrowserProfileService {
   }
 
   private getProfileDataPath(profileId: string): string {
-    return this.storageManager.getFullFilePath(['browser-profiles', 'profiles', profileId], { ensureDirectory: true });
+    return this.storageManager.getFullFilePath(['browser-profiles', 'profiles', profileId], {
+      ensureDirectory: true,
+    });
   }
 
   private getProfileMetadataPath(profileId: string): string {
-    return this.storageManager.getFullFilePath(['browser-profiles', 'profiles', profileId, 'profile.json'], { ensureParent: true });
+    return this.storageManager.getFullFilePath(
+      ['browser-profiles', 'profiles', profileId, 'profile.json'],
+      { ensureParent: true }
+    );
   }
 
   private async ensureInitialized(): Promise<void> {
@@ -136,7 +141,7 @@ export class BrowserProfileService {
             ...storedProfile,
             createdAt: new Date(storedProfile.createdAt),
             updatedAt: new Date(storedProfile.updatedAt),
-            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined
+            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined,
           };
 
           profile.settings = this.normalizeSettings(profile.settings);
@@ -160,7 +165,7 @@ export class BrowserProfileService {
     try {
       const metadata = {
         profiles: Array.from(this.profiles.keys()),
-        lastUpdated: new Date().toISOString()
+        lastUpdated: new Date().toISOString(),
       };
 
       await this.storageManager.put(this.databaseKey, this.metadataKey, metadata);
@@ -201,7 +206,7 @@ export class BrowserProfileService {
         createdAt: profile.createdAt.toISOString(),
         updatedAt: profile.updatedAt.toISOString(),
         lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined,
-        version: profile.version ?? 1
+        version: profile.version ?? 1,
       };
 
       await this.storageManager.put(this.databaseKey, profile.id, serializedProfile);
@@ -215,7 +220,7 @@ export class BrowserProfileService {
       this.notifyListeners({
         type: 'profile_updated',
         profileId: profile.id,
-        profile
+        profile,
       });
     } catch (error) {
       console.error(`Failed to save profile ${profile.id}:`, error);
@@ -235,7 +240,10 @@ export class BrowserProfileService {
 
   private normalizeUsageStats(raw: any): BrowserProfileUsageStats {
     const stats: BrowserProfileUsageStats = {
-      totalSessions: typeof raw?.totalSessions === 'number' ? raw.totalSessions : Number(raw?.totalSessions) || 0,
+      totalSessions:
+        typeof raw?.totalSessions === 'number'
+          ? raw.totalSessions
+          : Number(raw?.totalSessions) || 0,
       completedSessions:
         typeof raw?.completedSessions === 'number'
           ? raw.completedSessions
@@ -300,7 +308,7 @@ export class BrowserProfileService {
       isActive: false,
       isDefault: false,
       version: 1,
-      settings: this.normalizeSettings(request.settings || {})
+      settings: this.normalizeSettings(request.settings || {}),
     };
 
     await this.saveProfile(profile);
@@ -311,7 +319,7 @@ export class BrowserProfileService {
     this.notifyListeners({
       type: 'profile_created',
       profileId: profile.id,
-      profile
+      profile,
     });
 
     return profile;
@@ -339,8 +347,8 @@ export class BrowserProfileService {
 
   public async listProfiles(): Promise<BrowserProfile[]> {
     await this.ensureInitialized();
-    return Array.from(this.profiles.values()).sort((a, b) =>
-      b.updatedAt.getTime() - a.updatedAt.getTime()
+    return Array.from(this.profiles.values()).sort(
+      (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()
     );
   }
 
@@ -348,7 +356,9 @@ export class BrowserProfileService {
    * Get a fallback browser profile when an agent does not have one configured.
    * Prefers unrestricted profiles (no allowedOrigins) to ensure full web access.
    */
-  public async getDefaultProfile(preference: 'unrestricted' | 'any' = 'unrestricted'): Promise<BrowserProfile | null> {
+  public async getDefaultProfile(
+    preference: 'unrestricted' | 'any' = 'unrestricted'
+  ): Promise<BrowserProfile | null> {
     const profiles = await this.listProfiles();
     if (profiles.length === 0) {
       return null;
@@ -368,12 +378,17 @@ export class BrowserProfileService {
     return profiles[0];
   }
 
-  public async getDefaultProfileId(preference: 'unrestricted' | 'any' = 'unrestricted'): Promise<string | undefined> {
+  public async getDefaultProfileId(
+    preference: 'unrestricted' | 'any' = 'unrestricted'
+  ): Promise<string | undefined> {
     const profile = await this.getDefaultProfile(preference);
     return profile?.id;
   }
 
-  public async updateProfile(profileId: string, request: UpdateProfileRequest): Promise<BrowserProfile> {
+  public async updateProfile(
+    profileId: string,
+    request: UpdateProfileRequest
+  ): Promise<BrowserProfile> {
     await this.ensureInitialized();
     const profile = this.profiles.get(profileId);
     if (!profile) {
@@ -389,14 +404,14 @@ export class BrowserProfileService {
       if (request.settings.securitySettings) {
         mergedSettings.securitySettings = {
           ...(profile.settings?.securitySettings || {}),
-          ...request.settings.securitySettings
+          ...request.settings.securitySettings,
         };
       }
 
       if (request.settings.metadata) {
         mergedSettings.metadata = {
           ...(profile.settings?.metadata || {}),
-          ...request.settings.metadata
+          ...request.settings.metadata,
         };
       }
 
@@ -436,7 +451,7 @@ export class BrowserProfileService {
       this.notifyListeners({
         type: 'profile_deleted',
         profileId,
-        profile
+        profile,
       });
     } catch (error) {
       console.error(`Failed to delete profile ${profileId}:`, error);
@@ -459,14 +474,18 @@ export class BrowserProfileService {
 
     await this.saveProfile(profile);
 
-    console.log(`✅ [BrowserProfileService] Marked profile as used: ${profile.name} (${profileId})`);
+    console.log(
+      `✅ [BrowserProfileService] Marked profile as used: ${profile.name} (${profileId})`
+    );
   }
 
   public async markProfileAsInactive(profileId: string): Promise<void> {
     await this.ensureInitialized();
     const profile = this.profiles.get(profileId);
     if (!profile) {
-      console.warn(`⚠️ [BrowserProfileService] Profile not found while marking inactive: ${profileId}`);
+      console.warn(
+        `⚠️ [BrowserProfileService] Profile not found while marking inactive: ${profileId}`
+      );
       return;
     }
 
@@ -481,9 +500,10 @@ export class BrowserProfileService {
 
     await this.saveProfile(profile);
 
-    console.log(`ℹ️ [BrowserProfileService] Marked profile as inactive: ${profile.name} (${profileId})`);
+    console.log(
+      `ℹ️ [BrowserProfileService] Marked profile as inactive: ${profile.name} (${profileId})`
+    );
   }
-
 
   public getProfileDataDirectory(profileId: string): string {
     void this.ensureInitialized();
@@ -494,7 +514,9 @@ export class BrowserProfileService {
     await this.ensureInitialized();
     const profile = this.profiles.get(profileId);
     if (!profile) {
-      console.warn(`⚠️ [BrowserProfileService] recordSessionStart: Profile not found (${profileId})`);
+      console.warn(
+        `⚠️ [BrowserProfileService] recordSessionStart: Profile not found (${profileId})`
+      );
       return;
     }
 
@@ -558,11 +580,15 @@ export class BrowserProfileService {
     // Check if source profile has been used (has browser-data directory)
     const hasData = fs.existsSync(browserDataSource);
     if (!hasData) {
-      console.log(`ℹ️ [BrowserProfileService] Profile ${profileId} has no data to clone, creating empty fork`);
+      console.log(
+        `ℹ️ [BrowserProfileService] Profile ${profileId} has no data to clone, creating empty fork`
+      );
       return;
     }
 
-    console.log(`📋 [BrowserProfileService] Cloning profile data from ${browserDataSource} to ${targetPath}`);
+    console.log(
+      `📋 [BrowserProfileService] Cloning profile data from ${browserDataSource} to ${targetPath}`
+    );
 
     // Copy essential Chrome profile data (cookies, storage, etc.)
     const essentialFiles = [
@@ -575,7 +601,7 @@ export class BrowserProfileService {
       'databases',
       'Local Extension Settings',
       'Preferences',
-      'Secure Preferences'
+      'Secure Preferences',
     ];
 
     for (const item of essentialFiles) {
@@ -665,8 +691,8 @@ export class BrowserProfileService {
   private async ensureManagedProfile(definition: ManagedBrowserProfileDefinition): Promise<void> {
     const normalizedName = definition.name.toLowerCase();
     const existingById = this.profiles.get(definition.id) || null;
-    const existingByNameEntry = Array.from(this.profiles.entries()).find(([, profile]) =>
-      profile.name?.toLowerCase() === normalizedName
+    const existingByNameEntry = Array.from(this.profiles.entries()).find(
+      ([, profile]) => profile.name?.toLowerCase() === normalizedName
     );
 
     const now = new Date();
@@ -707,7 +733,8 @@ export class BrowserProfileService {
       }
     }
 
-    const existingMetadata = (baseProfile?.settings?.metadata || {}) as BrowserProfileMetadataDefinition & Record<string, unknown>;
+    const existingMetadata = (baseProfile?.settings?.metadata ||
+      {}) as BrowserProfileMetadataDefinition & Record<string, unknown>;
     const existingCategories = Array.isArray(existingMetadata.categories)
       ? existingMetadata.categories.filter(Boolean)
       : [];
@@ -748,9 +775,7 @@ export class BrowserProfileService {
       lastUsed: baseProfile?.lastUsed,
       isActive: baseProfile?.isActive ?? false,
       isDefault: true,
-      version: baseProfile
-        ? (baseProfile.version ?? 1) + 1
-        : definition.version ?? 1,
+      version: baseProfile ? (baseProfile.version ?? 1) + 1 : (definition.version ?? 1),
       settings: mergedSettings,
     };
 

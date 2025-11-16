@@ -1,7 +1,7 @@
 import { StorageInterface, StorageConfig } from '@aglit-ai/types';
 import { FileStorageManager } from './file-storage-manager';
 import { CloudflareKVStorage } from './cloudflare-kv-storage';
-import { injectable } from 'tsyringe';
+import { singleton } from 'tsyringe';
 
 /**
  * Storage Factory
@@ -9,7 +9,7 @@ import { injectable } from 'tsyringe';
  * Creates storage instances based on configuration
  * Can be configured via environment variables or direct configuration
  */
-@injectable()
+@singleton()
 export class StorageFactory {
   private static defaultConfig: StorageConfig | null = null;
 
@@ -40,8 +40,8 @@ export class StorageFactory {
         config: {
           namespace: kvNamespace,
           accountId: kvAccountId,
-          apiToken: kvApiToken
-        }
+          apiToken: kvApiToken,
+        },
       };
     }
 
@@ -50,8 +50,8 @@ export class StorageFactory {
     return {
       type: 'file',
       config: {
-        basePath: '' // FileStorageManager handles path detection internally
-      }
+        basePath: '', // FileStorageManager handles path detection internally
+      },
     };
   }
 

@@ -1,10 +1,5 @@
-import { injectable } from 'tsyringe';
-import {
-  Plan,
-  CheckoutURLResponse,
-  UserIDToReceipts,
-  UpdateUserResponse
-} from '@aglit-ai/types';
+import { singleton } from 'tsyringe';
+import { Plan, CheckoutURLResponse, UserIDToReceipts, UpdateUserResponse } from '@aglit-ai/types';
 import { getFetch } from '../../utils/fetch';
 
 /**
@@ -14,7 +9,7 @@ import { getFetch } from '../../utils/fetch';
  * instead of directly handling Stripe API keys. The desktop app should
  * not have direct access to sensitive payment credentials.
  */
-@injectable()
+@singleton()
 export class SubscriptionProxyService {
   private fetchPromise = getFetch();
   private readonly PUBLIC_API_BASE = 'https://app.aglit.ai/api';
@@ -90,7 +85,9 @@ export class SubscriptionProxyService {
     }
   }
 
-  async cancelMembershipAtEndOfPeriodForUser(googleAccessToken: string): Promise<UpdateUserResponse> {
+  async cancelMembershipAtEndOfPeriodForUser(
+    googleAccessToken: string
+  ): Promise<UpdateUserResponse> {
     try {
       console.log(`🔗 [SubscriptionProxyService] Proxying cancel request via OAuth token`);
 
@@ -126,7 +123,7 @@ export class SubscriptionProxyService {
       const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/receipts`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${googleAccessToken}`,
+          Authorization: `Bearer ${googleAccessToken}`,
         },
       });
 
@@ -154,12 +151,14 @@ export class SubscriptionProxyService {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`
-        }
+          Authorization: `Bearer ${accessToken}`,
+        },
       });
 
       if (!response.ok) {
-        console.log(`💳 [SubscriptionProxyService] Subscription status check failed (${response.status}) - assuming free plan`);
+        console.log(
+          `💳 [SubscriptionProxyService] Subscription status check failed (${response.status}) - assuming free plan`
+        );
         return false;
       }
 
@@ -176,14 +175,14 @@ export class SubscriptionProxyService {
       const isPaid = subscription.plan && subscription.plan !== 'Free';
       const hasPaidPlan = isActive && isPaid;
 
-      console.log(`💳 [SubscriptionProxyService] Subscription status: ${subscription.status}, plan: ${subscription.plan}, hasPaidPlan: ${hasPaidPlan}`);
+      console.log(
+        `💳 [SubscriptionProxyService] Subscription status: ${subscription.status}, plan: ${subscription.plan}, hasPaidPlan: ${hasPaidPlan}`
+      );
       return hasPaidPlan;
-
     } catch (error) {
       console.error(`❌ [SubscriptionProxyService] Failed to check subscription status:`, error);
       console.log(`💳 [SubscriptionProxyService] Defaulting to free plan due to error`);
       return false; // Default to free plan on error
     }
   }
-
 }

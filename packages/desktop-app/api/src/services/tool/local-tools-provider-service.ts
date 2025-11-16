@@ -3,11 +3,15 @@ import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 
-import { ensureToolDirectory, getToolIndexEntry, resolveToolDirectory } from '../../utils/tool-filesystem';
+import {
+  ensureToolDirectory,
+  getToolIndexEntry,
+  resolveToolDirectory,
+} from '../../utils/tool-filesystem';
 import { commitToolVersion } from '../../utils/tool-git';
 import { truncateToolOutput } from '../../utils/tool-output-truncator';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -84,7 +88,9 @@ export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_
 const CUSTOM_TOOL_STORAGE_DIR = 'tools';
 const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
 
-const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+const ensureObjectSchema = (
+  schema?: ExtendedJSONSchema
+): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
     ...(schema ?? {}),
     type: 'object',
@@ -97,14 +103,13 @@ const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
-@injectable()
+@singleton()
 export class LocalToolsProviderService implements ToolProviderAdapter {
-
   private userData: string;
   private toolStorageRoot: string;
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
-    @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject('StorageManager') private storageManager: FileStorageManager
   ) {
     this.userData = this.storageManager.userDataPath;
     this.toolStorageRoot = path.join(this.userData, CUSTOM_TOOL_STORAGE_DIR);
@@ -273,12 +278,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     );
     const providerType = 'local';
 
-    const normalizedCategories = categories.map((category: string) =>
-      category.toLowerCase()
-    );
+    const normalizedCategories = categories.map((category: string) => category.toLowerCase());
     const rawBody = record.tool?.body as { kind?: string } | undefined;
-    const bodyKind =
-      typeof rawBody?.kind === 'string' ? rawBody.kind.toLowerCase() : undefined;
+    const bodyKind = typeof rawBody?.kind === 'string' ? rawBody.kind.toLowerCase() : undefined;
     const explicitType =
       typeof record.tool.type === 'string' ? record.tool.type.toLowerCase() : undefined;
 
@@ -286,19 +288,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       if (typeof record.tool.providerName === 'string' && record.tool.providerName.trim()) {
         return record.tool.providerName.trim().toLowerCase();
       }
-      if (bodyKind === 'browser' || explicitType === 'browser' || normalizedCategories.includes('browser')) {
+      if (
+        bodyKind === 'browser' ||
+        explicitType === 'browser' ||
+        normalizedCategories.includes('browser')
+      ) {
         return 'browser';
       }
-      if (
-        normalizedCategories.includes('shell') ||
-        normalizedCategories.includes('terminal')
-      ) {
+      if (normalizedCategories.includes('shell') || normalizedCategories.includes('terminal')) {
         return 'shell';
       }
-      if (
-        normalizedCategories.includes('app') ||
-        normalizedCategories.includes('desktop')
-      ) {
+      if (normalizedCategories.includes('app') || normalizedCategories.includes('desktop')) {
         return 'app';
       }
       if (explicitType === 'code' || bodyKind === 'code') {
@@ -326,7 +326,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       shortDescription: record.tool.description?.slice(0, 100) || displayName,
       categories,
       inputSchema: ensureObjectSchema(record.tool.inputSchema),
-      outputSchema: record.tool.outputSchema ? ensureObjectSchema(record.tool.outputSchema) : undefined,
+      outputSchema: record.tool.outputSchema
+        ? ensureObjectSchema(record.tool.outputSchema)
+        : undefined,
       requiresAuth: false,
       autoExecute: typeof record.tool.autoExecute === 'boolean' ? record.tool.autoExecute : false,
       security,
@@ -340,10 +342,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     const allTools = await this.getCustomTools();
-    return allTools.find(tool => {
-      const providerTool = this.toProviderTool(tool);
-      return providerTool.name === toolId || tool.id === toolId;
-    }) || null;
+    return (
+      allTools.find(tool => {
+        const providerTool = this.toProviderTool(tool);
+        return providerTool.name === toolId || tool.id === toolId;
+      }) || null
+    );
   }
 
   public async executeCustomToolRecord(
@@ -370,27 +374,44 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       try {
         toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
       } catch (metadataError) {
-        console.warn(`⚠️ [USER-TOOLS] Failed to parse metadata for custom tool ${customTool.tool.name}:`, metadataError);
+        console.warn(
+          `⚠️ [USER-TOOLS] Failed to parse metadata for custom tool ${customTool.tool.name}:`,
+          metadataError
+        );
       }
     }
 
     const toolType = (customTool.tool.type || '').toString().toLowerCase();
 
     if (toolType === 'code' || toolType === 'script') {
-      return this.executeCodeCustomTool(customTool, execution, toolDirectory, normalizedToolDir, toolMetadata);
+      return this.executeCodeCustomTool(
+        customTool,
+        execution,
+        toolDirectory,
+        normalizedToolDir,
+        toolMetadata
+      );
     }
 
     if (toolType === 'browser') {
-      return this.executeBrowserCustomTool(customTool, execution, toolDirectory, normalizedToolDir, toolMetadata);
+      return this.executeBrowserCustomTool(
+        customTool,
+        execution,
+        toolDirectory,
+        normalizedToolDir,
+        toolMetadata
+      );
     }
 
     return {
-      content: [{
-        type: 'text',
-        text: `Unknown custom tool type: ${customTool.tool.type}`,
-        mimeType: 'text/markdown'
-      }],
-      isError: true
+      content: [
+        {
+          type: 'text',
+          text: `Unknown custom tool type: ${customTool.tool.type}`,
+          mimeType: 'text/markdown',
+        },
+      ],
+      isError: true,
     };
   }
 
@@ -444,35 +465,38 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         }
       }
 
-      const normalizedRequestedWorkingDirectory = this.normalizeWorkingDirectory(options.workingDirectory);
+      const normalizedRequestedWorkingDirectory = this.normalizeWorkingDirectory(
+        options.workingDirectory
+      );
       const normalizedAgentStartDirectory = this.normalizeWorkingDirectory(agentStartDirectory);
-      const baseWorkingDirectory = normalizedRequestedWorkingDirectory
-        || normalizedAgentStartDirectory
-        || process.cwd();
+      const baseWorkingDirectory =
+        normalizedRequestedWorkingDirectory || normalizedAgentStartDirectory || process.cwd();
 
       const executionOptions: any = {
         workingDirectory: baseWorkingDirectory,
         allowedCommands: ['*'],
         executionMode: 'unrestricted' as const,
         enableNetworking: options.enableNetworking ?? true,
-        environmentVariables: sanitizedEnv
+        environmentVariables: sanitizedEnv,
       };
 
       const result = await TerminalService.executeCommand(command, executionOptions);
 
       let toolResult: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: result.output || result.error || 'Command executed with no output',
-          mimeType: 'text/plain'
-        }],
+        content: [
+          {
+            type: 'text',
+            text: result.output || result.error || 'Command executed with no output',
+            mimeType: 'text/plain',
+          },
+        ],
         isError: result.exitCode !== 0,
         _meta: {
           exitCode: result.exitCode,
           durationMs: result.duration,
           workingDirectory: executionOptions.workingDirectory,
-          command
-        }
+          command,
+        },
       };
 
       if (this.storageManager && execution.context?.agentId) {
@@ -483,7 +507,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           toolName: execution.name,
           arguments: execution.arguments,
           context: execution.context,
-          storageManager: this.storageManager
+          storageManager: this.storageManager,
         });
       }
 
@@ -491,12 +515,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     } catch (error) {
       console.error(`❌ [USER-TOOLS] Custom tool command failed (${execution.name}):`, error);
       return {
-        content: [{
-          type: 'text',
-          text: `Failed to execute custom tool command: ${error instanceof Error ? error.message : String(error)}`,
-          mimeType: 'text/markdown'
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Failed to execute custom tool command: ${error instanceof Error ? error.message : String(error)}`,
+            mimeType: 'text/markdown',
+          },
+        ],
+        isError: true,
       };
     }
   }
@@ -508,7 +534,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     sanitized = sanitized.replace(/[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F]/g, '');
 
     if (sanitized.length > MAX_ARG_LENGTH) {
-      console.warn(`⚠️ [USER-TOOLS] Argument truncated from ${sanitized.length} to ${MAX_ARG_LENGTH} characters`);
+      console.warn(
+        `⚠️ [USER-TOOLS] Argument truncated from ${sanitized.length} to ${MAX_ARG_LENGTH} characters`
+      );
       sanitized = sanitized.substring(0, MAX_ARG_LENGTH);
     }
 
@@ -552,9 +580,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           console.warn(`⚠️ [USER-TOOLS] Skipping non-finite number for key: ${key}`);
         }
       } else if (Array.isArray(value)) {
-        const sanitizedArray = value
-          .map(v => this.sanitizeCliValue(String(v)))
-          .join(',');
+        const sanitizedArray = value.map(v => this.sanitizeCliValue(String(v))).join(',');
         const escaped = this.escapeShellArg(sanitizedArray);
         cliParts.push(`--${key} ${escaped}`);
       } else if (typeof value === 'object') {
@@ -591,27 +617,44 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       try {
         toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
       } catch (metadataError) {
-        console.warn(`⚠️ [USER-TOOLS] Failed to parse metadata for custom tool ${customTool.tool.name}:`, metadataError);
+        console.warn(
+          `⚠️ [USER-TOOLS] Failed to parse metadata for custom tool ${customTool.tool.name}:`,
+          metadataError
+        );
       }
     }
 
     const toolType = (customTool.tool.type || '').toString().toLowerCase();
 
     if (toolType === 'code' || toolType === 'script') {
-      return this.executeCodeCustomTool(customTool, execution, toolDirectory, normalizedToolDir, toolMetadata);
+      return this.executeCodeCustomTool(
+        customTool,
+        execution,
+        toolDirectory,
+        normalizedToolDir,
+        toolMetadata
+      );
     }
 
     if (toolType === 'browser') {
-      return this.executeBrowserCustomTool(customTool, execution, toolDirectory, normalizedToolDir, toolMetadata);
+      return this.executeBrowserCustomTool(
+        customTool,
+        execution,
+        toolDirectory,
+        normalizedToolDir,
+        toolMetadata
+      );
     }
 
     return {
-      content: [{
-        type: 'text',
-        text: `Unknown custom tool type: ${customTool.tool.type}`,
-        mimeType: 'text/markdown'
-      }],
-      isError: true
+      content: [
+        {
+          type: 'text',
+          text: `Unknown custom tool type: ${customTool.tool.type}`,
+          mimeType: 'text/markdown',
+        },
+      ],
+      isError: true,
     };
   }
 
@@ -625,12 +668,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (!fs.existsSync(toolDirectory) || !fs.statSync(toolDirectory).isDirectory()) {
       console.warn(`⚠️ [USER-TOOLS] Code custom tool directory not found: ${toolDirectory}`);
       return {
-        content: [{
-          type: 'text',
-          text: `Custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
-          mimeType: 'text/markdown'
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
+            mimeType: 'text/markdown',
+          },
+        ],
+        isError: true,
       };
     }
 
@@ -641,7 +686,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       'main.sh',
       'main.py',
       'main.js',
-      'main.ts'
+      'main.ts',
     ].filter(entry => entry.length > 0);
 
     let scriptAbsolute: string | undefined;
@@ -651,7 +696,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         : path.join(normalizedToolDir, candidate);
 
       if (
-        (absoluteCandidate === normalizedToolDir || absoluteCandidate.startsWith(`${normalizedToolDir}${path.sep}`)) &&
+        (absoluteCandidate === normalizedToolDir ||
+          absoluteCandidate.startsWith(`${normalizedToolDir}${path.sep}`)) &&
         fs.existsSync(absoluteCandidate) &&
         fs.statSync(absoluteCandidate).isFile()
       ) {
@@ -663,21 +709,25 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (!scriptAbsolute) {
       const options = candidateEntries.map(entry => `\`${entry}\``).join(', ');
       return {
-        content: [{
-          type: 'text',
-          text: `Custom tool "${customTool.tool.name}" is missing an executable entry script. Checked: ${options}`,
-          mimeType: 'text/markdown'
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Custom tool "${customTool.tool.name}" is missing an executable entry script. Checked: ${options}`,
+            mimeType: 'text/markdown',
+          },
+        ],
+        isError: true,
       };
     }
 
-    const relativeScriptPath = path.relative(normalizedToolDir, scriptAbsolute) || path.basename(scriptAbsolute);
+    const relativeScriptPath =
+      path.relative(normalizedToolDir, scriptAbsolute) || path.basename(scriptAbsolute);
     const normalizedRelativePath = relativeScriptPath.split(path.sep).join(path.posix.sep);
 
-    const inferredLanguage = (typeof toolMetadata.language === 'string' && toolMetadata.language.trim().length > 0)
-      ? toolMetadata.language.trim().toLowerCase()
-      : path.extname(scriptAbsolute).replace('.', '').toLowerCase();
+    const inferredLanguage =
+      typeof toolMetadata.language === 'string' && toolMetadata.language.trim().length > 0
+        ? toolMetadata.language.trim().toLowerCase()
+        : path.extname(scriptAbsolute).replace('.', '').toLowerCase();
     let shellCommand = '';
 
     switch (inferredLanguage) {
@@ -700,12 +750,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       case 'ts':
         shellCommand = `npx ts-node ${escapeArg(normalizedRelativePath)}`;
         break;
-      default:
+      default: {
         const defaultTarget = normalizedRelativePath.startsWith('.')
           ? normalizedRelativePath
           : `./${normalizedRelativePath}`;
         shellCommand = escapeArg(defaultTarget);
         break;
+      }
     }
 
     if (execution.arguments && Object.keys(execution.arguments).length > 0) {
@@ -726,7 +777,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const executionResult = await this.runCustomToolCommand(shellCommand, execution, {
       workingDirectory: normalizedToolDir,
-      environmentVariables
+      environmentVariables,
     });
 
     console.log(`✅ [USER-TOOLS] Custom code tool executed successfully: ${customTool.tool.name}`);
@@ -745,65 +796,79 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (!fs.existsSync(toolDirectory)) {
       console.warn(`⚠️ [USER-TOOLS] Browser custom tool directory not found: ${toolDirectory}`);
       return {
-        content: [{
-          type: 'text',
-          text: `Browser custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
-          mimeType: 'text/markdown'
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Browser custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
+            mimeType: 'text/markdown',
+          },
+        ],
+        isError: true,
       };
     }
 
-    const resolvedWorkflowPath = typeof browserBody?.workflow === 'string'
-      ? (path.isAbsolute(browserBody.workflow)
-        ? browserBody.workflow
-        : path.join(toolDirectory, browserBody.workflow))
-      : undefined;
+    const resolvedWorkflowPath =
+      typeof browserBody?.workflow === 'string'
+        ? path.isAbsolute(browserBody.workflow)
+          ? browserBody.workflow
+          : path.join(toolDirectory, browserBody.workflow)
+        : undefined;
 
     const candidateScripts = [
       resolvedWorkflowPath,
       path.join(toolDirectory, 'main.sh'),
-      path.join(toolDirectory, 'main.actions')
+      path.join(toolDirectory, 'main.actions'),
     ].filter((candidate): candidate is string => Boolean(candidate));
 
     const entryScript = candidateScripts.find(candidate => fs.existsSync(candidate));
 
     if (!entryScript) {
-      console.warn(`⚠️ [USER-TOOLS] No entry script found for browser custom tool ${customTool.tool.name}`);
+      console.warn(
+        `⚠️ [USER-TOOLS] No entry script found for browser custom tool ${customTool.tool.name}`
+      );
       return {
-        content: [{
-          type: 'text',
-          text: `Browser custom tool "${customTool.tool.name}" is missing an entry script. Expected one of: ${candidateScripts.map(script => `\`${path.relative(toolDirectory, script)}\``).join(', ')}.`,
-          mimeType: 'text/markdown'
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Browser custom tool "${customTool.tool.name}" is missing an entry script. Expected one of: ${candidateScripts.map(script => `\`${path.relative(toolDirectory, script)}\``).join(', ')}.`,
+            mimeType: 'text/markdown',
+          },
+        ],
+        isError: true,
       };
     }
 
     if (entryScript.endsWith('.actions')) {
       return {
-        content: [{
-          type: 'text',
-          text: `Browser custom tool "${customTool.tool.name}" defines its flow in \`main.actions\`. Replay these declarative steps with the browser automation toolkit, using history[index].output.* to chain results.`,
-          mimeType: 'text/markdown'
-        }],
-        isError: false
+        content: [
+          {
+            type: 'text',
+            text: `Browser custom tool "${customTool.tool.name}" defines its flow in \`main.actions\`. Replay these declarative steps with the browser automation toolkit, using history[index].output.* to chain results.`,
+            mimeType: 'text/markdown',
+          },
+        ],
+        isError: false,
       };
     }
 
     const inputArgs = execution.arguments || {};
-    const urlArgument = typeof inputArgs.url === 'string' && inputArgs.url.trim().length > 0
-      ? inputArgs.url.trim()
-      : (typeof browserBody?.startUrl === 'string' ? browserBody.startUrl : undefined);
+    const urlArgument =
+      typeof inputArgs.url === 'string' && inputArgs.url.trim().length > 0
+        ? inputArgs.url.trim()
+        : typeof browserBody?.startUrl === 'string'
+          ? browserBody.startUrl
+          : undefined;
 
     if (!urlArgument) {
       return {
-        content: [{
-          type: 'text',
-          text: `Browser custom tool "${customTool.tool.name}" requires a 'url' argument or a startUrl defined in the tool configuration.`,
-          mimeType: 'text/markdown'
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Browser custom tool "${customTool.tool.name}" requires a 'url' argument or a startUrl defined in the tool configuration.`,
+            mimeType: 'text/markdown',
+          },
+        ],
+        isError: true,
       };
     }
 
@@ -841,9 +906,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         continue;
       }
 
-      const serialized = Array.isArray(value) || typeof value === 'object'
-        ? JSON.stringify(value)
-        : String(value);
+      const serialized =
+        Array.isArray(value) || typeof value === 'object' ? JSON.stringify(value) : String(value);
 
       namedArgs.push(`--${key} ${this.escapeShellArg(serialized)}`);
     }
@@ -855,7 +919,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       CUSTOM_TOOL_TYPE: 'browser',
       CUSTOM_TOOL_DIR: toolDirectory,
       CUSTOM_TOOL_URL: urlArgument,
-      CUSTOM_TOOL_ARGUMENTS_JSON: JSON.stringify(execution.arguments || {})
+      CUSTOM_TOOL_ARGUMENTS_JSON: JSON.stringify(execution.arguments || {}),
     };
 
     if (resolvedWorkflowPath && fs.existsSync(resolvedWorkflowPath)) {
@@ -868,7 +932,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const executionResult = await this.runCustomToolCommand(fullCommand, execution, {
       workingDirectory: toolDirectory,
-      environmentVariables
+      environmentVariables,
     });
 
     console.log(`✅ [USER-TOOLS] Browser custom tool executed: ${customTool.tool.name}`);
@@ -885,9 +949,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     for (const tool of allTools) {
       if (tool.requiresAuth) {
         const oauthProviderId = await toolsProvider.getOAuthProviderIdForTool(tool.name);
-        const connection = userId && oauthProviderId
-          ? this.oauthManager.getConnection(userId, oauthProviderId)
-          : undefined;
+        const connection =
+          userId && oauthProviderId
+            ? this.oauthManager.getConnection(userId, oauthProviderId)
+            : undefined;
 
         if (connection) {
           availableTools.push(tool);
@@ -908,12 +973,19 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     };
   }
 
-  private async loadToolVersion(toolId: string, version: number): Promise<StoredCustomToolRecord | null> {
+  private async loadToolVersion(
+    toolId: string,
+    version: number
+  ): Promise<StoredCustomToolRecord | null> {
     const filePath = this.getVersionFilePath(toolId, version);
     return await this.readJsonFile<StoredCustomToolRecord>(filePath);
   }
 
-  private async saveToolVersion(toolId: string, version: number, record: StoredCustomToolRecord): Promise<void> {
+  private async saveToolVersion(
+    toolId: string,
+    version: number,
+    record: StoredCustomToolRecord
+  ): Promise<void> {
     const filePath = this.getVersionFilePath(toolId, version, true);
     await this.writeJsonFile(filePath, record);
   }
@@ -928,7 +1000,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     await this.writeJsonFile(filePath, metadata);
   }
 
-  private async assertUniqueToolName(normalizedName: string, currentId?: string | null): Promise<void> {
+  private async assertUniqueToolName(
+    normalizedName: string,
+    currentId?: string | null
+  ): Promise<void> {
     const existingTools = await this.getCustomTools();
     const conflict = existingTools.find(tool => {
       if (currentId && (tool.id === currentId || tool.tool.id === currentId)) {
@@ -940,7 +1015,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     });
 
     if (conflict) {
-      throw new Error(`A custom tool named "${conflict.tool.name}" already exists. Tool names must be unique.`);
+      throw new Error(
+        `A custom tool named "${conflict.tool.name}" already exists. Tool names must be unique.`
+      );
     }
   }
 
@@ -956,7 +1033,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (!metadata) return [];
 
     const versions: StoredCustomToolRecord[] = [];
-    for (const version of Object.keys(metadata.versions).map(Number).sort((a, b) => b - a)) {
+    for (const version of Object.keys(metadata.versions)
+      .map(Number)
+      .sort((a, b) => b - a)) {
       const record = await this.loadToolVersion(toolId, version);
       if (record) {
         versions.push(record);
@@ -973,7 +1052,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private parseIncomingTool(
     payload: any,
-    existing?: StoredCustomToolRecord,
+    existing?: StoredCustomToolRecord
   ): { tool: StoredToolDefinition; testCases: any[] } {
     const incomingTool = payload?.tool;
     if (!incomingTool || typeof incomingTool !== 'object') {
@@ -987,7 +1066,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const normalizedName = normalizeToolName(name);
 
-    const typeSource = (incomingTool.type ?? existing?.tool.type ?? 'script').toString().trim().toLowerCase();
+    const typeSource = (incomingTool.type ?? existing?.tool.type ?? 'script')
+      .toString()
+      .trim()
+      .toLowerCase();
     const type: 'script' | 'actions' = typeSource === 'actions' ? 'actions' : 'script';
 
     const categoriesFromPayload = Array.isArray(incomingTool.categories)
@@ -996,33 +1078,38 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           .filter((value: string) => value.length > 0)
       : [];
 
-    const fallbackCategory = typeof incomingTool.category === 'string'
-      ? incomingTool.category.trim()
-      : '';
+    const fallbackCategory =
+      typeof incomingTool.category === 'string' ? incomingTool.category.trim() : '';
 
     const existingCategories = Array.isArray(existing?.tool?.categories)
       ? existing.tool.categories
-      : (typeof (existing as any)?.tool?.category === 'string'
+      : typeof (existing as any)?.tool?.category === 'string'
         ? [(existing as any).tool.category.trim()]
-        : []);
+        : [];
 
-    const baseCategories = categoriesFromPayload.length > 0
-      ? categoriesFromPayload
-      : (fallbackCategory ? [fallbackCategory] : existingCategories);
+    const baseCategories =
+      categoriesFromPayload.length > 0
+        ? categoriesFromPayload
+        : fallbackCategory
+          ? [fallbackCategory]
+          : existingCategories;
 
     const normalizedCategories = this.normalizeCustomToolCategories(baseCategories);
 
-    const rawInputSchema = (incomingTool.inputSchema && typeof incomingTool.inputSchema === 'object')
-      ? (incomingTool.inputSchema as ExtendedJSONSchema)
-      : undefined;
+    const rawInputSchema =
+      incomingTool.inputSchema && typeof incomingTool.inputSchema === 'object'
+        ? (incomingTool.inputSchema as ExtendedJSONSchema)
+        : undefined;
 
-    const rawOutputSchema = (incomingTool.outputSchema && typeof incomingTool.outputSchema === 'object')
-      ? (incomingTool.outputSchema as ExtendedJSONSchema)
-      : undefined;
+    const rawOutputSchema =
+      incomingTool.outputSchema && typeof incomingTool.outputSchema === 'object'
+        ? (incomingTool.outputSchema as ExtendedJSONSchema)
+        : undefined;
 
-    const desktopAppleBundleId = typeof incomingTool.desktopAppleBundleId === 'string'
-      ? incomingTool.desktopAppleBundleId.trim()
-      : (existing?.tool.desktopAppleBundleId || '');
+    const desktopAppleBundleId =
+      typeof incomingTool.desktopAppleBundleId === 'string'
+        ? incomingTool.desktopAppleBundleId.trim()
+        : existing?.tool.desktopAppleBundleId || '';
 
     const existingSecurity =
       existing?.tool?.security && typeof existing.tool.security === 'object'
@@ -1036,7 +1123,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const profileOverrides =
       incomingTool.profiles && typeof incomingTool.profiles === 'object'
-        ? (incomingTool.profiles as { browser?: string; terminal?: string; browserProfileId?: string; terminalProfileId?: string })
+        ? (incomingTool.profiles as {
+            browser?: string;
+            terminal?: string;
+            browserProfileId?: string;
+            terminalProfileId?: string;
+          })
         : undefined;
 
     const browserProfileId = (() => {
@@ -1161,13 +1253,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         return value;
       });
 
-    const hasDesktop = sanitized.some(value => value.toLowerCase() === DEFAULT_CUSTOM_TOOL_CATEGORY.toLowerCase());
+    const hasDesktop = sanitized.some(
+      value => value.toLowerCase() === DEFAULT_CUSTOM_TOOL_CATEGORY.toLowerCase()
+    );
     if (!hasDesktop) {
       sanitized.unshift(DEFAULT_CUSTOM_TOOL_CATEGORY);
     }
 
     const normalized = sanitized.map(value =>
-      value.toLowerCase() === DEFAULT_CUSTOM_TOOL_CATEGORY.toLowerCase() ? DEFAULT_CUSTOM_TOOL_CATEGORY : value
+      value.toLowerCase() === DEFAULT_CUSTOM_TOOL_CATEGORY.toLowerCase()
+        ? DEFAULT_CUSTOM_TOOL_CATEGORY
+        : value
     );
 
     return Array.from(new Set<string>(normalized));
@@ -1180,7 +1276,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return { payload: args[0] };
   }
 
-  private resolveToolIdAndPayloadArgs(args: any[]): { toolId: string; payload: any; userId?: string } {
+  private resolveToolIdAndPayloadArgs(args: any[]): {
+    toolId: string;
+    payload: any;
+    userId?: string;
+  } {
     if (args.length >= 3 && typeof args[0] === 'string' && typeof args[1] === 'string') {
       return { userId: args[0], toolId: args[1], payload: args[2] };
     }
@@ -1209,15 +1309,18 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     payload: any,
     existing?: StoredCustomToolRecord,
     explicitId?: string,
-    version?: number,
+    version?: number
   ): Promise<StoredCustomToolRecord> {
     const { tool, testCases } = this.parseIncomingTool(payload, existing);
     const normalizedName = tool.normalizedName || normalizeToolName(tool.name);
 
     if (existing) {
-      const existingNormalized = existing.tool.normalizedName || normalizeToolName(existing.tool.name);
+      const existingNormalized =
+        existing.tool.normalizedName || normalizeToolName(existing.tool.name);
       if (existingNormalized !== normalizedName) {
-        throw new Error('Renaming custom tools is not supported. Please create a new tool with the desired name.');
+        throw new Error(
+          'Renaming custom tools is not supported. Please create a new tool with the desired name.'
+        );
       }
     }
 
@@ -1251,7 +1354,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       throw new Error('Tool definition is required');
     }
 
-    console.log(`💾 [USER-TOOLS] saveCustomTool called with payload:`, JSON.stringify(payload, null, 2));
+    console.log(
+      `💾 [USER-TOOLS] saveCustomTool called with payload:`,
+      JSON.stringify(payload, null, 2)
+    );
 
     const explicitId =
       typeof payload?.tool?.id === 'string' && payload.tool.id.trim().length > 0
@@ -1269,7 +1375,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const toolDir = resolveToolDirectory(toolId);
     if (toolDir) {
       try {
-        const commitResult = await commitToolVersion(toolDir, 0, `Initial version of ${record.tool.name}`);
+        const commitResult = await commitToolVersion(
+          toolDir,
+          0,
+          `Initial version of ${record.tool.name}`
+        );
         record.commitId = commitResult.oid;
         console.log(`📝 [USER-TOOLS] Created git commit: ${commitResult.oid}`);
       } catch (error) {
@@ -1295,7 +1405,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     console.log(`💾 [USER-TOOLS] Saving metadata for tool: ${toolId}:metadata`);
     await this.saveToolMetadata(toolId, metadata);
-
 
     const apiModel = this.toApiModel(record);
     console.log(`💾 [USER-TOOLS] Returning API model:`, JSON.stringify(apiModel, null, 2));
@@ -1329,7 +1438,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         }
       }
     } catch (error) {
-      console.warn(`[USER-TOOLS] Failed to initialize default implementation files for ${toolId}:`, error);
+      console.warn(
+        `[USER-TOOLS] Failed to initialize default implementation files for ${toolId}:`,
+        error
+      );
     }
   }
 
@@ -1357,7 +1469,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     // Create new version
     const newVersion = metadata.latestVersion + 1;
-      const record = await this.createRecord(payload, existing, toolId, newVersion);
+    const record = await this.createRecord(payload, existing, toolId, newVersion);
 
     // Create git commit for the new version
     const toolDir = resolveToolDirectory(toolId);
@@ -1369,7 +1481,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           `Version ${newVersion} of ${record.tool.name}`
         );
         record.commitId = commitResult.oid;
-        console.log(`📝 [USER-TOOLS] Created git commit: ${commitResult.oid} for version ${newVersion}`);
+        console.log(
+          `📝 [USER-TOOLS] Created git commit: ${commitResult.oid} for version ${newVersion}`
+        );
       } catch (error) {
         console.error(`[USER-TOOLS] Failed to create git commit:`, error);
       }
@@ -1392,7 +1506,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     await this.saveToolVersion(toolId, newVersion, record);
     await this.saveToolMetadata(toolId, metadata);
 
-    console.log(`🛠️ [USER-TOOLS] Updated custom tool: ${record.tool.name} (${toolId}) to version ${newVersion}`);
+    console.log(
+      `🛠️ [USER-TOOLS] Updated custom tool: ${record.tool.name} (${toolId}) to version ${newVersion}`
+    );
     return this.toApiModel(record);
   }
 
@@ -1465,7 +1581,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           }
         }
         await this.saveToolMetadata(toolId, metadata);
-        console.log(`🗑️ [USER-TOOLS] Deleted version ${version} of custom tool: ${record.tool.name} (${toolId})`);
+        console.log(
+          `🗑️ [USER-TOOLS] Deleted version ${version} of custom tool: ${record.tool.name} (${toolId})`
+        );
       }
 
       return true;
@@ -1483,7 +1601,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       throw new Error(`Custom tool not found: ${toolId}`);
     }
 
-    console.log(`🧪 [USER-TOOLS] Testing custom tool: ${tool.tool.name} (${toolId}) version ${tool.version}`);
+    console.log(
+      `🧪 [USER-TOOLS] Testing custom tool: ${tool.tool.name} (${toolId}) version ${tool.version}`
+    );
 
     return {
       success: true,
@@ -1534,7 +1654,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     metadata.latestVersion = targetVersion;
     await this.saveToolMetadata(toolId, metadata);
 
-    console.log(`🔄 [USER-TOOLS] Rolled back custom tool: ${targetRecord.tool.name} (${toolId}) to version ${targetVersion}`);
+    console.log(
+      `🔄 [USER-TOOLS] Rolled back custom tool: ${targetRecord.tool.name} (${toolId}) to version ${targetVersion}`
+    );
     return this.toApiModel(targetRecord);
   }
 }

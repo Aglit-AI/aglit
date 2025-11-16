@@ -5,8 +5,12 @@ import {
   SetupResult,
   SetupStatus,
 } from '@aglit-ai/types';
-import { injectable } from 'tsyringe';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import { singleton } from 'tsyringe';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { AppleTool } from './types';
 import * as logger from '../../../../utils/mcp-logger';
 // import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
@@ -61,7 +65,7 @@ import { SendEmailTool } from './tools/mail/send-email';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 
-@injectable()
+@singleton()
 export class AppleProvider {
   name = 'apple';
   requiresAuth = false;

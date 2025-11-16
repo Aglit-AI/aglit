@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { ApiKey } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 
@@ -13,14 +13,14 @@ import { FileStorageManager } from '../core/file-storage-manager';
  * Location: ~/.aglit-ai/api-keys/{agentId}.json
  * Structure: Each agent has its own file containing [ApiKey[], ...]
  */
-@injectable()
+@singleton()
 export class ApiKeyService {
   private readonly API_KEYS_FOLDER = 'api-keys';
 
-  constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager
-  ) {
-    console.log('🔑 [ApiKeyService] Initialized independent API key service with folder-based storage');
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+    console.log(
+      '🔑 [ApiKeyService] Initialized independent API key service with folder-based storage'
+    );
   }
 
   /**
@@ -30,24 +30,30 @@ export class ApiKeyService {
     try {
       console.log(`🔑 [ApiKeyService] Getting API keys for agent: ${agentId}`);
 
-      const agentApiKeys = await this.storageManager.get<ApiKey[]>(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys');
+      const agentApiKeys = await this.storageManager.get<ApiKey[]>(
+        `${this.API_KEYS_FOLDER}/${agentId}`,
+        'keys'
+      );
       const keys = agentApiKeys || [];
 
       console.log(`🔑 [ApiKeyService] Storage result for agent ${agentId}:`, {
         rawResult: agentApiKeys ? 'found' : 'null/undefined',
         resultType: typeof agentApiKeys,
         isArray: Array.isArray(agentApiKeys),
-        keysCount: keys.length
+        keysCount: keys.length,
       });
 
       if (keys.length > 0) {
-        console.log(`🔑 [ApiKeyService] Keys summary for agent ${agentId}:`, keys.map(key => ({
-          id: key.id,
-          name: key.name,
-          hasKey: !!key.key,
-          keyLength: key.key?.length,
-          keyPrefix: key.key ? key.key.substring(0, 10) + '...' : 'none'
-        })));
+        console.log(
+          `🔑 [ApiKeyService] Keys summary for agent ${agentId}:`,
+          keys.map(key => ({
+            id: key.id,
+            name: key.name,
+            hasKey: !!key.key,
+            keyLength: key.key?.length,
+            keyPrefix: key.key ? key.key.substring(0, 10) + '...' : 'none',
+          }))
+        );
       } else {
         console.log(`🔑 [ApiKeyService] No API keys found in storage for agent ${agentId}`);
       }
@@ -78,7 +84,7 @@ export class ApiKeyService {
         name: name.trim(),
         key: keyValue,
         createdAt: new Date().toISOString(),
-        lastUsed: undefined
+        lastUsed: undefined,
       };
 
       // Get existing keys for this agent
@@ -89,7 +95,9 @@ export class ApiKeyService {
       const existingNames = currentKeys.map(key => key.name.toLowerCase());
 
       if (existingNames.includes(trimmedName.toLowerCase())) {
-        throw new Error(`API key name "${trimmedName}" already exists. Please choose a different name.`);
+        throw new Error(
+          `API key name "${trimmedName}" already exists. Please choose a different name.`
+        );
       }
 
       // Add new key to the list
@@ -132,7 +140,10 @@ export class ApiKeyService {
       console.log(`✅ [ApiKeyService] Deleted API key ${keyId} for agent ${agentId}`);
       return true;
     } catch (error) {
-      console.error(`❌ [ApiKeyService] Failed to delete API key ${keyId} for agent ${agentId}:`, error);
+      console.error(
+        `❌ [ApiKeyService] Failed to delete API key ${keyId} for agent ${agentId}:`,
+        error
+      );
       throw error;
     }
   }
@@ -154,11 +165,14 @@ export class ApiKeyService {
 
       const trimmedName = name.trim();
       const duplicateName = currentKeys.some(
-        (key, index) => index !== targetIndex && key.name.toLowerCase() === trimmedName.toLowerCase()
+        (key, index) =>
+          index !== targetIndex && key.name.toLowerCase() === trimmedName.toLowerCase()
       );
 
       if (duplicateName) {
-        throw new Error(`API key name "${trimmedName}" already exists. Please choose a different name.`);
+        throw new Error(
+          `API key name "${trimmedName}" already exists. Please choose a different name.`
+        );
       }
 
       currentKeys[targetIndex] = {
@@ -168,10 +182,15 @@ export class ApiKeyService {
 
       await this.storageManager.put(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys', currentKeys);
 
-      console.log(`✅ [ApiKeyService] Renamed API key ${keyId} to "${trimmedName}" for agent ${agentId}`);
+      console.log(
+        `✅ [ApiKeyService] Renamed API key ${keyId} to "${trimmedName}" for agent ${agentId}`
+      );
       return currentKeys[targetIndex];
     } catch (error) {
-      console.error(`❌ [ApiKeyService] Failed to rename API key ${keyId} for agent ${agentId}:`, error);
+      console.error(
+        `❌ [ApiKeyService] Failed to rename API key ${keyId} for agent ${agentId}:`,
+        error
+      );
       throw error;
     }
   }
@@ -208,20 +227,23 @@ export class ApiKeyService {
     try {
       console.log(`🔍 [ApiKeyService] Validating API key for agent: ${agentId}`, {
         apiKeyPrefix: apiKey ? apiKey.substring(0, 10) + '...' : 'none',
-        apiKeyLength: apiKey?.length
+        apiKeyLength: apiKey?.length,
       });
 
       const keys = await this.getApiKeys(agentId);
       console.log(`🔍 [ApiKeyService] Found ${keys.length} stored API keys for agent ${agentId}`);
 
       if (keys.length > 0) {
-        console.log(`🔍 [ApiKeyService] Stored keys info:`, keys.map(key => ({
-          id: key.id,
-          name: key.name,
-          keyPrefix: key.key ? key.key.substring(0, 10) + '...' : 'none',
-          keyLength: key.key?.length,
-          createdAt: key.createdAt
-        })));
+        console.log(
+          `🔍 [ApiKeyService] Stored keys info:`,
+          keys.map(key => ({
+            id: key.id,
+            name: key.name,
+            keyPrefix: key.key ? key.key.substring(0, 10) + '...' : 'none',
+            keyLength: key.key?.length,
+            createdAt: key.createdAt,
+          }))
+        );
       }
 
       const keyExists = keys.some(key => {
@@ -229,14 +251,14 @@ export class ApiKeyService {
         console.log(`🔍 [ApiKeyService] Comparing stored key ${key.id}:`, {
           storedKeyPrefix: key.key ? key.key.substring(0, 10) + '...' : 'none',
           providedKeyPrefix: apiKey ? apiKey.substring(0, 10) + '...' : 'none',
-          matches
+          matches,
         });
         return matches;
       });
 
       console.log(`🔍 [ApiKeyService] Validation result for agent ${agentId}:`, {
         keyExists,
-        totalKeysChecked: keys.length
+        totalKeysChecked: keys.length,
       });
 
       if (keyExists) {
@@ -270,7 +292,10 @@ export class ApiKeyService {
       // Count keys for each agent
       for (const agentId of agentIds) {
         try {
-          const agentKeys = await this.storageManager.get<ApiKey[]>(`${this.API_KEYS_FOLDER}/${agentId}`, 'keys');
+          const agentKeys = await this.storageManager.get<ApiKey[]>(
+            `${this.API_KEYS_FOLDER}/${agentId}`,
+            'keys'
+          );
           if (agentKeys && Array.isArray(agentKeys)) {
             total += agentKeys.length;
           }
@@ -311,5 +336,4 @@ export class ApiKeyService {
 
     return { keyId, keyValue };
   }
-
 }

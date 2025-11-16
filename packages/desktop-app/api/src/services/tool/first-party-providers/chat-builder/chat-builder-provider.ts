@@ -1,18 +1,21 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { RemoteAccessService } from '../../../remote/remote-access-service';
+import { FirstPartyToolProvider, RegisteredTool } from '../../first-party-tools-provider-service';
 import {
-  FirstPartyToolProvider,
-  RegisteredTool,
-} from '../../first-party-tools-provider-service';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { BaseChatBuilderTool } from './base-chat-builder-tool';
 import * as logger from '../../../../utils/mcp-logger';
 import { GetChatConfigTool } from './tools/get-chat-config';
 import { UpdateChatConfigTool } from './tools/update-chat-config';
 
-const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+const ensureObjectSchema = (
+  schema?: ExtendedJSONSchema
+): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
     ...(schema ?? {}),
     type: 'object',
@@ -25,7 +28,7 @@ const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
-@injectable()
+@singleton()
 export class ChatBuilderProvider implements FirstPartyToolProvider {
   name = 'ChatBuilder';
   requiresAuth = false;
@@ -57,9 +60,7 @@ export class ChatBuilderProvider implements FirstPartyToolProvider {
 
   getTools(): ProviderTool[] {
     const uniqueTools = Array.from(
-      new Map(
-        Array.from(this.tools.values()).map(tool => [tool.id, tool])
-      ).values()
+      new Map(Array.from(this.tools.values()).map(tool => [tool.id, tool])).values()
     );
 
     return uniqueTools.map(tool => {

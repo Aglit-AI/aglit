@@ -1,7 +1,7 @@
 // ONLY TO BE USED BY LIVE STREAM CONTROLLER SERVICE
 import * as fs from 'fs';
 import * as path from 'path';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import { inferVideoMimeTypeFromPath } from '../../streams/replay-snapshot';
@@ -224,7 +224,7 @@ const ALLOWED_STREAM_TYPES = new Set([
   'video',
 ]);
 
-@injectable()
+@singleton()
 export class StreamStateRepository {
   // Increased from 20KB to 10MB to preserve complete terminal history
   // Terminal sessions can have extensive output that should be preserved for replay

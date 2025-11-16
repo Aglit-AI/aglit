@@ -1,5 +1,5 @@
 import { ChildProcess, spawn } from 'child_process';
-import { injectable } from 'tsyringe';
+import { singleton } from 'tsyringe';
 import * as net from 'net';
 
 export interface VmTunnelOptions {
@@ -23,7 +23,7 @@ export interface VmTunnelState {
   startedAt: Date;
 }
 
-@injectable()
+@singleton()
 export class VmTunnelManager {
   private activeTunnel: VmTunnelState | null = null;
 

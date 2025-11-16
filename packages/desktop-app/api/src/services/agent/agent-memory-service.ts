@@ -1,12 +1,8 @@
-import {
-  AgentMemoryRecord,
-  AgentMemorySummary,
-  AgentMemoryType,
-} from '@aglit-ai/types';
+import { AgentMemoryRecord, AgentMemorySummary, AgentMemoryType } from '@aglit-ai/types';
 import crypto from 'crypto';
 import { Dirent, promises as fs } from 'fs';
 import * as path from 'path';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 const VALID_MEMORY_TYPES: AgentMemoryType[] = ['website', 'path', 'entity'];
@@ -28,7 +24,7 @@ type PersistedGroupingMetadata = {
   updatedAt: string;
 };
 
-@injectable()
+@singleton()
 export class AgentMemoryService {
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
@@ -160,8 +156,7 @@ export class AgentMemoryService {
 
     const groupingMeta = await this.ensureGroupingMetadata(directory, grouping);
 
-    const existingMetadata =
-      metadata ||
+    const existingMetadata = metadata ||
       (await this.readMemoryMetadata(directory)) || {
         name,
         grouping,
@@ -254,9 +249,14 @@ export class AgentMemoryService {
       createIfMissing: boolean;
     }
   ): Promise<{ directory: string | null; metadata?: PersistedMemoryMetadata }> {
-    const groupingDirInfo = await this.resolveGroupingDirectory(agentId, options.type, options.grouping, {
-      createIfMissing: options.createIfMissing,
-    });
+    const groupingDirInfo = await this.resolveGroupingDirectory(
+      agentId,
+      options.type,
+      options.grouping,
+      {
+        createIfMissing: options.createIfMissing,
+      }
+    );
 
     if (!groupingDirInfo) {
       return { directory: null };
@@ -346,7 +346,10 @@ export class AgentMemoryService {
     return { directory: candidateDir, metadata };
   }
 
-  private async ensureGroupingMetadata(memoryDir: string, grouping: string): Promise<PersistedGroupingMetadata> {
+  private async ensureGroupingMetadata(
+    memoryDir: string,
+    grouping: string
+  ): Promise<PersistedGroupingMetadata> {
     const groupingDir = path.dirname(memoryDir);
     const existing = await this.readGroupingMetadata(groupingDir);
     if (existing && existing.grouping === grouping) {
@@ -383,7 +386,10 @@ export class AgentMemoryService {
     return null;
   }
 
-  private async findMemoryDirectoryByMetadata(groupingDir: string, name: string): Promise<string | null> {
+  private async findMemoryDirectoryByMetadata(
+    groupingDir: string,
+    name: string
+  ): Promise<string | null> {
     const entries = await this.safeReadDir(groupingDir);
     for (const entry of entries) {
       if (!entry.isDirectory()) {
@@ -453,7 +459,10 @@ export class AgentMemoryService {
         return parsed;
       }
     } catch (error) {
-      console.warn(`⚠️ [AgentMemoryService] Failed to read grouping metadata for ${directory}:`, error);
+      console.warn(
+        `⚠️ [AgentMemoryService] Failed to read grouping metadata for ${directory}:`,
+        error
+      );
     }
 
     return null;

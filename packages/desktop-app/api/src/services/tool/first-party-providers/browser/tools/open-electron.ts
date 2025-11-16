@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
@@ -7,7 +7,7 @@ import { BrowserService } from '../../../../core/browser-service';
 /**
  * Open Electron tool - launches a new Electron-backed browsing session
  */
-@injectable()
+@singleton()
 export class OpenElectronTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);

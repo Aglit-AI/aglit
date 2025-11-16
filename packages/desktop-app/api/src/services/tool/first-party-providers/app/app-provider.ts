@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
@@ -35,7 +35,7 @@ import { AppStopRecordingTool } from './tools/stop-recording';
  * App Provider - Provides app-specific automation tools
  * These tools target specific macOS applications by bundle ID
  */
-@injectable()
+@singleton()
 export class AppProvider implements FirstPartyToolProvider {
   name = 'app';
   requiresAuth = false;

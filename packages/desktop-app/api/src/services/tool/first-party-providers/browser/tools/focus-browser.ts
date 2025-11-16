@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
@@ -7,11 +7,9 @@ import { BrowserService } from '../../../../core/browser-service';
 /**
  * Focus browser tool - brings browser window to foreground
  */
-@injectable()
+@singleton()
 export class FocusBrowserTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -47,10 +45,10 @@ export class FocusBrowserTool extends BaseBrowserTool {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default'
-        }
+          default: 'default',
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -58,7 +56,10 @@ export class FocusBrowserTool extends BaseBrowserTool {
     // No specific validation needed
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
@@ -80,7 +81,7 @@ export class FocusBrowserTool extends BaseBrowserTool {
         if (session.runtime === 'chrome') {
           // Focus Chrome/Chromium
           execSync('osascript -e \'tell application "Google Chrome" to activate\'', {
-            stdio: 'ignore'
+            stdio: 'ignore',
           });
         } else if (session.runtime === 'electron') {
           // Focus Electron app
@@ -96,43 +97,46 @@ export class FocusBrowserTool extends BaseBrowserTool {
       }
 
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `🎯 Browser window brought to foreground\n\nSession: ${sessionId}\nBrowser ID: ${browserId}\n\nThe browser is now in focus and ready for interaction.`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `🎯 Browser window brought to foreground\n\nSession: ${sessionId}\nBrowser ID: ${browserId}\n\nThe browser is now in focus and ready for interaction.`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
           agentId,
           browserId,
-          action: 'focus_browser'
-        }
+          action: 'focus_browser',
+        },
       };
 
       return {
         result,
         sessionId,
-        captureUrl: session.page.url()
+        captureUrl: session.page.url(),
       };
-
     } catch (error) {
       console.error(`❌ [FocusBrowser] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error focusing browser: ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error focusing browser: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           action: 'focus_browser',
           browserId,
           agentId: args.agentId || context?.agentId,
-        }
+        },
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

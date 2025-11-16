@@ -4,7 +4,7 @@
  */
 
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -19,7 +19,7 @@ import { ImageAnnotator, BoundingBox } from '../../../../utils/image-annotator';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 
-@injectable()
+@singleton()
 export class AssetProvider {
   name = 'Asset';
   requiresAuth = false;
@@ -182,7 +182,8 @@ export class AssetProvider {
             },
             label: {
               type: 'string',
-              description: 'Caption describing the highlighted region (displayed beneath the annotation).',
+              description:
+                'Caption describing the highlighted region (displayed beneath the annotation).',
             },
           },
           required: ['assetPath', 'boundingBox', 'label'],
@@ -400,10 +401,13 @@ export class AssetProvider {
     };
 
     const withoutPrefix = stripPrefix(raw);
-    const segments = withoutPrefix.split('/').map(seg => decodeURIComponent(seg)).filter(Boolean);
+    const segments = withoutPrefix
+      .split('/')
+      .map(seg => decodeURIComponent(seg))
+      .filter(Boolean);
 
-    let agentId = segments.shift() || context?.agentId || '';
-    let sessionId = segments.shift() || context?.sessionId || '';
+    const agentId = segments.shift() || context?.agentId || '';
+    const sessionId = segments.shift() || context?.sessionId || '';
 
     if (!agentId || !sessionId || segments.length === 0) {
       throw new Error(

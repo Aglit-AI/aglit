@@ -1,15 +1,21 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { BaseContainerBuilderTool } from './base-container-builder-tool';
 import * as logger from '../../../../utils/mcp-logger';
 import { GetContainerProfileTool } from './tools/get-container-profile';
 import { UpdateContainerProfileTool } from './tools/update-container-profile';
 import { CreateContainerProfileTool } from './tools/create-container-profile';
 
-const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+const ensureObjectSchema = (
+  schema?: ExtendedJSONSchema
+): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
     ...(schema ?? {}),
     type: 'object',
@@ -22,7 +28,7 @@ const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
-@injectable()
+@singleton()
 export class ContainerBuilderProvider {
   public readonly name = 'ContainerBuilder';
   public readonly requiresAuth = false;
@@ -30,7 +36,7 @@ export class ContainerBuilderProvider {
   private tools = new Map<string, BaseContainerBuilderTool>();
 
   constructor(
-    @inject('TerminalProfileService') private containerProfileService?: TerminalProfileService,
+    @inject('TerminalProfileService') private containerProfileService?: TerminalProfileService
   ) {
     this.registerTools([
       GetContainerProfileTool,
@@ -84,7 +90,7 @@ export class ContainerBuilderProvider {
     toolName: string,
     args: Record<string, any>,
     _userConnection?: any,
-    context?: ToolExecutionContext,
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const tool = this.tools.get(toolName);
 

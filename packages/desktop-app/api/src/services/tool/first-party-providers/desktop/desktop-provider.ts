@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import {
@@ -31,7 +31,7 @@ import { DesktopVisualAnalysisTool } from './tools/visual-analysis';
 /**
  * Desktop Provider - Provides desktop automation tools
  */
-@injectable()
+@singleton()
 export class DesktopProvider {
   name = 'desktop';
   requiresAuth = false;

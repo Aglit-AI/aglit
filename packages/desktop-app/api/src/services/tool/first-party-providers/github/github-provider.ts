@@ -3,14 +3,24 @@
  * Main provider class for GitHub operations with media upload support
  */
 
-import { CallToolResult, CLISetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
-import { injectable } from 'tsyringe';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  CallToolResult,
+  CLISetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+} from '@aglit-ai/types';
+import { singleton } from 'tsyringe';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { GitHubOperationsTool } from './tools/github-operations';
 import { EnhancedPRTool } from './tools/pr-enhanced';
 import { GitHubCLIWrapper } from './utils/gh-cli-wrapper';
 
-@injectable()
+@singleton()
 export class GitHubProvider {
   name = 'github';
   requiresAuth = false; // Uses gh CLI authentication
@@ -29,13 +39,14 @@ export class GitHubProvider {
   getTools(): ProviderTool[] {
     return [
       this.githubOperationsTool.getToolDefinition(),
-      this.enhancedPRTool.getToolDefinition()
+      this.enhancedPRTool.getToolDefinition(),
     ].map(tool => {
-      const categories = Array.isArray((tool as any).categories) && (tool as any).categories.length > 0
-        ? (tool as any).categories
-        : (tool as any).category
-          ? [(tool as any).category]
-          : ['GitHub'];
+      const categories =
+        Array.isArray((tool as any).categories) && (tool as any).categories.length > 0
+          ? (tool as any).categories
+          : (tool as any).category
+            ? [(tool as any).category]
+            : ['GitHub'];
 
       const { category, ...rest } = tool as any;
 
@@ -46,7 +57,10 @@ export class GitHubProvider {
         name: rest.id,
         displayName: rest.name,
         categories,
-        shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+        shortDescription:
+          tool.description.length > 100
+            ? tool.description.substring(0, 97) + '...'
+            : tool.description,
         providerId: providerType,
         providerType,
         providerName,
@@ -78,9 +92,10 @@ export class GitHubProvider {
       console.error(`❌ [GITHUB-PROVIDER] Tool execution failed: ${toolName}`, error);
 
       return {
-        content: [{
-          type: 'text',
-          text: `**GitHub Tool Error**
+        content: [
+          {
+            type: 'text',
+            text: `**GitHub Tool Error**
 
 **Tool:** ${toolName}
 **Error:** ${error.message}
@@ -98,14 +113,15 @@ export class GitHubProvider {
 3. Check current directory is a Git repository
 4. Verify file paths exist and are accessible
 
-If the issue persists, try running the operation manually with \`gh\` command.`
-        }],
+If the issue persists, try running the operation manually with \`gh\` command.`,
+          },
+        ],
         isError: true,
         _meta: {
           toolName,
           provider: 'GitHub',
-          error: error.message
-        }
+          error: error.message,
+        },
       };
     }
   }
@@ -122,7 +138,7 @@ If the issue persists, try running the operation manually with \`gh\` command.`
     try {
       // Use the GitHub operations tool to check status
       const statusResult = await this.githubOperationsTool.execute({
-        operation: 'check_auth'
+        operation: 'check_auth',
       });
 
       const available = (statusResult._meta as any)?.available || false;
@@ -139,16 +155,16 @@ If the issue persists, try running the operation manually with \`gh\` command.`
           'Automatic Media Embedding',
           'Draft PR Support',
           'Label & Assignee Management',
-          'Reviewer Requests'
+          'Reviewer Requests',
         ],
-        error: statusResult.isError ? 'GitHub CLI not properly configured' : undefined
+        error: statusResult.isError ? 'GitHub CLI not properly configured' : undefined,
       };
     } catch (error) {
       return {
         available: false,
         authenticated: false,
         capabilities: [],
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
       };
     }
   }
@@ -164,7 +180,7 @@ If the issue persists, try running the operation manually with \`gh\` command.`
     return {
       images: ['png', 'jpg', 'jpeg', 'gif', 'webp'],
       videos: ['mp4', 'mov', 'avi', 'mkv'],
-      uploadServices: ['file.io', '0x0.st', 'transfer.sh']
+      uploadServices: ['file.io', '0x0.st', 'transfer.sh'],
     };
   }
 
@@ -183,7 +199,8 @@ If the issue persists, try running the operation manually with \`gh\` command.`
     return {
       type: 'cli',
       name: 'GitHub CLI',
-      description: 'GitHub CLI authentication for repository operations and pull request management',
+      description:
+        'GitHub CLI authentication for repository operations and pull request management',
       guide: `I'll help you set up GitHub CLI authentication for repository operations. This enables:
 
 **What you'll get access to:**
@@ -213,28 +230,25 @@ I can detect your operating system and provide specific installation commands. I
 - Maintains original quality while meeting GitHub's size limits`,
       cliName: 'gh',
       installCommands: {
-        macos: [
-          'open https://cli.github.com',
-          '# Download and run the macOS installer (PKG)'
-        ],
+        macos: ['open https://cli.github.com', '# Download and run the macOS installer (PKG)'],
         windows: [
           'winget install GitHub.cli',
-          '# Alternative: Download from https://github.com/cli/cli/releases'
+          '# Alternative: Download from https://github.com/cli/cli/releases',
         ],
         linux: [
           'sudo apt update',
           'sudo apt install gh',
-          '# For other distros: https://github.com/cli/cli/blob/trunk/docs/install_linux.md'
-        ]
+          '# For other distros: https://github.com/cli/cli/blob/trunk/docs/install_linux.md',
+        ],
       },
       authCommands: [
         'gh auth login --web',
-        '# Follow the browser prompts to complete authentication'
+        '# Follow the browser prompts to complete authentication',
       ],
       verificationCommand: 'gh auth status',
       environmentVariables: {
-        'GH_TOKEN': 'Optional: Personal access token for advanced operations',
-        'GITHUB_CLI_NAME': 'Optional: Custom CLI executable name (default: gh)'
+        GH_TOKEN: 'Optional: Personal access token for advanced operations',
+        GITHUB_CLI_NAME: 'Optional: Custom CLI executable name (default: gh)',
       },
       troubleshootingSteps: [
         'Verify GitHub CLI is installed: gh --version',
@@ -244,8 +258,8 @@ I can detect your operating system and provide specific installation commands. I
         'Verify GitHub is accessible: ping github.com',
         'Check firewall allows HTTPS traffic on port 443',
         'Try authentication in incognito/private browser window',
-        'For 2FA issues: ensure authenticator app is working correctly'
-      ]
+        'For 2FA issues: ensure authenticator app is working correctly',
+      ],
     };
   }
 
@@ -261,7 +275,7 @@ I can detect your operating system and provide specific installation commands. I
           isConfigured: false,
           isAuthenticated: false,
           lastChecked: new Date(),
-          errors: ['GitHub CLI is not installed or not accessible in PATH']
+          errors: ['GitHub CLI is not installed or not accessible in PATH'],
         };
       }
 
@@ -294,19 +308,21 @@ I can detect your operating system and provide specific installation commands. I
           'Multi-service File Hosting',
           'Draft PR Support',
           'Label & Assignee Management',
-          'Reviewer Requests'
+          'Reviewer Requests',
         ],
-        connectionInfo: availability.authenticated ? {
-          account: 'Connected',
-          scopes: []
-        } : {}
+        connectionInfo: availability.authenticated
+          ? {
+              account: 'Connected',
+              scopes: [],
+            }
+          : {},
       };
     } catch (error) {
       return {
         isConfigured: false,
         isAuthenticated: false,
         lastChecked: new Date(),
-        errors: [error instanceof Error ? error.message : 'Unknown setup check error']
+        errors: [error instanceof Error ? error.message : 'Unknown setup check error'],
       };
     }
   }
@@ -319,7 +335,8 @@ I can detect your operating system and provide specific installation commands. I
         // Get OS-specific install commands
         const os = context?.operatingSystem || this.detectOperatingSystem();
         const setupConfig = this.getSetupConfig();
-        const installCommands = setupConfig.installCommands[os] || setupConfig.installCommands.macos;
+        const installCommands =
+          setupConfig.installCommands[os] || setupConfig.installCommands.macos;
 
         return {
           success: false,
@@ -329,9 +346,9 @@ I can detect your operating system and provide specific installation commands. I
             `Install GitHub CLI for ${os}:`,
             ...(installCommands || []),
             'Restart your terminal/command prompt',
-            'Run setup again to continue with authentication'
+            'Run setup again to continue with authentication',
           ],
-          status
+          status,
         };
       }
 
@@ -343,16 +360,16 @@ I can detect your operating system and provide specific installation commands. I
             'Run: gh auth login --web',
             'Follow the browser prompts to authenticate',
             'Grant the requested permissions',
-            'Return here to verify the connection'
+            'Return here to verify the connection',
           ],
-          status
+          status,
         };
       }
 
       return {
         success: true,
         message: 'GitHub CLI is already set up and authenticated!',
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
@@ -360,7 +377,7 @@ I can detect your operating system and provide specific installation commands. I
         success: false,
         message: `Failed to initiate GitHub setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -375,7 +392,7 @@ I can detect your operating system and provide specific installation commands. I
           success: false,
           message: 'GitHub CLI is still not installed',
           errors: ['Please install GitHub CLI first'],
-          status
+          status,
         };
       }
 
@@ -387,9 +404,9 @@ I can detect your operating system and provide specific installation commands. I
           nextSteps: [
             'Run: gh auth login --web',
             'Complete the authentication in your browser',
-            'Try setup completion again'
+            'Try setup completion again',
           ],
-          status
+          status,
         };
       }
 
@@ -403,7 +420,7 @@ I can detect your operating system and provide specific installation commands. I
             success: false,
             message: 'GitHub CLI authentication test failed',
             errors: [`Test failed: ${testResult.stderr || 'Command failed'}`],
-            status
+            status,
           };
         }
       } catch (error) {
@@ -411,14 +428,15 @@ I can detect your operating system and provide specific installation commands. I
           success: false,
           message: 'Failed to test GitHub CLI connection',
           errors: [error instanceof Error ? error.message : 'Unknown test error'],
-          status
+          status,
         };
       }
 
       return {
         success: true,
-        message: 'GitHub CLI setup completed successfully! You can now create pull requests, manage issues, and upload media files.',
-        status
+        message:
+          'GitHub CLI setup completed successfully! You can now create pull requests, manage issues, and upload media files.',
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown completion error';
@@ -426,7 +444,7 @@ I can detect your operating system and provide specific installation commands. I
         success: false,
         message: `Failed to complete GitHub setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -451,9 +469,9 @@ I can detect your operating system and provide specific installation commands. I
         nextSteps: [
           'Run: gh auth login --web',
           'Complete authentication in your browser',
-          'Verify connection works correctly'
+          'Verify connection works correctly',
         ],
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
@@ -461,7 +479,7 @@ I can detect your operating system and provide specific installation commands. I
         success: false,
         message: `Failed to reset GitHub setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -469,9 +487,12 @@ I can detect your operating system and provide specific installation commands. I
   private detectOperatingSystem(): 'macos' | 'windows' | 'linux' {
     const platform = process.platform;
     switch (platform) {
-      case 'darwin': return 'macos';
-      case 'win32': return 'windows';
-      default: return 'linux';
+      case 'darwin':
+        return 'macos';
+      case 'win32':
+        return 'windows';
+      default:
+        return 'linux';
     }
   }
 }

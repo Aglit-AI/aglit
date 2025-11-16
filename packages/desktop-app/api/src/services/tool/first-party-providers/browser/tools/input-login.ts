@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { Locator, Page } from 'playwright';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { BrowserCredentialService } from '../../../../profile/browser-credential-service';
 import { BrowserService } from '../../../../core/browser-service';
@@ -20,7 +20,7 @@ interface SubmitActionConfig {
   target?: FieldLocatorConfig;
 }
 
-@injectable()
+@singleton()
 export class InputLoginTool extends BaseBrowserTool {
   constructor(
     @inject('BrowserService') browserService: BrowserService,
@@ -71,7 +71,7 @@ export class InputLoginTool extends BaseBrowserTool {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default'
+          default: 'default',
         },
         usernameField: {
           type: 'object',
@@ -84,11 +84,13 @@ export class InputLoginTool extends BaseBrowserTool {
             },
             value: {
               type: 'string',
-              description: 'Selector or descriptor for the username field (CSS selector, label text, etc.).',
+              description:
+                'Selector or descriptor for the username field (CSS selector, label text, etc.).',
             },
             exact: {
               type: 'boolean',
-              description: 'When using label or placeholder strategies, whether the match must be exact.',
+              description:
+                'When using label or placeholder strategies, whether the match must be exact.',
               default: true,
             },
           },
@@ -105,11 +107,13 @@ export class InputLoginTool extends BaseBrowserTool {
             },
             value: {
               type: 'string',
-              description: 'Selector or descriptor for the password field (CSS selector, label text, etc.).',
+              description:
+                'Selector or descriptor for the password field (CSS selector, label text, etc.).',
             },
             exact: {
               type: 'boolean',
-              description: 'When using label or placeholder strategies, whether the match must be exact.',
+              description:
+                'When using label or placeholder strategies, whether the match must be exact.',
               default: true,
             },
           },
@@ -222,7 +226,10 @@ export class InputLoginTool extends BaseBrowserTool {
       await this.fillField(session.page, args.usernameField, username, 'username');
       await this.fillField(session.page, args.passwordField, password, 'password');
 
-      await this.performSubmitIfRequested(session.page, args.submit as SubmitActionConfig | undefined);
+      await this.performSubmitIfRequested(
+        session.page,
+        args.submit as SubmitActionConfig | undefined
+      );
 
       const waitAfter =
         typeof args.waitAfter === 'number' && Number.isFinite(args.waitAfter) && args.waitAfter > 0
@@ -294,7 +301,10 @@ export class InputLoginTool extends BaseBrowserTool {
     }
   }
 
-  private validateLocatorConfig(config: unknown, fieldName: string): asserts config is FieldLocatorConfig {
+  private validateLocatorConfig(
+    config: unknown,
+    fieldName: string
+  ): asserts config is FieldLocatorConfig {
     if (!config || typeof config !== 'object') {
       throw new Error(`${fieldName} must be an object with strategy and value.`);
     }
@@ -337,7 +347,9 @@ export class InputLoginTool extends BaseBrowserTool {
     await locator.fill('', { timeout: 5000 });
     await locator.fill(value, { timeout: 5000 });
 
-    console.log(`🔐 [InputLoginTool] ${field === 'password' ? 'Password' : 'Username'} field filled.`);
+    console.log(
+      `🔐 [InputLoginTool] ${field === 'password' ? 'Password' : 'Username'} field filled.`
+    );
   }
 
   private async performSubmitIfRequested(page: Page, submit?: SubmitActionConfig): Promise<void> {

@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
@@ -7,11 +7,9 @@ import { BrowserService } from '../../../../core/browser-service';
 /**
  * Switch Tab tool - switches to a specific tab in a browser session
  */
-@injectable()
+@singleton()
 export class SwitchTabTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -47,14 +45,15 @@ export class SwitchTabTool extends BaseBrowserTool {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default'
+          default: 'default',
         },
         tabIndex: {
           type: 'number',
-          description: 'Tab index to switch to (0-based). Use list_tabs to see available tab indices.'
-        }
+          description:
+            'Tab index to switch to (0-based). Use list_tabs to see available tab indices.',
+        },
       },
-      required: ['tabIndex']
+      required: ['tabIndex'],
     };
   }
 
@@ -68,7 +67,10 @@ export class SwitchTabTool extends BaseBrowserTool {
     }
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
@@ -89,9 +91,10 @@ export class SwitchTabTool extends BaseBrowserTool {
       const tabs = await this.browserService.getAllPages(sessionId);
 
       const response: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `✅ **Tab Switch Successful**
+        content: [
+          {
+            type: 'text',
+            text: `✅ **Tab Switch Successful**
 
 **Switched to Tab ${args.tabIndex}**
 - **Title**: ${result.title}
@@ -99,8 +102,9 @@ export class SwitchTabTool extends BaseBrowserTool {
 - **Browser ID**: ${browserId}
 - **Total Tabs**: ${tabs.length}
 
-The tab is now active and ready for interaction. Use other browser tools to interact with the page content.`
-        }],
+The tab is now active and ready for interaction. Use other browser tools to interact with the page content.`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
@@ -108,31 +112,33 @@ The tab is now active and ready for interaction. Use other browser tools to inte
           action: 'switch',
           tabIndex: args.tabIndex,
           result,
-          tabs
-        }
+          tabs,
+        },
       };
       return {
         result: response,
         sessionId,
-        captureUrl: result.url
+        captureUrl: result.url,
       };
     } catch (error) {
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Failed to switch to tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Failed to switch to tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           action: 'switch_tab',
           browserId,
           agentId: args.agentId || context?.agentId,
-        }
+        },
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

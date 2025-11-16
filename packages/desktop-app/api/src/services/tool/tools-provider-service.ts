@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable, delay } from 'tsyringe';
+import { inject, singleton, delay } from 'tsyringe';
 
 import {
   ProviderDescriptor,
@@ -20,15 +20,21 @@ interface ProviderEntry {
   adapter: ToolProviderAdapter;
 }
 
-@injectable()
+@singleton()
 export class ToolsProviderService {
-  private readonly adapters: Array<{ type: ProviderDescriptor['type']; adapter: ToolProviderAdapter }>;
+  private readonly adapters: Array<{
+    type: ProviderDescriptor['type'];
+    adapter: ToolProviderAdapter;
+  }>;
   private toolCache: Map<string, ProviderTool> | null = null;
 
   constructor(
-    @inject(FirstPartyToolsProviderService) private readonly firstPartyProvider: FirstPartyToolsProviderService,
-    @inject(delay(() => LocalToolsProviderService)) private readonly localProvider: LocalToolsProviderService,
-    @inject(ThirdPartyMcpToolsProviderService) private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService,
+    @inject(FirstPartyToolsProviderService)
+    private readonly firstPartyProvider: FirstPartyToolsProviderService,
+    @inject(delay(() => LocalToolsProviderService))
+    private readonly localProvider: LocalToolsProviderService,
+    @inject(ThirdPartyMcpToolsProviderService)
+    private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -212,10 +218,14 @@ export class ToolsProviderService {
 
   async getToolsByCategory(category: string): Promise<ProviderTool[]> {
     const tools = await this.getAllProviderTools();
-    return tools.filter(tool => Array.isArray(tool.categories) && tool.categories.includes(category));
+    return tools.filter(
+      tool => Array.isArray(tool.categories) && tool.categories.includes(category)
+    );
   }
 
-  private async resolveProvider(providerId: string): Promise<{ entry: ProviderEntry; normalizedProviderId: string }> {
+  private async resolveProvider(
+    providerId: string
+  ): Promise<{ entry: ProviderEntry; normalizedProviderId: string }> {
     const normalizedTarget = normalizeProviderId(providerId);
     const entries = await this.collectProviderEntries();
 

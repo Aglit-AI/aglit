@@ -1,4 +1,4 @@
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
 
 export interface VmExecutionConfig {
@@ -27,7 +27,7 @@ export interface SystemSettings {
 /**
  * Service for managing system-level settings (user-agnostic)
  */
-@injectable()
+@singleton()
 export class SystemSettingsService {
   private settings: SystemSettings | null = null;
   private initialized = false;
@@ -132,8 +132,7 @@ export class SystemSettingsService {
 
     if ('requireAnywhereAccessTwoFactor' in result) {
       if (typeof result.requireAnywhereAccessTwoFactor === 'boolean') {
-        result.requireAnywhereAccessTwoFactor =
-          result.requireAnywhereAccessTwoFactor !== false;
+        result.requireAnywhereAccessTwoFactor = result.requireAnywhereAccessTwoFactor !== false;
       } else {
         result.requireAnywhereAccessTwoFactor = undefined;
       }
@@ -191,7 +190,10 @@ export class SystemSettingsService {
 
     if (config.localForwardPort === null) {
       sanitized.localForwardPort = undefined;
-    } else if (typeof config.localForwardPort === 'number' && Number.isFinite(config.localForwardPort)) {
+    } else if (
+      typeof config.localForwardPort === 'number' &&
+      Number.isFinite(config.localForwardPort)
+    ) {
       sanitized.localForwardPort = Math.max(1, Math.floor(config.localForwardPort));
     }
 

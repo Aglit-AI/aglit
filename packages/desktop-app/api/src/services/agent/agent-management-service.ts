@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import type { ToolId } from '@aglit-ai/types';
 import {
@@ -84,7 +84,7 @@ const GLOBAL_TOOL_TIMEOUT_SECONDS = parseDefaultToolTimeout(
 
 const liveStreamStateCache: Map<string, Record<string, any>> = new Map();
 
-@injectable()
+@singleton()
 export class AgentManagementService {
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
   private ephemeralAgents: Map<string, { agent: AgentConfig; expiresAt?: number }> = new Map();

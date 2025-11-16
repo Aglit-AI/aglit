@@ -1,6 +1,6 @@
 import { derivePublicKeyFingerprint } from '@aglit-ai/crypto';
 import * as crypto from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 const RSA_KEY_SIZE = 4096;
@@ -48,7 +48,7 @@ export interface LoadPrivateKeyResult {
   error?: string;
 }
 
-@injectable()
+@singleton()
 export class RSAKeyManagerService {
   private currentKeypair: RSAKeypair | null = null;
 
@@ -67,15 +67,15 @@ export class RSAKeyManagerService {
         modulusLength: RSA_KEY_SIZE,
         publicKeyEncoding: {
           type: 'spki',
-          format: 'pem'
+          format: 'pem',
         },
         privateKeyEncoding: {
           type: 'pkcs8',
           format: 'pem',
           cipher: password ? 'aes-256-cbc' : undefined,
-          passphrase: password
+          passphrase: password,
         },
-        publicExponent: RSA_PUBLIC_EXPONENT
+        publicExponent: RSA_PUBLIC_EXPONENT,
       });
 
       const fingerprint = derivePublicKeyFingerprint(publicKey);
@@ -85,17 +85,20 @@ export class RSAKeyManagerService {
         privateKey,
         fingerprint,
         createdAt: new Date().toISOString(),
-        keySize: RSA_KEY_SIZE
+        keySize: RSA_KEY_SIZE,
       };
 
       this.currentKeypair = keypair;
 
-      console.log(`✅ [RSA-KEY-MANAGER] Generated app-level RSA keypair with fingerprint: ${fingerprint.substring(0, 16)}...`);
+      console.log(
+        `✅ [RSA-KEY-MANAGER] Generated app-level RSA keypair with fingerprint: ${fingerprint.substring(0, 16)}...`
+      );
       console.log(`🔑 [RSA-KEY-MANAGER] Key fingerprint: ${fingerprint}`);
 
       return keypair;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown keypair generation error';
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown keypair generation error';
       console.error(`❌ [RSA-KEY-MANAGER] Keypair generation failed: ${errorMessage}`);
       throw new Error(`RSA keypair generation failed: ${errorMessage}`);
     }
@@ -104,9 +107,14 @@ export class RSAKeyManagerService {
   /**
    * Store the private key securely using StorageManager.
    */
-  async secureStorePrivateKey(keypair: RSAKeypair, masterPassword?: string): Promise<SecureStoreResult> {
+  async secureStorePrivateKey(
+    keypair: RSAKeypair,
+    masterPassword?: string
+  ): Promise<SecureStoreResult> {
     try {
-      console.log(`🔐 [RSA-KEY-MANAGER] Storing private key securely for fingerprint: ${keypair.fingerprint.substring(0, 16)}...`);
+      console.log(
+        `🔐 [RSA-KEY-MANAGER] Storing private key securely for fingerprint: ${keypair.fingerprint.substring(0, 16)}...`
+      );
 
       const keyId = `rsa_${keypair.fingerprint.substring(0, 16)}`;
 
@@ -127,8 +135,8 @@ export class RSAKeyManagerService {
           createdAt: keypair.createdAt,
           keySize: keypair.keySize,
           encryptionMethod,
-          lastUsed: new Date().toISOString()
-        }
+          lastUsed: new Date().toISOString(),
+        },
       };
 
       await this.storageManager.put('rsa-keys', keyId, keyData);
@@ -145,7 +153,10 @@ export class RSAKeyManagerService {
   /**
    * Load a stored private key.
    */
-  async loadPrivateKey(subdomainHash: string, masterPassword?: string): Promise<LoadPrivateKeyResult> {
+  async loadPrivateKey(
+    subdomainHash: string,
+    masterPassword?: string
+  ): Promise<LoadPrivateKeyResult> {
     try {
       const keyInfo = await this.findKeyBySubdomain(subdomainHash);
       if (!keyInfo) {
@@ -164,7 +175,11 @@ export class RSAKeyManagerService {
         if (!masterPassword) {
           return { privateKey: null, error: 'Master password required for encrypted key' };
         }
-        privateKey = await this.decryptPrivateKey(keyData.privateKey, masterPassword, keyInfo.encryptionMethod);
+        privateKey = await this.decryptPrivateKey(
+          keyData.privateKey,
+          masterPassword,
+          keyInfo.encryptionMethod
+        );
       }
 
       // Update last used timestamp
@@ -183,7 +198,11 @@ export class RSAKeyManagerService {
   /**
    * Sign challenge data using the stored private key.
    */
-  async signChallenge(challengeData: string, subdomainHash: string, masterPassword?: string): Promise<SignatureResult> {
+  async signChallenge(
+    challengeData: string,
+    subdomainHash: string,
+    masterPassword?: string
+  ): Promise<SignatureResult> {
     console.log(`🔐 [RSA-KEY-MANAGER] Signing challenge for subdomain: ${subdomainHash}`);
 
     const keyResult = await this.loadPrivateKey(subdomainHash, masterPassword);
@@ -194,39 +213,52 @@ export class RSAKeyManagerService {
     const signature = crypto.sign(SIGNATURE_ALGORITHM, Buffer.from(challengeData, 'utf8'), {
       key: keyResult.privateKey,
       padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-      saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+      saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST,
     });
 
     const result: SignatureResult = {
       signature: signature.toString('hex'),
       algorithm: SIGNATURE_ALGORITHM,
       timestamp: new Date().toISOString(),
-      subdomainHash
+      subdomainHash,
     };
 
-    console.log(`✅ [RSA-KEY-MANAGER] Challenge signed successfully for subdomain: ${subdomainHash}`);
+    console.log(
+      `✅ [RSA-KEY-MANAGER] Challenge signed successfully for subdomain: ${subdomainHash}`
+    );
     return result;
   }
 
   /**
    * Verify a signature with the provided public key.
    */
-  async verifySignature(challengeData: string, signature: string, publicKey: string): Promise<VerificationResult> {
+  async verifySignature(
+    challengeData: string,
+    signature: string,
+    publicKey: string
+  ): Promise<VerificationResult> {
     try {
       console.log('🔐 [RSA-KEY-MANAGER] Verifying signature...');
 
-      const isValid = crypto.verify(SIGNATURE_ALGORITHM, Buffer.from(challengeData, 'utf8'), {
-        key: publicKey,
-        padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-        saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
-      }, Buffer.from(signature, 'hex'));
+      const isValid = crypto.verify(
+        SIGNATURE_ALGORITHM,
+        Buffer.from(challengeData, 'utf8'),
+        {
+          key: publicKey,
+          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST,
+        },
+        Buffer.from(signature, 'hex')
+      );
 
-      console.log(`${isValid ? '✅' : '❌'} [RSA-KEY-MANAGER] Signature verification ${isValid ? 'passed' : 'failed'}`);
+      console.log(
+        `${isValid ? '✅' : '❌'} [RSA-KEY-MANAGER] Signature verification ${isValid ? 'passed' : 'failed'}`
+      );
 
       return {
         isValid,
         algorithm: SIGNATURE_ALGORITHM,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown verification error';
@@ -235,7 +267,7 @@ export class RSAKeyManagerService {
         isValid: false,
         algorithm: SIGNATURE_ALGORITHM,
         timestamp: new Date().toISOString(),
-        error: errorMessage
+        error: errorMessage,
       };
     }
   }
@@ -259,7 +291,9 @@ export class RSAKeyManagerService {
         }
       }
 
-      return keyInfos.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      return keyInfos.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
     } catch (error) {
       console.error('❌ [RSA-KEY-MANAGER] Failed to list stored keys:', error);
       return [];
@@ -280,7 +314,10 @@ export class RSAKeyManagerService {
       const keyData = await this.storageManager.get<any>('rsa-keys', keyId);
       return keyData?.publicKey || null;
     } catch (error) {
-      console.error(`❌ [RSA-KEY-MANAGER] Failed to get public key for subdomain ${subdomainHash}:`, error);
+      console.error(
+        `❌ [RSA-KEY-MANAGER] Failed to get public key for subdomain ${subdomainHash}:`,
+        error
+      );
       return null;
     }
   }
@@ -319,7 +356,10 @@ export class RSAKeyManagerService {
   /**
    * Encrypt private key with master password.
    */
-  private async encryptPrivateKey(privateKey: string, masterPassword: string): Promise<{ encryptedKey: string; method: StoredKeyInfo['encryptionMethod'] }> {
+  private async encryptPrivateKey(
+    privateKey: string,
+    masterPassword: string
+  ): Promise<{ encryptedKey: string; method: StoredKeyInfo['encryptionMethod'] }> {
     const salt = crypto.randomBytes(32);
     const key = crypto.scryptSync(masterPassword, salt, 32);
     const iv = crypto.randomBytes(12);
@@ -332,24 +372,33 @@ export class RSAKeyManagerService {
       salt: salt.toString('hex'),
       iv: iv.toString('hex'),
       authTag: authTag.toString('hex'),
-      encrypted: encrypted.toString('hex')
+      encrypted: encrypted.toString('hex'),
     };
 
     return {
       encryptedKey: JSON.stringify(encryptedData),
-      method: 'aes-256-gcm'
+      method: 'aes-256-gcm',
     };
   }
 
   /**
    * Decrypt private key with master password.
    */
-  private async decryptPrivateKey(encryptedData: string, masterPassword: string, method: StoredKeyInfo['encryptionMethod']): Promise<string> {
+  private async decryptPrivateKey(
+    encryptedData: string,
+    masterPassword: string,
+    method: StoredKeyInfo['encryptionMethod']
+  ): Promise<string> {
     if (method !== 'aes-256-gcm') {
       throw new Error(`Unsupported encryption method: ${method}`);
     }
 
-    const parsed = JSON.parse(encryptedData) as { salt: string; iv: string; authTag: string; encrypted: string };
+    const parsed = JSON.parse(encryptedData) as {
+      salt: string;
+      iv: string;
+      authTag: string;
+      encrypted: string;
+    };
 
     const salt = Buffer.from(parsed.salt, 'hex');
     const iv = Buffer.from(parsed.iv, 'hex');
@@ -363,5 +412,4 @@ export class RSAKeyManagerService {
     const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
     return decrypted.toString('utf8');
   }
-
 }

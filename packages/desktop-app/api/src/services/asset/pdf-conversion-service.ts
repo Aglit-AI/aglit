@@ -6,7 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
-import { injectable } from 'tsyringe';
+import { singleton } from 'tsyringe';
 
 const execAsync = promisify(require('child_process').exec);
 
@@ -25,7 +25,7 @@ export interface PdfPageInfo {
   cached: boolean;
 }
 
-@injectable()
+@singleton()
 export class PdfConversionService {
   private static readonly DEFAULT_DPI = 150;
   private static readonly DEFAULT_FORMAT = 'png';

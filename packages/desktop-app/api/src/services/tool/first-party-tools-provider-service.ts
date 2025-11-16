@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthManager } from './auth/oauth-manager';
 type ProviderCtor = new (...args: any[]) => FirstPartyToolProvider;
@@ -32,7 +32,7 @@ export type RegisteredTool = ProviderTool & {
   execute: (args: Record<string, any>, context: ToolExecutionContext) => Promise<CallToolResult>;
 };
 
-@injectable()
+@singleton()
 export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private initialized = false;
   private tools = new Map<string, RegisteredTool>();
@@ -40,7 +40,10 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private toolToProviderId = new Map<string, string>();
 
   private static readonly CORE_CATEGORIES = ['System', 'Browser', 'App', 'Shell'] as const;
-  private static readonly PROVIDER_CATEGORY_MAP: Record<string, (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number]> = {
+  private static readonly PROVIDER_CATEGORY_MAP: Record<
+    string,
+    (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number]
+  > = {
     system: 'System',
     asset: 'System',
     agent: 'System',
@@ -84,8 +87,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () => (await import('./first-party-providers/apple/apple-provider')).AppleProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
-      async () =>
-        (await import('./first-party-providers/app/app-provider')).AppProvider,
+      async () => (await import('./first-party-providers/app/app-provider')).AppProvider,
       // Temporarily disable mobile tools until the mobile stack is ready again.
       // async () =>
       //   (await import('./first-party-providers/mobile/mobile-provider')).MobileProvider,
@@ -192,14 +194,22 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
               ? (tool.security as { browserProfileId?: string; terminalProfileId?: string })
               : undefined;
 
-          if (shouldInjectBrowserProfile && toolSecurity?.browserProfileId && !finalArgs.browserProfileId) {
+          if (
+            shouldInjectBrowserProfile &&
+            toolSecurity?.browserProfileId &&
+            !finalArgs.browserProfileId
+          ) {
             finalArgs = {
               ...finalArgs,
               browserProfileId: toolSecurity.browserProfileId,
             };
           }
 
-          if (shouldInjectTerminalProfile && toolSecurity?.terminalProfileId && !finalArgs.terminalProfileId) {
+          if (
+            shouldInjectTerminalProfile &&
+            toolSecurity?.terminalProfileId &&
+            !finalArgs.terminalProfileId
+          ) {
             finalArgs = {
               ...finalArgs,
               terminalProfileId: toolSecurity.terminalProfileId,
@@ -393,7 +403,10 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     return Array.from(categories);
   }
 
-  private getCoreCategoryForTool(providerKey: string, tool: ProviderTool): (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number] {
+  private getCoreCategoryForTool(
+    providerKey: string,
+    tool: ProviderTool
+  ): (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number] {
     const fromToolId = this.getCategoryFromToolId(tool.id);
     if (fromToolId) {
       return fromToolId;
@@ -407,7 +420,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     return 'App';
   }
 
-  private getCategoryFromToolId(toolId: string | undefined): (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number] | undefined {
+  private getCategoryFromToolId(
+    toolId: string | undefined
+  ): (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number] | undefined {
     if (!toolId || typeof toolId !== 'string') {
       return undefined;
     }

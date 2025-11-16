@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -7,7 +7,7 @@ import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 /**
  * Navigate tool - navigates to a URL and captures page data
  */
-@injectable()
+@singleton()
 export class NavigateTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);

@@ -7,7 +7,7 @@ import {
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
 import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 
@@ -64,7 +64,7 @@ interface ChallengeVerificationContext {
   ipAddress?: string | null;
 }
 
-@injectable()
+@singleton()
 export class RemoteSessionService {
   private sessions = new Map<string, StoredSession>();
   private challenges = new Map<string, StoredChallenge>();

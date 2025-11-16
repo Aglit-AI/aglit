@@ -1,14 +1,20 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { BaseBrowserBuilderTool } from './base-browser-builder-tool';
 import { CreateBrowserProfileTool } from './tools/create-browser-profile';
 import { GetBrowserProfileTool } from './tools/get-browser-profile';
 import { UpdateBrowserProfileTool } from './tools/update-browser-profile';
 
-const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+const ensureObjectSchema = (
+  schema?: ExtendedJSONSchema
+): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
     ...(schema ?? {}),
     type: 'object',
@@ -21,7 +27,7 @@ const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
-@injectable()
+@singleton()
 export class BrowserBuilderProvider {
   public readonly name = 'BrowserBuilder';
   public readonly requiresAuth = false;
@@ -29,13 +35,9 @@ export class BrowserBuilderProvider {
   private tools = new Map<string, BaseBrowserBuilderTool>();
 
   constructor(
-    @inject('BrowserProfileService') private browserProfileService?: BrowserProfileService,
+    @inject('BrowserProfileService') private browserProfileService?: BrowserProfileService
   ) {
-    this.registerTools([
-      GetBrowserProfileTool,
-      UpdateBrowserProfileTool,
-      CreateBrowserProfileTool,
-    ]);
+    this.registerTools([GetBrowserProfileTool, UpdateBrowserProfileTool, CreateBrowserProfileTool]);
   }
 
   private registerTools(toolClasses: Array<new () => BaseBrowserBuilderTool>): void {
@@ -83,7 +85,7 @@ export class BrowserBuilderProvider {
     toolName: string,
     args: Record<string, any>,
     _userConnection?: any,
-    context?: ToolExecutionContext,
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const tool = this.tools.get(toolName);
 

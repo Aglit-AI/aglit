@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
@@ -10,7 +10,7 @@ import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 /**
  * Click tool - clicks on elements and provides page overview
  */
-@injectable()
+@singleton()
 export class ClickTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);

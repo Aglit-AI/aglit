@@ -4,10 +4,14 @@
  */
 
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { delay, inject, injectable } from 'tsyringe';
+import { delay, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { ToolsProviderService } from '../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 
@@ -55,7 +59,7 @@ const ensureObjectSchema = (
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
-@injectable()
+@singleton()
 export class AgentBuilderProvider {
   name = 'AgentBuilder';
   requiresAuth = false;

@@ -16,7 +16,7 @@ import type {
   Video,
 } from 'playwright';
 import sharp from 'sharp';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { PathManager } from '../../utils/path-manager';
@@ -336,7 +336,7 @@ export interface BrowserToolMetadata {
   traceZipPath?: string;
 }
 
-@injectable()
+@singleton()
 export class BrowserService {
   private static readonly DEFAULT_WINDOW_BOUNDS = Object.freeze({
     width: 1400,

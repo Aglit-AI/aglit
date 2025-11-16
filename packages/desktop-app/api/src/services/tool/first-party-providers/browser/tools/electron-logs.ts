@@ -1,16 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
-import {
-  BrowserService,
-  ElectronLogEntry,
-} from '../../../../core/browser-service';
+import { BrowserService, ElectronLogEntry } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
 type ElectronLogStream = 'stdout' | 'stderr' | 'both';
 
-@injectable()
+@singleton()
 export class ElectronLogsTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
