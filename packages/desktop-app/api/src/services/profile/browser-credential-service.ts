@@ -1,6 +1,6 @@
 import { randomUUID, createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 import { promises as fsPromises } from 'fs';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 
@@ -56,7 +56,7 @@ export interface CredentialSecretResolution {
   credential: BrowserCredentialSummary;
 }
 
-@injectable()
+@singleton()
 export class BrowserCredentialService {
   private readonly databaseKey = 'browser-credentials';
   private credentialsByProfile: Map<string, Map<string, StoredBrowserCredential>> = new Map();
@@ -84,10 +84,9 @@ export class BrowserCredentialService {
       return;
     }
 
-    const keyPath = this.storageManager.getFullFilePath(
-      ['browser-credentials', 'master.key'],
-      { ensureParent: true }
-    );
+    const keyPath = this.storageManager.getFullFilePath(['browser-credentials', 'master.key'], {
+      ensureParent: true,
+    });
 
     try {
       const existing = await fsPromises.readFile(keyPath);
@@ -242,9 +241,7 @@ export class BrowserCredentialService {
       throw new Error(`Invalid site URL: ${siteUrl}`);
     }
 
-    const identifier = parsed.port
-      ? `${hostname}:${parsed.port}`
-      : hostname;
+    const identifier = parsed.port ? `${hostname}:${parsed.port}` : hostname;
 
     const canonicalUrl = parsed.origin.toLowerCase();
 

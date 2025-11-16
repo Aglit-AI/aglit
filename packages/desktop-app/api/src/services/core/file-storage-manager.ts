@@ -3,10 +3,10 @@ import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { injectable } from 'tsyringe';
+import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
 
-@injectable()
+@singleton()
 export class FileStorageManager implements StorageInterface {
   private userDataRoot: string;
   private isElectronContext: boolean;

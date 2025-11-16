@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
@@ -59,7 +59,7 @@ const MANAGED_TERMINAL_PROFILES = MANAGED_TERMINAL_PROFILE_DEFINITIONS;
 
 const DEPRECATED_TERMINAL_PROFILE_NAMES = ['Default Global'];
 
-@injectable()
+@singleton()
 export class TerminalProfileService {
   private readonly databaseKey = 'terminal-profiles';
   private readonly metadataKey = '__metadata__';
@@ -85,7 +85,8 @@ export class TerminalProfileService {
       return [];
     }
 
-    const normalized: Array<{ hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' }> = [];
+    const normalized: Array<{ hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' }> =
+      [];
 
     for (const entry of mappings) {
       if (!entry) {
@@ -98,12 +99,17 @@ export class TerminalProfileService {
         continue;
       }
 
-      const protocolValue = String((entry as { protocol?: unknown }).protocol ?? 'tcp').toLowerCase();
+      const protocolValue = String(
+        (entry as { protocol?: unknown }).protocol ?? 'tcp'
+      ).toLowerCase();
       const protocol: 'tcp' | 'udp' = protocolValue === 'udp' ? 'udp' : 'tcp';
       normalized.push({ hostPort, containerPort, protocol });
     }
 
-    const unique = new Map<string, { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' }>();
+    const unique = new Map<
+      string,
+      { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' }
+    >();
     for (const mapping of normalized) {
       const key = `${mapping.protocol}:${mapping.hostPort}:${mapping.containerPort}`;
       if (!unique.has(key)) {
@@ -146,15 +152,20 @@ export class TerminalProfileService {
             storedProfile.settings = storedProfile.settings || {};
             storedProfile.settings.securitySettings = {
               ...(storedProfile.settings.securitySettings || {}),
-              workingDirectory: storedProfile.defaultWorkingDirectory
+              workingDirectory: storedProfile.defaultWorkingDirectory,
             };
             delete storedProfile.defaultWorkingDirectory;
           }
 
           if (storedProfile.settings?.securitySettings) {
             const security = storedProfile.settings.securitySettings;
-            const profileName = typeof storedProfile.name === 'string' ? storedProfile.name.toLowerCase() : '';
-            if (security.allowedCommands?.length === 1 && security.allowedCommands[0] === '*' && profileName.includes('secure terminal')) {
+            const profileName =
+              typeof storedProfile.name === 'string' ? storedProfile.name.toLowerCase() : '';
+            if (
+              security.allowedCommands?.length === 1 &&
+              security.allowedCommands[0] === '*' &&
+              profileName.includes('secure terminal')
+            ) {
               security.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
             }
 
@@ -162,7 +173,8 @@ export class TerminalProfileService {
               security.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
             }
 
-            security.containerRuntime = security.containerRuntime === 'docker' ? 'docker' : 'podman';
+            security.containerRuntime =
+              security.containerRuntime === 'docker' ? 'docker' : 'podman';
 
             const normalizeList = (values?: string[], fallback?: string[]): string[] => {
               const list = Array.isArray(values) ? values.filter(Boolean) : [];
@@ -189,7 +201,8 @@ export class TerminalProfileService {
             );
             security.allowedReadDirectories = readDirectories;
             security.allowedWriteDirectories = writeDirectories;
-            security.containerRuntime = security.containerRuntime === 'docker' ? 'docker' : 'podman';
+            security.containerRuntime =
+              security.containerRuntime === 'docker' ? 'docker' : 'podman';
 
             security.portMappings = this.sanitizePortMappings(security.portMappings);
             security.networkAccess = security.networkAccess ?? 'proxy';
@@ -199,7 +212,7 @@ export class TerminalProfileService {
             ...storedProfile,
             createdAt: new Date(storedProfile.createdAt),
             updatedAt: new Date(storedProfile.updatedAt),
-            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined
+            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined,
           };
 
           profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;
@@ -221,7 +234,7 @@ export class TerminalProfileService {
     try {
       const metadata = {
         profiles: Array.from(this.profiles.keys()),
-        lastUpdated: new Date().toISOString()
+        lastUpdated: new Date().toISOString(),
       };
 
       await this.storageManager.put(this.databaseKey, this.metadataKey, metadata);
@@ -232,7 +245,9 @@ export class TerminalProfileService {
   }
 
   private getProfileDirectory(profileId: string): string {
-    return this.storageManager.getFullFilePath(['terminal-profiles', 'profiles', profileId], { ensureDirectory: true });
+    return this.storageManager.getFullFilePath(['terminal-profiles', 'profiles', profileId], {
+      ensureDirectory: true,
+    });
   }
 
   private async saveProfile(profile: TerminalProfile): Promise<void> {
@@ -244,7 +259,7 @@ export class TerminalProfileService {
         createdAt: profile.createdAt.toISOString(),
         updatedAt: profile.updatedAt.toISOString(),
         lastUsed: profile.lastUsed ? profile.lastUsed.toISOString() : undefined,
-        version: profile.version ?? 1
+        version: profile.version ?? 1,
       };
 
       await this.storageManager.put(this.databaseKey, profile.id, serializedProfile);
@@ -257,7 +272,7 @@ export class TerminalProfileService {
       this.notifyListeners({
         type: 'profile_updated',
         profileId: profile.id,
-        profile
+        profile,
       });
     } catch (error) {
       console.error(`Failed to save terminal profile ${profile.id}:`, error);
@@ -301,7 +316,7 @@ export class TerminalProfileService {
       isActive: false,
       isDefault: false,
       version: 1,
-      settings: request.settings || {}
+      settings: request.settings || {},
     };
 
     const defaultWorkingDirectory = (request as any).defaultWorkingDirectory as string | undefined;
@@ -309,27 +324,30 @@ export class TerminalProfileService {
       profile.settings = profile.settings || {};
       profile.settings.securitySettings = {
         ...(profile.settings.securitySettings || {}),
-        workingDirectory: defaultWorkingDirectory
+        workingDirectory: defaultWorkingDirectory,
       };
     }
 
     if (profile.settings?.securitySettings) {
       const profileName = profile.name.toLowerCase();
-      if (profileName.includes('secure terminal') && profile.settings.securitySettings.allowedCommands?.length === 1 && profile.settings.securitySettings.allowedCommands[0] === '*') {
+      if (
+        profileName.includes('secure terminal') &&
+        profile.settings.securitySettings.allowedCommands?.length === 1 &&
+        profile.settings.securitySettings.allowedCommands[0] === '*'
+      ) {
         profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
       }
 
-      if (!profile.settings.securitySettings.allowedCommands || profile.settings.securitySettings.allowedCommands.length === 0) {
+      if (
+        !profile.settings.securitySettings.allowedCommands ||
+        profile.settings.securitySettings.allowedCommands.length === 0
+      ) {
         profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
       }
 
       const normalizeList = (values?: string[], fallback?: string[]): string[] => {
         const list = Array.isArray(values) ? values.filter(Boolean) : [];
-        const normalized = list.length
-          ? Array.from(new Set(list))
-          : fallback
-            ? [...fallback]
-            : [];
+        const normalized = list.length ? Array.from(new Set(list)) : fallback ? [...fallback] : [];
 
         const ensureSessionEntries = new Set(normalized);
         ensureSessionEntries.add('${session}');
@@ -360,18 +378,19 @@ export class TerminalProfileService {
       );
       profile.settings.securitySettings.networkAccess =
         profile.settings.securitySettings.networkAccess ?? 'proxy';
-
     }
 
     await this.saveProfile(profile);
     this.profiles.set(profileId, profile);
 
-    console.log(`✅ [TerminalProfileService] Created terminal profile: ${profile.name} (${profileId})`);
+    console.log(
+      `✅ [TerminalProfileService] Created terminal profile: ${profile.name} (${profileId})`
+    );
 
     this.notifyListeners({
       type: 'profile_created',
       profileId: profile.id,
-      profile
+      profile,
     });
 
     return profile;
@@ -399,11 +418,15 @@ export class TerminalProfileService {
 
   public async listProfiles(): Promise<TerminalProfile[]> {
     await this.ensureInitialized();
-    return Array.from(this.profiles.values())
-      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    return Array.from(this.profiles.values()).sort(
+      (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()
+    );
   }
 
-  public async updateProfile(profileId: string, request: UpdateTerminalProfileRequest): Promise<TerminalProfile> {
+  public async updateProfile(
+    profileId: string,
+    request: UpdateTerminalProfileRequest
+  ): Promise<TerminalProfile> {
     await this.ensureInitialized();
 
     const profile = this.profiles.get(profileId);
@@ -421,7 +444,7 @@ export class TerminalProfileService {
       if (incomingSettings.securitySettings) {
         mergedSettings.securitySettings = {
           ...(existingSettings.securitySettings || {}),
-          ...incomingSettings.securitySettings
+          ...incomingSettings.securitySettings,
         };
       }
 
@@ -437,20 +460,23 @@ export class TerminalProfileService {
 
     if (profile.settings?.securitySettings) {
       const profileName = profile.name.toLowerCase();
-      if (profileName.includes('secure terminal') && profile.settings.securitySettings.allowedCommands?.length === 1 && profile.settings.securitySettings.allowedCommands[0] === '*') {
+      if (
+        profileName.includes('secure terminal') &&
+        profile.settings.securitySettings.allowedCommands?.length === 1 &&
+        profile.settings.securitySettings.allowedCommands[0] === '*'
+      ) {
         profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
       }
 
-      if (!profile.settings.securitySettings.allowedCommands || profile.settings.securitySettings.allowedCommands.length === 0) {
+      if (
+        !profile.settings.securitySettings.allowedCommands ||
+        profile.settings.securitySettings.allowedCommands.length === 0
+      ) {
         profile.settings.securitySettings.allowedCommands = [...DEFAULT_ALLOWED_COMMANDS];
       }
       const normalizeList = (values?: string[], fallback?: string[]): string[] => {
         const list = Array.isArray(values) ? values.filter(Boolean) : [];
-        const normalized = list.length
-          ? Array.from(new Set(list))
-          : fallback
-            ? [...fallback]
-            : [];
+        const normalized = list.length ? Array.from(new Set(list)) : fallback ? [...fallback] : [];
 
         const ensureSessionEntries = new Set(normalized);
         ensureSessionEntries.add('${session}');
@@ -481,7 +507,6 @@ export class TerminalProfileService {
       );
       profile.settings.securitySettings.networkAccess =
         profile.settings.securitySettings.networkAccess ?? 'proxy';
-
     }
 
     profile.version = (profile.version ?? 1) + 1;
@@ -489,7 +514,9 @@ export class TerminalProfileService {
 
     await this.saveProfile(profile);
 
-    console.log(`✅ [TerminalProfileService] Updated terminal profile: ${profile.name} (${profileId})`);
+    console.log(
+      `✅ [TerminalProfileService] Updated terminal profile: ${profile.name} (${profileId})`
+    );
 
     return profile;
   }
@@ -513,12 +540,14 @@ export class TerminalProfileService {
       await this.saveMetadata();
 
       // Note: Profile directory cleanup is handled by terminal sessions when they close
-      console.log(`✅ [TerminalProfileService] Deleted terminal profile: ${profile.name} (${profileId})`);
+      console.log(
+        `✅ [TerminalProfileService] Deleted terminal profile: ${profile.name} (${profileId})`
+      );
 
       this.notifyListeners({
         type: 'profile_deleted',
         profileId,
-        profile
+        profile,
       });
     } catch (error) {
       console.error(`Failed to delete terminal profile ${profileId}:`, error);
@@ -540,7 +569,9 @@ export class TerminalProfileService {
 
     await this.saveProfile(profile);
 
-    console.log(`✅ [TerminalProfileService] Marked terminal profile as used: ${profile.name} (${profileId})`);
+    console.log(
+      `✅ [TerminalProfileService] Marked terminal profile as used: ${profile.name} (${profileId})`
+    );
   }
 
   public getProfileDataDirectory(profileId: string): string {
@@ -564,12 +595,16 @@ export class TerminalProfileService {
 
       for (const profile of deprecatedProfiles) {
         if (profile.isActive) {
-          console.warn(`⚠️ [TerminalProfileService] Skipping removal of active deprecated profile: ${profile.name}`);
+          console.warn(
+            `⚠️ [TerminalProfileService] Skipping removal of active deprecated profile: ${profile.name}`
+          );
           continue;
         }
 
         await this.removeProfileInternal(profile.id, profile);
-        console.log(`🧹 [TerminalProfileService] Removed deprecated terminal profile: ${profile.name} (${profile.id})`);
+        console.log(
+          `🧹 [TerminalProfileService] Removed deprecated terminal profile: ${profile.name} (${profile.id})`
+        );
       }
 
       for (const definition of MANAGED_TERMINAL_PROFILES) {
@@ -578,14 +613,17 @@ export class TerminalProfileService {
 
       console.log('✅ [TerminalProfileService] Default terminal profiles ensured');
     } catch (error) {
-      console.error('❌ [TerminalProfileService] Failed to create default terminal profiles:', error);
+      console.error(
+        '❌ [TerminalProfileService] Failed to create default terminal profiles:',
+        error
+      );
     }
   }
 
   private async ensureManagedProfile(definition: ManagedTerminalProfileDefinition): Promise<void> {
     const existingById = this.profiles.get(definition.id) || null;
-    const existingByNameEntry = Array.from(this.profiles.entries()).find(([, profile]) =>
-      profile.name?.toLowerCase() === definition.name.toLowerCase()
+    const existingByNameEntry = Array.from(this.profiles.entries()).find(
+      ([, profile]) => profile.name?.toLowerCase() === definition.name.toLowerCase()
     );
 
     const baseProfile = existingById || existingByNameEntry?.[1] || null;
@@ -596,7 +634,7 @@ export class TerminalProfileService {
       ...definitionSecurity,
       allowedCommands: [...(definitionSecurity.allowedCommands || [])],
       allowedReadDirectories: [...(definitionSecurity.allowedReadDirectories || [])],
-      allowedWriteDirectories: [...(definitionSecurity.allowedWriteDirectories || [])]
+      allowedWriteDirectories: [...(definitionSecurity.allowedWriteDirectories || [])],
     };
 
     securitySettings.containerRuntime =
@@ -625,7 +663,8 @@ export class TerminalProfileService {
         existingSecurity.maxProcesses !== definitionSecurity.maxProcesses ||
         existingSecurity.primaryProvider !== definitionSecurity.primaryProvider ||
         existingSecurity.networkAccess !== definitionSecurity.networkAccess ||
-        JSON.stringify(existingSecurity.allowedCommands || []) !== JSON.stringify(definitionSecurity.allowedCommands || []) ||
+        JSON.stringify(existingSecurity.allowedCommands || []) !==
+          JSON.stringify(definitionSecurity.allowedCommands || []) ||
         JSON.stringify(existingSecurity.allowedReadDirectories || []) !==
           JSON.stringify(definitionSecurity.allowedReadDirectories || []) ||
         JSON.stringify(existingSecurity.allowedWriteDirectories || []) !==
@@ -647,18 +686,16 @@ export class TerminalProfileService {
       lastUsed: baseProfile?.lastUsed,
       isActive: baseProfile?.isActive ?? false,
       isDefault: true,
-      version: baseProfile
-        ? (baseProfile.version ?? 1) + 1
-        : definition.version ?? 1,
+      version: baseProfile ? (baseProfile.version ?? 1) + 1 : (definition.version ?? 1),
       settings: {
         ...(baseProfile?.settings || {}),
         securitySettings,
         metadata: {
           ...(baseProfile?.settings?.metadata || {}),
           managed: true,
-          slug: definition.slug
-        }
-      }
+          slug: definition.slug,
+        },
+      },
     };
 
     if (!existingById && existingByNameEntry && existingByNameEntry[0] !== definition.id) {
@@ -679,7 +716,7 @@ export class TerminalProfileService {
     this.notifyListeners({
       type: 'profile_deleted',
       profileId,
-      profile
+      profile,
     });
   }
 }

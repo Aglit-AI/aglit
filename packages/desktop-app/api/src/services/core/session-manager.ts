@@ -1,4 +1,4 @@
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -11,7 +11,7 @@ export interface SessionInitializationOptions {
   tools?: string[];
 }
 
-@injectable()
+@singleton()
 export class SessionManager {
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔧 [SessionManager] Initialized for managing agent session folders');
@@ -21,7 +21,9 @@ export class SessionManager {
    * Get the full session path for a given agent and session ID
    */
   getSessionPath(agentId: string, sessionId: string): string {
-    return this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], { ensureDirectory: true });
+    return this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+      ensureDirectory: true,
+    });
   }
 
   /**
@@ -48,7 +50,7 @@ export class SessionManager {
         agentId,
         agentName,
         agentDescription,
-        tools
+        tools,
       });
     }
 
@@ -60,7 +62,11 @@ export class SessionManager {
   /**
    * Generate claude.md file with session analysis guide
    */
-  private async generateClaudeMd(sessionPath: string, agentId: string, sessionId: string): Promise<void> {
+  private async generateClaudeMd(
+    sessionPath: string,
+    agentId: string,
+    sessionId: string
+  ): Promise<void> {
     const claudeMdPath = path.join(sessionPath, 'claude.md');
 
     // Only generate if it doesn't exist
@@ -253,7 +259,7 @@ When working with this agent session:
     if (!fs.existsSync(agentsMdPath)) {
       await this.generateAgentsMd(sessionPath, {
         agentId,
-        ...updates
+        ...updates,
       });
       return;
     }
@@ -262,7 +268,7 @@ When working with this agent session:
     await fs.promises.unlink(agentsMdPath);
     await this.generateAgentsMd(sessionPath, {
       agentId,
-      ...updates
+      ...updates,
     });
 
     console.log(`📄 [SessionManager] Updated agents.md at: ${agentsMdPath}`);

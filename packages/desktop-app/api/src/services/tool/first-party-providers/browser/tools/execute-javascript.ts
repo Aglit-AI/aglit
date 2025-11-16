@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
@@ -9,7 +9,7 @@ import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
 const EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS = 10000;
 
-@injectable()
+@singleton()
 export class ExecuteJavaScriptTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);

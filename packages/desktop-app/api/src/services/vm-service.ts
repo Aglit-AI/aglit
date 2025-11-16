@@ -1,5 +1,12 @@
-import { injectable, container } from 'tsyringe';
-import { VBoxVM, VMProfile, VMInstance, VMStatus, VBoxCommandResult, VBoxSnapshot } from '@aglit-ai/types';
+import { singleton, container } from 'tsyringe';
+import {
+  VBoxVM,
+  VMProfile,
+  VMInstance,
+  VMStatus,
+  VBoxCommandResult,
+  VBoxSnapshot,
+} from '@aglit-ai/types';
 import { PathManager } from '../utils/path-manager';
 import { execAsync } from './utils/exec-async';
 import * as fs from 'fs';
@@ -7,10 +14,13 @@ import * as path from 'path';
 import * as os from 'os';
 import { SystemSettingsService } from './system-settings-service';
 
-@injectable()
+@singleton()
 export class VMService {
   private utmPath = '/Applications/UTM.app/Contents/MacOS/utmctl';
-  private utmDataDir = path.join(process.env.HOME || '', 'Library/Containers/com.utmapp.UTM/Data/Documents');
+  private utmDataDir = path.join(
+    process.env.HOME || '',
+    'Library/Containers/com.utmapp.UTM/Data/Documents'
+  );
   private projectRoot = path.join(__dirname, '..', '..', '..', '..');
   private macVmName = 'aglit-ai-mac';
   private vmNameCache: Map<string, string> = new Map();
@@ -40,7 +50,7 @@ export class VMService {
       return {
         success: true,
         output: stdout,
-        error: stderr || undefined
+        error: stderr || undefined,
       };
     } catch (error: any) {
       console.error(`[UTM] Command failed: ${error.message}`);
@@ -48,7 +58,7 @@ export class VMService {
       return {
         success: false,
         output: '',
-        error: error.message
+        error: error.message,
       };
     }
   }
@@ -87,14 +97,14 @@ export class VMService {
       return {
         success: true,
         output: stdout,
-        error: stderr || undefined
+        error: stderr || undefined,
       };
     } catch (error: any) {
       console.error(`[UTM] AppleScript failed: ${error.message}`);
       return {
         success: false,
         output: '',
-        error: error.message
+        error: error.message,
       };
     }
   }
@@ -116,7 +126,9 @@ export class VMService {
   /**
    * Map UTM status to VM status
    */
-  private mapUTMStatusToVMStatus(utmStatus: string): 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted' {
+  private mapUTMStatusToVMStatus(
+    utmStatus: string
+  ): 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted' {
     switch (utmStatus.toLowerCase()) {
       case 'started':
       case 'running':
@@ -148,7 +160,6 @@ export class VMService {
     }
     return 'x86_64';
   }
-
 
   // VM Lifecycle Management
   async createVM(profile: VMProfile): Promise<VMInstance> {
@@ -186,7 +197,7 @@ export class VMService {
       status: 'poweroff',
       configFile: '',
       assignedAgents: [],
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
     };
   }
 
@@ -227,7 +238,10 @@ export class VMService {
     }
   }
 
-  async stopVM(vmId: string, method: 'poweroff' | 'savestate' | 'acpipowerbutton' = 'acpipowerbutton'): Promise<void> {
+  async stopVM(
+    vmId: string,
+    method: 'poweroff' | 'savestate' | 'acpipowerbutton' = 'acpipowerbutton'
+  ): Promise<void> {
     console.log(`[VMService] Stopping VM: ${vmId} (method: ${method})`);
     const vmName = this.getVMNameFromId(vmId);
 
@@ -308,7 +322,7 @@ export class VMService {
           configFile: '',
           assignedAgents: [],
           createdAt: new Date().toISOString(),
-          lastStarted: vmStatus === 'running' ? new Date().toISOString() : undefined
+          lastStarted: vmStatus === 'running' ? new Date().toISOString() : undefined,
         });
         this.vmNameCache.set(id, name);
       }
@@ -370,7 +384,7 @@ export class VMService {
       status: vm.status,
       id: vm.id,
       createdAt: vm.createdAt,
-      lastStarted: vm.lastStarted
+      lastStarted: vm.lastStarted,
     };
   }
 
@@ -387,10 +401,9 @@ export class VMService {
       status: vm.status,
       cpuUsage: undefined,
       memoryUsage: undefined,
-      uptime: undefined
+      uptime: undefined,
     };
   }
-
 
   // Snapshot Management
   async takeSnapshot(vmId: string, snapshotName: string, description?: string): Promise<void> {
@@ -449,7 +462,12 @@ export class VMService {
   }
 
   // Agent Deployment
-  async deployAgentToVM(agentId: string, vmId: string, username: string, password: string): Promise<void> {
+  async deployAgentToVM(
+    agentId: string,
+    vmId: string,
+    username: string,
+    password: string
+  ): Promise<void> {
     console.log(`[VMService] Deploying agent to VM: ${agentId} -> ${vmId}`);
     throw new Error('Agent deployment not supported in UTM backend');
   }
@@ -499,7 +517,9 @@ export class VMService {
     }
 
     if (deprecatedVm) {
-      console.log('[VMService] Found VM without OS suffix; leaving it untouched so the user can migrate manually');
+      console.log(
+        '[VMService] Found VM without OS suffix; leaving it untouched so the user can migrate manually'
+      );
     }
 
     console.log('[VMService] Dedicated VM not found; opening UTM for manual setup.');
@@ -529,7 +549,10 @@ export class VMService {
       console.log(`[VMService] Disk image sized using truncate (${sizeGB}GB)`);
       return;
     } catch (truncateError: any) {
-      console.warn('[VMService] truncate failed when sizing disk image, falling back to ftruncate:', truncateError?.message || truncateError);
+      console.warn(
+        '[VMService] truncate failed when sizing disk image, falling back to ftruncate:',
+        truncateError?.message || truncateError
+      );
     }
 
     let fd: number | undefined;
@@ -552,17 +575,26 @@ export class VMService {
    * Verify the dedicated VM's primary disk image meets the minimum capacity.
    * If the logical size is below the threshold, expand it in-place.
    */
-  private ensureDedicatedDiskCapacity = async (vmName: string, minSizeGB: number): Promise<void> => {
+  private ensureDedicatedDiskCapacity = async (
+    vmName: string,
+    minSizeGB: number
+  ): Promise<void> => {
     const vmPath = path.join(this.utmDataDir, `${vmName}.utm`);
     const imagesDir = path.join(vmPath, 'Images');
     if (!fs.existsSync(imagesDir)) {
-      console.warn(`[VMService] Images directory missing for VM "${vmName}", skipping disk capacity check`);
+      console.warn(
+        `[VMService] Images directory missing for VM "${vmName}", skipping disk capacity check`
+      );
       return;
     }
 
-    const diskImages = fs.readdirSync(imagesDir).filter(name => name.toLowerCase().endsWith('.img'));
+    const diskImages = fs
+      .readdirSync(imagesDir)
+      .filter(name => name.toLowerCase().endsWith('.img'));
     if (diskImages.length === 0) {
-      console.warn(`[VMService] No disk images found for VM "${vmName}", skipping disk capacity check`);
+      console.warn(
+        `[VMService] No disk images found for VM "${vmName}", skipping disk capacity check`
+      );
       return;
     }
 
@@ -574,7 +606,9 @@ export class VMService {
         const stats = fs.statSync(diskImagePath);
         const logicalSize = stats.size;
         if (logicalSize >= minBytes) {
-          console.log(`[VMService] Disk image "${diskImage}" already meets capacity (${(logicalSize / 1024 / 1024 / 1024).toFixed(2)}GB)`);
+          console.log(
+            `[VMService] Disk image "${diskImage}" already meets capacity (${(logicalSize / 1024 / 1024 / 1024).toFixed(2)}GB)`
+          );
           continue;
         }
 
@@ -583,7 +617,10 @@ export class VMService {
         );
         await this.ensureDiskImageSize(diskImagePath, minSizeGB);
       } catch (error) {
-        console.warn(`[VMService] Failed to verify or resize disk image "${diskImagePath}":`, error);
+        console.warn(
+          `[VMService] Failed to verify or resize disk image "${diskImagePath}":`,
+          error
+        );
       }
     }
   };
@@ -608,7 +645,7 @@ export class VMService {
    * Generate a UUID for VM identification
    */
   private generateUUID(): string {
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
       const r = (Math.random() * 16) | 0;
       const v = c === 'x' ? r : (r & 0x3) | 0x8;
       return v.toString(16);
@@ -685,7 +722,7 @@ export class VMService {
       } else if (typeof obj === 'boolean') {
         return `${indent}<${obj ? 'true' : 'false'}/>`;
       } else if (Array.isArray(obj)) {
-        const items = obj.map((item) => objectToXml(item, indent + '  ')).join('\n');
+        const items = obj.map(item => objectToXml(item, indent + '  ')).join('\n');
         return `${indent}<array>\n${items}\n${indent}</array>`;
       } else if (typeof obj === 'object' && obj !== null) {
         const entries = Object.entries(obj)
@@ -700,7 +737,6 @@ export class VMService {
 
     return plistHeader + '\n' + objectToXml(config) + plistFooter;
   }
-
 
   /**
    * Check if dedicated VM is ready (has Aglit AI and Chrome installed)
@@ -787,7 +823,9 @@ export class VMService {
       }
 
       console.log(`[VMService] Shared folder setup complete. Host path: ${hostAglitPath}`);
-      console.log('[VMService] VM will mount this at /media/aglit-ai (Linux) or ~/aglit-ai (macOS)');
+      console.log(
+        '[VMService] VM will mount this at /media/aglit-ai (Linux) or ~/aglit-ai (macOS)'
+      );
     } catch (error: any) {
       console.error('[VMService] Failed to setup shared folder:', error);
       throw new Error(`Failed to setup shared folder: ${error.message}`);
@@ -797,7 +835,11 @@ export class VMService {
   /**
    * Copy release artifacts and user data into the shared .aglit-ai directory for VM access
    */
-  async prepareDistributionArtifacts(): Promise<{ path: string; bundleCopied: boolean; userDataCopied: boolean } | null> {
+  async prepareDistributionArtifacts(): Promise<{
+    path: string;
+    bundleCopied: boolean;
+    userDataCopied: boolean;
+  } | null> {
     const hostAglitPath = PathManager.getUserDataPath();
     const distributionPath = path.join(hostAglitPath, 'vm-distribution');
     const releaseDir = path.join(this.projectRoot, 'release');
@@ -872,7 +914,13 @@ export class VMService {
         const userDataTarget = path.join(distributionPath, 'aglit-ai-user-data');
         fs.mkdirSync(userDataTarget, { recursive: true });
 
-        const excludeTopLevel = new Set<string>(['vm-distribution', 'python-venvs', 'browser-sessions', 'logs', 'backups']);
+        const excludeTopLevel = new Set<string>([
+          'vm-distribution',
+          'python-venvs',
+          'browser-sessions',
+          'logs',
+          'backups',
+        ]);
         const copiedEntries: string[] = [];
 
         const entries = fs.readdirSync(userDataSource, { withFileTypes: true });
@@ -925,7 +973,9 @@ export class VMService {
       }
 
       if (!bundleCopied && !userDataCopied) {
-        console.warn('[VMService] Nothing to sync to VM distribution (no bundle or user data found).');
+        console.warn(
+          '[VMService] Nothing to sync to VM distribution (no bundle or user data found).'
+        );
         return null;
       }
 
@@ -947,7 +997,10 @@ export class VMService {
         try {
           fs.rmSync(preservedBundle.tempDir, { recursive: true, force: true });
         } catch (cleanupError) {
-          console.warn('[VMService] Failed to cleanup preserved bundle temp directory:', cleanupError);
+          console.warn(
+            '[VMService] Failed to cleanup preserved bundle temp directory:',
+            cleanupError
+          );
         }
       }
     }
@@ -1030,10 +1083,7 @@ export class VMService {
    * Detect whether macOS virtualization permission toggle is enabled (macOS 13+)
    */
   async isMacVirtualizationPermissionEnabled(): Promise<boolean | undefined> {
-    const preferenceDomains = [
-      'com.apple.Virtualization',
-      'com.apple.security.virtualization',
-    ];
+    const preferenceDomains = ['com.apple.Virtualization', 'com.apple.security.virtualization'];
 
     for (const domain of preferenceDomains) {
       try {
@@ -1052,7 +1102,9 @@ export class VMService {
       }
     }
 
-    console.info('[VMService] Virtualization permission toggle not detected via defaults read (may not be required on this macOS version)');
+    console.info(
+      '[VMService] Virtualization permission toggle not detected via defaults read (may not be required on this macOS version)'
+    );
     return undefined;
   }
 
@@ -1085,7 +1137,14 @@ export class VMService {
       const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
       const sshPort = await this.resolveSshPort(sshPortOverride);
 
-      const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+      const sshOptionsParts = [
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=no',
+        '-p',
+        String(sshPort),
+      ];
       if (!password) {
         sshOptionsParts.push('-o', 'BatchMode=yes');
       }
@@ -1105,7 +1164,15 @@ export class VMService {
 
       await runSSH('mkdir -p ~/.aglit-ai');
 
-      const rsyncShellParts = ['ssh', '-p', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      const rsyncShellParts = [
+        'ssh',
+        '-p',
+        String(sshPort),
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=no',
+      ];
       if (!password) {
         rsyncShellParts.push('-o', 'BatchMode=yes');
       }
@@ -1209,7 +1276,14 @@ export class VMService {
     const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
     const sshPort = await this.resolveSshPort(sshPortOverride);
 
-    const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+    const sshOptionsParts = [
+      '-o',
+      'ConnectTimeout=10',
+      '-o',
+      'StrictHostKeyChecking=no',
+      '-p',
+      String(sshPort),
+    ];
     if (!password) {
       sshOptionsParts.push('-o', 'BatchMode=yes');
     }
@@ -1231,14 +1305,8 @@ export class VMService {
     const dirsToCreate = new Set<string>();
     for (const item of existingItems) {
       const remoteDir =
-        item.type === 'directory'
-          ? item.remotePath
-          : path.posix.dirname(item.remotePath);
-      if (
-        remoteDir &&
-        remoteDir.length > 0 &&
-        remoteDir !== remoteHomeDir
-      ) {
+        item.type === 'directory' ? item.remotePath : path.posix.dirname(item.remotePath);
+      if (remoteDir && remoteDir.length > 0 && remoteDir !== remoteHomeDir) {
         dirsToCreate.add(remoteDir);
       }
     }
@@ -1250,7 +1318,15 @@ export class VMService {
       await runSSH(mkdirCommand);
     }
 
-    const rsyncShellParts = ['ssh', '-p', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+    const rsyncShellParts = [
+      'ssh',
+      '-p',
+      String(sshPort),
+      '-o',
+      'ConnectTimeout=10',
+      '-o',
+      'StrictHostKeyChecking=no',
+    ];
     if (!password) {
       rsyncShellParts.push('-o', 'BatchMode=yes');
     }
@@ -1319,7 +1395,15 @@ export class VMService {
           ? path.join(os.homedir(), privateKeyPath.slice(1))
           : privateKeyPath;
       const sshPort = await this.resolveSshPort(sshPortOverride);
-      const rsyncShellParts = ['ssh', '-p', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      const rsyncShellParts = [
+        'ssh',
+        '-p',
+        String(sshPort),
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=no',
+      ];
       if (!password) {
         rsyncShellParts.push('-o', 'BatchMode=yes');
       }
@@ -1373,8 +1457,12 @@ export class VMService {
       try {
         await execAsync('which fswatch');
       } catch {
-        console.warn('[VMService] fswatch not installed. Install it from https://emcrisostomo.github.io/fswatch/ or via your system package manager.');
-        throw new Error('fswatch is required for auto-sync. Install it from https://emcrisostomo.github.io/fswatch/ or your system package manager.');
+        console.warn(
+          '[VMService] fswatch not installed. Install it from https://emcrisostomo.github.io/fswatch/ or via your system package manager.'
+        );
+        throw new Error(
+          'fswatch is required for auto-sync. Install it from https://emcrisostomo.github.io/fswatch/ or your system package manager.'
+        );
       }
 
       // Create a background process that watches for changes and syncs
@@ -1506,7 +1594,10 @@ export class VMService {
         return Math.max(1, Math.floor(configuredPort));
       }
     } catch (error) {
-      console.warn('[VMService] Unable to resolve SSH port from settings, defaulting to 22:', error);
+      console.warn(
+        '[VMService] Unable to resolve SSH port from settings, defaulting to 22:',
+        error
+      );
     }
 
     return 22;
@@ -1543,9 +1634,10 @@ export class VMService {
     }
 
     try {
-      const resolvedPrivateKeyPath = privateKeyPath && privateKeyPath.startsWith('~')
-        ? path.join(os.homedir(), privateKeyPath.slice(1))
-        : privateKeyPath;
+      const resolvedPrivateKeyPath =
+        privateKeyPath && privateKeyPath.startsWith('~')
+          ? path.join(os.homedir(), privateKeyPath.slice(1))
+          : privateKeyPath;
 
       const sshPort = await this.resolveSshPort(sshPortOverride);
 
@@ -1582,7 +1674,15 @@ export class VMService {
       await runSSH(`rm -rf ${shellQuote(remoteAppDir)}`);
 
       const escapeDoubleQuotes = (value: string) => value.replace(/"/g, '\\"');
-      const rsyncShellParts = ['ssh', '-p', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      const rsyncShellParts = [
+        'ssh',
+        '-p',
+        String(sshPort),
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=no',
+      ];
       if (!password) {
         rsyncShellParts.push('-o', 'BatchMode=yes');
       }
@@ -1661,7 +1761,14 @@ export class VMService {
       const remoteLaunchAgentsDir = `${remoteHome}/Library/LaunchAgents`;
       const launchAgentsDir = `${username}@${vmIP}:${remoteLaunchAgentsDir}`;
       const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-      const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+      const sshOptionsParts = [
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=no',
+        '-p',
+        String(sshPort),
+      ];
       if (!password) {
         sshOptionsParts.push('-o', 'BatchMode=yes');
       }
@@ -1679,7 +1786,14 @@ export class VMService {
         await execAsync(withPassword(sshCommand));
       };
 
-      const scpOptions = ['-P', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      const scpOptions = [
+        '-P',
+        String(sshPort),
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=no',
+      ];
       if (!password) {
         scpOptions.push('-o', 'BatchMode=yes');
       }
@@ -1747,7 +1861,14 @@ WantedBy=default.target`;
       const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
       const sshPort = await this.resolveSshPort(sshPortOverride);
 
-      const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+      const sshOptionsParts = [
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=no',
+        '-p',
+        String(sshPort),
+      ];
       if (!password) {
         sshOptionsParts.push('-o', 'BatchMode=yes');
       }
@@ -1766,7 +1887,14 @@ WantedBy=default.target`;
       };
 
       // Copy service file to VM
-      const scpOptions = ['-P', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      const scpOptions = [
+        '-P',
+        String(sshPort),
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=no',
+      ];
       if (!password) {
         scpOptions.push('-o', 'BatchMode=yes');
       }
@@ -1784,7 +1912,7 @@ WantedBy=default.target`;
         `mv /tmp/aglit-ai.service ~/.config/systemd/user/`,
         `systemctl --user daemon-reload`,
         `systemctl --user enable aglit-ai.service`,
-        `systemctl --user start aglit-ai.service`
+        `systemctl --user start aglit-ai.service`,
       ].join(' && ');
 
       await runSSH(installCmds);
@@ -1819,8 +1947,8 @@ WantedBy=default.target`;
         error instanceof Error
           ? error.message
           : typeof error?.stderr === 'string'
-          ? error.stderr
-          : String(error ?? 'Unknown error');
+            ? error.stderr
+            : String(error ?? 'Unknown error');
       throw new Error(`Failed to build desktop bundle via npm run package: ${reason}`);
     }
   }
@@ -1842,9 +1970,10 @@ WantedBy=default.target`;
 
     try {
       const sshPort = await this.resolveSshPort();
-      const remotePort = typeof remotePortOverride === 'number' && Number.isFinite(remotePortOverride)
-        ? Math.max(1, Math.floor(remotePortOverride))
-        : 49117;
+      const remotePort =
+        typeof remotePortOverride === 'number' && Number.isFinite(remotePortOverride)
+          ? Math.max(1, Math.floor(remotePortOverride))
+          : 49117;
 
       // Step 1: Install the latest bundled app
       await this.installAppInVM(vmId, vmIP, username, password, privateKeyPath, sshPort);
@@ -1862,7 +1991,15 @@ WantedBy=default.target`;
       }
 
       try {
-        await this.launchAglitDesktopApp(vmId, vmIP, username, password, osType, privateKeyPath, sshPort);
+        await this.launchAglitDesktopApp(
+          vmId,
+          vmIP,
+          username,
+          password,
+          osType,
+          privateKeyPath,
+          sshPort
+        );
         await this.waitForRemoteAgentInVM(
           vmId,
           vmIP,
@@ -1938,7 +2075,14 @@ WantedBy=default.target`;
         : privateKeyPath;
     const sshPort = await this.resolveSshPort(sshPortOverride);
     const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-    const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+    const sshOptionsParts = [
+      '-o',
+      'ConnectTimeout=10',
+      '-o',
+      'StrictHostKeyChecking=no',
+      '-p',
+      String(sshPort),
+    ];
     if (!password) {
       sshOptionsParts.push('-o', 'BatchMode=yes');
     }
@@ -1986,9 +2130,7 @@ WantedBy=default.target`;
     const diagnostics: string[] = [];
 
     try {
-      const { stdout } = await runSSHWithResult(
-        'launchctl list | grep ai.aglit.desktop || true'
-      );
+      const { stdout } = await runSSHWithResult('launchctl list | grep ai.aglit.desktop || true');
       if (stdout && stdout.trim().length > 0) {
         diagnostics.push(`launchctl list:\n${stdout.trim()}`);
       } else {
@@ -2003,9 +2145,7 @@ WantedBy=default.target`;
         'tail -n 120 /tmp/aglit-ai-launch.log 2>/dev/null || true'
       );
       if (stdout && stdout.trim().length > 0) {
-        diagnostics.push(
-          `launch log tail:\n${this.truncateLog(stdout.trim(), 2000)}`
-        );
+        diagnostics.push(`launch log tail:\n${this.truncateLog(stdout.trim(), 2000)}`);
       } else {
         diagnostics.push('launch log tail: (no output)');
       }
@@ -2041,7 +2181,14 @@ WantedBy=default.target`;
 
     const sshPort = await this.resolveSshPort(sshPortOverride);
     const shellQuote = (value: string) => `'${value.replace(/'/g, `'\''`)}'`;
-    const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+    const sshOptionsParts = [
+      '-o',
+      'ConnectTimeout=10',
+      '-o',
+      'StrictHostKeyChecking=no',
+      '-p',
+      String(sshPort),
+    ];
     if (!password) {
       sshOptionsParts.push('-o', 'BatchMode=yes');
     }

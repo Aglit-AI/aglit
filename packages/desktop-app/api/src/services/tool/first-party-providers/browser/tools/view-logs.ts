@@ -1,10 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
-import {
-  BrowserConsoleLogSnapshot,
-  BrowserService,
-} from '../../../../core/browser-service';
+import { BrowserConsoleLogSnapshot, BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
@@ -19,7 +16,7 @@ const LEVEL_SYMBOLS: Record<string, string> = {
   trace: '🔍',
 };
 
-@injectable()
+@singleton()
 export class ViewBrowserLogsTool extends BaseBrowserTool {
   public readonly browserStreamLabel = 'Developer Console';
 
@@ -61,7 +58,8 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       properties: {
         sessionId: {
           type: 'string',
-          description: 'Existing browser session to inspect (defaults to the active session for the agent).',
+          description:
+            'Existing browser session to inspect (defaults to the active session for the agent).',
         },
         page: {
           type: 'number',
@@ -88,7 +86,8 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
         },
         includeArguments: {
           type: 'boolean',
-          description: 'Include serialized console arguments in the response (may increase output size).',
+          description:
+            'Include serialized console arguments in the response (may increase output size).',
           default: false,
         },
         forceOpenConsole: {
@@ -205,10 +204,7 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     };
   }
 
-  private buildErrorResult(
-    message: string,
-    meta?: Record<string, unknown>
-  ): CallToolResult {
+  private buildErrorResult(message: string, meta?: Record<string, unknown>): CallToolResult {
     return {
       content: [
         {
@@ -222,7 +218,10 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     };
   }
 
-  private renderLogsMarkdown(snapshot: BrowserConsoleLogSnapshot, includeArguments: boolean): string {
+  private renderLogsMarkdown(
+    snapshot: BrowserConsoleLogSnapshot,
+    includeArguments: boolean
+  ): string {
     const { entries, countsByLevel, file } = snapshot;
     const levelSummary = this.formatLevelSummary(countsByLevel);
     const filePath =
@@ -242,7 +241,9 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
 
     const entryLines =
       entries.length > 0
-        ? entries.map((entry, index) => this.formatLogEntry(entry, index, includeArguments)).join('\n\n')
+        ? entries
+            .map((entry, index) => this.formatLogEntry(entry, index, includeArguments))
+            .join('\n\n')
         : '_No console logs captured for this session yet._';
 
     return `${headerLines.join('\n')}\n\n${entryLines}`;
@@ -276,10 +277,7 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       entry.message?.trim().length ? entry.message.trim() : '_no message_'
     }`;
 
-    const detailLines = [
-      `  - Time: ${entry.timestamp}`,
-      `  - Index: ${entry.index}`,
-    ];
+    const detailLines = [`  - Time: ${entry.timestamp}`, `  - Index: ${entry.index}`];
 
     if (entry.location) {
       detailLines.push(`  - Location: ${entry.location}`);

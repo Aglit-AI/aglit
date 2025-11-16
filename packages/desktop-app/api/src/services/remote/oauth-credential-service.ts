@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteAccessService } from './remote-access-service';
 
@@ -27,7 +27,7 @@ export interface AgentOAuthConfig {
   remoteAccess: AgentRemoteAccess;
 }
 
-@injectable()
+@singleton()
 export class OAuthCredentialService {
   private credentials: Map<string, AgentOAuthConfig> = new Map();
   private baseUrl: string;
@@ -73,7 +73,7 @@ export class OAuthCredentialService {
       clientSecret,
       authorizationUrl: `${baseUrl}/authorize`,
       tokenUrl: `${baseUrl}/token`,
-      generatedAt: new Date()
+      generatedAt: new Date(),
     };
 
     // Store credentials
@@ -81,8 +81,8 @@ export class OAuthCredentialService {
       agentId,
       remoteAccess: {
         enabled: false,
-        allowedUsers: []
-      }
+        allowedUsers: [],
+      },
     };
 
     config.remoteAccess.oauthCredentials = credentials;
@@ -104,8 +104,8 @@ export class OAuthCredentialService {
         agentId,
         remoteAccess: {
           enabled: true,
-          allowedUsers: []
-        }
+          allowedUsers: [],
+        },
       };
     }
 
@@ -113,7 +113,9 @@ export class OAuthCredentialService {
 
     // Use existing credentials or generate new ones if they don't exist
     if (!config.remoteAccess.oauthCredentials) {
-      console.log(`🔐 [OAUTH-CREDS] No existing credentials found for agent ${agentId}, generating new ones`);
+      console.log(
+        `🔐 [OAUTH-CREDS] No existing credentials found for agent ${agentId}, generating new ones`
+      );
       config.remoteAccess.oauthCredentials = await this.generateCredentials(agentId);
     } else {
       console.log(`✅ [OAUTH-CREDS] Reusing existing credentials for agent ${agentId}`);
@@ -189,7 +191,7 @@ export class OAuthCredentialService {
     return {
       enabled: enabled, // Use the actual remote access status
       oauthCredentials: config?.remoteAccess.oauthCredentials,
-      allowedUsers: config?.remoteAccess.allowedUsers || []
+      allowedUsers: config?.remoteAccess.allowedUsers || [],
     };
   }
 
@@ -203,8 +205,8 @@ export class OAuthCredentialService {
         agentId,
         remoteAccess: {
           enabled: false,
-          allowedUsers: []
-        }
+          allowedUsers: [],
+        },
       };
     }
 
@@ -215,14 +217,14 @@ export class OAuthCredentialService {
       config.remoteAccess.allowedUsers[existingIndex] = {
         email,
         description,
-        addedAt: new Date()
+        addedAt: new Date(),
       };
     } else {
       // Add new user
       config.remoteAccess.allowedUsers.push({
         email,
         description,
-        addedAt: new Date()
+        addedAt: new Date(),
       });
     }
 
@@ -290,9 +292,13 @@ export class OAuthCredentialService {
         for (const [agentId, config] of Object.entries(saved)) {
           const agentConfig = config as AgentOAuthConfig;
           if (agentConfig.remoteAccess.oauthCredentials) {
-            agentConfig.remoteAccess.oauthCredentials.generatedAt = new Date(agentConfig.remoteAccess.oauthCredentials.generatedAt);
+            agentConfig.remoteAccess.oauthCredentials.generatedAt = new Date(
+              agentConfig.remoteAccess.oauthCredentials.generatedAt
+            );
             if (agentConfig.remoteAccess.oauthCredentials.lastUsed) {
-              agentConfig.remoteAccess.oauthCredentials.lastUsed = new Date(agentConfig.remoteAccess.oauthCredentials.lastUsed);
+              agentConfig.remoteAccess.oauthCredentials.lastUsed = new Date(
+                agentConfig.remoteAccess.oauthCredentials.lastUsed
+              );
             }
           }
           agentConfig.remoteAccess.allowedUsers.forEach(user => {
@@ -324,7 +330,9 @@ export class OAuthCredentialService {
   /**
    * Auto-generate OAuth credentials for all agents during app installation
    */
-  async autoGenerateCredentialsForAllAgents(agentIds: string[]): Promise<Record<string, OAuthCredentials>> {
+  async autoGenerateCredentialsForAllAgents(
+    agentIds: string[]
+  ): Promise<Record<string, OAuthCredentials>> {
     const generatedCredentials: Record<string, OAuthCredentials> = {};
 
     for (const agentId of agentIds) {
@@ -341,7 +349,9 @@ export class OAuthCredentialService {
       generatedCredentials[agentId] = credentials;
     }
 
-    console.log(`🚀 [OAUTH-CREDS] Auto-generated OAuth credentials for ${Object.keys(generatedCredentials).length} agents`);
+    console.log(
+      `🚀 [OAUTH-CREDS] Auto-generated OAuth credentials for ${Object.keys(generatedCredentials).length} agents`
+    );
     return generatedCredentials;
   }
 
@@ -353,7 +363,7 @@ export class OAuthCredentialService {
       'executive-assistant',
       'source-verifier-agent',
       'software-engineer-agent',
-      'root-agent'
+      'root-agent',
     ];
 
     return await this.autoGenerateCredentialsForAllAgents(defaultAgentIds);
@@ -372,9 +382,13 @@ export class OAuthCredentialService {
       if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
         // Use the proper hashed subdomain URL instead of the default base URL
         effectiveBaseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai/`;
-        console.log(`🔗 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with subdomain: ${effectiveBaseUrl}`);
+        console.log(
+          `🔗 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with subdomain: ${effectiveBaseUrl}`
+        );
       } else {
-        console.log(`🔧 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with default base: ${effectiveBaseUrl}`);
+        console.log(
+          `🔧 [OAUTH-CREDS] Refreshing URLs for agent ${agentId} with default base: ${effectiveBaseUrl}`
+        );
       }
 
       config.remoteAccess.oauthCredentials.authorizationUrl = `${effectiveBaseUrl}/authorize`;
@@ -403,7 +417,9 @@ export class OAuthCredentialService {
         if (remoteMapping && remoteMapping.enabled && remoteMapping.subdomainHash) {
           // Use the proper hashed subdomain URL instead of the provided base URL
           effectiveBaseUrl = `https://${remoteMapping.subdomainHash}.aglit.ai/`;
-          console.log(`🔗 [OAUTH-CREDS] Using hashed subdomain URL for agent ${agentId}: ${effectiveBaseUrl}`);
+          console.log(
+            `🔗 [OAUTH-CREDS] Using hashed subdomain URL for agent ${agentId}: ${effectiveBaseUrl}`
+          );
         }
 
         config.remoteAccess.oauthCredentials.authorizationUrl = `${effectiveBaseUrl}/authorize`;

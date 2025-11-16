@@ -6,7 +6,7 @@ import {
   SetupStatus,
   ToolExecutionOptions,
 } from '@aglit-ai/types';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { updateSessionProfiles } from '../../../../utils/session-config-utils';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
@@ -42,7 +42,7 @@ import { ViewBrowserLogsTool } from './tools/view-logs';
 import { BrowserVisualAnalysisTool } from './tools/visual-analysis';
 import { SetInputFilesTool } from './tools/set-input-files';
 
-@injectable()
+@singleton()
 export class BrowserProvider {
   name = 'browser';
   requiresAuth = false;

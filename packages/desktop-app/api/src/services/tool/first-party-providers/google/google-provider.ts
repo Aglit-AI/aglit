@@ -3,16 +3,26 @@
  * Unified provider for all Google services with standardized setup system
  */
 
-import { CallToolResult, OAuthSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
-import { injectable } from 'tsyringe';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  CallToolResult,
+  OAuthSetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+} from '@aglit-ai/types';
+import { singleton } from 'tsyringe';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { GoogleAuthProvider } from './google-auth';
 import { googleDriveListTool } from './google-drive-list';
 import { googleDriveReadTool } from './google-drive-read';
 import { gmailListTool } from './google-gmail-list';
 import { gmailSendTool } from './google-gmail-send';
 
-@injectable()
+@singleton()
 export class GoogleProvider {
   name = 'google-workspace';
   requiresAuth = true;
@@ -71,26 +81,30 @@ export class GoogleProvider {
 
     if (!toolInstance) {
       return {
-        content: [{
-          type: 'text',
-          text: `Unknown Google tool: ${toolName}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Unknown Google tool: ${toolName}`,
+          },
+        ],
+        isError: true,
       };
     }
 
     if (!userConnection || !userConnection.tokens) {
       return {
-        content: [{
-          type: 'text',
-          text: `Google authentication required for ${toolName}. Please authenticate with your Google account first.`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Google authentication required for ${toolName}. Please authenticate with your Google account first.`,
+          },
+        ],
         isError: true,
         _meta: {
           error: 'AUTHENTICATION_REQUIRED',
           authRequired: true,
-          provider: 'google'
-        }
+          provider: 'google',
+        },
       };
     }
 
@@ -101,16 +115,18 @@ export class GoogleProvider {
       console.error(`❌ [GOOGLE-PROVIDER] Tool execution failed: ${toolName}`, error);
 
       return {
-        content: [{
-          type: 'text',
-          text: `Google tool execution failed: ${error instanceof Error ? error.message : String(error)}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Google tool execution failed: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ],
         isError: true,
         _meta: {
           toolName,
           provider: this.name,
-          error: error instanceof Error ? error.message : String(error)
-        }
+          error: error instanceof Error ? error.message : String(error),
+        },
       };
     }
   }
@@ -181,7 +197,7 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
 
         // Google Meet
         'https://www.googleapis.com/auth/meetings.space.created',
-        'https://www.googleapis.com/auth/meetings.space.readonly'
+        'https://www.googleapis.com/auth/meetings.space.readonly',
       ],
       authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
       tokenUrl: 'https://oauth2.googleapis.com/token',
@@ -192,8 +208,8 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
         'Ensure redirect URI matches exactly (including http vs https)',
         'Verify OAuth client credentials are correct',
         'Check if scopes are approved in OAuth consent screen',
-        'Try using an incognito browser window for authentication'
-      ]
+        'Try using an incognito browser window for authentication',
+      ],
     };
   }
 
@@ -207,13 +223,15 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
           isConfigured: false,
           isAuthenticated: false,
           lastChecked: new Date(),
-          errors: ['Google OAuth credentials not configured. Please set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables.']
+          errors: [
+            'Google OAuth credentials not configured. Please set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables.',
+          ],
         };
       }
 
       // Check if user has authenticated (requires context with userId)
       let isAuthenticated = false;
-      let connectionInfo: Record<string, any> = {};
+      const connectionInfo: Record<string, any> = {};
 
       if (context?.userId) {
         // This would check the OAuth manager for existing connections
@@ -231,16 +249,16 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
           'Google Calendar API access',
           'Google Contacts API access',
           'Google Docs/Sheets/Slides API access',
-          'Google Meet API access'
+          'Google Meet API access',
         ],
-        connectionInfo
+        connectionInfo,
       };
     } catch (error) {
       return {
         isConfigured: false,
         isAuthenticated: false,
         lastChecked: new Date(),
-        errors: [error instanceof Error ? error.message : 'Unknown setup check error']
+        errors: [error instanceof Error ? error.message : 'Unknown setup check error'],
       };
     }
   }
@@ -253,15 +271,17 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
         return {
           success: false,
           message: 'Google OAuth credentials not configured',
-          errors: ['Please configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables'],
+          errors: [
+            'Please configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables',
+          ],
           nextSteps: [
             'Create a Google Cloud Project',
             'Enable Google APIs (Gmail, Drive, Calendar, etc.)',
             'Create OAuth 2.0 credentials',
             'Set environment variables GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET',
-            'Configure redirect URI in Google Cloud Console'
+            'Configure redirect URI in Google Cloud Console',
           ],
-          status
+          status,
         };
       }
 
@@ -280,9 +300,9 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
         nextSteps: [
           'Click the authentication link to connect your Google account',
           'Grant permissions for the requested scopes',
-          'Return to the application to complete setup'
+          'Return to the application to complete setup',
         ],
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
@@ -290,7 +310,7 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
         success: false,
         message: `Failed to initiate Google setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -304,7 +324,7 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
           success: false,
           message: 'Authorization code required to complete setup',
           errors: ['Missing authorization code from OAuth callback'],
-          status: await this.checkSetupStatus(context)
+          status: await this.checkSetupStatus(context),
         };
       }
 
@@ -313,7 +333,7 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
           success: false,
           message: 'Google auth provider not initialized',
           errors: ['Setup must be initiated first'],
-          status: await this.checkSetupStatus(context)
+          status: await this.checkSetupStatus(context),
         };
       }
 
@@ -328,23 +348,25 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
 
       return {
         success: true,
-        message: 'Google Workspace setup completed successfully! You now have access to Gmail, Drive, Calendar, and other Google services.',
+        message:
+          'Google Workspace setup completed successfully! You now have access to Gmail, Drive, Calendar, and other Google services.',
         status: {
           ...status,
           isAuthenticated: true,
           connectionInfo: {
             scopes: tokenData.scopes,
-            expiresAt: tokenData.expiresAt
-          }
-        }
+            expiresAt: tokenData.expiresAt,
+          },
+        },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown setup completion error';
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown setup completion error';
       return {
         success: false,
         message: `Failed to complete Google setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -365,8 +387,8 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
         status: {
           ...status,
           isAuthenticated: false,
-          connectionInfo: {}
-        }
+          connectionInfo: {},
+        },
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
@@ -374,7 +396,7 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
         success: false,
         message: `Failed to reset Google setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }

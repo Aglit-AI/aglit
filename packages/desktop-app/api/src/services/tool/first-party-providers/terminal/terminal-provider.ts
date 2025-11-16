@@ -12,14 +12,18 @@ import {
   SetupStatus,
   ToolExecutionOptions,
 } from '@aglit-ai/types';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { updateSessionProfiles } from '../../../../utils/session-config-utils';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { DesktopService } from '../../../core/desktop-service';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { FileUpdateTool } from './tools/file-update-tool';
@@ -30,7 +34,7 @@ import { TerminalSnapshotTool } from './tools/snapshot';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
 
-@injectable()
+@singleton()
 export class TerminalProvider {
   name = 'terminal';
   requiresAuth = false;
@@ -51,7 +55,7 @@ export class TerminalProvider {
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 120000, // 2 minutes default for terminal commands
       maxConcurrentExecutions: 10, // Allow multiple terminal operations concurrently
-      cleanupInterval: 300000 // 5 minutes cleanup interval
+      cleanupInterval: 300000, // 5 minutes cleanup interval
     });
 
     // Register all terminal tools dynamically, passing DesktopService to tools that need it
@@ -64,10 +68,12 @@ export class TerminalProvider {
       CloseTerminalTool,
       { class: ViewTerminalTool, params: [desktopService] },
       // Snapshot tool for session state recreation
-      { class: TerminalSnapshotTool, params: [desktopService] }
+      { class: TerminalSnapshotTool, params: [desktopService] },
     ]);
 
-    logger.log(`🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`);
+    logger.log(
+      `🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`
+    );
   }
 
   /**
@@ -85,7 +91,7 @@ export class TerminalProvider {
           throw new Error('Tool class is undefined');
         }
 
-        // Handle injectable tools (like OpenTerminalTool) vs regular tools
+        // Handle singleton tools (like OpenTerminalTool) vs regular tools
         let tool;
         if (ToolClass === OpenTerminalTool) {
           // Use dependency injection for OpenTerminalTool
@@ -96,21 +102,33 @@ export class TerminalProvider {
         }
 
         // Validate that tool implements the terminal tool interface properly
-        if (!tool.name || !tool.id || !tool.description || !tool.inputSchema || typeof tool.execute !== 'function') {
-          throw new Error(`Tool ${ToolClass.name} does not implement terminal tool interface properly. Missing: ${[
-            !tool.name && 'name',
-            !tool.id && 'id',
-            !tool.description && 'description',
-            !tool.inputSchema && 'inputSchema',
-            typeof tool.execute !== 'function' && 'execute method'
-          ].filter(Boolean).join(', ')
-            }`);
+        if (
+          !tool.name ||
+          !tool.id ||
+          !tool.description ||
+          !tool.inputSchema ||
+          typeof tool.execute !== 'function'
+        ) {
+          throw new Error(
+            `Tool ${ToolClass.name} does not implement terminal tool interface properly. Missing: ${[
+              !tool.name && 'name',
+              !tool.id && 'id',
+              !tool.description && 'description',
+              !tool.inputSchema && 'inputSchema',
+              typeof tool.execute !== 'function' && 'execute method',
+            ]
+              .filter(Boolean)
+              .join(', ')}`
+          );
         }
 
         this.tools.set(tool.id, tool);
         // logger.log(`✅ [TerminalProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
-        console.error(`❌ [TerminalProvider] Failed to register tool ${(ToolClass as any)?.name || 'unknown'}:`, error);
+        console.error(
+          `❌ [TerminalProvider] Failed to register tool ${(ToolClass as any)?.name || 'unknown'}:`,
+          error
+        );
         throw error; // Fail fast - don't allow improperly implemented tools
       }
     }
@@ -119,7 +137,10 @@ export class TerminalProvider {
   /**
    * Get terminal profile from agent security configuration or user override
    */
-  private async getTerminalProfileFromAgent(context?: ToolExecutionContext, userSpecifiedProfile?: string): Promise<string | undefined> {
+  private async getTerminalProfileFromAgent(
+    context?: ToolExecutionContext,
+    userSpecifiedProfile?: string
+  ): Promise<string | undefined> {
     // If user explicitly specified a profile, use that
     if (userSpecifiedProfile) {
       return userSpecifiedProfile;
@@ -134,7 +155,10 @@ export class TerminalProvider {
         const agent = await AgentManagementService.getAgent(context.agentId);
         profileId = agent?.securityConfig?.terminalProfileId;
       } catch (error) {
-        console.warn(`⚠️ [TerminalProvider] Failed to get agent security config for ${context?.agentId}:`, error);
+        console.warn(
+          `⚠️ [TerminalProvider] Failed to get agent security config for ${context?.agentId}:`,
+          error
+        );
       }
     }
 
@@ -149,23 +173,32 @@ export class TerminalProvider {
         profileId = activeProfile?.id || noSandboxProfile?.id || profiles[0]?.id;
 
         if (profileId) {
-          logger.log(`🖥️ [TerminalProvider] Using fallback terminal profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`);
+          logger.log(
+            `🖥️ [TerminalProvider] Using fallback terminal profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`
+          );
         }
       } catch (fallbackError) {
-        console.warn('⚠️ [TerminalProvider] Failed to determine fallback terminal profile:', fallbackError);
+        console.warn(
+          '⚠️ [TerminalProvider] Failed to determine fallback terminal profile:',
+          fallbackError
+        );
       }
     }
 
     return profileId;
   }
 
-  async callTool(toolName: string, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async callTool(
+    toolName: string,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       // Extract execution options from args
       const executionOptions: ToolExecutionOptions = {
         run_in_background: args.run_in_background,
         timeout_ms: args.timeout_ms,
-        process_id: args.process_id
+        process_id: args.process_id,
       };
 
       // Remove execution options from tool args
@@ -183,24 +216,35 @@ export class TerminalProvider {
       }
 
       // Get terminal profile from agent configuration or user override
-      const terminalProfileId = await this.getTerminalProfileFromAgent(context, toolArgs.terminalProfileId);
+      const terminalProfileId = await this.getTerminalProfileFromAgent(
+        context,
+        toolArgs.terminalProfileId
+      );
 
       // Load terminal profile settings if profile ID is provided
       if (terminalProfileId) {
         try {
           const profile = await this.terminalProfileService.getProfile(terminalProfileId);
           if (profile?.settings) {
-            logger.log(`🔒 [TerminalProvider] Applying terminal profile ${terminalProfileId} settings`);
+            logger.log(
+              `🔒 [TerminalProvider] Applying terminal profile ${terminalProfileId} settings`
+            );
             // Add profile settings to context for terminal service to use
             // We use type assertion here as the context is extensible via toolContext
             (context as any).terminalProfileSettings = profile.settings;
           }
         } catch (profileError) {
-          console.warn(`⚠️ [TerminalProvider] Failed to load terminal profile ${terminalProfileId}:`, profileError);
+          console.warn(
+            `⚠️ [TerminalProvider] Failed to load terminal profile ${terminalProfileId}:`,
+            profileError
+          );
         }
 
         if (context?.agentId && context?.sessionId) {
-          const sessionPath = this.sessionManager.getSessionPath(context.agentId, context.sessionId);
+          const sessionPath = this.sessionManager.getSessionPath(
+            context.agentId,
+            context.sessionId
+          );
           await updateSessionProfiles(sessionPath, { terminalProfileId });
         }
       }
@@ -225,20 +269,22 @@ export class TerminalProvider {
             ...executionOptions,
             sessionId: context?.sessionId,
             agentId: context?.agentId,
-            timeout_ms: executionOptions.timeout_ms || 120000 // 2 minutes default
+            timeout_ms: executionOptions.timeout_ms || 120000, // 2 minutes default
           }
         );
 
         return {
-          content: [{
-            type: 'text',
-            text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}`
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}`,
+            },
+          ],
           isError: false,
           _meta: {
             backgroundExecution: execution,
-            executionId: execution.id
-          }
+            executionId: execution.id,
+          },
         };
       }
 
@@ -250,19 +296,22 @@ export class TerminalProvider {
         result?._meta &&
         typeof (result._meta as Record<string, any>).terminalId === 'string'
       ) {
-        (context as ToolExecutionContext).terminalId = (result._meta as Record<string, any>).terminalId;
+        (context as ToolExecutionContext).terminalId = (
+          result._meta as Record<string, any>
+        ).terminalId;
       }
 
       return result;
-
     } catch (error: any) {
       console.error(`❌ [TerminalProvider] Error in ${toolName}:`, error);
       return {
-        content: [{
-          type: 'text',
-          text: `Error executing ${toolName}: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Error executing ${toolName}: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
     }
   }
@@ -272,7 +321,7 @@ export class TerminalProvider {
     const toolsList = Array.from(this.tools.values()).map(tool => ({
       name: tool.id, // Use tool id for consistency with agent tool lists
       description: tool.description,
-      inputSchema: tool.inputSchema
+      inputSchema: tool.inputSchema,
     }));
 
     return toolsList;
@@ -321,7 +370,12 @@ export class TerminalProvider {
     });
   }
 
-  async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     return await this.callTool(toolName, args, context);
   }
 
@@ -381,30 +435,31 @@ export class TerminalProvider {
       steps: [
         {
           title: 'Verify Shell Access',
-          description: 'Ensure your system shell (bash, zsh, cmd, PowerShell) is accessible and functioning',
-          optional: false
+          description:
+            'Ensure your system shell (bash, zsh, cmd, PowerShell) is accessible and functioning',
+          optional: false,
         },
         {
           title: 'Check Permissions',
           description: 'Verify the application has necessary permissions to execute commands',
-          optional: false
+          optional: false,
         },
         {
           title: 'Test Basic Commands',
           description: 'Try simple commands like "echo", "pwd", or "dir" to verify functionality',
-          optional: false
+          optional: false,
         },
         {
           title: 'Security Configuration',
           description: 'Review and configure any command restrictions or allowed directories',
-          optional: true
-        }
+          optional: true,
+        },
       ],
       verificationSteps: [
         'Execute a simple echo command',
         'Test working directory navigation',
         'Verify process management works correctly',
-        'Check timeout and security controls function properly'
+        'Check timeout and security controls function properly',
       ],
       troubleshootingSteps: [
         'Check if shell/terminal is accessible on your system',
@@ -414,8 +469,8 @@ export class TerminalProvider {
         'For timeout issues: adjust execution timeout settings',
         'For output issues: check if commands produce expected results manually',
         'For process hanging: verify cleanup mechanisms are working',
-        'Check system resources if commands are failing'
-      ]
+        'Check system resources if commands are failing',
+      ],
     };
   }
 
@@ -441,15 +496,15 @@ export class TerminalProvider {
           activeSessions,
           shellType: process.platform === 'win32' ? 'cmd/PowerShell' : 'bash/zsh',
           platform: process.platform,
-          availableTerminalApps: ['terminal', 'iterm2', 'system']
-        }
+          availableTerminalApps: ['terminal', 'iterm2', 'system'],
+        },
       };
     } catch (error) {
       return {
         isConfigured: false,
         isAuthenticated: false,
         lastChecked: new Date(),
-        errors: [error instanceof Error ? error.message : 'Unknown terminal setup error']
+        errors: [error instanceof Error ? error.message : 'Unknown terminal setup error'],
       };
     }
   }
@@ -468,9 +523,9 @@ export class TerminalProvider {
             'Check if your system shell is accessible',
             'For Windows: ensure cmd or PowerShell is available',
             'For macOS/Linux: ensure bash or zsh is accessible',
-            'Try running the application with appropriate permissions'
+            'Try running the application with appropriate permissions',
           ],
-          status
+          status,
         };
       }
 
@@ -481,9 +536,9 @@ export class TerminalProvider {
           'Try executing a simple command like "echo Hello World"',
           'Test process management with a longer-running command',
           'Explore file system operations through terminal tools',
-          'Configure any specific security or timeout settings as needed'
+          'Configure any specific security or timeout settings as needed',
         ],
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
@@ -491,7 +546,7 @@ export class TerminalProvider {
         success: false,
         message: `Failed to verify terminal setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -511,21 +566,21 @@ export class TerminalProvider {
             success: false,
             message: 'Terminal functionality test failed',
             errors: ['Basic command execution is not working'],
-            status
+            status,
           };
         }
 
         return {
           success: true,
           message: 'Terminal operations setup verified successfully! Command execution is ready.',
-          status
+          status,
         };
       } catch (error) {
         return {
           success: false,
           message: 'Terminal functionality test failed',
           errors: [error instanceof Error ? error.message : 'Unknown test error'],
-          status: await this.checkSetupStatus(context)
+          status: await this.checkSetupStatus(context),
         };
       }
     } catch (error) {
@@ -534,7 +589,7 @@ export class TerminalProvider {
         success: false,
         message: `Failed to complete terminal setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -548,8 +603,9 @@ export class TerminalProvider {
 
       return {
         success: true,
-        message: 'Terminal operations have been reset. All terminal sessions have been closed and tools are ready for use.',
-        status
+        message:
+          'Terminal operations have been reset. All terminal sessions have been closed and tools are ready for use.',
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
@@ -557,7 +613,7 @@ export class TerminalProvider {
         success: false,
         message: `Failed to reset terminal setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }

@@ -5,7 +5,7 @@ import EventEmitter from 'events';
 import type { Application } from 'express';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -301,7 +301,7 @@ function isChildProcess(process: ManagedTunnelProcess | null): process is ChildP
  * Also manages remote tunnel connectivity (TryCloudflare by default) for secure MCP connections.
  * Consolidates what was previously split between SubdomainMappingService and RemoteAccessService.
  */
-@injectable()
+@singleton()
 export class RemoteAccessService extends EventEmitter {
   // Per-agent tunnel management properties
   private agentTunnels: Map<
@@ -1158,9 +1158,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private normalizeSnapshotsBySession(
-    record?:
-      | Record<string, Record<string, PersistedStreamSnapshot | null | undefined>>
-      | null
+    record?: Record<string, Record<string, PersistedStreamSnapshot | null | undefined>> | null
   ): Record<string, Record<string, PersistedStreamSnapshot>> {
     const result: Record<string, Record<string, PersistedStreamSnapshot>> = {};
     if (!record) {
@@ -1177,10 +1175,7 @@ export class RemoteAccessService extends EventEmitter {
         continue;
       }
 
-      const nestedEntries = value as Record<
-        string,
-        PersistedStreamSnapshot | null | undefined
-      >;
+      const nestedEntries = value as Record<string, PersistedStreamSnapshot | null | undefined>;
       for (const [streamId, snapshotValue] of Object.entries(nestedEntries)) {
         const normalizedSnapshot = this.normalizePersistedSnapshot(snapshotValue ?? undefined);
         if (!normalizedSnapshot) {
@@ -1324,8 +1319,13 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Handle OAuth request for resolved agent (public method for main.ts)
    * Also handles MCP discovery endpoints at root level
-  */
-  public async handleOAuthRequest(agentId: string, req: any, res: any, next: any): Promise<boolean> {
+   */
+  public async handleOAuthRequest(
+    agentId: string,
+    req: any,
+    res: any,
+    next: any
+  ): Promise<boolean> {
     let oauthRouter = this.getAgentOAuthRouter(agentId);
     if (!oauthRouter) {
       try {
@@ -1958,9 +1958,7 @@ export class RemoteAccessService extends EventEmitter {
         : this.normalizeThemeCss(updates.customThemeCss);
 
     const previousRequireApiKey =
-      typeof mapping.publicRequireApiKey === 'boolean'
-        ? mapping.publicRequireApiKey
-        : true;
+      typeof mapping.publicRequireApiKey === 'boolean' ? mapping.publicRequireApiKey : true;
 
     const normalizedMapping = this.applyMappingDefaults({ ...mapping });
 
@@ -2049,10 +2047,7 @@ export class RemoteAccessService extends EventEmitter {
 
     let flushAfterSave = false;
 
-    const snapshotEquals = (
-      a: PersistedStreamSnapshot,
-      b: PersistedStreamSnapshot
-    ): boolean => {
+    const snapshotEquals = (a: PersistedStreamSnapshot, b: PersistedStreamSnapshot): boolean => {
       if (a === b) {
         return true;
       }
@@ -2176,8 +2171,7 @@ export class RemoteAccessService extends EventEmitter {
           target === 'browser' &&
           (nextSnapshot.kind === 'video' ||
             (nextSnapshot.metadata &&
-              typeof (nextSnapshot.metadata as Record<string, unknown>).recordingPath ===
-                'string'))
+              typeof (nextSnapshot.metadata as Record<string, unknown>).recordingPath === 'string'))
         ) {
           flushAfterSave = true;
         }
@@ -2195,13 +2189,19 @@ export class RemoteAccessService extends EventEmitter {
 
     const preferences = this.normalizeChatPreferences(updatedMapping.chatStreamPreferences);
     if (!preferences.showBrowserStream) {
-      if (updatedMapping.browserSnapshotsBySession && Object.keys(updatedMapping.browserSnapshotsBySession).length > 0) {
+      if (
+        updatedMapping.browserSnapshotsBySession &&
+        Object.keys(updatedMapping.browserSnapshotsBySession).length > 0
+      ) {
         updatedMapping.browserSnapshotsBySession = {};
         dirty = true;
       }
     }
     if (!preferences.showTerminalStream) {
-      if (updatedMapping.terminalSnapshotsBySession && Object.keys(updatedMapping.terminalSnapshotsBySession).length > 0) {
+      if (
+        updatedMapping.terminalSnapshotsBySession &&
+        Object.keys(updatedMapping.terminalSnapshotsBySession).length > 0
+      ) {
         updatedMapping.terminalSnapshotsBySession = {};
         dirty = true;
       }
@@ -3071,10 +3071,7 @@ export class RemoteAccessService extends EventEmitter {
       const message =
         error instanceof Error ? error.message : 'Unknown fetch error while contacting service';
       this.log(`⚠️ [Worker] Management service request failed: ${message}`);
-      throw new RegistrationError(
-        `Verification service unreachable: ${message}`,
-        true
-      );
+      throw new RegistrationError(`Verification service unreachable: ${message}`, true);
     }
 
     verboseLog(`🔗 [Worker] Response status: ${response.status} ${response.statusText}`);
@@ -3397,10 +3394,7 @@ export class RemoteAccessService extends EventEmitter {
       verboseLog(`💾 [RemoteAccess] Saved remote access mapping for agent: ${agentId}`);
       pending.resolve();
     } catch (error) {
-      console.error(
-        `❌ [RemoteAccess] Failed to save mapping for agent ${agentId}:`,
-        error
-      );
+      console.error(`❌ [RemoteAccess] Failed to save mapping for agent ${agentId}:`, error);
       pending.reject(error);
     }
   }
@@ -3659,9 +3653,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       if (orphanedCount > 0) {
-        verboseLog(
-          `✅ [RemoteAccess] Cleaned up ${orphanedCount} orphaned remote access mappings`
-        );
+        verboseLog(`✅ [RemoteAccess] Cleaned up ${orphanedCount} orphaned remote access mappings`);
       } else {
         verboseLog(`✅ [RemoteAccess] No orphaned remote access mappings found`);
       }
@@ -3729,9 +3721,7 @@ export class RemoteAccessService extends EventEmitter {
           void this.cleanupAgentTunnel(agentId);
         }
       } catch (error) {
-        verboseLog(
-          `🔍 [Tunnel] Previous PID ${existing.process.pid} is dead, creating new tunnel`
-        );
+        verboseLog(`🔍 [Tunnel] Previous PID ${existing.process.pid} is dead, creating new tunnel`);
         // Clean up dead tunnel entry
         void this.cleanupAgentTunnel(agentId);
       }
@@ -4204,7 +4194,9 @@ export class RemoteAccessService extends EventEmitter {
           this.userRemoteAccessTunnel?.info?.url &&
           this.normalizeTunnelHostname(this.userRemoteAccessTunnel.info.url);
         if (currentUrl === hostname && this.userRemoteAccessTunnel?.info?.lastHeartbeat) {
-          const lastHeartbeatTime = new Date(this.userRemoteAccessTunnel.info.lastHeartbeat).getTime();
+          const lastHeartbeatTime = new Date(
+            this.userRemoteAccessTunnel.info.lastHeartbeat
+          ).getTime();
           const timeSinceHeartbeat = Date.now() - lastHeartbeatTime;
           skipNetworkCheck = timeSinceHeartbeat < HEALTH_CHECK_INTERVAL_MS;
           if (skipNetworkCheck) {

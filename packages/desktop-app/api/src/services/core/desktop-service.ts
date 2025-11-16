@@ -1,4 +1,4 @@
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -38,7 +38,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
  * Desktop Service - Manages desktop automation state and utilities
  * Uses platform-specific automation implementations via the IDesktopAutomation interface
  */
-@injectable()
+@singleton()
 export class DesktopService {
   private recordings: Map<string, RecordingState> = new Map();
   private readonly activeDesktopStreams = new Set<string>();

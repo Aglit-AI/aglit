@@ -1,7 +1,7 @@
-import { injectable } from 'tsyringe';
+import { singleton } from 'tsyringe';
 import { VMProfile } from '@aglit-ai/types';
 
-@injectable()
+@singleton()
 export class VMProfileService {
   private profiles: Map<string, VMProfile> = new Map();
 
@@ -20,23 +20,23 @@ export class VMProfileService {
           cpu: 2,
           memory: 2048, // 2GB
           vram: 128,
-          disk: 20 * 1024 // 20GB in MB
+          disk: 20 * 1024, // 20GB in MB
         },
         network: {
           type: 'nat',
           natRules: [
             { name: 'ssh', protocol: 'tcp', hostPort: 2222, guestPort: 22 },
-            { name: 'web', protocol: 'tcp', hostPort: 8080, guestPort: 80 }
-          ]
+            { name: 'web', protocol: 'tcp', hostPort: 8080, guestPort: 80 },
+          ],
         },
         boot: {
           order: ['disk', 'dvd', 'none', 'none'],
           acpi: true,
           ioapic: true,
-          pae: true
+          pae: true,
         },
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       },
       {
         id: 'ubuntu-minimal',
@@ -47,22 +47,20 @@ export class VMProfileService {
           cpu: 1,
           memory: 1024, // 1GB
           vram: 64,
-          disk: 10 * 1024 // 10GB in MB
+          disk: 10 * 1024, // 10GB in MB
         },
         network: {
           type: 'nat',
-          natRules: [
-            { name: 'ssh', protocol: 'tcp', hostPort: 2223, guestPort: 22 }
-          ]
+          natRules: [{ name: 'ssh', protocol: 'tcp', hostPort: 2223, guestPort: 22 }],
         },
         boot: {
           order: ['disk', 'dvd', 'none', 'none'],
           acpi: true,
           ioapic: false,
-          pae: false
+          pae: false,
         },
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       },
       {
         id: 'ubuntu-secure',
@@ -73,19 +71,19 @@ export class VMProfileService {
           cpu: 1,
           memory: 1024, // 1GB
           vram: 64,
-          disk: 8 * 1024 // 8GB in MB
+          disk: 8 * 1024, // 8GB in MB
         },
         network: {
-          type: 'none' // No network access
+          type: 'none', // No network access
         },
         boot: {
           order: ['disk', 'dvd', 'none', 'none'],
           acpi: true,
           ioapic: false,
-          pae: false
+          pae: false,
         },
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       },
       {
         id: 'macos-dev',
@@ -96,24 +94,24 @@ export class VMProfileService {
           cpu: 4,
           memory: 8192, // 8GB (macOS needs more RAM)
           vram: 512,
-          disk: 80 * 1024 // 80GB in MB (macOS needs more space)
+          disk: 80 * 1024, // 80GB in MB (macOS needs more space)
         },
         network: {
           type: 'nat',
           natRules: [
             { name: 'ssh', protocol: 'tcp', hostPort: 2224, guestPort: 22 },
             { name: 'vnc', protocol: 'tcp', hostPort: 5900, guestPort: 5900 },
-            { name: 'xcode-server', protocol: 'tcp', hostPort: 20300, guestPort: 20300 }
-          ]
+            { name: 'xcode-server', protocol: 'tcp', hostPort: 20300, guestPort: 20300 },
+          ],
         },
         boot: {
           order: ['disk', 'dvd', 'none', 'none'],
           acpi: true,
           ioapic: true,
-          pae: true
+          pae: true,
         },
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       },
       {
         id: 'windows-dev',
@@ -124,24 +122,24 @@ export class VMProfileService {
           cpu: 4,
           memory: 4096, // 4GB
           vram: 256,
-          disk: 50 * 1024 // 50GB in MB
+          disk: 50 * 1024, // 50GB in MB
         },
         network: {
           type: 'nat',
           natRules: [
             { name: 'rdp', protocol: 'tcp', hostPort: 3389, guestPort: 3389 },
-            { name: 'web', protocol: 'tcp', hostPort: 8081, guestPort: 80 }
-          ]
+            { name: 'web', protocol: 'tcp', hostPort: 8081, guestPort: 80 },
+          ],
         },
         boot: {
           order: ['disk', 'dvd', 'none', 'none'],
           acpi: true,
           ioapic: true,
-          pae: true
+          pae: true,
         },
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      }
+        updatedAt: new Date().toISOString(),
+      },
     ];
 
     defaultProfiles.forEach(profile => {
@@ -157,14 +155,17 @@ export class VMProfileService {
       ...profile,
       id,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
     };
 
     this.profiles.set(id, newProfile);
     return id;
   }
 
-  async updateProfile(profileId: string, updates: Partial<Omit<VMProfile, 'id' | 'createdAt'>>): Promise<void> {
+  async updateProfile(
+    profileId: string,
+    updates: Partial<Omit<VMProfile, 'id' | 'createdAt'>>
+  ): Promise<void> {
     const existingProfile = this.profiles.get(profileId);
     if (!existingProfile) {
       throw new Error(`Profile not found: ${profileId}`);
@@ -175,7 +176,7 @@ export class VMProfileService {
       ...updates,
       id: profileId, // Ensure ID cannot be changed
       createdAt: existingProfile.createdAt, // Preserve creation time
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date().toISOString(),
     };
 
     this.profiles.set(profileId, updatedProfile);
@@ -222,7 +223,10 @@ export class VMProfileService {
     return defaultProfiles;
   }
 
-  async createFromTemplate(templateName: string, customizations: Partial<VMProfile>): Promise<string> {
+  async createFromTemplate(
+    templateName: string,
+    customizations: Partial<VMProfile>
+  ): Promise<string> {
     let templateProfile: VMProfile | undefined;
 
     // Find template by name or ID
@@ -242,7 +246,7 @@ export class VMProfileService {
       ...templateProfile,
       ...customizations,
       name: customizations.name || `${templateProfile.name} (Copy)`,
-      description: customizations.description || `Copy of ${templateProfile.description}`
+      description: customizations.description || `Copy of ${templateProfile.description}`,
     };
 
     // Remove ID fields so createProfile generates new ones
@@ -251,7 +255,9 @@ export class VMProfileService {
     return this.createProfile(profileWithoutIds);
   }
 
-  async validateProfile(profile: Omit<VMProfile, 'id' | 'createdAt' | 'updatedAt'>): Promise<string[]> {
+  async validateProfile(
+    profile: Omit<VMProfile, 'id' | 'createdAt' | 'updatedAt'>
+  ): Promise<string[]> {
     const errors: string[] = [];
 
     // Validate name
@@ -261,9 +267,20 @@ export class VMProfileService {
 
     // Validate OS type
     const validOSTypes = [
-      'Ubuntu_64', 'Ubuntu32', 'Windows10_64', 'Windows10', 'Windows11_64',
-      'Windows7_64', 'Windows7', 'MacOS_64', 'RedHat_64', 'RedHat',
-      'Debian_64', 'Debian', 'Fedora_64', 'Fedora'
+      'Ubuntu_64',
+      'Ubuntu32',
+      'Windows10_64',
+      'Windows10',
+      'Windows11_64',
+      'Windows7_64',
+      'Windows7',
+      'MacOS_64',
+      'RedHat_64',
+      'RedHat',
+      'Debian_64',
+      'Debian',
+      'Fedora_64',
+      'Fedora',
     ];
 
     if (!validOSTypes.includes(profile.ostype)) {
@@ -331,7 +348,7 @@ export class VMProfileService {
     return this.createProfile({
       ...sourceProfile,
       name: newName,
-      description: `Clone of ${sourceProfile.name}`
+      description: `Clone of ${sourceProfile.name}`,
     });
   }
 
@@ -345,10 +362,11 @@ export class VMProfileService {
     const lowerQuery = query.toLowerCase();
 
     return Array.from(this.profiles.values())
-      .filter(profile =>
-        profile.name.toLowerCase().includes(lowerQuery) ||
-        (profile.description && profile.description.toLowerCase().includes(lowerQuery)) ||
-        profile.ostype.toLowerCase().includes(lowerQuery)
+      .filter(
+        profile =>
+          profile.name.toLowerCase().includes(lowerQuery) ||
+          (profile.description && profile.description.toLowerCase().includes(lowerQuery)) ||
+          profile.ostype.toLowerCase().includes(lowerQuery)
       )
       .map(profile => ({ ...profile }));
   }

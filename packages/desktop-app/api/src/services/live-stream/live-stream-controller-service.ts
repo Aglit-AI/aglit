@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 
@@ -141,7 +141,7 @@ interface PersistParams {
   snapshot: StreamSnapshotPayload;
 }
 
-@injectable()
+@singleton()
 export class LiveStreamControllerService {
   private static readonly MAX_TERMINAL_SNAPSHOT_CHARS = 200_000;
 

@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { analyzeImageAttachment } from '../../common/capture-analysis-helper';
@@ -14,7 +14,7 @@ const FORMAT_MIME_TYPE: Record<string, string> = {
   jpeg: 'image/jpeg',
 };
 
-@injectable()
+@singleton()
 export class BrowserVisualAnalysisTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);

@@ -1,4 +1,4 @@
-import { injectable, container } from 'tsyringe';
+import { singleton, container } from 'tsyringe';
 import { exec, execFile } from 'child_process';
 import { nativeImage, type NativeImage, type Screen } from 'electron';
 import { promisify } from 'util';
@@ -108,7 +108,7 @@ interface CaptureHealthRecord {
   updatedAt: number;
 }
 
-@injectable()
+@singleton()
 export class DesktopCapturerService {
   private captureSessions: Map<string, CaptureSession> = new Map();
   private desktopCapturer: any = null;
@@ -448,7 +448,9 @@ export class DesktopCapturerService {
 
     let addedListenerDuringSetup = false;
     if (!session) {
-      console.log(`🎥 [DesktopCapturerService] Creating NEW capture session for window: ${sessionKey}`);
+      console.log(
+        `🎥 [DesktopCapturerService] Creating NEW capture session for window: ${sessionKey}`
+      );
 
       const placeholderSession: CaptureSession = {
         sessionKey,
@@ -498,20 +500,17 @@ export class DesktopCapturerService {
 
         const thumbnailSize = {
           width:
-            thumbnailWidth && thumbnailWidth > 0
-              ? Math.round(thumbnailWidth)
-              : fallbackSize.width,
+            thumbnailWidth && thumbnailWidth > 0 ? Math.round(thumbnailWidth) : fallbackSize.width,
           height:
             thumbnailHeight && thumbnailHeight > 0
               ? Math.round(thumbnailHeight)
               : fallbackSize.height,
         };
 
-        console.log(
-          `📐 [DesktopCapturerService] Window ${windowId} capture size`,
-          thumbnailSize,
-          { requestedWidth: options.width, requestedHeight: options.height }
-        );
+        console.log(`📐 [DesktopCapturerService] Window ${windowId} capture size`, thumbnailSize, {
+          requestedWidth: options.width,
+          requestedHeight: options.height,
+        });
 
         const numericMatch = windowId.match(/window:(\d+):/);
         const parsedNumericId = numericMatch ? Number.parseInt(numericMatch[1], 10) : undefined;
@@ -530,10 +529,7 @@ export class DesktopCapturerService {
           session.lastFocusAttempt = Date.now();
         }
 
-        console.log(
-          `📐 [DesktopCapturerService] Window ${windowId} capture size`,
-          thumbnailSize
-        );
+        console.log(`📐 [DesktopCapturerService] Window ${windowId} capture size`, thumbnailSize);
         await this.startCaptureLoop(session);
 
         verboseLog(`✅ [DesktopCapturerService] Capture session started for ${session.appName}`);
@@ -601,17 +597,17 @@ export class DesktopCapturerService {
     const format = options.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options.quality ?? DEFAULT_STREAM_CAPTURE_QUALITY);
     const thumbnailSize = this.resolveDisplayThumbnailSize(normalizedDisplayId, options);
-    console.log(
-      `📐 [DesktopCapturerService] Display ${displayKey} capture size`,
-      thumbnailSize,
-      { requested: options }
-    );
+    console.log(`📐 [DesktopCapturerService] Display ${displayKey} capture size`, thumbnailSize, {
+      requested: options,
+    });
 
     let session = this.captureSessions.get(sessionKey);
 
     let addedListenerDuringSetup = false;
     if (!session) {
-      console.log(`🎥 [DesktopCapturerService] Creating NEW capture session for display: ${displayKey}`);
+      console.log(
+        `🎥 [DesktopCapturerService] Creating NEW capture session for display: ${displayKey}`
+      );
 
       const placeholderSession: CaptureSession = {
         sessionKey,
@@ -830,7 +826,9 @@ export class DesktopCapturerService {
       }
 
       const frameStartTime = Date.now();
-      console.log(`🎬 [DesktopCapturerService] Starting capture for ${session.sessionKey} (frame ${session.frameCount})`);
+      console.log(
+        `🎬 [DesktopCapturerService] Starting capture for ${session.sessionKey} (frame ${session.frameCount})`
+      );
       this.logCaptureEvent(session, 'frame_start', {
         frame: session.frameCount,
       });
@@ -841,7 +839,10 @@ export class DesktopCapturerService {
         session.consecutiveFailures >= AUTO_FOCUS_FAILURE_THRESHOLD
       ) {
         const nowFocus = Date.now();
-        if (!session.lastFocusAttempt || nowFocus - session.lastFocusAttempt > AUTO_FOCUS_INTERVAL_MS) {
+        if (
+          !session.lastFocusAttempt ||
+          nowFocus - session.lastFocusAttempt > AUTO_FOCUS_INTERVAL_MS
+        ) {
           session.lastFocusAttempt = nowFocus;
           const focused = await this.focusWindowForCapture(
             session.bundleId,
@@ -862,7 +863,8 @@ export class DesktopCapturerService {
         // Removed redundant isWindowValid() check that was causing excessive window enumeration
 
         try {
-          const captureTypes: ('window' | 'screen')[] = session.targetType === 'display' ? ['screen'] : ['window'];
+          const captureTypes: ('window' | 'screen')[] =
+            session.targetType === 'display' ? ['screen'] : ['window'];
           const getSourcesStart = Date.now();
           const sources = await this.queueGetSources({
             types: captureTypes,
@@ -870,7 +872,9 @@ export class DesktopCapturerService {
             fetchWindowIcons: false,
           });
           const getSourcesDuration = Date.now() - getSourcesStart;
-          console.log(`⏱️  [DesktopCapturerService] getSources took ${getSourcesDuration}ms for ${session.sessionKey}`);
+          console.log(
+            `⏱️  [DesktopCapturerService] getSources took ${getSourcesDuration}ms for ${session.sessionKey}`
+          );
 
           // Log getSources results for diagnostics
           verboseLog(
@@ -897,11 +901,11 @@ export class DesktopCapturerService {
             );
           }
 
-            if (!source) {
-              session.consecutiveFailures++;
-              const shouldLogDetailedFailure =
-                session.consecutiveFailures === 1 ||
-                session.consecutiveFailures % EMPTY_FRAME_WARNING_THRESHOLD === 0;
+          if (!source) {
+            session.consecutiveFailures++;
+            const shouldLogDetailedFailure =
+              session.consecutiveFailures === 1 ||
+              session.consecutiveFailures % EMPTY_FRAME_WARNING_THRESHOLD === 0;
 
             if (shouldLogDetailedFailure) {
               console.warn(
@@ -954,7 +958,9 @@ export class DesktopCapturerService {
                   sourceName: source.name,
                   thumbnailExists: !!thumbnail,
                   thumbnailIsEmpty: thumbnail?.isEmpty(),
-                  thumbnailSize: thumbnailSize ? `${thumbnailSize.width}x${thumbnailSize.height}` : null,
+                  thumbnailSize: thumbnailSize
+                    ? `${thumbnailSize.width}x${thumbnailSize.height}`
+                    : null,
                   dataBufferSize,
                   consecutiveFailures: session.consecutiveFailures,
                   screenRecordingStatus,
@@ -980,7 +986,9 @@ export class DesktopCapturerService {
             const cliStart = Date.now();
             const cliFrameBuffer = await this.captureCliFrameBuffer(session);
             const cliDuration = Date.now() - cliStart;
-            console.log(`⏱️  [DesktopCapturerService] CLI fallback took ${cliDuration}ms for ${session.sessionKey}, success: ${!!cliFrameBuffer}`);
+            console.log(
+              `⏱️  [DesktopCapturerService] CLI fallback took ${cliDuration}ms for ${session.sessionKey}, success: ${!!cliFrameBuffer}`
+            );
             if (cliFrameBuffer) {
               session.consecutiveFailures = 0;
               session.suspendedUntil = undefined;
@@ -1037,7 +1045,7 @@ export class DesktopCapturerService {
             return;
           }
 
-    this.emitFrameFromBuffer(session, buffer);
+          this.emitFrameFromBuffer(session, buffer);
         } catch (captureError) {
           console.error('❌ [DesktopCapturerService] Frame capture error:', captureError);
           return;
@@ -1052,7 +1060,9 @@ export class DesktopCapturerService {
           const frameElapsedMs = Date.now() - frameStartTime;
           const delayMs = Math.max(0, captureIntervalMs - frameElapsedMs);
 
-          console.log(`⏱️  [DesktopCapturerService] Frame capture for ${session.sessionKey} took ${frameElapsedMs}ms total, next in ${delayMs}ms`);
+          console.log(
+            `⏱️  [DesktopCapturerService] Frame capture for ${session.sessionKey} took ${frameElapsedMs}ms total, next in ${delayMs}ms`
+          );
           session.captureInterval = setTimeout(captureFrame, delayMs) as any;
         }
       }
@@ -1062,7 +1072,9 @@ export class DesktopCapturerService {
       session.targetType === 'display'
         ? `display ${session.displayId}`
         : `window ${session.windowId ?? session.sessionKey}`;
-    verboseLog(`▶️  [DesktopCapturerService] Started atomic capture loop for ${captureLabel} (~1fps)`);
+    verboseLog(
+      `▶️  [DesktopCapturerService] Started atomic capture loop for ${captureLabel} (~1fps)`
+    );
 
     // Start first capture immediately
     captureFrame();
@@ -1680,20 +1692,19 @@ export class DesktopCapturerService {
     reason: string,
     details: Record<string, any> = {}
   ): void {
-    console.warn(
-      `⚠️ [DesktopCapturerService] Skipping CLI ${targetType} capture: ${reason}`,
-      {
-        ...details,
-        screenRecordingStatus: this.getScreenRecordingStatus(),
-      }
-    );
+    console.warn(`⚠️ [DesktopCapturerService] Skipping CLI ${targetType} capture: ${reason}`, {
+      ...details,
+      screenRecordingStatus: this.getScreenRecordingStatus(),
+    });
   }
 
   private isCliCaptureSupported(): boolean {
     return process.platform === 'darwin';
   }
 
-  getLatestFrame(sessionKey: string): { buffer: Buffer; format: 'webp' | 'jpeg' | 'png'; timestamp: number } | null {
+  getLatestFrame(
+    sessionKey: string
+  ): { buffer: Buffer; format: 'webp' | 'jpeg' | 'png'; timestamp: number } | null {
     return this.latestFrames.get(sessionKey) ?? null;
   }
 
@@ -2101,10 +2112,7 @@ export class DesktopCapturerService {
       reason,
       updatedAt: Date.now(),
     });
-    console.log(
-      '[DesktopCapture] health_update',
-      JSON.stringify({ sessionKey, status, reason })
-    );
+    console.log('[DesktopCapture] health_update', JSON.stringify({ sessionKey, status, reason }));
   }
 
   private logHealthSnapshot(): void {

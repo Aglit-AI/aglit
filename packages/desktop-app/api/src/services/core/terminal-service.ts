@@ -5,7 +5,7 @@ import { ChildProcess, exec, spawn } from 'child_process';
 import { promises as fs, existsSync, readdirSync, statSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
@@ -185,7 +185,7 @@ export interface TerminalExecutionResult {
   timedOut?: boolean;
 }
 
-@injectable()
+@singleton()
 export class TerminalService {
   private sessions: Map<string, TerminalSession> = new Map();
   private storageManager: FileStorageManager;

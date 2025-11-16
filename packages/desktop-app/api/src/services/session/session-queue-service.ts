@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import type { SessionQueuedMessage } from '@aglit-ai/types';
 
@@ -13,7 +13,7 @@ interface QueueFile {
 
 const QUEUE_FILENAME = 'queued-messages.json';
 
-@injectable()
+@singleton()
 export class SessionQueueService {
   private sessionManager: SessionManager;
 
@@ -107,10 +107,7 @@ export class SessionQueueService {
     };
   }
 
-  async claimNextPending(
-    agentId: string,
-    sessionId: string
-  ): Promise<SessionQueuedMessage | null> {
+  async claimNextPending(agentId: string, sessionId: string): Promise<SessionQueuedMessage | null> {
     const queuePath = this.getQueuePath(agentId, sessionId);
     const queue = await this.loadQueue(queuePath);
     const index = queue.items.findIndex(item => item.status === 'pending');

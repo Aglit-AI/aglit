@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
@@ -7,11 +7,9 @@ import { BrowserService } from '../../../../core/browser-service';
 /**
  * Close Tab tool - closes a specific tab in a browser session
  */
-@injectable()
+@singleton()
 export class CloseTabTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -51,14 +49,14 @@ export class CloseTabTool extends BaseBrowserTool {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default'
+          default: 'default',
         },
         tabIndex: {
           type: 'number',
-          description: 'Tab index to close (0-based). Use list_tabs to see available tab indices.'
-        }
+          description: 'Tab index to close (0-based). Use list_tabs to see available tab indices.',
+        },
       },
-      required: ['tabIndex']
+      required: ['tabIndex'],
     };
   }
 
@@ -72,7 +70,10 @@ export class CloseTabTool extends BaseBrowserTool {
     }
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
@@ -81,16 +82,18 @@ export class CloseTabTool extends BaseBrowserTool {
       const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `❌ No active browser session found for browserId "${browserId}". Use 'navigate' to create one before closing tabs.`
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `❌ No active browser session found for browserId "${browserId}". Use 'navigate' to create one before closing tabs.`,
+            },
+          ],
           isError: true,
           _meta: {
             action: 'close_tab',
             browserId,
             agentId,
-          }
+          },
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -103,9 +106,10 @@ export class CloseTabTool extends BaseBrowserTool {
       const tabs = await this.browserService.getAllPages(sessionId);
 
       const summary: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `🗑️ **Tab Closed**
+        content: [
+          {
+            type: 'text',
+            text: `🗑️ **Tab Closed**
 
 **Closed Tab**: ${args.tabIndex}
 **Remaining Tabs**: ${result.remainingPages}
@@ -114,8 +118,9 @@ export class CloseTabTool extends BaseBrowserTool {
 ${result.remainingPages > 0 ? 'Browser session continues with remaining tabs.' : 'All tabs have been closed.'}
 
 **Current Tabs**:
-${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} - ${tab.url}`).join('\n')}`
-        }],
+${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} - ${tab.url}`).join('\n')}`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
@@ -123,31 +128,33 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
           action: 'close',
           closedTabIndex: args.tabIndex,
           result,
-          tabs
-        }
+          tabs,
+        },
       };
       return {
         result: summary,
         sessionId,
-        captureUrl: session.page.url()
+        captureUrl: session.page.url(),
       };
     } catch (error) {
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Failed to close tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Failed to close tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           action: 'close_tab',
           browserId,
           agentId: args.agentId || context?.agentId,
-        }
+        },
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

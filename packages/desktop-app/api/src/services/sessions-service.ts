@@ -13,7 +13,7 @@ import {
 } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { AgentManagementService } from './agent/agent-management-service';
 import { FileStorageManager } from './core/file-storage-manager';
 import { readSessionConfig } from '../utils/session-config-utils';
@@ -52,7 +52,7 @@ interface FileStreamHistoryEntry {
  * Service for scanning filesystem session directories and reconstructing
  * conversation history from tool execution logs and conversation.jsonl files.
  */
-@injectable()
+@singleton()
 export class SessionsService {
   private lastScanTime: Date | null = null;
   private agentNameCache: Map<string, string> = new Map();

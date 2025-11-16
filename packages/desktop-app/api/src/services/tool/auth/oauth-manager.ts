@@ -1,10 +1,10 @@
 import { AuthProvider, AuthState, UserConnection } from '@aglit-ai/types';
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../../core/file-storage-manager';
 
-@injectable()
+@singleton()
 export class OAuthManager extends EventEmitter {
   private authStates: Map<string, AuthState> = new Map();
   private userConnections: Map<string, UserConnection[]> = new Map();
@@ -48,7 +48,7 @@ export class OAuthManager extends EventEmitter {
       userId,
       redirectUrl,
       createdAt: new Date(),
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000) // 10 minutes
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000), // 10 minutes
     };
 
     this.authStates.set(state, authState);
@@ -86,13 +86,15 @@ export class OAuthManager extends EventEmitter {
         tokens,
         metadata: {},
         createdAt: new Date(),
-        updatedAt: new Date()
+        updatedAt: new Date(),
       };
 
       // Store the connection
       const userConnections = this.userConnections.get(connection.userId) || [];
       // Remove existing connection for this provider
-      const filteredConnections = userConnections.filter(c => c.providerId !== authState.providerId);
+      const filteredConnections = userConnections.filter(
+        c => c.providerId !== authState.providerId
+      );
       filteredConnections.push(connection);
       this.userConnections.set(connection.userId, filteredConnections);
 
@@ -103,7 +105,9 @@ export class OAuthManager extends EventEmitter {
       this.authStates.delete(state);
 
       this.emit('connection:created', connection);
-      console.log(`Created connection for user ${connection.userId} with provider ${provider.name}`);
+      console.log(
+        `Created connection for user ${connection.userId} with provider ${provider.name}`
+      );
 
       return connection;
     } catch (error) {
@@ -167,7 +171,11 @@ export class OAuthManager extends EventEmitter {
     return this.generateAuthUrl(provider, userId);
   }
 
-  async handleCallbackForProvider(provider: string, code: string, state: string): Promise<UserConnection> {
+  async handleCallbackForProvider(
+    provider: string,
+    code: string,
+    state: string
+  ): Promise<UserConnection> {
     return this.handleCallback(state, code);
   }
 
@@ -190,7 +198,10 @@ export class OAuthManager extends EventEmitter {
           this.userConnections.set(userId, connections);
         }
 
-        const totalConnections = Object.values(allConnections).reduce((sum, conns) => sum + conns.length, 0);
+        const totalConnections = Object.values(allConnections).reduce(
+          (sum, conns) => sum + conns.length,
+          0
+        );
         console.log(`Loaded ${totalConnections} OAuth connections from storage`);
       }
     } catch (error) {

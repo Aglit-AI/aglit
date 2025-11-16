@@ -1,12 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { TerminalService } from '../../../../core/terminal-service';
 import { SessionManager } from '../../../../core/session-manager';
 import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 
-@injectable()
+@singleton()
 export class OpenTerminalTool {
   constructor(
     @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService,
@@ -42,15 +42,17 @@ export class OpenTerminalTool {
       properties: {
         workingDirectory: {
           type: 'string',
-          description: 'Optional starting working directory. Defaults to home directory or terminal profile setting.'
+          description:
+            'Optional starting working directory. Defaults to home directory or terminal profile setting.',
         },
         headless: {
           type: 'boolean',
-          description: 'Deprecated. Visible terminals are no longer supported; the session will always run headless.',
-          default: true
-        }
+          description:
+            'Deprecated. Visible terminals are no longer supported; the session will always run headless.',
+          default: true,
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -60,7 +62,11 @@ export class OpenTerminalTool {
     }
   }
 
-  async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    terminalService: TerminalService,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       this.validateArgs(args);
 
@@ -69,11 +75,13 @@ export class OpenTerminalTool {
       const sessionId = context?.sessionId;
       if (!sessionId) {
         return {
-          content: [{
-            type: 'text',
-            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.',
+            },
+          ],
+          isError: true,
         };
       }
 
@@ -100,7 +108,9 @@ export class OpenTerminalTool {
             context.agentId,
             context.sessionId
           );
-          console.log(`🔍 [OpenTerminalTool] Resolved working directory from session path: ${resolvedWorkingDirectory}`);
+          console.log(
+            `🔍 [OpenTerminalTool] Resolved working directory from session path: ${resolvedWorkingDirectory}`
+          );
         } catch (pathError) {
           console.warn(
             '⚠️ [OpenTerminalTool] Failed to resolve session working directory:',
@@ -110,13 +120,21 @@ export class OpenTerminalTool {
       }
 
       // Only override with explicit directory if provided AND not '.' (which means "use default")
-      if (typeof args.workingDirectory === 'string' && args.workingDirectory.trim().length > 0 && args.workingDirectory !== '.') {
+      if (
+        typeof args.workingDirectory === 'string' &&
+        args.workingDirectory.trim().length > 0 &&
+        args.workingDirectory !== '.'
+      ) {
         resolvedWorkingDirectory = args.workingDirectory;
-        console.log(`🔍 [OpenTerminalTool] Using explicit working directory from args: ${resolvedWorkingDirectory}`);
+        console.log(
+          `🔍 [OpenTerminalTool] Using explicit working directory from args: ${resolvedWorkingDirectory}`
+        );
       }
 
       if (!resolvedWorkingDirectory) {
-        console.warn('⚠️ [OpenTerminalTool] No working directory resolved, terminal will use process.cwd()');
+        console.warn(
+          '⚠️ [OpenTerminalTool] No working directory resolved, terminal will use process.cwd()'
+        );
       }
 
       const securityOptions: any = {
@@ -159,7 +177,9 @@ export class OpenTerminalTool {
         // IMPORTANT: Don't override workingDirectory if we already resolved it from session path
         // Profile workingDirectory should only be used if no explicit directory was provided
         if (securitySettings.workingDirectory && !resolvedWorkingDirectory) {
-          console.log(`🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`);
+          console.log(
+            `🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`
+          );
           securityOptions.workingDirectory = securitySettings.workingDirectory;
         }
       } else if (args.terminalProfileId) {
@@ -181,7 +201,9 @@ export class OpenTerminalTool {
               securityOptions.allowedReadDirectories = [...securitySettings.allowedReadDirectories];
             }
             if (securitySettings.allowedWriteDirectories) {
-              securityOptions.allowedWriteDirectories = [...securitySettings.allowedWriteDirectories];
+              securityOptions.allowedWriteDirectories = [
+                ...securitySettings.allowedWriteDirectories,
+              ];
             }
             if (securitySettings.environmentVariables) {
               securityOptions.environmentVariables = {
@@ -198,7 +220,9 @@ export class OpenTerminalTool {
             // IMPORTANT: Don't override workingDirectory if we already resolved it from session path
             // Profile workingDirectory should only be used if no explicit directory was provided
             if (securitySettings.workingDirectory && !resolvedWorkingDirectory) {
-              console.log(`🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`);
+              console.log(
+                `🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`
+              );
               securityOptions.workingDirectory = securitySettings.workingDirectory;
             }
           }
@@ -210,9 +234,10 @@ export class OpenTerminalTool {
         }
       }
 
-      const terminalId = securityOptions.terminalId && typeof securityOptions.terminalId === 'string'
-        ? securityOptions.terminalId.trim()
-        : terminalService.generateTerminalId();
+      const terminalId =
+        securityOptions.terminalId && typeof securityOptions.terminalId === 'string'
+          ? securityOptions.terminalId.trim()
+          : terminalService.generateTerminalId();
       securityOptions.terminalId = terminalId;
 
       const session = await terminalService.getOrCreateSession(
@@ -235,7 +260,9 @@ export class OpenTerminalTool {
 
       // Final check after wait loop
       if (!terminalService.hasLiveSession(session.terminalId)) {
-        console.warn(`⚠️ [OpenTerminalTool] Terminal ${session.terminalId} may not be fully active yet`);
+        console.warn(
+          `⚠️ [OpenTerminalTool] Terminal ${session.terminalId} may not be fully active yet`
+        );
       }
 
       // Flush terminal session backlog to ensure persistence after terminal creation
@@ -247,9 +274,10 @@ export class OpenTerminalTool {
       const availableApps = ['terminal', 'iterm2', 'system'];
 
       const baseResult: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `🆔 **Terminal Session ID:** \`${session.sessionId}\`
+        content: [
+          {
+            type: 'text',
+            text: `🆔 **Terminal Session ID:** \`${session.sessionId}\`
 🆔 **Terminal ID:** \`${session.terminalId}\`
 
 ✅ Terminal session created successfully
@@ -269,8 +297,9 @@ Use this terminal ID with other terminal tools:
 
 Available terminal apps on this system: ${availableApps.join(', ')}
 
-💡 **Tip:** The terminal prompt and output will appear in the live stream below. Commands are executed immediately and output is shown in real-time.`
-        }],
+💡 **Tip:** The terminal prompt and output will appear in the live stream below. Commands are executed immediately and output is shown in real-time.`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId: session.sessionId,
@@ -281,8 +310,8 @@ Available terminal apps on this system: ${availableApps.join(', ')}
           headless: headless,
           browserProfile: browserProfile, // Include browserProfile from agent context for security section display
           agentId: context?.agentId,
-          terminalOpened: false
-        }
+          terminalOpened: false,
+        },
       };
 
       return augmentResultWithTerminalHistory(
@@ -295,9 +324,10 @@ Available terminal apps on this system: ${availableApps.join(', ')}
       console.error(`❌ [OpenTerminalTool] Error creating terminal session:`, error);
 
       return {
-        content: [{
-          type: 'text',
-          text: `**Terminal Session Creation Error**
+        content: [
+          {
+            type: 'text',
+            text: `**Terminal Session Creation Error**
 
 **Error:** ${error.message}
 
@@ -307,15 +337,16 @@ Available terminal apps on this system: ${availableApps.join(', ')}
 - Shell not available on system
 - Terminal app not installed
 
-Please check your configuration and try again.`
-        }],
+Please check your configuration and try again.`,
+          },
+        ],
         isError: true,
         _meta: {
           error: error.message,
           toolName: 'open_terminal',
           headless: true,
-          browserProfile: context?.toolContext?.securitySettings?.browserProfile
-        }
+          browserProfile: context?.toolContext?.securitySettings?.browserProfile,
+        },
       };
     }
   }

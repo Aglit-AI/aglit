@@ -4,7 +4,7 @@
  */
 
 import { AgentMemorySummary, CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
@@ -25,7 +25,7 @@ import { SuggestFollowUpTool } from './tools/suggest-followup-tool';
 import { CreateChatTool } from './tools/create-chat-tool';
 import { BaseTool } from '../base-tool';
 
-@injectable()
+@singleton()
 export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;

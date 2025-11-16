@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import {
   CreateTaskRequest,
@@ -10,7 +10,7 @@ import {
   TaskRunListResponse,
   TaskRunResponse,
   TaskStatus,
-  UpdateTaskRequest
+  UpdateTaskRequest,
 } from '@aglit-ai/types';
 
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -24,11 +24,9 @@ function ensureTaskId(id: string): TaskId {
   return id as TaskId;
 }
 
-@injectable()
+@singleton()
 export class TaskService {
-  constructor(
-    @inject('StorageManager') private readonly storageManager: FileStorageManager
-  ) {}
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
   private defaultTasksSeeded = false;
   private defaultTasksInitPromise: Promise<void> | null = null;
@@ -46,11 +44,15 @@ export class TaskService {
   }
 
   private sortTasks(tasks: Task[]): Task[] {
-    return [...tasks].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return [...tasks].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
   }
 
   private sortRuns(runs: TaskRun[]): TaskRun[] {
-    return [...runs].sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+    return [...runs].sort(
+      (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
+    );
   }
 
   private async ensureDefaultTasksSeeded(): Promise<void> {
@@ -62,9 +64,7 @@ export class TaskService {
       this.defaultTasksInitPromise = (async () => {
         try {
           const existingKeys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
-          const existingIds = new Set(
-            existingKeys.map(key => key.slice(TASK_KEY_PREFIX.length))
-          );
+          const existingIds = new Set(existingKeys.map(key => key.slice(TASK_KEY_PREFIX.length)));
 
           const defaults = createDefaultWorkflows();
           const seeded: string[] = [];
@@ -79,9 +79,7 @@ export class TaskService {
           }
 
           if (seeded.length > 0) {
-            console.log(
-              `✅ [TaskService] Seeded default workflows: ${seeded.join(', ')}`
-            );
+            console.log(`✅ [TaskService] Seeded default workflows: ${seeded.join(', ')}`);
           } else {
             console.log('ℹ️ [TaskService] Default workflows already present, skipping seed.');
           }
@@ -128,7 +126,7 @@ export class TaskService {
       frequency: 'once',
       startDate: isoDate,
       timeOfDay: '09:00',
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     };
   }
 
@@ -145,11 +143,11 @@ export class TaskService {
             agentId: '',
             promptTemplate: 'Describe the task that should be performed.',
             inputVariables: [],
-            handoffStrategy: 'append-to-chat'
-          }
-        }
+            handoffStrategy: 'append-to-chat',
+          },
+        },
       ],
-      edges: []
+      edges: [],
     };
   }
 
@@ -161,14 +159,15 @@ export class TaskService {
       id: ensureTaskId(id),
       name: payload.name || 'Untitled Task',
       description: payload.description || '',
-      categories: payload.categories && payload.categories.length > 0 ? [...new Set(payload.categories)] : [],
+      categories:
+        payload.categories && payload.categories.length > 0 ? [...new Set(payload.categories)] : [],
       status: payload.status ?? 'draft',
       trigger: payload.trigger ?? this.createDefaultTrigger(),
       sequence: payload.sequence ?? this.createDefaultSequence(),
       createdAt: now,
       updatedAt: now,
       lastRunAt: undefined,
-      nextRunAt: undefined
+      nextRunAt: undefined,
     };
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
@@ -189,19 +188,17 @@ export class TaskService {
       ...updates,
       // nextRunAt is allowed to be explicitly cleared with null
       nextRunAt:
-        updates.nextRunAt === undefined
-          ? existing.nextRunAt
-          : updates.nextRunAt ?? undefined,
+        updates.nextRunAt === undefined ? existing.nextRunAt : (updates.nextRunAt ?? undefined),
       categories:
         updates.categories === undefined
-          ? existing.categories ?? []
+          ? (existing.categories ?? [])
           : updates.categories.length > 0
             ? [...new Set(updates.categories)]
             : [],
       trigger: updates.trigger ?? existing.trigger,
       sequence: updates.sequence ?? existing.sequence,
       status: (updates.status ?? existing.status) as TaskStatus,
-      updatedAt: now
+      updatedAt: now,
     };
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), merged);
@@ -259,7 +256,7 @@ export class TaskService {
       errorDetails: partialRun.errorDetails,
       triggerSnapshot: partialRun.triggerSnapshot,
       actionSnapshot: partialRun.actionSnapshot,
-      logs: partialRun.logs ?? []
+      logs: partialRun.logs ?? [],
     };
 
     const runsDb = this.getRunsDatabase(taskId);
@@ -268,7 +265,7 @@ export class TaskService {
     const updatedTask: Task = {
       ...task,
       lastRunAt: run.finishedAt ?? run.startedAt,
-      updatedAt: now
+      updatedAt: now,
     };
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), updatedTask);
@@ -280,7 +277,7 @@ export class TaskService {
     const runs = await this.listTaskRuns(taskId);
     return {
       taskId: ensureTaskId(taskId),
-      runs
+      runs,
     };
   }
 
@@ -292,7 +289,7 @@ export class TaskService {
 
     return {
       taskId: ensureTaskId(taskId),
-      run
+      run,
     };
   }
 }

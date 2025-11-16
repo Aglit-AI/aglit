@@ -1,11 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
-@injectable()
+@singleton()
 export class ScrollTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);

@@ -5,7 +5,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { OAuthClientInformation, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 // Dynamic import for BrowserOAuthClientProvider - imported in method where needed
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthCredentialService } from '../remote/oauth-credential-service';
@@ -66,7 +66,7 @@ export interface MCPProviderStatus {
   authenticating: number;
 }
 
-@injectable()
+@singleton()
 export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   private providers: Map<string, MCPServerConfig> = new Map();
   private storageKey = 'mcp-providers';
@@ -2111,7 +2111,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
     const deduped = Array.from(new Set(categories));
     return deduped.map(value =>
-      value.toLowerCase() === DEFAULT_EXTERNAL_CATEGORY.toLowerCase() ? DEFAULT_EXTERNAL_CATEGORY : value
+      value.toLowerCase() === DEFAULT_EXTERNAL_CATEGORY.toLowerCase()
+        ? DEFAULT_EXTERNAL_CATEGORY
+        : value
     );
   }
 

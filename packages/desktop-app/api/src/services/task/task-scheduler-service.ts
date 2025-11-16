@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { inject, injectable, singleton } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import {
   DEFAULT_WORKFLOW_CONTEXT_ENV,
@@ -80,7 +80,7 @@ function getTimezoneOffset(date: Date, timeZone: string): number {
     data.day ?? 1,
     data.hour ?? 0,
     data.minute ?? 0,
-    data.second ?? 0,
+    data.second ?? 0
   );
 
   return asUTC - date.getTime();
@@ -92,7 +92,7 @@ function zonedDateTimeToUtc(
   day: number,
   hour: number,
   minute: number,
-  timeZone: string,
+  timeZone: string
 ): Date {
   const naiveUtc = new Date(Date.UTC(year, month - 1, day, hour, minute, 0, 0));
   const offset = getTimezoneOffset(naiveUtc, timeZone);
@@ -166,7 +166,10 @@ function getValueAtPath(source: unknown, path?: string | null): unknown {
     return source;
   }
 
-  const segments = path.split('.').map(part => part.trim()).filter(Boolean);
+  const segments = path
+    .split('.')
+    .map(part => part.trim())
+    .filter(Boolean);
   let current: any = source;
   for (const segment of segments) {
     if (current == null) {
@@ -222,10 +225,7 @@ function matchesCronField(value: number, field: string): boolean {
   return false;
 }
 
-function matchesCronExpression(
-  expression: string,
-  parts: ZonedDateParts,
-): boolean {
+function matchesCronExpression(expression: string, parts: ZonedDateParts): boolean {
   const fields = expression.trim().split(/\s+/);
   if (fields.length !== CRON_FIELDS) {
     return false;
@@ -286,7 +286,7 @@ function computeNextRunForDaily(trigger: TimeBasedTrigger, from: Date): Date | n
     parts.day,
     at.hour,
     at.minute,
-    trigger.timezone,
+    trigger.timezone
   );
 
   const earliest = computeEarliestTriggerTime(trigger);
@@ -307,7 +307,7 @@ function computeNextRunForDaily(trigger: TimeBasedTrigger, from: Date): Date | n
     nextParts.day,
     at.hour,
     at.minute,
-    trigger.timezone,
+    trigger.timezone
   );
 }
 
@@ -320,9 +320,7 @@ function computeNextRunForWeekly(trigger: TimeBasedTrigger, from: Date): Date | 
     return null;
   }
 
-  const uniqueDays = Array.from(new Set(trigger.daysOfWeek)).map(day =>
-    day === 7 ? 0 : day,
-  );
+  const uniqueDays = Array.from(new Set(trigger.daysOfWeek)).map(day => (day === 7 ? 0 : day));
   uniqueDays.sort((a, b) => a - b);
 
   const earliest = computeEarliestTriggerTime(trigger);
@@ -344,13 +342,10 @@ function computeNextRunForWeekly(trigger: TimeBasedTrigger, from: Date): Date | 
         baseParts.day,
         at.hour,
         at.minute,
-        trigger.timezone,
+        trigger.timezone
       );
 
-      if (
-        potential > from &&
-        (!earliest || potential >= earliest)
-      ) {
+      if (potential > from && (!earliest || potential >= earliest)) {
         return potential;
       }
     }
@@ -387,13 +382,10 @@ function computeNextRunForMonthly(trigger: TimeBasedTrigger, from: Date): Date |
       dayOfMonth,
       at.hour,
       at.minute,
-      trigger.timezone,
+      trigger.timezone
     );
 
-    if (
-      base > from &&
-      (!earliest || base >= earliest)
-    ) {
+    if (base > from && (!earliest || base >= earliest)) {
       return base;
     }
 
@@ -453,7 +445,7 @@ function findStartNodeIds(nodes: TaskActionNode[], edges: TaskSequenceEdge[]): s
   const allNodeIds = nodes.map(node => node.id);
   const nodesWithIncoming = new Set(edges.map(edge => edge.to));
   const startNodes = allNodeIds.filter(nodeId => !nodesWithIncoming.has(nodeId));
-  return startNodes.length > 0 ? startNodes : (nodes[0] ? [nodes[0].id] : []);
+  return startNodes.length > 0 ? startNodes : nodes[0] ? [nodes[0].id] : [];
 }
 
 function findEdgesFrom(edges: TaskSequenceEdge[], nodeId: string): TaskSequenceEdge[] {
@@ -465,7 +457,7 @@ function cloneContext(context: WorkflowContext): Record<string, unknown> {
 }
 
 @singleton()
-@injectable()
+@singleton()
 export class TaskSchedulerService {
   private readonly intervalMs: number;
   private timer: NodeJS.Timeout | null = null;
@@ -474,12 +466,11 @@ export class TaskSchedulerService {
 
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
-    @inject(ToolsProviderService) private readonly toolsProviderService: ToolsProviderService,
+    @inject(ToolsProviderService) private readonly toolsProviderService: ToolsProviderService
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
-    this.intervalMs = Number.isFinite(intervalOverride) && intervalOverride > 5_000
-      ? intervalOverride
-      : 60_000;
+    this.intervalMs =
+      Number.isFinite(intervalOverride) && intervalOverride > 5_000 ? intervalOverride : 60_000;
   }
 
   start(): void {
@@ -495,7 +486,7 @@ export class TaskSchedulerService {
       });
     }, this.intervalMs);
     console.log(
-      `⏱️ [TaskScheduler] Started with poll interval ${Math.round(this.intervalMs / 1000)}s`,
+      `⏱️ [TaskScheduler] Started with poll interval ${Math.round(this.intervalMs / 1000)}s`
     );
   }
 
@@ -602,7 +593,7 @@ export class TaskSchedulerService {
         workflowContext,
         nodeMap,
         edgesByFrom,
-        new Set(),
+        new Set()
       );
 
       if (result.status === 'failed') {
@@ -656,7 +647,7 @@ export class TaskSchedulerService {
   private async executeNode(
     task: Task,
     node: TaskActionNode,
-    context: WorkflowContext,
+    context: WorkflowContext
   ): Promise<NodeExecutionResult> {
     const startedAt = new Date().toISOString();
     context.nodes[node.id] = {
@@ -708,14 +699,14 @@ export class TaskSchedulerService {
   private async executeToolNode(
     task: Task,
     node: Extract<TaskActionNode, { type: 'call-tool' }>,
-    context: WorkflowContext,
+    context: WorkflowContext
   ): Promise<NodeExecutionResult> {
     const startedAt = new Date();
     this.appendLog(context, 'info', `Executing tool ${node.config.toolId}`);
 
     const result = await this.toolsProviderService.executeTool(
       node.config.toolId,
-      node.config.arguments ?? {},
+      node.config.arguments ?? {}
     );
 
     const finishedAt = new Date().toISOString();
@@ -737,8 +728,8 @@ export class TaskSchedulerService {
         context,
         'error',
         `Tool ${node.config.toolId} reported error and stopOnError=true: ${JSON.stringify(
-          result.content,
-        )}`,
+          result.content
+        )}`
       );
       return { status: 'failed', error: new Error('Tool execution reported error') };
     }
@@ -747,8 +738,8 @@ export class TaskSchedulerService {
       context,
       result.is_error ? 'warn' : 'info',
       `Tool ${node.config.toolId} finished in ${Math.round(
-        (Date.parse(finishedAt) - startedAt.getTime()) / 1000,
-      )}s`,
+        (Date.parse(finishedAt) - startedAt.getTime()) / 1000
+      )}s`
     );
 
     return {
@@ -760,9 +751,12 @@ export class TaskSchedulerService {
   private executeConditionNode(
     task: Task,
     node: Extract<TaskActionNode, { type: 'condition' }>,
-    context: WorkflowContext,
+    context: WorkflowContext
   ): NodeExecutionResult {
-    if (node.config.script.language !== 'javascript' && node.config.script.language !== 'typescript') {
+    if (
+      node.config.script.language !== 'javascript' &&
+      node.config.script.language !== 'typescript'
+    ) {
       throw new Error(`Unsupported condition script language: ${node.config.script.language}`);
     }
 
@@ -801,7 +795,7 @@ export class TaskSchedulerService {
     this.appendLog(
       context,
       'info',
-      `Condition ${node.id} evaluated to ${outcome ? 'true' : 'false'}`,
+      `Condition ${node.id} evaluated to ${outcome ? 'true' : 'false'}`
     );
 
     return {
@@ -814,7 +808,7 @@ export class TaskSchedulerService {
   private async executeAskLLMNode(
     task: Task,
     node: Extract<TaskActionNode, { type: 'ask-llm' }>,
-    context: WorkflowContext,
+    context: WorkflowContext
   ): Promise<NodeExecutionResult> {
     const promptTemplate = node.config.promptTemplate ?? '';
     const prompt = [
@@ -831,25 +825,22 @@ export class TaskSchedulerService {
           results: context.results,
         },
         null,
-        2,
+        2
       ),
     ].join('\n');
 
     this.appendLog(
       context,
       'info',
-      `Requesting agent ${node.config.agentId} to draft response for node ${node.id}`,
+      `Requesting agent ${node.config.agentId} to draft response for node ${node.id}`
     );
 
-    const result = await this.toolsProviderService.executeTool(
-      '1p_agent_builder_test_agent',
-      {
-        agentId: node.config.agentId,
-        prompts: [prompt],
-        maxPrompts: 1,
-        waitSeconds: 15,
-      },
-    );
+    const result = await this.toolsProviderService.executeTool('1p_agent_builder_test_agent', {
+      agentId: node.config.agentId,
+      prompts: [prompt],
+      maxPrompts: 1,
+      waitSeconds: 15,
+    });
 
     const finishedAt = new Date().toISOString();
     context.nodes[node.id] = {
@@ -865,7 +856,7 @@ export class TaskSchedulerService {
       this.appendLog(
         context,
         'warn',
-        `Agent ${node.config.agentId} reported error: ${JSON.stringify(result.content)}`,
+        `Agent ${node.config.agentId} reported error: ${JSON.stringify(result.content)}`
       );
       return { status: 'failed', error: new Error('Agent execution failed') };
     }
@@ -873,7 +864,7 @@ export class TaskSchedulerService {
     this.appendLog(
       context,
       'info',
-      `Agent ${node.config.agentId} completed ask-llm node ${node.id}`,
+      `Agent ${node.config.agentId} completed ask-llm node ${node.id}`
     );
 
     return {
@@ -884,7 +875,7 @@ export class TaskSchedulerService {
 
   private executeMapNode(
     node: Extract<TaskActionNode, { type: 'map' }>,
-    context: WorkflowContext,
+    context: WorkflowContext
   ): NodeExecutionResult {
     const source = context.results[node.config.sourceKey];
     const resolved = getValueAtPath(source, node.config.sourcePath);
@@ -917,7 +908,7 @@ export class TaskSchedulerService {
         sourceKey: node.config.sourceKey,
         sourcePath: node.config.sourcePath ?? null,
         totalItems: items.length,
-      },
+      }
     );
 
     return {
@@ -932,7 +923,7 @@ export class TaskSchedulerService {
     context: WorkflowContext,
     nodeMap: Map<string, TaskActionNode>,
     edgesByFrom: Map<string, TaskSequenceEdge[]>,
-    activeStack: Set<string>,
+    activeStack: Set<string>
   ): Promise<{ status: 'succeeded' | 'failed'; nodeId?: string; error?: Error }> {
     const node = nodeMap.get(nodeId);
     if (!node) {
@@ -1008,7 +999,7 @@ export class TaskSchedulerService {
             context,
             nodeMap,
             edgesByFrom,
-            nextStack,
+            nextStack
           );
           if (traverse.status === 'failed') {
             if (previousValue === undefined) {
@@ -1040,7 +1031,7 @@ export class TaskSchedulerService {
         context,
         nodeMap,
         edgesByFrom,
-        nextStack,
+        nextStack
       );
       if (traverse.status === 'failed') {
         return traverse;
@@ -1054,7 +1045,7 @@ export class TaskSchedulerService {
     context: WorkflowContext,
     level: TaskRunLogEntry['level'],
     message: string,
-    metadata?: Record<string, unknown>,
+    metadata?: Record<string, unknown>
   ): void {
     const entry: TaskRunLogEntry = {
       timestamp: new Date().toISOString(),

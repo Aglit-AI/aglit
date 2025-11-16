@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-utils';
@@ -10,7 +10,7 @@ import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 /**
  * Type tool - types text into input elements and provides page overview
  */
-@injectable()
+@singleton()
 export class TypeTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);

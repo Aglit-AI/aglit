@@ -1,4 +1,4 @@
-import { injectable, inject } from 'tsyringe';
+import { singleton, inject } from 'tsyringe';
 import { AgentToolEvaluation } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 
@@ -6,13 +6,11 @@ import { FileStorageManager } from '../core/file-storage-manager';
  * Service for managing agent and tool evaluations
  * Stores evaluation submissions and tracks addressed status
  */
-@injectable()
+@singleton()
 export class EvaluationStorageService {
   private evaluationCache: Map<string, AgentToolEvaluation[]> = new Map();
 
-  constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager
-  ) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     this.loadEvaluationCache();
   }
 
@@ -21,7 +19,10 @@ export class EvaluationStorageService {
    */
   private async loadEvaluationCache(): Promise<void> {
     try {
-      const evaluationData = await this.storageManager.get<Record<string, AgentToolEvaluation[]>>('evaluations', 'all-evaluations');
+      const evaluationData = await this.storageManager.get<Record<string, AgentToolEvaluation[]>>(
+        'evaluations',
+        'all-evaluations'
+      );
       if (evaluationData) {
         this.evaluationCache = new Map(Object.entries(evaluationData));
       }
@@ -78,7 +79,10 @@ export class EvaluationStorageService {
 
     await this.saveEvaluationCache();
 
-    console.log(`✅ [EvaluationStorageService] Submitted evaluation for agent ${agentId} (version: ${metadata?.agentVersion || 'N/A'}):`, evaluationEntry.id);
+    console.log(
+      `✅ [EvaluationStorageService] Submitted evaluation for agent ${agentId} (version: ${metadata?.agentVersion || 'N/A'}):`,
+      evaluationEntry.id
+    );
 
     return evaluationEntry;
   }
@@ -103,8 +107,8 @@ export class EvaluationStorageService {
 
     // Filter by version if specified
     if (version) {
-      filtered = filtered.filter(f =>
-        f.metadata?.agentVersion === version || f.metadata?.version === version
+      filtered = filtered.filter(
+        f => f.metadata?.agentVersion === version || f.metadata?.version === version
       );
     }
 
@@ -114,7 +118,9 @@ export class EvaluationStorageService {
   /**
    * Mark evaluation as addressed
    */
-  async markEvaluationAsAddressed(evaluationIds: string[]): Promise<{ updated: number; errors: string[] }> {
+  async markEvaluationAsAddressed(
+    evaluationIds: string[]
+  ): Promise<{ updated: number; errors: string[] }> {
     let updated = 0;
     const errors: string[] = [];
 
@@ -131,7 +137,9 @@ export class EvaluationStorageService {
             evaluation.addressedAt = new Date().toISOString();
             updated++;
             found = true;
-            console.log(`✅ [EvaluationStorageService] Marked evaluation as addressed: ${evaluationId}`);
+            console.log(
+              `✅ [EvaluationStorageService] Marked evaluation as addressed: ${evaluationId}`
+            );
           }
           break;
         }
@@ -189,7 +197,9 @@ export class EvaluationStorageService {
     this.evaluationCache.delete(agentId);
     await this.saveEvaluationCache();
 
-    console.log(`✅ [EvaluationStorageService] Deleted ${count} evaluation entries for agent ${agentId}`);
+    console.log(
+      `✅ [EvaluationStorageService] Deleted ${count} evaluation entries for agent ${agentId}`
+    );
 
     return count;
   }

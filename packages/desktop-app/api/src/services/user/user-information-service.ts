@@ -1,4 +1,4 @@
-import { container, inject, injectable } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import {
   User,
   CreateUserRequest,
@@ -24,7 +24,7 @@ import {
  * This adapter allows the API package to work with different storage backends
  * (file system, Cloudflare KV, etc.) while maintaining the same interface.
  */
-@injectable()
+@singleton()
 export class UserInformationService {
   constructor(@inject('StorageInterface') private storage: StorageInterface) {}
 

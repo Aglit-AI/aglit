@@ -6,7 +6,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 
 import sharp from 'sharp';
-import { injectable } from 'tsyringe';
+import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
 
@@ -59,7 +59,7 @@ export interface ScreenVisionResult {
 
 const execFileAsync = promisify(execFile);
 
-@injectable()
+@singleton()
 export class ScreenVisionService {
   private cache = new Map<string, ScreenVisionPayload>();
 

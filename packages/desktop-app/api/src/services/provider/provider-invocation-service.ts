@@ -1,6 +1,6 @@
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
-import { injectable } from 'tsyringe';
+import { singleton } from 'tsyringe';
 
 import {
   addSubscriber,
@@ -29,7 +29,7 @@ interface SpawnInvocationOptions {
   stdinContent?: string | null;
 }
 
-@injectable()
+@singleton()
 export class ProviderInvocationService {
   private async retryWithDelay(attemptNumber: number): Promise<void> {
     const delay = attemptNumber * 500; // 500ms, 1000ms, 1500ms

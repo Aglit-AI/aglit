@@ -1,4 +1,4 @@
-import { injectable } from 'tsyringe';
+import { singleton } from 'tsyringe';
 import * as os from 'os';
 import { execSync } from 'child_process';
 import { SystemSettingsService, VmExecutionConfig } from '../system-settings-service';
@@ -17,7 +17,7 @@ export interface UpdateExecutionConfigRequest {
   workerMode?: boolean;
 }
 
-@injectable()
+@singleton()
 export class VmRemoteExecutionService {
   constructor(
     private systemSettingsService: SystemSettingsService,

@@ -1,10 +1,10 @@
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import type { AgentConfig } from '@aglit-ai/types';
 
 import { ToolsProviderService } from '../tool/tools-provider-service';
 
-@injectable()
+@singleton()
 export class ChatContextBuilder {
   constructor(
     @inject('ToolsProviderService')
@@ -45,7 +45,8 @@ export class ChatContextBuilder {
       if (required.has(name)) {
         notes.push('required');
       }
-      const desc = typeof def.description === 'string' ? this.collapseWhitespace(def.description) : '';
+      const desc =
+        typeof def.description === 'string' ? this.collapseWhitespace(def.description) : '';
       const detailParts: string[] = [];
       if (notes.length) {
         detailParts.push(notes.join(', '));
@@ -115,7 +116,9 @@ export class ChatContextBuilder {
 
             let detailText = details.length ? ` — ${details.join(' — ')}` : '';
             if (inputSummary) {
-              detailText += detailText ? ` (inputs: ${inputSummary})` : ` (inputs: ${inputSummary})`;
+              detailText += detailText
+                ? ` (inputs: ${inputSummary})`
+                : ` (inputs: ${inputSummary})`;
             }
 
             line = `- ${toolId}${detailText}`;

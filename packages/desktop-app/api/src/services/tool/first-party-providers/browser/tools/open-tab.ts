@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
@@ -7,11 +7,9 @@ import { BrowserService } from '../../../../core/browser-service';
 /**
  * Open Tab tool - creates a new tab in a browser session
  */
-@injectable()
+@singleton()
 export class OpenTabTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -51,10 +49,11 @@ export class OpenTabTool extends BaseBrowserTool {
         },
         url: {
           type: 'string',
-          description: 'URL to navigate to in the new tab (optional). If not provided, opens a blank tab.'
-        }
+          description:
+            'URL to navigate to in the new tab (optional). If not provided, opens a blank tab.',
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -62,7 +61,10 @@ export class OpenTabTool extends BaseBrowserTool {
     // sessionId derived from MCP context
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
@@ -85,9 +87,10 @@ export class OpenTabTool extends BaseBrowserTool {
       const urlText = args.url ? ` and navigated to ${args.url}` : '';
 
       const response: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `🆕 **New Tab Created**
+        content: [
+          {
+            type: 'text',
+            text: `🆕 **New Tab Created**
 
 **Tab Index**: ${result.pageIndex}
 **Title**: ${result.title}
@@ -95,39 +98,42 @@ export class OpenTabTool extends BaseBrowserTool {
 **Browser ID**: ${browserId}
 **Total Tabs**: ${tabs.length}
 
-New tab created${urlText} and is now the active tab. Use other browser tools to interact with the page.`
-        }],
+New tab created${urlText} and is now the active tab. Use other browser tools to interact with the page.`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
           browserId,
           action: 'new',
           result,
-          tabs
-        }
+          tabs,
+        },
       };
       return {
         result: response,
         sessionId,
-        captureUrl: result.url
+        captureUrl: result.url,
       };
     } catch (error) {
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Failed to create new tab for browserId "${browserId}": ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Failed to create new tab for browserId "${browserId}": ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           action: 'new_tab',
           browserId,
           agentId: args.agentId || context?.agentId,
-        }
+        },
       };
       return {
         result,
         sessionId,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }

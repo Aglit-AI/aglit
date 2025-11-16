@@ -2,16 +2,16 @@
 import { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import {
   AuthorizationParams,
-  OAuthServerProvider
+  OAuthServerProvider,
 } from '@modelcontextprotocol/sdk/server/auth/provider.js';
 import { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import {
   OAuthClientInformationFull,
   OAuthTokenRevocationRequest,
-  OAuthTokens
+  OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import * as crypto from 'crypto';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { getResolvedAgentId } from '../../middleware/subdomain-resolver-middleware.js';
 import { FileStorageManager } from '../core/file-storage-manager.js';
 import { DynamicClientRegistry } from '../remote/dynamic-client-registry.js';
@@ -27,7 +27,7 @@ export interface OAuthConfig {
 
 // Default OAuth configuration
 const DEFAULT_OAUTH_CONFIG: OAuthConfig = {
-  enableDebugLogging: true
+  enableDebugLogging: true,
 };
 
 // In-memory storage for authorization codes and tokens
@@ -48,14 +48,13 @@ interface TokenData {
   expiresAt: Date;
 }
 
-@injectable()
+@singleton()
 export class ApiKeyOAuthProvider implements OAuthServerProvider {
   private authCodes = new Map<string, AuthCodeData>();
   private accessTokens = new Map<string, TokenData>();
   private refreshTokens = new Map<string, TokenData>();
   private _clientsStore: OAuthRegisteredClientsStore;
   private oauthConfig: OAuthConfig;
-
 
   constructor(
     @inject('ApiKeyService') private apiKeyService: ApiKeyService,
@@ -85,7 +84,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           'http://localhost:8080/callback',
           'http://localhost:3000/callback',
           'http://localhost:8000/callback',
-          'http://127.0.0.1:8080/callback'
+          'http://127.0.0.1:8080/callback',
         ];
 
         console.log(`🔍 [OAuth] getClient(${clientId}) - redirect_uris:`, redirectUris);
@@ -111,9 +110,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           scope: clientInfo.scope || 'mcp:read mcp:execute',
           grant_types: clientInfo.grant_types || ['authorization_code', 'refresh_token'],
           response_types: clientInfo.response_types || ['code'],
-          token_endpoint_auth_method: 'none'
+          token_endpoint_auth_method: 'none',
         };
-      }
+      },
     };
   }
 
@@ -131,7 +130,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     return this._clientsStore;
   }
 
-
   /**
    * Extract agent ID from request using subdomain resolution
    */
@@ -148,7 +146,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       return agentId;
     } catch (error) {
       console.error('❌ [OAuth] Failed to resolve agent from request:', error);
-      throw new Error('Unable to resolve agent from subdomain. Ensure you are using the correct Cloudflare subdomain URL.');
+      throw new Error(
+        'Unable to resolve agent from subdomain. Ensure you are using the correct Cloudflare subdomain URL.'
+      );
     }
   }
 
@@ -176,7 +176,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           redirect_uri: req.query.redirect_uri,
           resource: req.query.resource,
           scope: req.query.scope,
-          has_api_key: !!req.query.api_key
+          has_api_key: !!req.query.api_key,
         });
 
         try {
@@ -195,7 +195,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           res.redirect(redirectUrl);
           console.log(`🔑 [OAuth] Redirect response sent`);
           return;
-
         } catch (error) {
           console.error(`🔑 [OAuth] Form processing error:`, error);
           const errorUrl = `${req.query.redirect_uri}?error=server_error&state=${req.query.state || ''}`;
@@ -219,7 +218,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         const { container } = await import('tsyringe');
         const remoteAccessService = container.resolve('RemoteAccessService') as any;
         const resourceUrl = await remoteAccessService.getStableSubdomainUrl(req);
-        params.resource = new URL(resourceUrl + "mcp");
+        params.resource = new URL(resourceUrl + 'mcp');
         console.log(`🔑 [OAuth] Set resource to stable subdomain: ${params.resource}`);
       }
 
@@ -534,8 +533,16 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       // 🔍 DEBUG: Log all incoming parameters from MCP SDK
       console.log('🔍 [OAuth Debug] exchangeAuthorizationCode called with parameters:');
       console.log('🔍 [OAuth Debug] - client.client_id:', client.client_id);
-      console.log('🔍 [OAuth Debug] - authorizationCode:', authorizationCode ? `${authorizationCode.substring(0, 10)}...` : 'undefined');
-      console.log('🔍 [OAuth Debug] - codeVerifier:', codeVerifier ? `${codeVerifier.substring(0, 10)}... (length: ${codeVerifier.length})` : 'undefined');
+      console.log(
+        '🔍 [OAuth Debug] - authorizationCode:',
+        authorizationCode ? `${authorizationCode.substring(0, 10)}...` : 'undefined'
+      );
+      console.log(
+        '🔍 [OAuth Debug] - codeVerifier:',
+        codeVerifier
+          ? `${codeVerifier.substring(0, 10)}... (length: ${codeVerifier.length})`
+          : 'undefined'
+      );
       console.log('🔍 [OAuth Debug] - redirectUri:', redirectUri);
 
       // Get authorization data first to extract agentId for resource URL
@@ -545,10 +552,14 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           // Get the stable subdomain URL for the resource field
           const { container } = await import('tsyringe');
           const remoteAccessService = container.resolve('RemoteAccessService') as any;
-          const resourceUrl = await remoteAccessService.getSubdomainURLFromAgentId(authData.agentId) + "mcp";
+          const resourceUrl =
+            (await remoteAccessService.getSubdomainURLFromAgentId(authData.agentId)) + 'mcp';
           resource = new URL(resourceUrl);
         } catch (error) {
-          console.warn(`⚠️ [OAuth] Failed to get stable subdomain for agent ${authData.agentId}:`, error);
+          console.warn(
+            `⚠️ [OAuth] Failed to get stable subdomain for agent ${authData.agentId}:`,
+            error
+          );
         }
       }
 
@@ -571,7 +582,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
 
       // Validate redirect URI - must match the one used during authorization
       if (redirectUri && authData.redirectUri !== redirectUri) {
-        console.error(`❌ [OAuth] Redirect URI mismatch: auth="${authData.redirectUri}" vs token="${redirectUri}"`);
+        console.error(
+          `❌ [OAuth] Redirect URI mismatch: auth="${authData.redirectUri}" vs token="${redirectUri}"`
+        );
         throw new Error('Redirect URI mismatch - must use the same URI as authorization');
       }
 
@@ -582,8 +595,10 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           agentId: authData.agentId,
           hasCodeChallenge: !!authData.codeChallenge,
           codeChallengeLength: authData.codeChallenge?.length,
-          codeChallenge: authData.codeChallenge ? `${authData.codeChallenge.substring(0, 10)}...` : 'undefined',
-          expiresAt: authData.expiresAt
+          codeChallenge: authData.codeChallenge
+            ? `${authData.codeChallenge.substring(0, 10)}...`
+            : 'undefined',
+          expiresAt: authData.expiresAt,
         });
       }
 
@@ -593,7 +608,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         console.log('✅ [OAuth] PKCE validation completed by MCP SDK');
         if (this.oauthConfig.enableDebugLogging) {
           console.log('🔍 [OAuth Debug] MCP SDK handled PKCE validation internally');
-          console.log('🔍 [OAuth Debug] Challenge was present, validation passed before reaching provider');
+          console.log(
+            '🔍 [OAuth Debug] Challenge was present, validation passed before reaching provider'
+          );
         }
       } else {
         if (this.oauthConfig.enableDebugLogging) {
@@ -602,7 +619,10 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       }
 
       // Validate API key
-      const isValidApiKey = await this.apiKeyService.validateApiKey(authData.agentId, authData.apiKey);
+      const isValidApiKey = await this.apiKeyService.validateApiKey(
+        authData.agentId,
+        authData.apiKey
+      );
       if (!isValidApiKey) {
         throw new Error('Invalid API key');
       }
@@ -619,11 +639,14 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         agentId: authData.agentId,
         clientId: client.client_id,
         scopes: ['mcp:read', 'mcp:execute'],
-        expiresAt
+        expiresAt,
       };
 
       this.accessTokens.set(accessToken, tokenData);
-      this.refreshTokens.set(refreshToken, { ...tokenData, expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) }); // 30 days
+      this.refreshTokens.set(refreshToken, {
+        ...tokenData,
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      }); // 30 days
 
       // Clean up authorization code
       this.authCodes.delete(authorizationCode);
@@ -642,7 +665,10 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         resourceUrl = await remoteAccessService.getSubdomainURLFromAgentId(authData.agentId);
         console.log(`✅ [OAuth] Resource URL for agent ${authData.agentId}: ${resourceUrl}`);
       } catch (error) {
-        console.warn(`⚠️ [OAuth] Failed to get stable subdomain for agent ${authData.agentId}:`, error);
+        console.warn(
+          `⚠️ [OAuth] Failed to get stable subdomain for agent ${authData.agentId}:`,
+          error
+        );
       }
 
       const response: any = {
@@ -650,7 +676,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         refresh_token: refreshToken,
         expires_in: expiresIn,
         token_type: 'Bearer',
-        scope: tokenData.scopes.join(' ')
+        scope: tokenData.scopes.join(' '),
       };
 
       if (resourceUrl) {
@@ -688,7 +714,10 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     }
 
     // Validate API key is still valid
-    const isValidApiKey = await this.apiKeyService.validateApiKey(tokenData.agentId, tokenData.apiKey);
+    const isValidApiKey = await this.apiKeyService.validateApiKey(
+      tokenData.agentId,
+      tokenData.apiKey
+    );
     if (!isValidApiKey) {
       throw new Error('API key no longer valid');
     }
@@ -701,7 +730,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     const newTokenData: TokenData = {
       ...tokenData,
       scopes: scopes || tokenData.scopes,
-      expiresAt
+      expiresAt,
     };
 
     this.accessTokens.set(accessToken, newTokenData);
@@ -715,7 +744,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       access_token: accessToken,
       expires_in: expiresIn,
       token_type: 'Bearer',
-      scope: newTokenData.scopes.join(' ')
+      scope: newTokenData.scopes.join(' '),
     };
   }
 
@@ -725,7 +754,11 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     console.log(`🔍 [OAuth Debug] Verifying token: ${token.slice(0, 20)}...`);
     console.log(`🔍 [OAuth Debug] Currently stored tokens: ${this.accessTokens.size}`);
-    console.log(`🔍 [OAuth Debug] Stored token keys: ${Array.from(this.accessTokens.keys()).map(k => k.slice(0, 20) + '...').join(', ')}`);
+    console.log(
+      `🔍 [OAuth Debug] Stored token keys: ${Array.from(this.accessTokens.keys())
+        .map(k => k.slice(0, 20) + '...')
+        .join(', ')}`
+    );
 
     const tokenData = this.accessTokens.get(token);
     if (!tokenData) {
@@ -740,7 +773,10 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     }
 
     // Validate underlying API key is still valid
-    const isValidApiKey = await this.apiKeyService.validateApiKey(tokenData.agentId, tokenData.apiKey);
+    const isValidApiKey = await this.apiKeyService.validateApiKey(
+      tokenData.agentId,
+      tokenData.apiKey
+    );
     if (!isValidApiKey) {
       this.accessTokens.delete(token);
       await this.persistTokens(); // Persist deletion
@@ -751,7 +787,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       token,
       clientId: tokenData.clientId,
       scopes: tokenData.scopes,
-      expiresAt: Math.floor(tokenData.expiresAt.getTime() / 1000)
+      expiresAt: Math.floor(tokenData.expiresAt.getTime() / 1000),
     };
   }
 
@@ -798,7 +834,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       console.log('📂 [OAuth Persistence] Raw storage data:', {
         authCodesExists: !!authCodesData,
         accessTokensExists: !!accessTokensData,
-        refreshTokensExists: !!refreshTokensData
+        refreshTokensExists: !!refreshTokensData,
       });
 
       if (authCodesData) {
@@ -809,7 +845,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           if (new Date(data.expiresAt) > new Date()) {
             this.authCodes.set(key, {
               ...data,
-              expiresAt: new Date(data.expiresAt)
+              expiresAt: new Date(data.expiresAt),
             });
           }
         }
@@ -821,17 +857,23 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         for (const [key, value] of Object.entries(tokens)) {
           const data = value as any;
           const isExpired = new Date(data.expiresAt) <= new Date();
-          console.log(`📂 [OAuth Persistence] Access token ${key.slice(0, 20)}... expired: ${isExpired}, expires: ${data.expiresAt}`);
+          console.log(
+            `📂 [OAuth Persistence] Access token ${key.slice(0, 20)}... expired: ${isExpired}, expires: ${data.expiresAt}`
+          );
 
           // Check if access token hasn't expired
           if (!isExpired) {
             this.accessTokens.set(key, {
               ...data,
-              expiresAt: new Date(data.expiresAt)
+              expiresAt: new Date(data.expiresAt),
             });
-            console.log(`✅ [OAuth Persistence] Loaded access token ${key.slice(0, 20)}... for agent: ${data.agentId}`);
+            console.log(
+              `✅ [OAuth Persistence] Loaded access token ${key.slice(0, 20)}... for agent: ${data.agentId}`
+            );
           } else {
-            console.log(`⏰ [OAuth Persistence] Skipped expired access token ${key.slice(0, 20)}...`);
+            console.log(
+              `⏰ [OAuth Persistence] Skipped expired access token ${key.slice(0, 20)}...`
+            );
           }
         }
       }
@@ -844,13 +886,15 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           if (new Date(data.expiresAt) > new Date()) {
             this.refreshTokens.set(key, {
               ...data,
-              expiresAt: new Date(data.expiresAt)
+              expiresAt: new Date(data.expiresAt),
             });
           }
         }
       }
 
-      console.log(`✅ [OAuth Persistence] Loaded ${this.authCodes.size} auth codes, ${this.accessTokens.size} access tokens, ${this.refreshTokens.size} refresh tokens`);
+      console.log(
+        `✅ [OAuth Persistence] Loaded ${this.authCodes.size} auth codes, ${this.accessTokens.size} access tokens, ${this.refreshTokens.size} refresh tokens`
+      );
     } catch (error) {
       console.error('❌ [OAuth Persistence] Failed to load persisted tokens:', error);
     }
@@ -870,7 +914,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       await this.storageManager.put('oauth', 'access-tokens', accessTokensObj);
       await this.storageManager.put('oauth', 'refresh-tokens', refreshTokensObj);
 
-      console.log(`💾 [OAuth Persistence] Saved ${this.authCodes.size} auth codes, ${this.accessTokens.size} access tokens, ${this.refreshTokens.size} refresh tokens`);
+      console.log(
+        `💾 [OAuth Persistence] Saved ${this.authCodes.size} auth codes, ${this.accessTokens.size} access tokens, ${this.refreshTokens.size} refresh tokens`
+      );
     } catch (error) {
       console.error('❌ [OAuth Persistence] Failed to persist tokens:', error);
     }
@@ -879,25 +925,30 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
   /**
    * Process authorization form submission
    */
-  async processAuthorizationForm(formData: {
-    client_id: string;
-    api_key: string;
-    state: string;
-    response_type: string;
-    code_challenge?: string;  // Make PKCE optional
-    code_challenge_method?: string;  // Make PKCE optional
-    redirect_uri: string;
-    scope?: string;
-    resource?: string;
-    popup_mode?: string;
-  }, req: any): Promise<string> {
+  async processAuthorizationForm(
+    formData: {
+      client_id: string;
+      api_key: string;
+      state: string;
+      response_type: string;
+      code_challenge?: string; // Make PKCE optional
+      code_challenge_method?: string; // Make PKCE optional
+      redirect_uri: string;
+      scope?: string;
+      resource?: string;
+      popup_mode?: string;
+    },
+    req: any
+  ): Promise<string> {
     try {
       // Resolve agent from request
       const agentId = await this.getAgentFromRequest(req);
       console.log(`🔑 [OAuth] Processing authorization form for agent: ${agentId}`);
 
       // Validate API key
-      console.log(`🔑 [OAuth] Validating API key for agent: ${agentId}, key starts with: ${formData.api_key.substring(0, 10)}...`);
+      console.log(
+        `🔑 [OAuth] Validating API key for agent: ${agentId}, key starts with: ${formData.api_key.substring(0, 10)}...`
+      );
       const isValidApiKey = await this.apiKeyService.validateApiKey(agentId, formData.api_key);
       console.log(`🔑 [OAuth] API key validation result: ${isValidApiKey}`);
       if (!isValidApiKey) {
@@ -915,7 +966,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         apiKey: formData.api_key,
         codeChallenge: formData.code_challenge || '', // Handle missing code_challenge
         redirectUri: formData.redirect_uri,
-        expiresAt
+        expiresAt,
       });
 
       // Persist tokens to storage
@@ -925,7 +976,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       const params = new URLSearchParams({
         code: authCode,
         state: formData.state,
-        scope: formData.scope || 'mcp:read mcp:execute'
+        scope: formData.scope || 'mcp:read mcp:execute',
       });
 
       const redirectUrl = `${formData.redirect_uri}?${params.toString()}`;
@@ -936,7 +987,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       const params = new URLSearchParams({
         error: 'access_denied',
         error_description: (error as Error).message,
-        state: formData.state
+        state: formData.state,
       });
       return `${formData.redirect_uri}?${params.toString()}`;
     }

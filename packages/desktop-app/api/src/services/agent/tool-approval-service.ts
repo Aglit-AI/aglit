@@ -1,5 +1,5 @@
 import { SessionPausedAction } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 export interface PendingApprovalEntry {
@@ -18,7 +18,7 @@ export interface PendingApprovalEntry {
 
 const STORAGE_NAMESPACE = 'tool-approvals';
 
-@injectable()
+@singleton()
 export class ToolApprovalService {
   private pendingApprovals = new Map<string, PendingApprovalEntry>();
   private loaded = false;
@@ -33,7 +33,9 @@ export class ToolApprovalService {
       // SSE connections don't persist across restarts, so any approvals in storage are stale
       const keys = await this.storageManager.list(STORAGE_NAMESPACE);
       if (keys.length > 0) {
-        console.log(`🗑️ [ToolApprovalService] Clearing ${keys.length} stale pending approvals from storage`);
+        console.log(
+          `🗑️ [ToolApprovalService] Clearing ${keys.length} stale pending approvals from storage`
+        );
         for (const key of keys) {
           await this.storageManager.delete(STORAGE_NAMESPACE, key);
         }
@@ -41,7 +43,10 @@ export class ToolApprovalService {
       this.loaded = true;
       console.log('✅ [ToolApprovalService] Initialized with clean approval state');
     } catch (error) {
-      console.error('❌ [ToolApprovalService] Failed to clear stale approvals from storage:', error);
+      console.error(
+        '❌ [ToolApprovalService] Failed to clear stale approvals from storage:',
+        error
+      );
       this.loaded = true; // Mark as loaded even on error to prevent blocking
     }
   }
@@ -50,7 +55,10 @@ export class ToolApprovalService {
     try {
       await this.storageManager.put(STORAGE_NAMESPACE, entry.toolExecutionId, entry);
     } catch (error) {
-      console.error(`❌ [ToolApprovalService] Failed to save approval ${entry.toolExecutionId}:`, error);
+      console.error(
+        `❌ [ToolApprovalService] Failed to save approval ${entry.toolExecutionId}:`,
+        error
+      );
     }
   }
 
@@ -58,14 +66,17 @@ export class ToolApprovalService {
     try {
       await this.storageManager.delete(STORAGE_NAMESPACE, toolExecutionId);
     } catch (error) {
-      console.error(`❌ [ToolApprovalService] Failed to delete approval ${toolExecutionId}:`, error);
+      console.error(
+        `❌ [ToolApprovalService] Failed to delete approval ${toolExecutionId}:`,
+        error
+      );
     }
   }
 
   registerPendingApproval(entry: PendingApprovalEntry): void {
     const approvalEntry = {
       ...entry,
-      status: entry.status ?? 'pending'
+      status: entry.status ?? 'pending',
     };
     this.pendingApprovals.set(entry.toolExecutionId, approvalEntry);
     this.saveToStorage(approvalEntry);
@@ -95,7 +106,7 @@ export class ToolApprovalService {
       ...entry,
       status: resolution.status,
       resolvedAt: resolution.resolvedAt ?? new Date().toISOString(),
-      message: resolution.message
+      message: resolution.message,
     };
   }
 
@@ -103,7 +114,9 @@ export class ToolApprovalService {
     if (!sessionId) {
       return [];
     }
-    return Array.from(this.pendingApprovals.values()).filter(entry => entry.sessionId === sessionId);
+    return Array.from(this.pendingApprovals.values()).filter(
+      entry => entry.sessionId === sessionId
+    );
   }
 
   clearPendingApprovals(): void {
@@ -127,8 +140,8 @@ export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPause
     tool: {
       name: entry.toolName,
       resolvedId: entry.resolvedToolId,
-      arguments: entry.arguments
+      arguments: entry.arguments,
     },
-    message: entry.message
+    message: entry.message,
   };
 }

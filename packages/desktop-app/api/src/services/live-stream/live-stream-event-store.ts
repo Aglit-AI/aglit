@@ -1,13 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { inject, injectable } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 
-@injectable()
+@singleton()
 export class LiveStreamEventStore {
   private readonly eventCache = new Map<string, LiveStreamEvent[]>();
   private readonly writeQueues = new Map<string, Promise<void>>();
@@ -17,8 +17,11 @@ export class LiveStreamEventStore {
   async appendEvent(agentId: string, sessionId: string, event: LiveStreamEvent): Promise<void> {
     const key = this.cacheKey(agentId, sessionId);
 
-    const shouldTrimFrame = typeof event?.frame === 'string' && event.frame.length > 0 && /_frame$/.test(event.type);
-    const eventToPersist: LiveStreamEvent = shouldTrimFrame ? ({ ...event, frame: undefined } as LiveStreamEvent) : event;
+    const shouldTrimFrame =
+      typeof event?.frame === 'string' && event.frame.length > 0 && /_frame$/.test(event.type);
+    const eventToPersist: LiveStreamEvent = shouldTrimFrame
+      ? ({ ...event, frame: undefined } as LiveStreamEvent)
+      : event;
 
     const events = this.eventCache.get(key) ?? [];
     events.push(eventToPersist);
