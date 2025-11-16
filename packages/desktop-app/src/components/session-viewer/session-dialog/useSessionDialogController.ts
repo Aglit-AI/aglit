@@ -2958,22 +2958,7 @@ export function useSessionDialogController({
   >({});
   const hadLiveStreamsRef = useRef(false);
   const pruneToolStreams = useCallback((targetSessionId: string) => {
-    const store = useSessionStreamingStore.getState();
-    const streams = store.liveStreams[targetSessionId];
-    if (!streams) {
-      return;
-    }
-    Object.entries(streams).forEach(([streamId, entry]) => {
-      if (!entry) {
-        return;
-      }
-      const title = typeof entry.title === 'string' ? entry.title.toLowerCase() : '';
-      const isToolStream =
-        streamId.includes(':tool:') || entry.streamType === 'tool' || title.startsWith('1p_');
-      if (isToolStream) {
-        store.clearLiveStream(targetSessionId, streamId, { broadcast: false });
-      }
-    });
+    // No-op: All streams should persist after session ends
   }, []);
 
   const updateToolExecutionRecord = useCallback(
@@ -3249,14 +3234,6 @@ export function useSessionDialogController({
 
       const streamingStore = useSessionStreamingStore.getState();
       snapshotEntries.forEach(entry => {
-        if (entry.streamType === 'terminal') {
-          streamingStore.clearLiveStream(targetSessionId, entry.streamId);
-          deriveLegacyTerminalAliases(entry.streamId).forEach(alias => {
-            if (alias && alias !== entry.streamId) {
-              streamingStore.clearLiveStream(targetSessionId, alias);
-            }
-          });
-        }
         streamingStore.updateLiveStream(targetSessionId, entry);
       });
     },
@@ -3734,9 +3711,6 @@ export function useSessionDialogController({
 
         if (snapshotEntries.length > 0) {
           snapshotEntries.forEach(entry => {
-            if (entry.streamType === 'terminal') {
-              storeState.clearLiveStream(targetSessionId, entry.streamId);
-            }
             storeState.updateLiveStream(targetSessionId, entry);
             markSessionEnded(targetSessionId);
           });
@@ -4478,18 +4452,19 @@ export function useSessionDialogController({
         }
         setStreamingOutput('');
 
-        const envelopeAgentId =
-          typeof (event as any)?.agentId === 'string' && (event as any).agentId.trim().length > 0
-            ? (event as any).agentId.trim()
-            : null;
-        const streamsAgentId = envelopeAgentId ?? resolvedAgent?.id ?? agentId ?? null;
-        if (streamsAgentId) {
-          void hydrateSessionLiveStreams(streamsAgentId, trackedSessionId, { force: true });
-        }
-
         setCurrentSession(prev => (prev ? { ...prev, lastActivity: new Date() } : prev));
 
-        void hydrateSession(trackedSessionId, { force: true });
+        // Hydrate session first, then streams after backend finalization completes
+        void hydrateSession(trackedSessionId, { force: true }).then(() => {
+          const envelopeAgentId =
+            typeof (event as any)?.agentId === 'string' && (event as any).agentId.trim().length > 0
+              ? (event as any).agentId.trim()
+              : null;
+          const streamsAgentId = envelopeAgentId ?? resolvedAgent?.id ?? agentId ?? null;
+          if (streamsAgentId) {
+            void hydrateSessionLiveStreams(streamsAgentId, trackedSessionId, { force: true });
+          }
+        });
         // Backend manages completion status via SSE
         return;
       }
