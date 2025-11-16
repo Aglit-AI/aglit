@@ -49,6 +49,7 @@ import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debug
 import { resolveTerminalTitle } from './terminalTitle';
 
 const ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS = false;
+const VIDEO_ASSET_REGEX = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
 
 const isTerminalLiveStreamEvent = (event: LiveStreamEvent | null | undefined): boolean => {
   if (!event) {
@@ -134,6 +135,80 @@ const deriveLegacyTerminalAliases = (streamId: string): string[] => {
     aliases.add(sanitized);
   }
   return Array.from(aliases.values());
+};
+
+const VIDEO_PATH_REGEX = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
+const isVideoAssetPath = (value?: string | null): boolean =>
+  typeof value === 'string' && VIDEO_PATH_REGEX.test(value.trim());
+
+const STREAM_URL_KEYS = [
+  'url',
+  'pageUrl',
+  'currentUrl',
+  'href',
+  'location',
+  'lastUrl',
+  'initialUrl',
+  'canonicalUrl',
+];
+
+const coerceSnapshotUrl = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : null;
+};
+
+const extractUrlFromSnapshotRecord = (record?: Record<string, unknown> | null): string | null => {
+  if (!record) {
+    return null;
+  }
+  for (const key of STREAM_URL_KEYS) {
+    const candidate = coerceSnapshotUrl(record[key]);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  const pageOverview =
+    record.pageOverview && typeof record.pageOverview === 'object'
+      ? (record.pageOverview as Record<string, unknown>)
+      : null;
+  if (
+    pageOverview &&
+    pageOverview.page &&
+    typeof pageOverview.page === 'object' &&
+    pageOverview.page !== null
+  ) {
+    const candidate = coerceSnapshotUrl((pageOverview.page as Record<string, unknown>).url);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  if (record.page && typeof record.page === 'object' && record.page !== null) {
+    const candidate = coerceSnapshotUrl((record.page as Record<string, unknown>).url);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  return null;
+};
+
+const resolveSnapshotUrl = (
+  snapshot: SessionLiveStreamSnapshot,
+  mediaMetadata?: Record<string, unknown> | null
+): string | null => {
+  const snapshotRecord = snapshot as unknown as Record<string, unknown>;
+  return (
+    extractUrlFromSnapshotRecord(snapshotRecord) ??
+    extractUrlFromSnapshotRecord(mediaMetadata ?? null)
+  );
 };
 
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
@@ -1130,6 +1205,7 @@ const snapshotToLiveStreamEntry = (
     media && typeof media === 'object' && 'metadata' in media
       ? ((media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
       : null;
+  const snapshotUrl = resolveSnapshotUrl(snapshot, mediaMetadata);
 
   const metadataRecord = mediaMetadata as
     | (Record<string, unknown> & {
@@ -1399,11 +1475,17 @@ const snapshotToLiveStreamEntry = (
     if (resolvedThumbnailPath && !mergedMetadata.thumbnailPath) {
       mergedMetadata.thumbnailPath = resolvedThumbnailPath;
     }
-    if (finalMedia.kind !== 'video') {
+    const isVideoRecording = VIDEO_ASSET_REGEX.test(resolvedRecordingPath.toLowerCase());
+    const targetKind: StreamMedia['kind'] = isVideoRecording ? 'video' : 'image';
+    const targetMime = isVideoRecording
+      ? inferVideoMimeType(resolvedRecordingPath)
+      : inferImageMimeType(resolvedRecordingPath);
+
+    if (finalMedia.kind !== targetKind) {
       finalMedia = {
-        kind: 'video',
+        kind: targetKind,
         path: resolvedRecordingPath,
-        mimeType: inferVideoMimeType(resolvedRecordingPath),
+        mimeType: targetMime,
         label: finalMedia.label ?? placeholderLabel,
         metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
       };
@@ -1459,6 +1541,7 @@ const snapshotToLiveStreamEntry = (
       Array.isArray(snapshot.fileHistory) && snapshot.fileHistory.length > 0
         ? snapshot.fileHistory
         : undefined,
+    url: snapshotUrl ?? undefined,
   } as LiveStreamEntryWithRecording | LiveStreamEntry;
 };
 
@@ -1470,6 +1553,13 @@ const inferVideoMimeType = (value: string): string => {
   if (normalized.endsWith('.avi')) return 'video/x-msvideo';
   if (normalized.endsWith('.mkv')) return 'video/x-matroska';
   return 'video/mp4';
+};
+
+const inferImageMimeType = (value: string): string => {
+  const normalized = value.toLowerCase();
+  if (normalized.endsWith('.jpg') || normalized.endsWith('.jpeg')) return 'image/jpeg';
+  if (normalized.endsWith('.webp')) return 'image/webp';
+  return 'image/png';
 };
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
@@ -4342,6 +4432,8 @@ export function useSessionDialogController({
         if (Array.isArray(pendingApprovals) && pendingApprovals.length > 0) {
           setLoading(false);
         }
+        // Note: Don't set loading=false here - the session may still have pending tool executions.
+        // The session_stop event will properly mark the session as complete.
         return;
       }
 
@@ -4628,7 +4720,9 @@ export function useSessionDialogController({
           };
         });
 
-        setLoading(false);
+        // Don't set loading=false here! The session may still be running.
+        // Tool completion doesn't mean the session is done - there could be more tools
+        // or the agent could still be processing. Only session_stop should end loading.
         return;
       }
 
