@@ -700,12 +700,19 @@ export function SessionLiveStreamPreview({
   const fallbackThumbnailSrc = useMemo(() => {
     const candidates: Array<string | null | undefined> = [
       primaryRecording?.thumbnail,
+      // Prefer previewFramePath which contains the last/latest frame
+      mediaMetadata && typeof mediaMetadata === 'object'
+        ? (mediaMetadata.previewFramePath as string | undefined)
+        : undefined,
       displayCard.thumbnailPath,
       mediaMetadata && typeof mediaMetadata === 'object'
         ? (mediaMetadata.thumbnailPath as string | undefined)
         : undefined,
       imageMedia?.metadata && typeof imageMedia.metadata === 'object'
         ? ((imageMedia.metadata as Record<string, unknown>).thumbnailPath as string | undefined)
+        : undefined,
+      imageMedia?.metadata && typeof imageMedia.metadata === 'object'
+        ? ((imageMedia.metadata as Record<string, unknown>).previewFramePath as string | undefined)
         : undefined,
     ];
 
@@ -729,9 +736,6 @@ export function SessionLiveStreamPreview({
         : undefined;
     const candidates = [first, second, fallbackThumbnailSrc];
     for (const candidate of candidates) {
-      if (typeof candidate === 'string' && candidate.includes('/frames/frame-')) {
-        return candidate.replace(/\/frames\/frame-\d+\.(\w+)(.*)?$/i, '/latest.$1$2');
-      }
       if (typeof candidate === 'string' && candidate.trim().length > 0) {
         return candidate;
       }
@@ -740,26 +744,9 @@ export function SessionLiveStreamPreview({
   }, [fallbackThumbnailSrc, primaryRecording?.src, primaryRecording?.thumbnail]);
 
   const resolvedImageSrc = useMemo(() => {
-    if (imageOverrideSrc) {
-      return imageOverrideSrc;
-    }
-    if (streamFinished && recordingPreviewSrc) {
-      return recordingPreviewSrc;
-    }
-    if (imageMedia?.src) {
-      return imageMedia.src;
-    }
-    if (recordingPreviewSrc) {
-      return recordingPreviewSrc;
-    }
-    return fallbackThumbnailSrc ?? null;
-  }, [
-    fallbackThumbnailSrc,
-    imageMedia?.src,
-    imageOverrideSrc,
-    recordingPreviewSrc,
-    streamFinished,
-  ]);
+    // Use media.path which contains the last/preview frame
+    return imageOverrideSrc ?? imageMedia?.src ?? null;
+  }, [imageMedia?.src, imageOverrideSrc]);
 
   // Show last good image if current image fails to load
   const imageSrcToShow = useMemo(

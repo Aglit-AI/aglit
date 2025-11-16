@@ -245,6 +245,11 @@ export class StreamStateRepository {
     }
   >();
 
+  // Track frame numbers for continuous browser frame persistence
+  private readonly browserFrameCounters = new Map<string, number>();
+  private readonly lastFramePersistTime = new Map<string, number>();
+  private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Throttle to max 2 frames per second
+
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
   private normalizeStreamIdentifier(streamId: string, streamType?: string): string {
@@ -271,7 +276,8 @@ export class StreamStateRepository {
     try {
       const raw = fs.readFileSync(statePath, 'utf-8');
       const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
-      return this.normalizeLegacyTerminalStateKeys(parsed);
+      const normalized = this.normalizeLegacyTerminalStateKeys(parsed);
+      return this.cleanupLegacyRecordingMetadata(normalized);
     } catch (error) {
       console.warn(
         `⚠️ [StreamStateRepository] Failed to read live stream state for ${agent}/${session}:`,
@@ -312,6 +318,86 @@ export class StreamStateRepository {
       delete state[key];
     }
 
+    return state;
+  }
+
+  private cleanupLegacyRecordingMetadata(state: Record<string, any>): Record<string, any> {
+    const entries = Object.entries(state);
+    for (const [, entry] of entries) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+
+      const media =
+        entry.media && typeof entry.media === 'object'
+          ? (entry.media as Record<string, any>)
+          : null;
+      const metadata =
+        media && typeof media.metadata === 'object'
+          ? ((media.metadata as Record<string, unknown>) ?? null)
+          : null;
+      const recording =
+        entry.recording && typeof entry.recording === 'object'
+          ? (entry.recording as Record<string, any>)
+          : null;
+
+      const recordingSrc =
+        recording &&
+        recording.current &&
+        typeof recording.current === 'object' &&
+        typeof recording.current.src === 'string'
+          ? recording.current.src.trim()
+          : '';
+
+      const hasRecordingSrc = recordingSrc.length > 0;
+
+      if (recording && recording.pending === true) {
+        delete entry.recording;
+      } else if (recording && !hasRecordingSrc) {
+        const history = Array.isArray(recording.history) ? recording.history : [];
+        const hasHistory = history.some(
+          item => item && typeof item === 'object' && typeof item.src === 'string'
+        );
+        if (!hasHistory) {
+          delete entry.recording;
+        }
+      }
+
+      if (metadata && metadata.recordingPending === true) {
+        delete metadata.recordingPending;
+      }
+      if (metadata && !hasRecordingSrc) {
+        if ('recordingPath' in metadata) {
+          delete metadata.recordingPath;
+        }
+        if ('thumbnailPath' in metadata) {
+          delete metadata.thumbnailPath;
+        }
+      }
+
+      if (metadata && Object.keys(metadata).length === 0) {
+        if (media) {
+          delete media.metadata;
+        }
+      }
+
+      if (
+        media &&
+        media.kind === 'video' &&
+        (!hasRecordingSrc ||
+          typeof media.path !== 'string' ||
+          media.path.trim().length === 0 ||
+          (entry.recording === undefined && metadata === undefined))
+      ) {
+        entry.media = {
+          kind: 'text',
+          label: typeof media.label === 'string' ? media.label : 'Live Stream',
+          text: 'Stream ended.',
+          format: 'plain',
+          metadata: media.metadata,
+        };
+      }
+    }
     return state;
   }
 
@@ -522,6 +608,18 @@ export class StreamStateRepository {
           combinedText.length > StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH
             ? combinedText.slice(-StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH)
             : combinedText;
+        const mergedMetadata = {
+          ...existingMetadata,
+          ...incomingMetadata,
+        };
+
+        console.log(`🔍 [StreamStateRepository] Merging terminal metadata for ${streamId}:`, {
+          hasExistingBacklog: Boolean(existingMetadata.terminalBacklogPath),
+          hasIncomingBacklog: Boolean(incomingMetadata.terminalBacklogPath),
+          hasMergedBacklog: Boolean(mergedMetadata.terminalBacklogPath),
+          mergedBacklogPath: mergedMetadata.terminalBacklogPath,
+        });
+
         next.media = {
           kind: 'text',
           text: trimmedText,
@@ -530,10 +628,7 @@ export class StreamStateRepository {
             (update.media.kind === 'text' ? update.media.format : undefined) ??
             (existing.media.kind === 'text' ? existing.media.format : undefined) ??
             'plain',
-          metadata: {
-            ...existingMetadata,
-            ...incomingMetadata,
-          },
+          metadata: mergedMetadata,
         };
       }
 
@@ -823,7 +918,8 @@ export class StreamStateRepository {
     };
 
     if (flushImmediately) {
-      setImmediate(flush);
+      // Flush synchronously for immediate writes (during finalization)
+      flush();
       return;
     }
 
@@ -1501,6 +1597,20 @@ export class StreamStateRepository {
         }
       });
     StreamStateRepository.fileWriteQueues.set(key, next);
+  }
+
+  /**
+   * Wait for all pending file writes to complete.
+   * Call this before exiting or when you need to ensure all writes are flushed.
+   */
+  async flushAllPendingWrites(): Promise<void> {
+    const allWrites = Array.from(StreamStateRepository.fileWriteQueues.values());
+    if (allWrites.length === 0) {
+      return;
+    }
+    console.log(`🔄 [StreamStateRepository] Flushing ${allWrites.length} pending writes...`);
+    await Promise.all(allWrites);
+    console.log(`✅ [StreamStateRepository] All pending writes flushed`);
   }
 }
 

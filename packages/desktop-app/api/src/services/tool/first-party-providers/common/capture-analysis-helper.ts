@@ -37,11 +37,7 @@ interface AnalyzeParams {
   agentId: string;
   sessionId: string;
   query: string;
-  attachmentLabel: string;
-  attachment: PreparedImageAttachment;
-  promptPreamble: string;
-  extraContextLines?: string[];
-  providerOverride?: 'claude' | 'codex';
+  imagePath: string;
 }
 
 export async function prepareImageAttachment(
@@ -108,6 +104,13 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
     throw new Error('query must be a non-empty string.');
   }
 
+  console.log('[CaptureAnalysisHelper] Starting visual analysis:', {
+    agentId: params.agentId,
+    sessionId: params.sessionId,
+    query: params.query,
+    imagePath: params.imagePath,
+  });
+
   const agentService = container.resolve('AgentManagementService') as AgentManagementService;
   const orchestrator = container.resolve(SessionOrchestratorService);
 
@@ -116,85 +119,55 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
     throw new Error(`Agent '${params.agentId}' is not registered.`);
   }
 
-  const preferredProvider =
-    params.providerOverride ||
-    (agentConfig?.provider as ProviderIdentifier | undefined) ||
-    'claude';
-
-  const providersToTry: ProviderIdentifier[] = [preferredProvider];
-  if (!params.providerOverride) {
-    const fallbackProvider: ProviderIdentifier =
-      preferredProvider === 'claude' ? 'codex' : 'claude';
-    if (!providersToTry.includes(fallbackProvider)) {
-      providersToTry.push(fallbackProvider);
-    }
-  }
-
+  const provider = (agentConfig?.provider as ProviderIdentifier | undefined) || 'claude';
   const sessionPath = await ensureSessionDirectory(params.agentId, params.sessionId);
-  const prompt = buildImagePrompt(params, params.attachment);
+  const mimeType = inferMimeTypeFromPath(params.imagePath) || 'image/png';
 
-  let lastError: Error | null = null;
+  const imageAttachment = {
+    path: params.imagePath,
+    mimeType,
+  };
 
-  for (const provider of providersToTry) {
+  console.log('[CaptureAnalysisHelper] Calling startInvocation with:', {
+    provider,
+    query: params.query,
+    imageAttachment,
+  });
+
+  try {
+    const handle = await orchestrator.startInvocation({
+      provider,
+      agentId: params.agentId,
+      sessionId: params.sessionId,
+      sessionPath,
+      prompt: params.query,
+      workingDirectory: sessionPath,
+      agentConfig,
+      imageAttachment,
+    });
+
     try {
-      const handle = await orchestrator.startInvocation({
-        provider,
-        agentId: params.agentId,
-        sessionId: params.sessionId,
-        sessionPath,
-        prompt,
-        workingDirectory: sessionPath,
-        agentConfig,
+      const response = await captureProviderResponse(handle);
+      console.log('[CaptureAnalysisHelper] Provider response:', {
+        responseLength: response?.length || 0,
+        preview: response?.substring(0, 100),
       });
-
+      return response;
+    } finally {
       try {
-        const response = await captureProviderResponse(handle);
-        return response;
-      } finally {
-        try {
-          await handle.cleanup();
-        } catch (error) {
-          console.warn('[CaptureAnalysisHelper] Failed to cleanup provider invocation:', error);
-        }
+        await handle.cleanup();
+      } catch (error) {
+        console.warn('[CaptureAnalysisHelper] Failed to cleanup provider invocation:', error);
       }
-    } catch (error) {
-      const normalizedError =
-        error instanceof Error
-          ? error
-          : new Error(typeof error === 'string' ? error : 'Unknown error');
-      lastError = normalizedError;
-      console.warn(
-        `[CaptureAnalysisHelper] Provider ${provider} failed during visual analysis:`,
-        normalizedError.message
-      );
     }
+  } catch (error) {
+    const normalizedError =
+      error instanceof Error
+        ? error
+        : new Error(typeof error === 'string' ? error : 'Unknown error');
+    console.error('[CaptureAnalysisHelper] Visual analysis error:', normalizedError);
+    throw new Error(`Visual analysis failed with provider ${provider}: ${normalizedError.message}`);
   }
-
-  throw lastError ?? new Error('Visual analysis failed without a provider response.');
-}
-
-function buildImagePrompt(params: AnalyzeParams, attachment: PreparedImageAttachment): string {
-  const sections: string[] = [];
-  sections.push(params.promptPreamble.trim());
-  sections.push(`User query:\n${params.query.trim()}`);
-
-  if (params.extraContextLines && params.extraContextLines.length > 0) {
-    sections.push(params.extraContextLines.join('\n'));
-  }
-
-  sections.push(
-    [
-      'Attachment details:',
-      `• Label: ${params.attachmentLabel}`,
-      `• Size: ${attachment.sizeLabel} (${attachment.sizeBytes} bytes)`,
-      `• MIME: ${attachment.mimeType}`,
-    ].join('\n')
-  );
-
-  sections.push('Base64-encoded image data (decode mentally as needed):');
-  sections.push(attachment.base64);
-  sections.push('Respond directly to the user query using only this screenshot.');
-  return sections.join('\n\n');
 }
 
 async function ensureSessionDirectory(agentId: string, sessionId: string): Promise<string> {

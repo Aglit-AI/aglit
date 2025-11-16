@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
@@ -130,7 +131,18 @@ export class ScreenVisionService {
       return null;
     }
 
-    const pythonExec = process.env.AGLIT_VISION_PYTHON ?? 'python3';
+    // Use venv Python if available, fall back to system Python
+    const venvPythonPath = path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'python-venvs',
+      'vision',
+      'bin',
+      'python'
+    );
+    const pythonExec =
+      process.env.AGLIT_VISION_PYTHON ??
+      (fs.existsSync(venvPythonPath) ? venvPythonPath : 'python3');
     const metadataPath = path.join(params.outputDir, 'vision-metadata.json');
     const metadataPayload =
       params.metadata && Object.keys(params.metadata).length > 0 ? params.metadata : {};

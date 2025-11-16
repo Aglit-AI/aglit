@@ -9,6 +9,7 @@ import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
@@ -1067,37 +1068,17 @@ export class TerminalService {
         }
       }
 
-      if (!resolvedWorkingDirectory && agentSessionDir) {
-        resolvedWorkingDirectory = agentSessionDir;
-        console.log(
-          `📁 [TerminalService] Defaulting working directory to agent session path: ${resolvedWorkingDirectory}`
-        );
-      }
-
+      // Always use agent session directory if not already resolved
       if (!resolvedWorkingDirectory) {
-        // For container execution mode with sandboxed profiles, create an isolated session directory
-        if (executionMode === 'container' && !shouldDisableSandbox) {
-          const sessionWorkspace = this.storageManager.getFullFilePath(
-            ['tmp', `session-workspace-${sessionId}`],
-            { ensureDirectory: true }
-          );
-          resolvedWorkingDirectory = this.normalizePath(sessionWorkspace);
-          console.log(
-            `📁 [TerminalService] Created isolated session workspace for container: ${resolvedWorkingDirectory}`
-          );
-        } else {
-          // Final fallback: use HOME for no-sandbox, otherwise current directory
-          const fallback =
-            shouldDisableSandbox &&
-            typeof process.env.HOME === 'string' &&
-            process.env.HOME.length > 0
-              ? process.env.HOME
-              : process.cwd();
-          resolvedWorkingDirectory = this.normalizePath(fallback);
-          console.log(
-            `📁 [TerminalService] Using fallback working directory: ${resolvedWorkingDirectory}`
+        if (!agentSessionDir) {
+          throw new Error(
+            `Cannot determine working directory: no agent session directory available for agent=${normalizedAgentId}, session=${sessionId}`
           );
         }
+        resolvedWorkingDirectory = agentSessionDir;
+        console.log(
+          `📁 [TerminalService] Using agent session directory: ${resolvedWorkingDirectory}`
+        );
       }
     }
 
@@ -2479,6 +2460,20 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   /**
+   * Normalize terminal ID to raw format (with hyphens)
+   * Converts sanitized format (terminal_uuid) to raw format (terminal-uuid)
+   * Raw format is used for storage directories and session lookups
+   */
+  normalizeTerminalId(terminalId: string): string {
+    // If the ID contains underscores, it's sanitized - convert to raw format
+    if (terminalId.includes('_') && !terminalId.includes('-')) {
+      return terminalId.replace(/_/g, '-');
+    }
+    // Already in raw format
+    return terminalId;
+  }
+
+  /**
    * Create a standalone terminal session without agent/session tracking
    * Used for simple terminal use cases like provider login
    */
@@ -3654,7 +3649,7 @@ This README is generated once per session and provides guidance for analyzing te
 
       // Persist the numbered terminal title to state.json so it survives app restarts
       if (context.agentId && context.sessionId) {
-        void this.liveStreamControllerService.persistStreamSnapshot({
+        await this.liveStreamControllerService.persistStreamSnapshot({
           agentId: context.agentId,
           sessionId: context.sessionId,
           streamId: context.streamId,
@@ -4043,7 +4038,21 @@ This README is generated once per session and provides guidance for analyzing te
     sessionId: string,
     agentId?: string
   ): Promise<string> {
-    const record = await this.getTerminalHistoryRecord(terminalId, sessionId, agentId);
+    // Normalize to raw format (terminal-uuid) in case sanitized format (terminal_uuid) was passed
+    const normalizedTerminalId = this.normalizeTerminalId(terminalId);
+
+    if (normalizedTerminalId !== terminalId) {
+      console.log(
+        `🔄 [TerminalService] Normalized terminal ID: ${terminalId} → ${normalizedTerminalId}`
+      );
+    }
+
+    const record = await this.getTerminalHistoryRecord(normalizedTerminalId, sessionId, agentId);
+    console.log(`🔍 [TerminalService] getTerminalBacklogSnapshot for ${normalizedTerminalId}:`, {
+      contentLength: record.content?.length ?? 0,
+      hasContent: Boolean(record.content && record.content.trim().length > 0),
+      sequence: record.sequence,
+    });
     return record.content;
   }
 

@@ -72,6 +72,107 @@ export type LiveStreamRecordingInfo = {
   pending?: boolean;
 };
 
+const VIDEO_ASSET_REGEX = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
+const IMAGE_ASSET_REGEX = /\.(png|jpg|jpeg|webp)$/i;
+const isVideoAssetPath = (value?: string | null): boolean =>
+  typeof value === 'string' && VIDEO_ASSET_REGEX.test(value.trim());
+const isImageAssetPath = (value?: string | null): boolean =>
+  typeof value === 'string' && IMAGE_ASSET_REGEX.test(value.trim());
+
+const inferVideoMimeFromPath = (value?: string | null): string => {
+  if (!value) {
+    return 'video/mp4';
+  }
+  const lower = value.toLowerCase();
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.m4v')) return 'video/x-m4v';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  if (lower.endsWith('.avi')) return 'video/x-msvideo';
+  return 'video/mp4';
+};
+
+const inferImageMimeFromPath = (value?: string | null): string => {
+  if (!value) {
+    return 'image/png';
+  }
+  const lower = value.toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/png';
+};
+
+const STREAM_URL_KEYS = [
+  'url',
+  'pageUrl',
+  'currentUrl',
+  'href',
+  'location',
+  'lastUrl',
+  'initialUrl',
+  'canonicalUrl',
+];
+
+const coerceHttpUrl = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : null;
+};
+
+const extractUrlFromRecord = (record?: Record<string, unknown> | null): string | null => {
+  if (!record) {
+    return null;
+  }
+  for (const key of STREAM_URL_KEYS) {
+    const candidate = coerceHttpUrl(record[key]);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  const pageOverview =
+    record.pageOverview && typeof record.pageOverview === 'object'
+      ? (record.pageOverview as Record<string, unknown>)
+      : null;
+  if (
+    pageOverview &&
+    pageOverview.page &&
+    typeof pageOverview.page === 'object' &&
+    pageOverview.page !== null
+  ) {
+    const candidate = coerceHttpUrl((pageOverview.page as Record<string, unknown>).url);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  if (record.page && typeof record.page === 'object' && record.page !== null) {
+    const candidate = coerceHttpUrl((record.page as Record<string, unknown>).url);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  return null;
+};
+
+const resolveUrlCandidate = (
+  ...sources: Array<Record<string, unknown> | null | undefined>
+): string | null => {
+  for (const source of sources) {
+    const candidate = extractUrlFromRecord(source ?? null);
+    if (candidate) {
+      return candidate;
+    }
+  }
+  return null;
+};
+
 const toRecordingAsset = (entry: unknown): LiveStreamRecordingAsset | null => {
   if (!entry || typeof entry !== 'object') {
     return null;
@@ -1009,7 +1110,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       }
 
       const endedSessions = get().endedSessions;
-      if (endedSessions[sessionId]) {
+      const isFinalizationEvent = event.status === 'ended' || event.status === 'error';
+      if (endedSessions[sessionId] && !isFinalizationEvent) {
+        // Allow finalization events through even for ended sessions
         return;
       }
 
@@ -1118,27 +1221,67 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         media && typeof media === 'object' && 'metadata' in media && media.metadata
           ? (media.metadata as unknown as Record<string, unknown>)
           : null;
+      const eventMetadata =
+        event.metadata && typeof event.metadata === 'object'
+          ? ((event.metadata as Record<string, unknown>) ?? null)
+          : null;
+      const resolvedUrl =
+        resolveUrlCandidate(eventMetadata, mediaMetadata) ?? existingEntry?.url ?? undefined;
 
-      let recordingPath = existingEntry?.recordingPath ?? null;
-      let thumbnailPath = existingEntry?.thumbnailPath ?? null;
-      if (media.kind === 'video' || media.kind === 'image') {
-        if (typeof media.path === 'string' && media.path.trim().length > 0) {
-          recordingPath = media.path;
+      const assetCandidates: string[] = [];
+      const thumbnailCandidates: string[] = [];
+      const pushAssetCandidate = (value: unknown) => {
+        if (typeof value !== 'string') {
+          return;
         }
+        const trimmed = value.trim();
+        if (trimmed) {
+          assetCandidates.push(trimmed);
+        }
+      };
+      const pushThumbnailCandidate = (value: unknown) => {
+        if (typeof value !== 'string') {
+          return;
+        }
+        const trimmed = value.trim();
+        if (trimmed) {
+          thumbnailCandidates.push(trimmed);
+        }
+      };
+
+      if (media.kind === 'video' || media.kind === 'image') {
+        pushAssetCandidate((media as { path?: string }).path);
       }
       if (mediaMetadata) {
-        if (
-          typeof mediaMetadata.recordingPath === 'string' &&
-          mediaMetadata.recordingPath.trim().length > 0
-        ) {
-          recordingPath = mediaMetadata.recordingPath.trim();
-        }
-        if (
-          typeof mediaMetadata.thumbnailPath === 'string' &&
-          mediaMetadata.thumbnailPath.trim().length > 0
-        ) {
-          thumbnailPath = mediaMetadata.thumbnailPath.trim();
-        }
+        pushAssetCandidate(mediaMetadata['recordingPath']);
+        pushAssetCandidate(mediaMetadata['hostRecordingPath']);
+        pushThumbnailCandidate(mediaMetadata['thumbnailPath']);
+      }
+      if (eventMetadata) {
+        pushAssetCandidate(eventMetadata['recordingPath']);
+      }
+      if (existingEntry?.recording?.current?.src) {
+        pushAssetCandidate(existingEntry.recording.current.src);
+      }
+      if (existingEntry?.recording?.current?.thumbnail) {
+        pushThumbnailCandidate(existingEntry.recording.current.thumbnail);
+      }
+      if (existingEntry?.thumbnailPath) {
+        pushThumbnailCandidate(existingEntry.thumbnailPath);
+      }
+
+      let recordingPath: string | null = null;
+      if (assetCandidates.length > 0) {
+        recordingPath = assetCandidates[0];
+      } else if (typeof existingEntry?.recordingPath === 'string') {
+        recordingPath = existingEntry.recordingPath;
+      }
+
+      let thumbnailPath: string | null = null;
+      if (thumbnailCandidates.length > 0) {
+        thumbnailPath = thumbnailCandidates[0];
+      } else if (typeof existingEntry?.thumbnailPath === 'string') {
+        thumbnailPath = existingEntry.thumbnailPath;
       }
 
       const metadataFileHistory: FileStreamHistoryEntry[] = Array.isArray(
@@ -1212,6 +1355,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
           metadataFileHistory.length > 0
             ? metadataFileHistory
             : (existingEntry?.fileHistory ?? undefined),
+        url: resolvedUrl,
       };
 
       const nextStreams = { ...currentStreams };

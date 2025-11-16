@@ -44,10 +44,16 @@ export class AppProvider implements FirstPartyToolProvider {
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
-    @inject(DesktopCapturerService) desktopCapturerService: DesktopCapturerService
+    @inject(DesktopCapturerService) desktopCapturerService: DesktopCapturerService,
+    @inject(LiveStreamControllerService)
+    liveStreamControllerService: LiveStreamControllerService
   ) {
     // Initialize desktop service (shared with desktop provider)
-    this.desktopService = new DesktopService(storageManager, desktopCapturerService);
+    this.desktopService = new DesktopService(
+      storageManager,
+      liveStreamControllerService,
+      desktopCapturerService
+    );
 
     // Register all app-specific tools
     this.registerTools([

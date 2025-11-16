@@ -8,10 +8,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import {
-  analyzeImageAttachment,
-  prepareImageAttachment,
-} from '../../common/capture-analysis-helper';
+import { analyzeImageAttachment } from '../../common/capture-analysis-helper';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
   webp: 'image/webp',
@@ -247,6 +244,8 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         });
       }
 
+      const desktopVisionCaptures = await this.captureDesktopVisionSnapshots(context, format);
+
       const summaryLines: string[] = [];
 
       summaryLines.push(
@@ -274,6 +273,20 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
           `ℹ️ Use 1p_terminal_read to inspect this window's screenshot (files must be ≤100KB).`
         );
         summaryLines.push('');
+      }
+
+      if (desktopVisionCaptures.length > 0) {
+        summaryLines.push('Desktop snapshot analysis:');
+        summaryLines.push('');
+        for (const capture of desktopVisionCaptures) {
+          summaryLines.push(
+            `Display ${capture.displayId}: Screenshot → \`${capture.screenshotPath}\``
+          );
+          if (capture.vision?.indexPath) {
+            summaryLines.push(`Elements JSON → \`${capture.vision.indexPath}\``);
+          }
+          summaryLines.push('');
+        }
       }
 
       if (failures.length > 0) {
@@ -323,6 +336,21 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
       const timestampIso = captureTimestamp.toISOString();
       const streamLabel = timestampIso.substring(11, 19);
 
+      const desktopVisionMetadata = desktopVisionCaptures.map(capture => ({
+        displayId: capture.displayId,
+        bounds: capture.bounds,
+        screenshotPath: capture.screenshotPath,
+        vision: capture.vision
+          ? {
+              indexPath: capture.vision.indexPath,
+              sessionAssetUri:
+                capture.vision.sessionAssetUri ?? this.toSessionAssetUri(capture.vision.indexPath),
+              elementCount: capture.vision.payload.elements.length,
+              status: capture.vision.payload.analysisSummary.status,
+            }
+          : null,
+      }));
+
       const metadata = {
         action: 'visual_analysis',
         visualTarget: 'app',
@@ -337,11 +365,101 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         latestScreenshot: captures[0]?.screenshot.screenshotPath,
         query,
         streamLabel,
+        desktopVision: desktopVisionMetadata,
       };
 
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
       const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
       let analysisFailure: string | undefined;
+
+      // Add resource_links for app window screenshots and vision data
+      for (const capture of captures) {
+        const screenshotUri =
+          capture.screenshot.screenshotSessionAssetUri ??
+          this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
+          capture.screenshot.screenshotPath;
+
+        // Add screenshot resource_link
+        content.push({
+          type: 'resource_link',
+          name: capture.title || appName || 'Screenshot',
+          uri: screenshotUri,
+          description: capture.title || appName || 'Application screenshot',
+          _meta: {
+            'x-type-subtype': 'image',
+            sessionAssetUri: screenshotUri,
+            screenshotPath: capture.screenshot.screenshotPath,
+            bundleId,
+            appName,
+            windowId: capture.windowId,
+          },
+        });
+
+        // Add vision index.json resource_link if available
+        const visionUri =
+          capture.screenshot.vision?.sessionAssetUri ??
+          (capture.screenshot.vision?.indexPath
+            ? this.toSessionAssetUri(capture.screenshot.vision.indexPath)
+            : undefined) ??
+          capture.screenshot.vision?.indexPath;
+
+        if (visionUri && capture.screenshot.vision?.indexPath) {
+          content.push({
+            type: 'resource_link',
+            name: 'Vision index (index.json)',
+            uri: visionUri,
+            description: 'Structured UI elements plus OCR text extracted from this screenshot.',
+            _meta: {
+              bundleId,
+              windowId: capture.windowId,
+              windowTitle: capture.title,
+              screenshotPath: capture.screenshot.screenshotPath,
+              sessionAssetUri: visionUri,
+              visionIndexPath: capture.screenshot.vision.indexPath,
+              visionSummary: capture.screenshot.vision.payload.analysisSummary,
+              visionElementCount: capture.screenshot.vision.payload.elements.length,
+            },
+          });
+        }
+      }
+
+      for (const capture of desktopVisionCaptures) {
+        const screenshotUri =
+          capture.screenshotSessionAssetUri ??
+          this.toSessionAssetUri(capture.screenshotPath) ??
+          capture.screenshotPath;
+        content.push({
+          type: 'resource_link',
+          name: `Display ${capture.displayId} Screenshot`,
+          uri: screenshotUri,
+          description: 'Desktop display screenshot',
+          _meta: {
+            displayId: capture.displayId,
+            bounds: capture.bounds,
+            screenshotPath: capture.screenshotPath,
+            sessionAssetUri: screenshotUri,
+          },
+        });
+
+        if (capture.vision?.indexPath) {
+          const visionUri =
+            capture.vision.sessionAssetUri ??
+            this.toSessionAssetUri(capture.vision.indexPath) ??
+            capture.vision.indexPath;
+          content.push({
+            type: 'resource_link',
+            name: `Display ${capture.displayId} Elements (index.json)`,
+            uri: visionUri,
+            description: 'Structured UI map for this desktop display.',
+            _meta: {
+              displayId: capture.displayId,
+              sessionAssetUri: visionUri,
+              visionSummary: capture.vision.payload.analysisSummary,
+              visionElementCount: capture.vision.payload.elements.length,
+            },
+          });
+        }
+      }
 
       const primaryCapture = captures[0];
       if (!primaryCapture?.screenshot?.screenshotPath) {
@@ -352,26 +470,11 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
       }
 
       try {
-        const preparedAttachment = await prepareImageAttachment(
-          primaryCapture.screenshot.screenshotPath,
-          { initialQuality: 65, minQuality: 35, qualityStep: 10 }
-        );
-
         const analysisAnswer = await analyzeImageAttachment({
           agentId: context.agentId,
           sessionId: context.sessionId,
           query,
-          attachmentLabel: primaryCapture.title
-            ? `App window – ${primaryCapture.title}`
-            : `App window (${bundleId})`,
-          attachment: preparedAttachment,
-          promptPreamble:
-            'You are being invoked via `1p_app_visual_analysis` to answer a question about a captured macOS application window.',
-          extraContextLines: [
-            `App: ${appName ?? bundleId}`,
-            `Window ID: ${primaryCapture.windowId}`,
-            `Bounds: x:${primaryCapture.bounds.x}, y:${primaryCapture.bounds.y}, width:${primaryCapture.bounds.width}, height:${primaryCapture.bounds.height}`,
-          ],
+          imagePath: primaryCapture.screenshot.screenshotPath,
         });
 
         content.unshift({
@@ -398,6 +501,7 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         windows: windowsData, // All windows metadata with their unique IDs
         query,
         analysisFailure,
+        desktopVision: desktopVisionMetadata,
       };
       finalMeta.skipAutoAnnotation = true;
 

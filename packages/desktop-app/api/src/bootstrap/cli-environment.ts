@@ -33,6 +33,7 @@ import { UserInformationService } from '../services/user/user-information-servic
 import { VMProfileService } from '../services/vm-profile-service';
 import { VMService } from '../services/vm-service';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 
 class RemoteAccessServiceStub {
   async getRemoteAccessMapping(): Promise<null> {
@@ -167,11 +168,14 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         }
       }
 
+      const liveStreamControllerService = container.resolve(LiveStreamControllerService);
+      registerSingleton('LiveStreamControllerService', liveStreamControllerService);
+
       let desktopService: DesktopService;
       if (container.isRegistered('DesktopService')) {
         desktopService = container.resolve<DesktopService>('DesktopService');
       } else {
-        desktopService = new DesktopService(storageManager, undefined);
+        desktopService = new DesktopService(storageManager, liveStreamControllerService);
         registerSingleton('DesktopService', desktopService);
         if (!container.isRegistered(DesktopService)) {
           container.registerInstance(DesktopService, desktopService);
@@ -196,7 +200,8 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
           storageManager,
           browserProfileService,
           sessionManager,
-          desktopService
+          desktopService,
+          liveStreamControllerService
         );
         registerSingleton('BrowserService', browserService);
         if (!container.isRegistered(BrowserService)) {

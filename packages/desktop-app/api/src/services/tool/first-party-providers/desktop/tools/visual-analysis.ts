@@ -6,10 +6,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
 import type { ScreenVisionPayload } from '../../../../vision/screen-vision-service';
-import {
-  analyzeImageAttachment,
-  prepareImageAttachment,
-} from '../../common/capture-analysis-helper';
+import { analyzeImageAttachment } from '../../common/capture-analysis-helper';
 
 export class DesktopVisualAnalysisTool extends BaseDesktopTool {
   get id(): string {
@@ -164,31 +161,12 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
       }
 
       try {
-        const preparedAttachment = await prepareImageAttachment(
-          firstFrameWithPath.localPath ?? firstFrameWithPath.screenshotPath!,
-          { initialQuality: 65, minQuality: 35, qualityStep: 10 }
-        );
-
+        const imagePath = firstFrameWithPath.localPath ?? firstFrameWithPath.screenshotPath!;
         const analysisAnswer = await analyzeImageAttachment({
           agentId: activeContext.agentId,
           sessionId: activeContext.sessionId,
           query,
-          attachmentLabel:
-            firstFrameWithPath.label ??
-            (typeof firstFrameWithPath.displayId === 'number'
-              ? `Display ${firstFrameWithPath.displayId}`
-              : 'Desktop display'),
-          attachment: preparedAttachment,
-          promptPreamble:
-            'You are being invoked via `1p_desktop_visual_analysis` to answer a question about a desktop capture.',
-          extraContextLines: [
-            typeof firstFrameWithPath.displayId === 'number'
-              ? `Display ID: ${firstFrameWithPath.displayId}`
-              : null,
-            firstFrameWithPath.bounds
-              ? `Bounds: x:${firstFrameWithPath.bounds.x}, y:${firstFrameWithPath.bounds.y}, width:${firstFrameWithPath.bounds.width}, height:${firstFrameWithPath.bounds.height}`
-              : null,
-          ].filter(Boolean) as string[],
+          imagePath,
         });
 
         content.unshift({
@@ -397,25 +375,11 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
     }
 
     try {
-      const preparedAttachment = await prepareImageAttachment(
-        primaryCapture.screenshot.screenshotPath,
-        { initialQuality: 65, minQuality: 35, qualityStep: 10 }
-      );
-
       const analysisAnswer = await analyzeImageAttachment({
         agentId: activeContext.agentId,
         sessionId: activeContext.sessionId,
         query,
-        attachmentLabel: primaryCapture.primary
-          ? 'Primary display'
-          : `Display ${primaryCapture.displayId}`,
-        attachment: preparedAttachment,
-        promptPreamble:
-          'You are being invoked via `1p_desktop_visual_analysis` to answer a question about a desktop capture.',
-        extraContextLines: [
-          `Display ID: ${primaryCapture.displayId}`,
-          `Bounds: x:${primaryCapture.bounds.x}, y:${primaryCapture.bounds.y}, width:${primaryCapture.bounds.width}, height:${primaryCapture.bounds.height}`,
-        ],
+        imagePath: primaryCapture.screenshot.screenshotPath,
       });
 
       content.unshift({

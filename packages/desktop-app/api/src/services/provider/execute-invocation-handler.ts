@@ -5,7 +5,6 @@ import * as path from 'path';
 
 import type { AgentConfig } from '@aglit-ai/types';
 
-import type { LiveStreamChannelRegistry } from '../live-stream/channels/live-stream-channel-registry';
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { ChatContextBuilder } from '../session/chat-context-builder';
@@ -24,7 +23,6 @@ import type { DesktopCapturerService } from '../core/desktop-capturer-service';
 import type { DesktopService } from '../core/desktop-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal-service';
-import type { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import type { SessionOrchestratorService } from '../session/session-orchestrator-service';
 import {
   broadcastToSubscribers,
@@ -60,8 +58,6 @@ export interface ExecuteInvocationHandlerDependencies {
   storageManager: FileStorageManager;
   toolApprovalService: ToolApprovalService;
   toolsProviderService: any;
-  liveStreamChannelRegistry: LiveStreamChannelRegistry;
-  liveStreamControllerService: LiveStreamControllerService;
   browserService?: BrowserService;
   desktopService?: DesktopService;
   terminalService?: TerminalService;
@@ -79,8 +75,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
     storageManager,
     toolApprovalService,
     toolsProviderService,
-    // liveStreamChannelRegistry,      // kept in deps for API compatibility
-    liveStreamControllerService,
     browserService,
     desktopService,
     terminalService,
@@ -498,61 +492,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       promptParts.push(String(query));
       const effectivePrompt = promptParts.join('\n\n');
 
-      const streamControllers =
-        liveStreamControllerService && (browserService || desktopService || desktopCapturerService)
-          ? liveStreamControllerService.createSessionStreamControllers({
-              agentId,
-              sessionId: actualSessionId,
-              safeWrite: payload => safeWrite(payload),
-              browserService,
-              desktopService,
-              desktopCapturerService,
-            })
-          : null;
-
-      const handleToolStreamEvent = (event: any) => {
-        if (!streamControllers || !event || typeof event !== 'object') {
-          return;
-        }
-        const eventType = typeof event.type === 'string' ? event.type : '';
-        if (!eventType) {
-          return;
-        }
-        const eventData =
-          event.data && typeof event.data === 'object'
-            ? (event.data as Record<string, unknown>)
-            : null;
-        if (!eventData) {
-          return;
-        }
-        const toolName =
-          typeof eventData.toolName === 'string'
-            ? eventData.toolName
-            : typeof eventData.name === 'string'
-              ? eventData.name
-              : '';
-        if (!toolName) {
-          return;
-        }
-
-        if (toolName.startsWith('1p_browser_')) {
-          if (eventType === 'tool_start') {
-            void streamControllers.browser.startBrowserStream(eventData);
-          } else if (eventType === 'tool_result' || eventType === 'tool_complete') {
-            void streamControllers.browser.stopBrowserStream();
-          } else if (eventType === 'tool_error') {
-            void streamControllers.browser.stopBrowserStream('error');
-          }
-        }
-      };
-
-      const stopAllStreams = (reason?: string) => {
-        if (!streamControllers) {
-          return;
-        }
-        void streamControllers.browser.stopBrowserStream(reason);
-      };
-
       await new Promise<void>(resolve => {
         sessionOrchestratorService
           .startInvocation({
@@ -730,8 +669,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 return;
               }
 
-              handleToolStreamEvent(event);
-
               const streamResult = sessionOrchestratorService.handleStreamEvent(
                 effectiveProviderForAgent,
                 event,
@@ -859,7 +796,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             // Handle process completion
             invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
-              stopAllStreams(code === 0 ? undefined : 'error');
               cleanupResources();
 
               const duration = Date.now() - startTime;

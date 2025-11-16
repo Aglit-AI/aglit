@@ -113,11 +113,9 @@ export class ProviderInvocationService {
       verboseLog(
         `[ProviderInvocationService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`
       );
-      const delayPromise = new Promise(resolve => setTimeout(resolve, preSpawnDelay));
-      // Note: This is a sync delay using a sleep-like pattern
       const start = Date.now();
       while (Date.now() - start < preSpawnDelay) {
-        // Busy wait
+        // Busy wait for precise timing
       }
     }
 
@@ -378,7 +376,7 @@ export {
   addSubscriber,
   removeSubscriber,
   getActiveProviderInvocations,
-  emitEventToProcess as emitEventToSession,
+  emitEventToSession, // Fixed: was emitEventToProcess, now using correct function
   killProcessBySessionId,
 } from '../session/session-orchestrator-service';
 

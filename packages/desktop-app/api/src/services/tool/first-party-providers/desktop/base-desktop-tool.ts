@@ -19,6 +19,7 @@ import {
 import { DEFAULT_PATHS } from './constants';
 import { DesktopWindow, DisplayInfo } from './types';
 import { ScreenVisionService, ScreenVisionPayload } from '../../../vision/screen-vision-service';
+import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -197,13 +198,14 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       options?.filename ??
       this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
     const filename = this.ensureFilenameWithExtension(initialFilename, format);
-    const captureBaseName =
-      this.sanitizePathSegment(path.parse(filename).name) || DEFAULT_PATHS.SCREENSHOT_PREFIX;
-    const captureFolderName = await this.ensureUniqueCaptureFolder(
-      path.join(sessionDirs.sessionPath, 'apps', 'screenshots'),
-      captureBaseName
-    );
-    const assetPathSegments = ['apps', 'screenshots', captureFolderName];
+    const bundleSegment =
+      this.sanitizePathSegment(options?.bundleId || window.bundleId || 'unknown-app') ||
+      'unknown-app';
+    const windowSegment =
+      this.sanitizePathSegment(window.id ? `window-${window.id}` : 'window-unknown') ||
+      'window-unknown';
+    const timestampSegment = this.generateTimestampedFolderName('capture');
+    const assetPathSegments = ['apps', bundleSegment, windowSegment, timestampSegment];
     const artifactPath = path.join(sessionDirs.sessionPath, ...assetPathSegments);
     await fs.promises.mkdir(artifactPath, { recursive: true });
     const outputPath = path.join(artifactPath, path.basename(filename));
@@ -265,6 +267,18 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         timestamp: new Date().toISOString(),
       });
     }
+
+    await this.publishScreenshotFrame({
+      context,
+      bundleId,
+      hostPath: screenshotPath,
+      label: appName,
+      metadata: {
+        toolId: this.id,
+        windowTitle: window.title,
+        windowId: window.id,
+      },
+    });
 
     const vision = await this.generateVisionIndex({
       screenshotPath,
@@ -338,14 +352,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         format
       );
     const filename = this.ensureFilenameWithExtension(initialFilename, format);
-    const captureBaseName =
-      this.sanitizePathSegment(path.parse(filename).name) ||
-      `${DEFAULT_PATHS.SCREENSHOT_PREFIX}-desktop`;
-    const captureFolderName = await this.ensureUniqueCaptureFolder(
-      path.join(sessionDirs.sessionPath, 'desktop', 'screens'),
-      captureBaseName
-    );
-    const assetPathSegments = ['desktop', 'screens', captureFolderName];
+    const displaySegment =
+      this.sanitizePathSegment(`display-${display.id}`) || `display-${display.id}`;
+    const timestampSegment = this.generateTimestampedFolderName('capture');
+    const assetPathSegments = ['desktop', 'screens', displaySegment, timestampSegment];
     const artifactPath = path.join(sessionDirs.sessionPath, ...assetPathSegments);
     await fs.promises.mkdir(artifactPath, { recursive: true });
     const outputPath = path.join(artifactPath, path.basename(filename));
@@ -393,6 +403,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       });
     }
 
+    await this.publishScreenshotFrame({
+      context,
+      displayId: display.id,
+      hostPath: screenshotPath,
+      label: `Display ${display.id}`,
+      metadata: {
+        toolId: this.id,
+        displayBounds: display.bounds,
+      },
+    });
+
     const vision = await this.generateVisionIndex({
       screenshotPath,
       artifactPath,
@@ -413,6 +434,53 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       screenshotSessionAssetUri: this.toSessionAssetUri(screenshotPath),
       vision: vision ?? undefined,
     };
+  }
+
+  protected async captureDesktopVisionSnapshots(
+    context?: ToolExecutionContext,
+    format: 'webp' | 'png' | 'jpg' = 'webp'
+  ): Promise<
+    Array<{
+      displayId: number;
+      bounds: { x: number; y: number; width: number; height: number };
+      screenshotPath: string;
+      screenshotSessionAssetUri?: string;
+      vision?: ScreenVisionAttachment | null;
+    }>
+  > {
+    try {
+      const displays = await this.desktopService.getDisplays();
+      const captures: Array<{
+        displayId: number;
+        bounds: { x: number; y: number; width: number; height: number };
+        screenshotPath: string;
+        screenshotSessionAssetUri?: string;
+        vision?: ScreenVisionAttachment | null;
+      }> = [];
+
+      for (const display of displays) {
+        try {
+          const capture = await this.captureDisplayScreenshot(display, context, {
+            format,
+            recordLatest: false,
+          });
+          captures.push({
+            displayId: display.id,
+            bounds: { ...capture.bounds },
+            screenshotPath: capture.screenshotPath,
+            screenshotSessionAssetUri: capture.screenshotSessionAssetUri,
+            vision: capture.vision ?? null,
+          });
+        } catch (error) {
+          console.warn('⚠️ [DesktopTool] Failed to capture desktop display for vision:', error);
+        }
+      }
+
+      return captures;
+    } catch (error) {
+      console.warn('⚠️ [DesktopTool] Unable to enumerate displays for vision capture:', error);
+      return [];
+    }
   }
 
   protected async captureMenuBarRegion(
@@ -462,13 +530,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         options?.filename ??
         this.generateTimestampedFilename(`${DEFAULT_PATHS.SCREENSHOT_PREFIX}-menu-bar`, 'png');
       const filename = this.ensureFilenameWithExtension(initialFilename, 'png');
-      const captureBaseName =
-        this.sanitizePathSegment(path.parse(filename).name) || 'menu-bar-capture';
-      const captureFolderName = await this.ensureUniqueCaptureFolder(
-        path.join(sessionDirs.sessionPath, 'apps', 'screenshots'),
-        captureBaseName
-      );
-      const assetPathSegments = ['apps', 'screenshots', captureFolderName];
+      const bundleSegment = this.sanitizePathSegment('menu-bar') || 'menu-bar';
+      const timestampSegment = this.generateTimestampedFolderName('capture');
+      const assetPathSegments = ['apps', bundleSegment, 'window-menu', timestampSegment];
       const artifactPath = path.join(sessionDirs.sessionPath, ...assetPathSegments);
       await fs.promises.mkdir(artifactPath, { recursive: true });
       const outputPath = path.join(artifactPath, path.basename(filename));
@@ -492,6 +556,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       if (!screenshotPath) {
         return null;
       }
+
+      await this.publishScreenshotFrame({
+        context,
+        hostPath: screenshotPath,
+        label: 'Menu Bar',
+        metadata: {
+          toolId: this.id,
+          region,
+          displayId: targetDisplay.id,
+        },
+      });
 
       await this.generateVisionIndex({
         screenshotPath,
@@ -580,6 +655,45 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     return `${trimmed}.${format === 'jpg' ? 'jpg' : format}`;
   }
 
+  protected async publishScreenshotFrame(options: {
+    context?: ToolExecutionContext;
+    bundleId?: string;
+    displayId?: number | string;
+    label?: string;
+    hostPath: string;
+    metadata?: Record<string, unknown>;
+    finalize?: boolean;
+  }): Promise<void> {
+    const agentId = options.context?.agentId;
+    const sessionId = options.context?.sessionId;
+    if (!agentId || !sessionId) {
+      return;
+    }
+
+    const streamId = deriveDesktopStreamId(sessionId, {
+      bundleId: options.bundleId,
+      display: options.displayId,
+      metadata: {
+        desktopStreamMode: 'desktop',
+        ...(options.metadata || {}),
+      },
+    });
+
+    await this.desktopService.publishDesktopFrame({
+      agentId,
+      sessionId,
+      streamId,
+      label: options.label,
+      hostPath: options.hostPath,
+      metadata: {
+        ...options.metadata,
+        bundleId: options.bundleId,
+        displayId: options.displayId,
+      },
+      finalize: options.finalize,
+    });
+  }
+
   private sanitizePathSegment(value: string): string {
     return value
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
@@ -587,31 +701,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       .slice(0, 120);
   }
 
-  private async ensureUniqueCaptureFolder(baseDir: string, desiredName: string): Promise<string> {
-    const baseName = desiredName || 'capture';
-    await fs.promises.mkdir(baseDir, { recursive: true });
-    let candidate = baseName;
-    let attempt = 0;
-
-    while (await this.pathExists(path.join(baseDir, candidate))) {
-      attempt += 1;
-      if (attempt > 25) {
-        candidate = `${baseName}-${Date.now()}`;
-        break;
-      }
-      candidate = `${baseName}-${attempt}`;
-    }
-
-    return candidate;
-  }
-
-  private async pathExists(target: string): Promise<boolean> {
-    try {
-      await fs.promises.access(target);
-      return true;
-    } catch {
-      return false;
-    }
+  protected generateTimestampedFolderName(prefix: string = 'capture'): string {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    return `${prefix}-${stamp}`;
   }
 
   private getVisionService(): ScreenVisionService | null {

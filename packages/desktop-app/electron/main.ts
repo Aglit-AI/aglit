@@ -1497,8 +1497,11 @@ async function initializeServices() {
       container.registerInstance('BrowserCredentialService', browserCredentialService);
       console.log('✅ BrowserCredentialService initialized and registered');
 
+      const liveStreamControllerService = container.resolve(LiveStreamControllerService);
+      container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
+
       // Initialize and register DesktopService (needed by BrowserService)
-      const desktopService = new DesktopService(storageManager);
+      const desktopService = new DesktopService(storageManager, liveStreamControllerService);
       container.registerInstance('DesktopService', desktopService);
       console.log('✅ DesktopService initialized and registered');
 
@@ -2034,6 +2037,12 @@ async function initializeServices() {
       console.log('🔧 Creating session live stream router...');
       const liveStreamEventStore = container.resolve(LiveStreamEventStore);
       const liveStreamStateService = container.resolve(StreamStateRepository);
+
+      // Register with string token for BrowserService dependency injection
+      if (!container.isRegistered('StreamStateRepository')) {
+        container.registerInstance('StreamStateRepository', liveStreamStateService);
+      }
+
       const sessionLiveStreamRouter = createSessionLiveStreamRouter(
         {
           liveStreamEventStore,
