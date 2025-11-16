@@ -170,6 +170,9 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
 
       const liveStreamControllerService = container.resolve(LiveStreamControllerService);
       registerSingleton('LiveStreamControllerService', liveStreamControllerService);
+      if (!container.isRegistered(LiveStreamControllerService)) {
+        container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
+      }
 
       let desktopService: DesktopService;
       if (container.isRegistered('DesktopService')) {
@@ -182,14 +185,15 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         }
       }
 
-      const liveStreamStateService = container.isRegistered(StreamStateRepository)
-        ? container.resolve(StreamStateRepository)
-        : container.resolve(StreamStateRepository);
-      if (!container.isRegistered(StreamStateRepository)) {
-        container.registerInstance(StreamStateRepository, liveStreamStateService);
-      }
-      if (!container.isRegistered('StreamStateRepository')) {
-        container.registerInstance('StreamStateRepository', liveStreamStateService);
+      let liveStreamStateService: StreamStateRepository;
+      if (container.isRegistered('StreamStateRepository')) {
+        liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
+      } else {
+        liveStreamStateService = container.resolve(StreamStateRepository);
+        registerSingleton('StreamStateRepository', liveStreamStateService);
+        if (!container.isRegistered(StreamStateRepository)) {
+          container.registerInstance(StreamStateRepository, liveStreamStateService);
+        }
       }
 
       let browserService: BrowserService;

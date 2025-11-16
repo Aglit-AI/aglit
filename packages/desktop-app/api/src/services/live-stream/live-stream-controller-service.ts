@@ -4,24 +4,24 @@ import { container, inject, injectable } from 'tsyringe';
 
 import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 
+import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
+import { buildReplaySnapshot } from '../../streams/replay-snapshot';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
-import { StreamStateRepository, SnapshotRecordingInfo } from './stream-state-repository';
-import { LiveStreamEventStore } from './live-stream-event-store';
+import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import type { BrowserService } from '../core/browser-service';
+import type { DesktopCapturerService } from '../core/desktop-capturer-service';
+import { DesktopService } from '../core/desktop-service';
+import { FileStorageManager } from '../core/file-storage-manager';
+import type { TerminalService } from '../core/terminal-service';
+import type { RemoteAccessService } from '../remote/remote-access-service';
 import {
   broadcastToSubscribers,
   getActiveProviderInvocations,
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../session/session-orchestrator-service';
-import { buildReplaySnapshot } from '../../streams/replay-snapshot';
-import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
-import type { BrowserService } from '../core/browser-service';
-import type { TerminalService } from '../core/terminal-service';
-import { FileStorageManager } from '../core/file-storage-manager';
-import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
-import type { RemoteAccessService } from '../remote/remote-access-service';
-import { DesktopService } from '../core/desktop-service';
-import type { DesktopCapturerService } from '../core/desktop-capturer-service';
+import { LiveStreamEventStore } from './live-stream-event-store';
+import { SnapshotRecordingInfo, StreamStateRepository } from './stream-state-repository';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 
@@ -345,6 +345,14 @@ export class LiveStreamControllerService {
   }
 
   /**
+   * Get live stream state for a session.
+   * This returns the in-memory state, ensuring up-to-date data even before disk flush.
+   */
+  getStreamState(agentId: string, sessionId: string): Record<string, any> {
+    return this.streamStateRepository.loadState(agentId, sessionId);
+  }
+
+  /**
    * Persist visual stream frames (browser/desktop/app) immediately with throttling.
    * Copies the latest frame to the numbered frames directory.
    * Uses session-level lock to prevent race conditions on state.json writes.
@@ -391,18 +399,12 @@ export class LiveStreamControllerService {
     streamType: 'browser' | 'desktop' | 'app'
   ): Promise<void> {
     try {
-      console.log(
-        `🎥 [ContinuousPersistence] Starting frame persistence for ${streamType} ${streamId}`
-      );
       const cacheKey = `${agentId}:${sessionId}:${streamId}`;
       const now = Date.now();
 
       // Throttle to prevent excessive writes
       const lastPersist = this.lastFramePersistTime.get(cacheKey) ?? 0;
       if (now - lastPersist < LiveStreamControllerService.FRAME_PERSIST_THROTTLE_MS) {
-        console.log(
-          `⏭️  [ContinuousPersistence] Skipping - throttled (${now - lastPersist}ms since last)`
-        );
         return; // Skip - too soon since last persist
       }
       this.lastFramePersistTime.set(cacheKey, now);
@@ -472,6 +474,18 @@ export class LiveStreamControllerService {
       const latestFrame = frameFiles[0];
       console.log(`📸 [ContinuousPersistence] Using latest frame: ${latestFrame.filename}`);
 
+      // Validate source frame is non-empty before attempting copy
+      const sourceStats = await fs.promises.stat(latestFrame.path);
+      if (sourceStats.size === 0) {
+        console.warn(
+          `⚠️  [ContinuousPersistence] Skipping empty source frame (0 bytes): ${latestFrame.filename}`
+        );
+        return;
+      }
+      console.log(
+        `✅ [ContinuousPersistence] Source frame validated: ${(sourceStats.size / 1024).toFixed(1)}KB`
+      );
+
       // Get or initialize frame counter
       const frameCounter = this.browserFrameCounters.get(cacheKey) ?? 0;
 
@@ -486,45 +500,58 @@ export class LiveStreamControllerService {
       const destFilename = `frame-${frameNum}.jpg`;
       const destFilePath = path.join(destPath, destFilename);
 
-      fs.copyFileSync(latestFrame.path, destFilePath);
-      console.log(`✅ [ContinuousPersistence] Copied frame to ${destFilePath}`);
+      // Use async copy to avoid blocking event loop
+      await fs.promises.copyFile(latestFrame.path, destFilePath);
+
+      // Verify destination file was written correctly
+      const destStats = await fs.promises.stat(destFilePath);
+      if (destStats.size === 0) {
+        console.error(
+          `❌ [ContinuousPersistence] Destination frame is empty after copy! Source was ${sourceStats.size} bytes`
+        );
+        // Delete the empty file
+        await fs.promises.unlink(destFilePath).catch(() => {});
+        return;
+      }
+      console.log(
+        `✅ [ContinuousPersistence] Copied frame to ${destFilePath} (${(destStats.size / 1024).toFixed(1)}KB)`
+      );
 
       // Increment counter for next frame
       this.browserFrameCounters.set(cacheKey, frameCounter + 1);
       console.log(`🔢 [ContinuousPersistence] Frame counter now at ${frameCounter + 1}`);
 
       // Update stream state with the new frame
-      const state = this.streamStateRepository.loadState(agentId, sessionId);
-      const currentStream = state[streamId];
+      // Smart merge automatically preserves actionHistory and other metadata!
+      const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
+      const localFramePath = destFilePath;
 
-      if (currentStream) {
-        const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
+      console.log(
+        `💾 [ContinuousPersistence] Updating stream state with new frame: ${destFilename}`
+      );
 
-        await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-          ...currentStream,
-          updatedAt: now,
-          recordingPath: aglitSessionUrl,
-          media: {
-            ...currentStream.media,
-            kind: 'image',
-            path: aglitSessionUrl,
-            mimeType: 'image/jpeg',
-            metadata: {
-              ...currentStream.media?.metadata,
-              previewFramePath: aglitSessionUrl,
-              recordingPath: aglitSessionUrl,
-              recordingUpdatedAt: now,
-            },
+      this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+        updatedAt: now,
+        recordingPath: aglitSessionUrl,
+        media: {
+          kind: 'image',
+          path: aglitSessionUrl,
+          mimeType: 'image/jpeg',
+          metadata: {
+            previewFramePath: aglitSessionUrl,
+            previewFrameLocalPath: localFramePath,
+            recordingPath: aglitSessionUrl,
+            recordingUpdatedAt: now,
           },
-          recording: {
-            current: {
-              src: aglitSessionUrl,
-              thumbnail: currentStream.recording?.current?.thumbnail ?? aglitSessionUrl,
-              updatedAt: now,
-            },
+        },
+        recording: {
+          current: {
+            src: aglitSessionUrl,
+            thumbnail: aglitSessionUrl,
+            updatedAt: now,
           },
-        });
-      }
+        },
+      });
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamControllerService] Failed to persist ${streamType} frame continuously for ${streamId}:`,
@@ -745,13 +772,12 @@ export class LiveStreamControllerService {
       `[LiveStreamControllerService] Action history now has ${actionHistory.length} entries. Latest: ${JSON.stringify(actionData)}`
     );
 
-    await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-      ...currentStream,
+    // Update stream state with new annotation
+    // Smart merge automatically preserves existing media paths and other metadata!
+    this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
       updatedAt: now,
       media: {
-        ...currentStream.media,
         metadata: {
-          ...currentStream.media?.metadata,
           statusMessage: actionDescription,
           lastAction: actionData,
           actionHistory,
@@ -761,7 +787,7 @@ export class LiveStreamControllerService {
     });
 
     console.log(
-      `[LiveStreamControllerService] Successfully persisted annotation to disk for streamId: ${streamId}`
+      `[LiveStreamControllerService] Successfully updated annotation in memory for streamId: ${streamId}`
     );
 
     if (!streamExisted && !currentStream.media) {

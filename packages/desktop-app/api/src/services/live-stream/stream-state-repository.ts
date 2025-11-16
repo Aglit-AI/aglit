@@ -1,8 +1,10 @@
+// ONLY TO BE USED BY LIVE STREAM CONTROLLER SERVICE
 import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
 
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
+import { inferVideoMimeTypeFromPath } from '../../streams/replay-snapshot';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -11,7 +13,6 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
-import { inferVideoMimeTypeFromPath } from '../../streams/replay-snapshot';
 
 interface SnapshotRecordingAsset {
   src: string;
@@ -229,10 +230,16 @@ export class StreamStateRepository {
   // Terminal sessions can have extensive output that should be preserved for replay
   private static readonly MAX_LIVE_STREAM_TEXT_LENGTH = 10000000; // 10MB
   private static readonly fileWriteQueues = new Map<string, Promise<void>>();
-  private static readonly STATE_WRITE_DEBOUNCE_MS = 750;
+  private static readonly STATE_WRITE_DEBOUNCE_MS = 5000; // 5 seconds - UI uses SSE, not polling
   private static readonly REMOTE_SNAPSHOT_MIN_INTERVAL_MS = 1500;
 
-  // Removed in-memory state cache - always read from disk to prevent stale cache issues
+  // In-memory state storage - single source of truth
+  // State is held in memory and periodically flushed to disk
+  private readonly inMemoryState = new Map<string, Record<string, any>>();
+  private readonly dirtyKeys = new Set<string>();
+  private flushTimer: NodeJS.Timeout | null = null;
+
+  // Deprecated: Use inMemoryState instead
   private readonly pendingStateWrites = new Map<
     string,
     { timer: NodeJS.Timeout; state: Record<string, any> }
@@ -250,7 +257,10 @@ export class StreamStateRepository {
   private readonly lastFramePersistTime = new Map<string, number>();
   private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Throttle to max 2 frames per second
 
-  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
+    // Start periodic flush timer
+    this.startPeriodicFlush();
+  }
 
   private normalizeStreamIdentifier(streamId: string, streamType?: string): string {
     if (!streamId || typeof streamId !== 'string') {
@@ -263,8 +273,138 @@ export class StreamStateRepository {
   }
 
   loadState(agent: string, session: string): Record<string, any> {
-    // Always read fresh from disk - no caching
-    return this.readStateFromDisk(agent, session);
+    // Return in-memory state if available, otherwise load from disk
+    const cacheKey = this.cacheKey(agent, session);
+    const cached = this.inMemoryState.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    // Load from disk and cache
+    const state = this.readStateFromDisk(agent, session);
+    this.inMemoryState.set(cacheKey, state);
+    return state;
+  }
+
+  /**
+   * Update a stream's state in memory with smart merging
+   * This is the primary method for updating stream state - it handles:
+   * - Atomic updates (no race conditions)
+   * - Smart metadata merging (preserves actionHistory, etc.)
+   * - Automatic dirty tracking for periodic flushing
+   */
+  updateStream(agentId: string, sessionId: string, streamId: string, updates: Partial<any>): void {
+    const cacheKey = this.cacheKey(agentId, sessionId);
+
+    // Get or initialize session state
+    let sessionState = this.inMemoryState.get(cacheKey);
+    if (!sessionState) {
+      // Load from disk if not in memory
+      sessionState = this.readStateFromDisk(agentId, sessionId);
+      this.inMemoryState.set(cacheKey, sessionState);
+    }
+
+    // Get current stream state
+    const currentStream = sessionState[streamId] || {};
+
+    // Smart merge: preserve important fields like actionHistory
+    const mergedStream = this.mergeStreamState(currentStream, updates);
+
+    // Update in memory
+    sessionState[streamId] = mergedStream;
+
+    // Mark dirty for next flush
+    this.dirtyKeys.add(cacheKey);
+
+    console.log(
+      `📝 [StreamStateRepository] Updated stream ${streamId} in memory (dirty keys: ${this.dirtyKeys.size})`
+    );
+  }
+
+  /**
+   * Smart merge that preserves important metadata fields
+   * Prevents actionHistory and other critical fields from being overwritten
+   */
+  private mergeStreamState(current: any, updates: any): any {
+    const merged = {
+      ...current,
+      ...updates,
+    };
+
+    // Smart merge for media object
+    if (updates.media || current.media) {
+      merged.media = {
+        ...current.media,
+        ...updates.media,
+      };
+
+      // Smart merge for metadata - preserve actionHistory and other fields
+      if (updates.media?.metadata || current.media?.metadata) {
+        merged.media.metadata = {
+          ...current.media?.metadata,
+          ...updates.media?.metadata,
+        };
+      }
+    }
+
+    // Smart merge for recording object
+    if (updates.recording || current.recording) {
+      merged.recording = {
+        ...current.recording,
+        ...updates.recording,
+      };
+
+      if (updates.recording?.current || current.recording?.current) {
+        merged.recording.current = {
+          ...current.recording?.current,
+          ...updates.recording?.current,
+        };
+      }
+    }
+
+    return merged;
+  }
+
+  /**
+   * Start periodic flush timer to write dirty state to disk
+   */
+  private startPeriodicFlush(): void {
+    if (this.flushTimer) {
+      return; // Already started
+    }
+
+    this.flushTimer = setInterval(() => {
+      this.flushDirtyState().catch(error => {
+        console.warn('⚠️ [StreamStateRepository] Periodic flush failed:', error);
+      });
+    }, StreamStateRepository.STATE_WRITE_DEBOUNCE_MS);
+
+    console.log(
+      `🔄 [StreamStateRepository] Started periodic flush timer (every ${StreamStateRepository.STATE_WRITE_DEBOUNCE_MS}ms)`
+    );
+  }
+
+  /**
+   * Flush all dirty state to disk
+   */
+  private async flushDirtyState(): Promise<void> {
+    if (this.dirtyKeys.size === 0) {
+      return;
+    }
+
+    const keysToFlush = Array.from(this.dirtyKeys);
+    this.dirtyKeys.clear();
+
+    console.log(`💾 [StreamStateRepository] Flushing ${keysToFlush.length} dirty state(s) to disk`);
+
+    for (const cacheKey of keysToFlush) {
+      const [agentId, sessionId] = cacheKey.split(':');
+      const state = this.inMemoryState.get(cacheKey);
+
+      if (state) {
+        this.writeStateToDisk(agentId, sessionId, state);
+      }
+    }
   }
 
   private readStateFromDisk(agent: string, session: string): Record<string, any> {
@@ -630,6 +770,48 @@ export class StreamStateRepository {
             'plain',
           metadata: mergedMetadata,
         };
+      } else if (
+        update.media &&
+        (update.media.kind === 'image' || update.media.kind === 'video') &&
+        existing.media &&
+        (existing.media.kind === 'image' || existing.media.kind === 'video')
+      ) {
+        // Merge image/video media to preserve paths while updating metadata
+        console.log(`🔄 [StreamStateRepository] Merging image/video media for ${streamId}`);
+
+        const existingMetadata =
+          (existing.media.metadata && typeof existing.media.metadata === 'object'
+            ? (existing.media.metadata as Record<string, unknown>)
+            : {}) ?? {};
+        const incomingMetadata =
+          (update.media.metadata && typeof update.media.metadata === 'object'
+            ? (update.media.metadata as Record<string, unknown>)
+            : {}) ?? {};
+
+        const mergedMetadata = {
+          ...existingMetadata,
+          ...incomingMetadata,
+        };
+
+        // Preserve existing path if incoming path is empty
+        const incomingPath = typeof update.media.path === 'string' ? update.media.path.trim() : '';
+        const existingPath = typeof existing.media.path === 'string' ? existing.media.path : '';
+        const resolvedPath = incomingPath.length > 0 ? incomingPath : existingPath;
+
+        console.log(
+          `🔍 [StreamStateRepository] Path resolution: incoming="${incomingPath}", existing="${existingPath}", resolved="${resolvedPath}"`
+        );
+
+        // Preserve existing mimeType if incoming is missing
+        const resolvedMimeType = update.media.mimeType ?? existing.media.mimeType ?? 'image/jpeg';
+
+        next.media = {
+          kind: update.media.kind,
+          path: resolvedPath,
+          mimeType: resolvedMimeType,
+          label: update.media.label ?? existing.media.label ?? null,
+          metadata: mergedMetadata,
+        };
       }
 
       if (!next.media) {
@@ -686,14 +868,6 @@ export class StreamStateRepository {
         ...incomingMetadata, // Override with incoming metadata
         ...preservedActionFields, // Ensure action fields are preserved if not in incoming
       };
-
-      // Debug: Log action history preservation
-      if (mediaMetadataRecord.actionHistory) {
-        console.log(
-          `🔍 [StreamStateRepository] mediaMetadataRecord has actionHistory:`,
-          `${Array.isArray(mediaMetadataRecord.actionHistory) ? mediaMetadataRecord.actionHistory.length : 'not an array'} entries`
-        );
-      }
 
       if (
         typeof mediaMetadataRecord.recordingPath === 'string' &&
@@ -860,21 +1034,6 @@ export class StreamStateRepository {
         delete mediaMetadataRecord.recordingHistory;
       }
 
-      // Debug: Log final metadata before assignment
-      if (mediaMetadataRecord.actionHistory) {
-        console.log(
-          `✅ [StreamStateRepository] Final mediaMetadataRecord DOES have actionHistory (${
-            Array.isArray(mediaMetadataRecord.actionHistory)
-              ? mediaMetadataRecord.actionHistory.length
-              : 'not an array'
-          } entries)`
-        );
-      } else if ((next.media as any)?.metadata?.actionHistory) {
-        console.log(
-          `⚠️ [StreamStateRepository] Incoming metadata had actionHistory but mediaMetadataRecord does NOT!`
-        );
-      }
-
       next.media = {
         ...next.media,
         metadata:
@@ -886,7 +1045,20 @@ export class StreamStateRepository {
       next.thumbnailPath = thumbnailPath;
 
       state[normalizedStreamId] = next;
-      const shouldFlushImmediately = next.status !== 'running';
+
+      // Flush immediately if:
+      // 1. Status is not 'running' (ended/error) - ensures finalized state is persisted
+      // 2. This is the first write for this stream - ensures state.json exists for new streams
+      const isFirstWrite =
+        !existing || (typeof existing === 'object' && Object.keys(existing).length === 0);
+      const shouldFlushImmediately = next.status !== 'running' || isFirstWrite;
+
+      if (isFirstWrite) {
+        console.log(
+          `💾 [StreamStateRepository] Flushing initial state immediately for ${normalizedStreamId}`
+        );
+      }
+
       this.scheduleStateWrite(agent, session, state, shouldFlushImmediately);
 
       this.syncSnapshotWithRemote(agent, session, normalizedStreamId, next);
@@ -925,6 +1097,34 @@ export class StreamStateRepository {
 
     const timer = setTimeout(flush, StreamStateRepository.STATE_WRITE_DEBOUNCE_MS);
     this.pendingStateWrites.set(cacheKey, { timer, state });
+  }
+
+  /**
+   * Flush any pending state writes for a session immediately
+   * Called during session finalization to ensure state.json is persisted
+   */
+  flushPendingStateWrites(agentId: string, sessionId: string): void {
+    const cacheKey = this.cacheKey(agentId, sessionId);
+
+    // Check if this session is dirty and needs flushing
+    if (this.dirtyKeys.has(cacheKey)) {
+      const state = this.inMemoryState.get(cacheKey);
+      if (state) {
+        this.writeStateToDisk(agentId, sessionId, state);
+        this.dirtyKeys.delete(cacheKey);
+        console.log(
+          `💾 [StreamStateRepository] Flushed dirty state immediately for ${agentId}/${sessionId}`
+        );
+      }
+    }
+
+    // Also flush any legacy pending writes (deprecated, for backward compatibility)
+    const pending = this.pendingStateWrites.get(cacheKey);
+    if (pending) {
+      clearTimeout(pending.timer);
+      this.writeStateToDisk(agentId, sessionId, pending.state);
+      this.pendingStateWrites.delete(cacheKey);
+    }
   }
 
   private writeStateToDisk(agent: string, session: string, state: Record<string, any>): void {
