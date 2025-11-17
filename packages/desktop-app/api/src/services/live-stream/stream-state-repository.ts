@@ -317,10 +317,6 @@ export class StreamStateRepository {
 
     // Mark dirty for next flush
     this.dirtyKeys.add(cacheKey);
-
-    console.log(
-      `📝 [StreamStateRepository] Updated stream ${streamId} in memory (dirty keys: ${this.dirtyKeys.size})`
-    );
   }
 
   /**

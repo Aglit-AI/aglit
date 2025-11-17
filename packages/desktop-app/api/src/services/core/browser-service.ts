@@ -356,7 +356,7 @@ export class BrowserService {
 
   public static readonly TOOL_TIMEOUT_MS = 30000; // Hard ceiling for tool operations
   public static readonly DEFAULT_NAVIGATION_TIMEOUT_MS = 15000;
-  private static readonly SCREENSHOT_TIMEOUT_MS = 10000; // Abort screenshot capture if it stalls to keep tools responsive (increased from 5000ms)
+  private static readonly SCREENSHOT_TIMEOUT_MS = 2000; // Reduced from 10000ms - fail fast and use CDP fallback
   private static readonly WARMUP_FOCUS_DURATION_MS = 100; // Minimal delay to ensure page loads in view
   private static readonly POST_NAVIGATION_FOCUS_DELAY_MS = 0; // No delay - page just needs to be visible
 
