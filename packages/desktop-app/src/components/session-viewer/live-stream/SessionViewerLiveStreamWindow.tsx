@@ -340,6 +340,17 @@ function SessionViewerLiveStreamWindowComponent({
                         );
                         return 'file' as const; // Safe fallback for unknown types
                       })());
+
+  // Debug: Log button visibility condition
+  useEffect(() => {
+    console.log('[Configure Credentials] Button visibility:', {
+      isRemoteChat,
+      liveStreamType,
+      shouldShow: !isRemoteChat && liveStreamType === 'browser',
+      agentId,
+    });
+  }, [isRemoteChat, liveStreamType, agentId]);
+
   const isConsoleStream =
     (stream.streamId ?? '').includes(':browser_console') ||
     (typeof mediaMetadata === 'object' &&
@@ -485,14 +496,10 @@ function SessionViewerLiveStreamWindowComponent({
   // Frame filtering: by default, only show frames with tool annotations
   const [showAllFrames, setShowAllFrames] = useState(false);
 
-  // Filter frames to only show those with matching actions (one-to-one mapping)
-  const filteredFrames = useMemo(() => {
-    if (showAllFrames || actions.length === 0) {
-      return frames;
-    }
-
-    // For each action, find the closest frame (one-to-one mapping)
-    const actionFrameIndices = new Set<number>();
+  // Map of frame index -> closest action (for annotation display)
+  // Each action maps to exactly ONE frame (the closest)
+  const frameToActionMap = useMemo(() => {
+    const map = new Map<number, Record<string, unknown>>();
 
     actions.forEach(action => {
       if (!action || typeof action !== 'object') return;
@@ -513,16 +520,33 @@ function SessionViewerLiveStreamWindowComponent({
         }
       });
 
+      // Only map if within reasonable tolerance (10s)
       if (closestFrameIndex >= 0 && minTimeDiff < 10000) {
-        // 10s max tolerance to avoid spurious matches
-        // Add the frame before, at, and after the action for context
-        if (closestFrameIndex > 0) {
-          actionFrameIndices.add(closestFrameIndex - 1); // Frame before
-        }
-        actionFrameIndices.add(closestFrameIndex); // Frame at action
-        if (closestFrameIndex < frames.length - 1) {
-          actionFrameIndices.add(closestFrameIndex + 1); // Frame after
-        }
+        map.set(closestFrameIndex, actionObj);
+      }
+    });
+
+    return map;
+  }, [frames, actions]);
+
+  // Filter frames to only show those with matching actions (one-to-one mapping)
+  const filteredFrames = useMemo(() => {
+    if (showAllFrames || actions.length === 0) {
+      return frames;
+    }
+
+    // Build set of frame indices to show (frame before, at, and after each action)
+    const actionFrameIndices = new Set<number>();
+
+    // Use the frame-to-action map to add frames with context
+    frameToActionMap.forEach((_, closestFrameIndex) => {
+      // Add the frame before, at, and after the action for context
+      if (closestFrameIndex > 0) {
+        actionFrameIndices.add(closestFrameIndex - 1); // Frame before
+      }
+      actionFrameIndices.add(closestFrameIndex); // Frame at action
+      if (closestFrameIndex < frames.length - 1) {
+        actionFrameIndices.add(closestFrameIndex + 1); // Frame after
       }
     });
 
@@ -533,7 +557,7 @@ function SessionViewerLiveStreamWindowComponent({
 
     // Return frames in original order
     return frames.filter((_, index) => actionFrameIndices.has(index));
-  }, [frames, actions, showAllFrames]);
+  }, [frames, frameToActionMap, showAllFrames]);
 
   const [currentFrameIndex, setCurrentFrameIndex] = useState(() =>
     Math.max(0, filteredFrames.length - 1)
@@ -3076,42 +3100,76 @@ function SessionViewerLiveStreamWindowComponent({
             <button
               type="button"
               onClick={async () => {
+                console.log('[Configure Credentials] Button clicked!');
+                console.log('[Configure Credentials] agentId from props:', agentId);
+                console.log('[Configure Credentials] agents array:', agents);
+
                 try {
                   // Use agentId prop passed from parent SessionDialog
                   if (!agentId) {
+                    console.error('[Configure Credentials] No agentId prop!');
                     showError('No agent found for this session');
                     return;
                   }
 
                   // Find the agent in the agent store
                   const agent = agents.find(a => a.id === agentId);
+                  console.log('[Configure Credentials] Found agent:', agent);
+
                   if (!agent) {
+                    console.error('[Configure Credentials] Agent not found in store');
                     showError('Agent configuration not found');
                     return;
                   }
 
                   // Get browserProfileId from agent's security config
-                  const browserProfileId = agent.securityConfig?.browserProfileId;
+                  // Fallback to no-sandbox profile for root-agent if not configured
+                  let browserProfileId = agent.securityConfig?.browserProfileId;
+                  if (!browserProfileId && agentId === 'root-agent') {
+                    browserProfileId = 'browser-profile-no-sandbox';
+                    console.log(
+                      '[Configure Credentials] Using default no-sandbox profile for root-agent'
+                    );
+                  }
+
+                  console.log('[Configure Credentials] browserProfileId:', browserProfileId);
+                  console.log(
+                    '[Configure Credentials] Full security config:',
+                    agent.securityConfig
+                  );
+
                   if (!browserProfileId) {
+                    console.error('[Configure Credentials] No browserProfileId in security config');
                     showError('No browser profile configured for this agent');
                     return;
                   }
 
-                  // Launch browser profile - exact same pattern as BrowserPage
+                  console.log('[Configure Credentials] Making API call to launch profile...');
+
+                  // Get the current stream URL (from liveEntry or stream)
+                  const streamUrl = liveEntry?.url || stream.url || 'about:blank';
+                  console.log('[Configure Credentials] Opening browser at URL:', streamUrl);
+
+                  // Launch browser profile without forking (so credentials persist)
                   const response = await api.call({
                     method: 'POST',
                     path: '/browser-profiles/:profileId/launch',
                     params: { profileId: browserProfileId },
                     body: {
                       headless: false,
-                      url: 'about:blank',
+                      url: streamUrl, // Open at the same URL as the current stream
+                      forkProfile: false, // Use source profile directly for credential configuration
                     },
                   });
 
+                  console.log('[Configure Credentials] API response:', response);
+
                   if (response.success) {
+                    console.log('[Configure Credentials] Success!');
                     showSuccess('Browser profile opened for credential configuration');
                   } else {
                     const errorMessage = response.error || 'Failed to launch browser profile.';
+                    console.error('[Configure Credentials] API error:', errorMessage);
                     showError(errorMessage);
                   }
                 } catch (error) {
@@ -3261,13 +3319,9 @@ function SessionViewerLiveStreamWindowComponent({
                     const frameSrc = resolveSessionAssetSrc([frame.path]);
                     const isActive = idx === currentFrameIndex;
 
-                    // Find action for this frame (increased tolerance to 5s)
-                    const frameAction = actions.find((action: any) => {
-                      if (!action || typeof action !== 'object') return false;
-                      const actionTimestamp = action.timestamp as number;
-                      const timeDiff = Math.abs(actionTimestamp - frame.timestamp);
-                      return timeDiff < 5000;
-                    });
+                    // Get action for this frame from the map (only shows on closest frame)
+                    const originalFrameIndex = frames.findIndex(f => f === frame);
+                    const frameAction = frameToActionMap.get(originalFrameIndex);
 
                     // Format timestamp as HH:MM:SS.mmm
                     const formatTimestamp = (ts: number) => {
