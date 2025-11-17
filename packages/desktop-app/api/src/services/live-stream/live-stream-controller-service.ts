@@ -234,6 +234,18 @@ export class LiveStreamControllerService {
         await this.persistVisualStreamFrameContinuously(agentId, sessionId, event.streamId, 'app');
       } else if (event.type === 'terminal_stream_data') {
         await this.persistTerminalBacklogContinuously(agentId, sessionId, event.streamId);
+      } else if (event.type === 'live_stream_action') {
+        // When annotations are broadcast, trigger continuous persistence for visual streams
+        // This ensures frontend gets updated frames after tool annotations
+        const streamType = this.inferStreamType(event.streamId);
+        if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app') {
+          await this.persistVisualStreamFrameContinuously(
+            agentId,
+            sessionId,
+            event.streamId,
+            streamType
+          );
+        }
       }
     }
 
@@ -404,6 +416,7 @@ export class LiveStreamControllerService {
     streamId: string,
     streamType: 'browser' | 'desktop' | 'app'
   ): Promise<void> {
+    const perfStart = Date.now();
     try {
       const cacheKey = `${agentId}:${sessionId}:${streamId}`;
       const now = Date.now();
@@ -878,7 +891,18 @@ export class LiveStreamControllerService {
   private buildActionDescription(actionType: string, meta: Record<string, any>): string | null {
     switch (actionType) {
       case 'click': {
-        const { x, y, clickType, windowCoordinates } = meta;
+        const { reason, x, y, clickType, windowCoordinates } = meta;
+        // Prefer showing reason if provided
+        if (reason && typeof reason === 'string' && reason.trim().length > 0) {
+          const clickPrefix =
+            clickType === 'double'
+              ? 'Double-click'
+              : clickType === 'right'
+                ? 'Right-click'
+                : 'Click';
+          return `${clickPrefix}: ${reason.trim()}`;
+        }
+        // Fallback to coordinates
         const coords = windowCoordinates
           ? `(${windowCoordinates.x}, ${windowCoordinates.y})`
           : `(${x}, ${y})`;
@@ -935,44 +959,44 @@ export class LiveStreamControllerService {
               : deltaX !== undefined;
           if (horizontal) {
             if (!deltaX) {
-              return 'Scrolled horizontally';
+              return 'Scroll: horizontal';
             }
             const directionLabel = deltaX > 0 ? 'right' : 'left';
-            return `Scrolled ${directionLabel} ${Math.abs(deltaX)}px`;
+            return `Scroll: ${directionLabel} ${Math.abs(deltaX)}px`;
           }
           if (deltaY === undefined || deltaY === 0) {
-            return 'Scrolled vertically';
+            return 'Scroll: vertical';
           }
           const directionLabel = deltaY > 0 ? 'down' : 'up';
-          return `Scrolled ${directionLabel} ${Math.abs(deltaY)}px`;
+          return `Scroll: ${directionLabel} ${Math.abs(deltaY)}px`;
         }
 
         if (typeof direction === 'string' && direction.trim().length > 0) {
           const amount = clicks ? ` (${clicks} clicks)` : '';
-          return `Scrolled ${direction}${amount}`;
+          return `Scroll: ${direction}${amount}`;
         }
 
         if (clicks) {
-          return `Scrolled (${clicks} clicks)`;
+          return `Scroll: ${clicks} clicks`;
         }
 
-        return 'Scrolled page';
+        return 'Scroll';
       }
       case 'execute_javascript': {
         const { reason, script } = meta;
         // Prefer showing the reason if provided
         if (reason && typeof reason === 'string' && reason.trim().length > 0) {
-          return `Executed JavaScript to ${reason.trim()}`;
+          return `JavaScript: ${reason.trim()}`;
         }
         // Fallback to showing script preview
         if (!script || typeof script !== 'string') {
-          return 'Executed JavaScript';
+          return 'JavaScript';
         }
         const firstLine = script.split('\n')[0].trim();
         const maxLength = 50;
         const displayScript =
           firstLine.length > maxLength ? `${firstLine.substring(0, maxLength)}...` : firstLine;
-        return `Executed: ${displayScript}`;
+        return `JavaScript: ${displayScript}`;
       }
       case 'navigate': {
         const { url } = meta;

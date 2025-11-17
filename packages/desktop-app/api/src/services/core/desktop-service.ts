@@ -136,6 +136,7 @@ export class DesktopService {
     streamId: string;
     label: string;
     url?: string;
+    streamType?: 'desktop' | 'app';
   }): Promise<void> {
     if (!this.liveStreamControllerService) {
       return;
@@ -147,8 +148,11 @@ export class DesktopService {
 
     this.activeDesktopStreams.add(key);
 
+    const streamType = params.streamType ?? 'desktop';
+    const eventType = streamType === 'app' ? 'app_stream_begin' : 'desktop_stream_begin';
+
     await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
-      type: 'desktop_stream_begin',
+      type: eventType,
       streamId: params.streamId,
       streamName: params.label,
       frame: `${params.label} stream starting…`,
@@ -159,7 +163,7 @@ export class DesktopService {
       agentId: params.agentId,
       sessionId: params.sessionId,
       streamId: params.streamId,
-      streamType: 'desktop',
+      streamType: streamType,
       snapshot: {
         title: params.label,
         status: 'running',
@@ -176,21 +180,30 @@ export class DesktopService {
     label?: string;
     hostPath: string;
     metadata?: Record<string, unknown>;
-    finalize?: boolean;
+    streamType?: 'desktop' | 'app';
   }): Promise<void> {
     if (!this.liveStreamControllerService) {
       return;
     }
-    const { agentId, sessionId, streamId, label, hostPath, metadata, finalize = true } = params;
+    const {
+      agentId,
+      sessionId,
+      streamId,
+      label,
+      hostPath,
+      metadata,
+      streamType = 'desktop',
+    } = params;
     if (!agentId || !sessionId || !streamId) {
       return;
     }
-    const streamLabel = label ?? 'Desktop';
+    const streamLabel = label ?? (streamType === 'app' ? 'App' : 'Desktop');
     await this.ensureDesktopStreamStarted({
       agentId,
       sessionId,
       streamId,
       label: streamLabel,
+      streamType,
     });
 
     const framePath = this.toSessionAssetUri(hostPath) ?? hostPath;
@@ -204,8 +217,10 @@ export class DesktopService {
             ? 'image/webp'
             : 'image/png';
     const timestamp = Date.now();
+    const eventType = streamType === 'app' ? 'app_stream_frame' : 'desktop_stream_frame';
+
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      type: 'desktop_stream_frame',
+      type: eventType,
       streamId,
       streamName: streamLabel,
       frame: framePath,
@@ -229,7 +244,7 @@ export class DesktopService {
       agentId,
       sessionId,
       streamId,
-      streamType: 'desktop',
+      streamType: streamType,
       snapshot: {
         title: streamLabel,
         status: 'running',
@@ -237,10 +252,6 @@ export class DesktopService {
         // Don't pass media/recordingPath/thumbnailPath/recording - managed by continuous persistence
       },
     });
-
-    if (finalize) {
-      await this.stopDesktopStream(agentId, sessionId, streamId, undefined, streamLabel);
-    }
   }
 
   async stopDesktopStream(
@@ -248,7 +259,8 @@ export class DesktopService {
     sessionId: string,
     streamId: string,
     reason?: string,
-    label = 'Desktop'
+    label = 'Desktop',
+    streamType: 'desktop' | 'app' = 'desktop'
   ): Promise<void> {
     if (!this.liveStreamControllerService) {
       return;
@@ -259,11 +271,15 @@ export class DesktopService {
     }
     this.activeDesktopStreams.delete(key);
 
+    const eventType = streamType === 'app' ? 'app_stream_end' : 'desktop_stream_end';
+    const endMessage =
+      reason === 'error' ? `${label} stream ended due to an error.` : `${label} stream ended.`;
+
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      type: 'desktop_stream_end',
+      type: eventType,
       streamId,
       streamName: label,
-      frame: reason === 'error' ? 'Desktop stream ended due to an error.' : 'Desktop stream ended.',
+      frame: endMessage,
       timestamp: Date.now(),
     });
 
@@ -271,7 +287,7 @@ export class DesktopService {
       agentId,
       sessionId,
       streamId,
-      streamType: 'desktop',
+      streamType: streamType,
       snapshot: {
         title: label,
         status: reason === 'error' ? 'error' : 'ended',
