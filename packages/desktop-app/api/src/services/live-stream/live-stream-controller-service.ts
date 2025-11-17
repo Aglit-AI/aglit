@@ -152,6 +152,7 @@ export class LiveStreamControllerService {
   // Immediate persistence with throttling per stream
   private readonly browserFrameCounters = new Map<string, number>();
   private readonly lastFramePersistTime = new Map<string, number>();
+  private readonly lastCopiedTimestamp = new Map<string, number>(); // Track last copied frame timestamp to copy all new frames
   private readonly frameTimestamps = new Map<string, Record<number, number>>(); // Tracks timestamps for each frame by stream
   private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Max 2 frames per second
 
@@ -472,7 +473,7 @@ export class LiveStreamControllerService {
         return;
       }
 
-      // Get the latest frame file
+      // Get all frame files sorted by timestamp (oldest first)
       const frameFiles = fs
         .readdirSync(sourcePath)
         .filter(f => f.startsWith('frame-') && f.endsWith('.webp'))
@@ -481,26 +482,26 @@ export class LiveStreamControllerService {
           const timestamp = match ? parseFloat(match[1]) : 0;
           return { filename, timestamp, path: path.join(sourcePath, filename) };
         })
-        .sort((a, b) => b.timestamp - a.timestamp); // Sort descending to get latest first
+        .sort((a, b) => a.timestamp - b.timestamp); // Sort ascending to copy in chronological order
 
       if (frameFiles.length === 0) {
         console.warn(`⚠️  [ContinuousPersistence] No frames found in ${sourcePath}`);
         return;
       }
 
-      const latestFrame = frameFiles[0];
+      // Get the last copied timestamp to identify new frames
+      const lastCopiedTimestamp = this.lastCopiedTimestamp.get(cacheKey) ?? 0;
 
-      // Validate source frame is non-empty before attempting copy
-      const sourceStats = await fs.promises.stat(latestFrame.path);
-      if (sourceStats.size === 0) {
-        console.warn(
-          `⚠️  [ContinuousPersistence] Skipping empty source frame (0 bytes): ${latestFrame.filename}`
-        );
+      // Filter to only new frames (timestamp > last copied)
+      const newFrames = frameFiles.filter(f => f.timestamp > lastCopiedTimestamp);
+
+      if (newFrames.length === 0) {
+        // No new frames since last persist
         return;
       }
 
       // Get or initialize frame counter
-      const frameCounter = this.browserFrameCounters.get(cacheKey) ?? 0;
+      let frameCounter = this.browserFrameCounters.get(cacheKey) ?? 0;
 
       // Create destination frames directory
       const destPath = this.storageManager.getFullFilePath(
@@ -508,37 +509,58 @@ export class LiveStreamControllerService {
         { ensureDirectory: true }
       );
 
-      // Copy latest frame with numbered name
-      const frameNum = String(frameCounter).padStart(6, '0');
-      const destFilename = `frame-${frameNum}.jpg`;
-      const destFilePath = path.join(destPath, destFilename);
+      // Track frame timestamps in memory
+      const currentTimestamps = this.frameTimestamps.get(cacheKey) ?? {};
 
-      // Use async copy to avoid blocking event loop
-      await fs.promises.copyFile(latestFrame.path, destFilePath);
+      // Copy all new frames
+      for (const frame of newFrames) {
+        // Validate source frame is non-empty
+        const sourceStats = await fs.promises.stat(frame.path);
+        if (sourceStats.size === 0) {
+          console.warn(
+            `⚠️  [ContinuousPersistence] Skipping empty source frame (0 bytes): ${frame.filename}`
+          );
+          continue;
+        }
 
-      // Verify destination file was written correctly
-      const destStats = await fs.promises.stat(destFilePath);
-      if (destStats.size === 0) {
-        console.error(
-          `❌ [ContinuousPersistence] Destination frame is empty after copy! Source was ${sourceStats.size} bytes`
-        );
-        // Delete the empty file
-        await fs.promises.unlink(destFilePath).catch(() => {});
-        return;
+        // Copy frame with numbered name
+        const frameNum = String(frameCounter).padStart(6, '0');
+        const destFilename = `frame-${frameNum}.jpg`;
+        const destFilePath = path.join(destPath, destFilename);
+
+        // Use async copy to avoid blocking event loop
+        await fs.promises.copyFile(frame.path, destFilePath);
+
+        // Verify destination file was written correctly
+        const destStats = await fs.promises.stat(destFilePath);
+        if (destStats.size === 0) {
+          console.error(
+            `❌ [ContinuousPersistence] Destination frame is empty after copy! Source was ${sourceStats.size} bytes`
+          );
+          // Delete the empty file
+          await fs.promises.unlink(destFilePath).catch(() => {});
+          continue;
+        }
+
+        // Track frame timestamp (keep in milliseconds to match action timestamps)
+        currentTimestamps[frameCounter] = frame.timestamp;
+
+        // Increment counter for next frame
+        frameCounter++;
       }
 
-      // Increment counter for next frame
-      this.browserFrameCounters.set(cacheKey, frameCounter + 1);
-
-      // Track frame timestamp in memory (keep in milliseconds to match action timestamps)
-      const currentTimestamps = this.frameTimestamps.get(cacheKey) ?? {};
-      currentTimestamps[frameCounter] = latestFrame.timestamp;
+      // Update the counters and timestamps
+      this.browserFrameCounters.set(cacheKey, frameCounter);
       this.frameTimestamps.set(cacheKey, currentTimestamps);
+      this.lastCopiedTimestamp.set(cacheKey, newFrames[newFrames.length - 1].timestamp);
 
-      // Update stream state with the new frame
+      // Update stream state with the latest frame
       // Smart merge in updateStream automatically preserves actionHistory and other metadata!
-      const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
-      const localFramePath = destFilePath;
+      const lastFrameNum = String(frameCounter - 1).padStart(6, '0');
+      const lastDestFilename = `frame-${lastFrameNum}.jpg`;
+      const lastDestPath = path.join(destPath, lastDestFilename);
+      const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${lastDestFilename}`;
+      const localFramePath = lastDestPath;
 
       this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
         streamType, // Ensure streamType is set when creating new stream
