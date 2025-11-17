@@ -3,20 +3,24 @@ import { container } from 'tsyringe';
 import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { DesktopService } from '../../../../core/desktop-service';
-import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { AppService } from '../../../../core/app-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ClickActionType, DisplayInfo } from '../../desktop/types';
+import { deriveDesktopStreamId } from '../../../../provider/utils/tool-event-utils';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
 /**
- * Click tool - clicks at specific coordinates on the desktop
+ * Click tool - clicks at specific coordinates within a macOS application window
  */
 export class AppClickTool extends BaseDesktopTool {
+  private appService: AppService;
+
   constructor(desktopService: DesktopService) {
     super(desktopService);
+    this.appService = container.resolve(AppService);
   }
 
   get id(): string {
@@ -352,6 +356,28 @@ export class AppClickTool extends BaseDesktopTool {
         console.log(`✅ [AppClick] Click performed using ${method}`);
       }
 
+      // Capture app frame after click if we have context
+      if (context?.agentId && context?.sessionId && bundleId && windowId !== undefined) {
+        try {
+          const { deriveDesktopStreamId } = await import(
+            '../../../../provider/utils/tool-event-utils'
+          );
+          const streamId = deriveDesktopStreamId(context.sessionId, {
+            bundleId,
+            windowId,
+          });
+          await this.desktopService.captureAppFrame({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            streamId,
+            bundleId,
+            windowId,
+          });
+        } catch (error) {
+          console.warn('⚠️  [AppClick] Failed to capture frame:', error);
+        }
+      }
+
       windowBounds = targetWindow?.bounds ?? windowBounds;
       if (windowBounds && coordinateSystem === 'screen' && !windowCoordinates) {
         const relativeX = screenX - windowBounds.x;
@@ -451,88 +477,51 @@ export class AppClickTool extends BaseDesktopTool {
       // Annotate both app and desktop live streams with the click action
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
-          const { deriveDesktopStreamId } = await import(
-            '../../../../provider/utils/tool-event-utils'
-          );
-          const streamControllerService = container.resolve(LiveStreamControllerService);
-
           // If no windowId provided, get the frontmost window for this app
           let finalWindowId = originalWindowId ?? windowId;
           if (finalWindowId === undefined) {
-            try {
-              const windows = await this.desktopService.getWindows(bundleId);
-              const frontmost = windows.find(w => w.isFrontmost);
-              if (frontmost) {
-                finalWindowId = frontmost.id;
-                console.log(
-                  `✅ [AppClick] Using frontmost window ${finalWindowId} for ${bundleId}`
-                );
-              }
-            } catch (error) {
-              console.warn('⚠️  [AppClick] Failed to get frontmost window:', error);
+            const frontmost = await this.appService.getFrontmostWindow(bundleId);
+            if (frontmost) {
+              finalWindowId = frontmost.id;
             }
           }
 
           // Annotate the app stream - but only if we have a windowId
-          // Without a windowId, deriveDesktopStreamId creates a generic stream with no frames
           if (finalWindowId !== undefined) {
-            const appStreamId = deriveDesktopStreamId(context.sessionId, {
+            const appStreamId = await this.appService.ensureAppStreamStarted({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
               bundleId,
               windowId: finalWindowId,
-              metadata: finalResult._meta,
+              appName: appName || undefined,
             });
-            await streamControllerService.annotateStreamAction({
+
+            await this.appService.annotateAppStream({
               agentId: context.agentId,
               sessionId: context.sessionId,
               streamId: appStreamId,
-              streamType: 'app',
               toolResult: finalResult,
             });
-          } else {
-            console.warn(
-              `⚠️  [AppClick] Skipping app stream annotation - no windowId available for ${bundleId}`
-            );
           }
 
           // Also annotate the desktop stream (for desktop full screen view)
-          // Determine which display contains the click by checking screen coordinates
           try {
-            const displays = await this.desktopService.getDisplays();
-            let targetDisplay: DisplayInfo | null = null;
-
-            // Find the display that contains the click coordinates
-            for (const display of displays) {
-              const bounds = display.bounds;
-              if (
-                screenX >= bounds.x &&
-                screenX < bounds.x + bounds.width &&
-                screenY >= bounds.y &&
-                screenY < bounds.y + bounds.height
-              ) {
-                targetDisplay = display;
-                break;
-              }
-            }
+            const targetDisplay = await this.appService.findDisplayForCoordinate(screenX, screenY);
 
             if (targetDisplay) {
-              const desktopStreamId = deriveDesktopStreamId(context.sessionId, {
+              const desktopStreamId = await this.appService.ensureDesktopStreamStarted({
+                agentId: context.agentId,
+                sessionId: context.sessionId,
                 displayId: targetDisplay.id,
-                metadata: finalResult._meta,
+                displayName: `Display ${targetDisplay.id}`,
               });
-              await streamControllerService.annotateStreamAction({
+
+              await this.appService.annotateDesktopStream({
                 agentId: context.agentId,
                 sessionId: context.sessionId,
                 streamId: desktopStreamId,
-                streamType: 'desktop',
                 toolResult: finalResult,
               });
-              console.log(
-                `✅ [AppClick] Annotated desktop stream ${desktopStreamId} for display ${targetDisplay.id}`
-              );
-            } else {
-              console.warn(
-                `⚠️  [AppClick] Could not find display containing click at (${screenX}, ${screenY})`
-              );
             }
           } catch (error) {
             console.warn('⚠️  [AppClick] Failed to annotate desktop stream:', error);

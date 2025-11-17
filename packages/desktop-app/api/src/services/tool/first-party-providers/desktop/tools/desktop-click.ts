@@ -239,6 +239,26 @@ export class DesktopClickTool extends BaseDesktopTool {
       console.log(`✅ [DesktopClick] Click executed using ${method}`);
     }
 
+    // Capture desktop frame after click if we have context
+    if (context?.agentId && context?.sessionId && captureDisplay) {
+      try {
+        const { deriveDesktopStreamId } = await import(
+          '../../../../provider/utils/tool-event-utils'
+        );
+        const streamId = deriveDesktopStreamId(context.sessionId, {
+          displayId: captureDisplay.id,
+        });
+        await this.desktopService.captureDesktopFrame({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          streamId,
+          displayId: captureDisplay.id,
+        });
+      } catch (error) {
+        console.warn('⚠️  [DesktopClick] Failed to capture frame:', error);
+      }
+    }
+
     const metadata = {
       coordinateSystem,
       clickType,

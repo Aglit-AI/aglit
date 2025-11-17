@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container, inject, singleton } from 'tsyringe';
+import { container, inject, singleton, delay } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import {
@@ -27,6 +27,7 @@ import { DesktopScrollTool } from './tools/scroll';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { DesktopVisualAnalysisTool } from './tools/visual-analysis';
+import { DesktopViewTool } from './tools/view-desktop';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -38,18 +39,9 @@ export class DesktopProvider {
   private tools: Map<string, DesktopTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor(
-    @inject('StorageManager') storageManager: FileStorageManager,
-    @inject(DesktopCapturerService) desktopCapturerService: DesktopCapturerService,
-    @inject(LiveStreamControllerService)
-    liveStreamControllerService: LiveStreamControllerService
-  ) {
-    // Initialize desktop service
-    this.desktopService = new DesktopService(
-      storageManager,
-      liveStreamControllerService,
-      desktopCapturerService
-    );
+  constructor(@inject(delay(() => DesktopService)) desktopService: DesktopService) {
+    // Use the singleton DesktopService from the container
+    this.desktopService = desktopService;
 
     // Register desktop-level tools (app-specific tools moved to AppProvider)
     this.registerTools([
@@ -59,6 +51,7 @@ export class DesktopProvider {
       DesktopClickTool,
       DesktopScrollTool,
       DesktopVisualAnalysisTool,
+      DesktopViewTool,
       MoveCursorTool,
       GetDisplaysTool,
       GetCursorPositionTool,

@@ -75,7 +75,7 @@ export class ListApplicationsTool extends BaseDesktopTool {
         const metadata: Record<string, unknown> = {
           streamKind: 'desktop',
           desktopStreamMode: 'desktop',
-          desktopStreamDisplayIds: [],
+          displayId: 1, // Primary display for desktop stream
           desktopStreamLabel: 'Desktop Screen',
         };
 
@@ -121,7 +121,7 @@ export class ListApplicationsTool extends BaseDesktopTool {
       const metadata: Record<string, unknown> = {
         streamKind: 'desktop',
         desktopStreamMode: 'desktop',
-        desktopStreamDisplayIds: [],
+        displayId: 1, // Primary display for desktop stream
         desktopStreamLabel: 'Desktop Screen',
       };
 

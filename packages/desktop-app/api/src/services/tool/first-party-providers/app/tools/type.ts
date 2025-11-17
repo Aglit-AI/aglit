@@ -245,6 +245,29 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
         const method = this.desktopService.getAutomationMethod();
         console.log(`✅ [AppType] Text typed using ${method}`);
+
+        // Capture app frame after typing if we have context
+        if (context?.agentId && context?.sessionId && bundleId && windowId !== undefined) {
+          try {
+            const { deriveDesktopStreamId } = await import(
+              '../../../../provider/utils/tool-event-utils'
+            );
+            const streamId = deriveDesktopStreamId(context.sessionId, {
+              bundleId,
+              windowId,
+            });
+            await this.desktopService.captureAppFrame({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+              streamId,
+              bundleId,
+              windowId,
+            });
+          } catch (error) {
+            console.warn('⚠️  [AppType] Failed to capture frame:', error);
+          }
+        }
+
         return method;
       });
 
