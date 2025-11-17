@@ -342,6 +342,14 @@ export class StreamStateRepository {
           ...current.media?.metadata,
           ...updates.media?.metadata,
         };
+
+        // Deep merge for frameTimestamps (accumulate, don't replace)
+        if (updates.media?.metadata?.frameTimestamps || current.media?.metadata?.frameTimestamps) {
+          merged.media.metadata.frameTimestamps = {
+            ...current.media?.metadata?.frameTimestamps,
+            ...updates.media?.metadata?.frameTimestamps,
+          };
+        }
       }
     }
 
