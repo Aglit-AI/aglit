@@ -239,6 +239,7 @@ export class NavigateTool extends BaseBrowserTool {
         ],
         isError: false,
         _meta: {
+          action: 'navigate',
           browserId,
           url: navigationResult.url,
           title: navigationResult.title,

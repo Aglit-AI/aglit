@@ -512,22 +512,14 @@ export class LiveStreamControllerService {
         await fs.promises.unlink(destFilePath).catch(() => {});
         return;
       }
-      console.log(
-        `✅ [ContinuousPersistence] Copied frame to ${destFilePath} (${(destStats.size / 1024).toFixed(1)}KB)`
-      );
 
       // Increment counter for next frame
       this.browserFrameCounters.set(cacheKey, frameCounter + 1);
-      console.log(`🔢 [ContinuousPersistence] Frame counter now at ${frameCounter + 1}`);
 
       // Update stream state with the new frame
       // Smart merge automatically preserves actionHistory and other metadata!
       const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
       const localFramePath = destFilePath;
-
-      console.log(
-        `💾 [ContinuousPersistence] Updating stream state with new frame: ${destFilename}`
-      );
 
       this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
         streamType, // Ensure streamType is set when creating new stream
