@@ -18,8 +18,10 @@ type SnapshotMedia =
       metadata?: Record<string, unknown> | null;
     };
 
+import type { LiveStreamType } from '@aglit-ai/types';
+
 export interface BuildReplaySnapshotArgs {
-  streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'image_annotation' | 'other';
+  streamType: LiveStreamType;
   title: string;
   /**
    * Status to use when we do not have a recording available.

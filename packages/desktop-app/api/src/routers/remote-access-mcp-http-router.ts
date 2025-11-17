@@ -595,8 +595,20 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
                 inputSchema: tool.inputSchema || { type: 'object', properties: {} },
               }));
 
+            // Always include get_system_prompt tool for remote MCP access
+            tools.push({
+              name: '1p_system_get_system_prompt',
+              description:
+                "Retrieve the system prompt, role definition, and behavioral guidelines for the current agent. This includes the agent's purpose, capabilities, stored memories, and session information. Use this tool when you need to understand your role, review your capabilities, or access contextual information about the current session.",
+              inputSchema: {
+                type: 'object',
+                properties: {},
+                required: [],
+              },
+            });
+
             console.log(
-              `🔧 [MCP Tools] Returning ${tools.length} filtered tools for agent ${agentId}`
+              `🔧 [MCP Tools] Returning ${tools.length} filtered tools for agent ${agentId} (including get_system_prompt)`
             );
             return { tools };
           });
@@ -605,6 +617,28 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
             const { name, arguments: args } = request.params;
 
             try {
+              // Handle get_system_prompt specially for remote MCP access
+              if (name === '1p_system_get_system_prompt') {
+                const { SystemToolsProvider } = await import(
+                  '../services/tool/first-party-providers/system/system-tools.js'
+                );
+                const systemToolsProvider = container.resolve(SystemToolsProvider);
+                const result = await systemToolsProvider.executeTool(name, args || {}, null, {
+                  sessionId: sessionTransport.sessionId,
+                  agentId,
+                });
+
+                return {
+                  content: result.content || [
+                    {
+                      type: 'text',
+                      text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+                    },
+                  ],
+                  isError: result.isError,
+                };
+              }
+
               const tool = await toolsProviderService.findTool(name);
               if (!tool) {
                 throw new Error(`Tool not found: ${name}`);

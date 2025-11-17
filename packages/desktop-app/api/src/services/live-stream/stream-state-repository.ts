@@ -4,6 +4,7 @@ import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamType } from '@aglit-ai/types';
 import { inferVideoMimeTypeFromPath } from '../../streams/replay-snapshot';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
@@ -213,7 +214,8 @@ interface PersistFrameResult {
   localPath: string;
 }
 
-const ALLOWED_STREAM_TYPES = new Set([
+// Exhaustive list of allowed stream types from LiveStreamType
+const ALLOWED_STREAM_TYPES = new Set<LiveStreamType>([
   'browser',
   'app',
   'desktop',
@@ -222,7 +224,7 @@ const ALLOWED_STREAM_TYPES = new Set([
   'file',
   'image',
   'video',
-]);
+] as const satisfies readonly LiveStreamType[]);
 
 @singleton()
 export class StreamStateRepository {
@@ -546,16 +548,7 @@ export class StreamStateRepository {
     session: string,
     streamId: string,
     update: {
-      streamType?:
-        | 'browser'
-        | 'app'
-        | 'desktop'
-        | 'terminal'
-        | 'image_annotation'
-        | 'file'
-        | 'image'
-        | 'video'
-        | 'other';
+      streamType: LiveStreamType;
       title?: string;
       status?: 'running' | 'ended' | 'error';
       updatedAt?: number;
@@ -569,11 +562,10 @@ export class StreamStateRepository {
     }
   ): void {
     try {
-      // Read current state from disk (no caching)
-      const state = this.readStateFromDisk(agent, session);
+      // Read current state from cache (falls back to disk if not cached)
+      const state = this.loadState(agent, session);
       const candidateExisting = state[streamId];
-      const incomingStreamType =
-        update.streamType ?? candidateExisting?.streamType ?? update.type ?? 'other';
+      const incomingStreamType = update.streamType;
 
       const normalizedStreamId = this.normalizeStreamIdentifier(streamId, incomingStreamType);
       if (!normalizedStreamId) {

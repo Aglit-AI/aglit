@@ -1,19 +1,11 @@
 import type { StreamInteractionDefinition } from '@aglit-ai/types/dist/stream-interaction-types';
+import type { LiveStreamType } from '@aglit-ai/types';
 
-export type SessionStreamType =
-  | 'browser'
-  | 'desktop'
-  | 'app'
-  | 'terminal'
-  | 'file'
-  | 'image'
-  | 'video'
-  | 'image_annotation'
-  | 'tool'
-  | 'delegate'
-  | 'agent'
-  | 'system'
-  | 'other';
+/**
+ * @deprecated Use LiveStreamType from @aglit-ai/types instead
+ * This type is kept for backward compatibility during migration
+ */
+export type SessionStreamType = LiveStreamType;
 
 export type StreamMedia =
   | {

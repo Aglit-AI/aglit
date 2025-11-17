@@ -154,9 +154,23 @@ export type SessionLiveStreamMediaSnapshot =
       metadata?: Record<string, any> | null;
     };
 
+/**
+ * Live stream types for session streaming.
+ * This is the canonical definition - use this type everywhere.
+ */
+export type LiveStreamType =
+  | 'browser'
+  | 'app'
+  | 'desktop'
+  | 'terminal'
+  | 'file'
+  | 'image'
+  | 'video'
+  | 'image_annotation';
+
 export interface SessionLiveStreamSnapshot {
   streamId: string;
-  streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'file' | 'image' | 'video' | 'other';
+  streamType: LiveStreamType;
   title: string;
   toolName?: string | null;
   status?: 'running' | 'ended' | 'error';

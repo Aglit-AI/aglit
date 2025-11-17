@@ -1497,6 +1497,27 @@ async function initializeServices() {
       container.registerInstance('BrowserCredentialService', browserCredentialService);
       console.log('✅ BrowserCredentialService initialized and registered');
 
+      // Register LiveStreamEventStore and StreamStateRepository BEFORE LiveStreamControllerService
+      // (LiveStreamControllerService depends on these services)
+      const liveStreamEventStore = container.resolve(LiveStreamEventStore);
+      if (!container.isRegistered(LiveStreamEventStore)) {
+        container.registerInstance(LiveStreamEventStore, liveStreamEventStore);
+      }
+      console.log('✅ LiveStreamEventStore initialized and registered');
+
+      const liveStreamStateService = container.isRegistered('StreamStateRepository')
+        ? container.resolve<StreamStateRepository>('StreamStateRepository')
+        : container.resolve(StreamStateRepository);
+
+      // Register with both tokens if not already registered
+      if (!container.isRegistered('StreamStateRepository')) {
+        container.registerInstance('StreamStateRepository', liveStreamStateService);
+      }
+      if (!container.isRegistered(StreamStateRepository)) {
+        container.registerInstance(StreamStateRepository, liveStreamStateService);
+      }
+      console.log('✅ StreamStateRepository initialized and registered');
+
       // Use existing singleton if already registered, otherwise create and register
       const liveStreamControllerService = container.isRegistered('LiveStreamControllerService')
         ? container.resolve<LiveStreamControllerService>('LiveStreamControllerService')
@@ -1509,6 +1530,7 @@ async function initializeServices() {
       if (!container.isRegistered(LiveStreamControllerService)) {
         container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
       }
+      console.log('✅ LiveStreamControllerService initialized and registered');
 
       // Initialize and register DesktopService (needed by BrowserService)
       const desktopService = new DesktopService(storageManager, liveStreamControllerService);
@@ -2045,25 +2067,16 @@ async function initializeServices() {
       console.log('✅ Session assets router created');
 
       console.log('🔧 Creating session live stream router...');
-      const liveStreamEventStore = container.resolve(LiveStreamEventStore);
-
-      // Use existing singleton if already registered, otherwise create and register
-      const liveStreamStateService = container.isRegistered('StreamStateRepository')
-        ? container.resolve<StreamStateRepository>('StreamStateRepository')
-        : container.resolve(StreamStateRepository);
-
-      // Register with both tokens if not already registered
-      if (!container.isRegistered('StreamStateRepository')) {
-        container.registerInstance('StreamStateRepository', liveStreamStateService);
-      }
-      if (!container.isRegistered(StreamStateRepository)) {
-        container.registerInstance(StreamStateRepository, liveStreamStateService);
-      }
+      // Services already registered earlier - just resolve them
+      const liveStreamEventStoreForRouter =
+        container.resolve<LiveStreamEventStore>(LiveStreamEventStore);
+      const liveStreamStateServiceForRouter =
+        container.resolve<StreamStateRepository>('StreamStateRepository');
 
       const sessionLiveStreamRouter = createSessionLiveStreamRouter(
         {
-          liveStreamEventStore,
-          liveStreamStateService,
+          liveStreamEventStore: liveStreamEventStoreForRouter,
+          liveStreamStateService: liveStreamStateServiceForRouter,
           terminalService,
         },
         {
