@@ -442,12 +442,13 @@ function SessionViewerLiveStreamWindowComponent({
           fetch(metadataUrl)
             .then(res => res.json())
             .then(data => {
-              // Convert string keys to numbers
+              // Convert string keys to numbers and timestamps from seconds to milliseconds
               const timestamps: Record<number, number> = {};
               Object.entries(data).forEach(([key, value]) => {
                 const frameIndex = parseInt(key, 10);
                 if (!isNaN(frameIndex) && typeof value === 'number') {
-                  timestamps[frameIndex] = value;
+                  // Convert from seconds to milliseconds to match action timestamps
+                  timestamps[frameIndex] = Math.floor(value * 1000);
                 }
               });
               setFrameTimestamps(timestamps);
@@ -531,20 +532,70 @@ function SessionViewerLiveStreamWindowComponent({
     }
   }, [actions.length, streamId]);
 
-  const [currentFrameIndex, setCurrentFrameIndex] = useState(() => Math.max(0, frames.length - 1));
+  // Frame filtering: by default, only show frames with tool annotations
+  const [showAllFrames, setShowAllFrames] = useState(false);
+
+  // Filter frames to only show those with matching actions (one-to-one mapping)
+  const filteredFrames = useMemo(() => {
+    if (showAllFrames || actions.length === 0) {
+      return frames;
+    }
+
+    // For each action, find the closest frame (one-to-one mapping)
+    const actionFrameIndices = new Set<number>();
+
+    actions.forEach(action => {
+      if (!action || typeof action !== 'object') return;
+      const actionObj = action as Record<string, unknown>;
+      const actionTimestamp = Number(actionObj.timestamp);
+      if (!Number.isFinite(actionTimestamp)) return;
+
+      // Find the closest frame to this action
+      let closestFrameIndex = -1;
+      let minTimeDiff = Infinity;
+
+      frames.forEach((frame, index) => {
+        if (!frame || typeof frame.timestamp !== 'number') return;
+        const timeDiff = Math.abs(actionTimestamp - frame.timestamp);
+        if (timeDiff < minTimeDiff) {
+          minTimeDiff = timeDiff;
+          closestFrameIndex = index;
+        }
+      });
+
+      if (closestFrameIndex >= 0 && minTimeDiff < 10000) {
+        // 10s max tolerance to avoid spurious matches
+        // Add the frame before, at, and after the action for context
+        if (closestFrameIndex > 0) {
+          actionFrameIndices.add(closestFrameIndex - 1); // Frame before
+        }
+        actionFrameIndices.add(closestFrameIndex); // Frame at action
+        if (closestFrameIndex < frames.length - 1) {
+          actionFrameIndices.add(closestFrameIndex + 1); // Frame after
+        }
+      }
+    });
+
+    // Return frames in original order
+    return frames.filter((_, index) => actionFrameIndices.has(index));
+  }, [frames, actions, showAllFrames]);
+
+  const [currentFrameIndex, setCurrentFrameIndex] = useState(() =>
+    Math.max(0, filteredFrames.length - 1)
+  );
 
   useEffect(() => {
-    if (frames.length > 0) {
-      setCurrentFrameIndex(frames.length - 1);
+    if (filteredFrames.length > 0) {
+      setCurrentFrameIndex(filteredFrames.length - 1);
     }
-  }, [frames.length]);
+  }, [filteredFrames.length]);
 
   const currentFrame = useMemo(() => {
-    if (!isFramePlayback || frames.length === 0) {
+    if (!isFramePlayback || filteredFrames.length === 0) {
       return null;
     }
-    const index = Math.min(currentFrameIndex, frames.length - 1);
-    const frame = frames[index];
+    const index = Math.min(currentFrameIndex, filteredFrames.length - 1);
+    const frame = filteredFrames[index];
     if (!frame || typeof frame !== 'object') {
       return null;
     }
@@ -553,7 +604,7 @@ function SessionViewerLiveStreamWindowComponent({
       index: frame.index,
       timestamp: frame.timestamp,
     };
-  }, [isFramePlayback, frames, currentFrameIndex]);
+  }, [isFramePlayback, filteredFrames, currentFrameIndex]);
 
   const currentFrameSrc = useMemo(() => {
     if (!currentFrame) {
@@ -3226,9 +3277,43 @@ function SessionViewerLiveStreamWindowComponent({
 
               {/* Horizontal scrollable frame thumbnails */}
               <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900">
+                {/* Frame filter toggle */}
+                <div className="flex items-center justify-between px-3 py-2 border-b border-slate-700/50">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400">
+                      {filteredFrames.length} of {frames.length} frames
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setShowAllFrames(!showAllFrames)}
+                    className="flex items-center gap-2 px-2 py-1 text-xs rounded hover:bg-slate-800 transition-colors"
+                    title={
+                      showAllFrames ? 'Show only frames with tool annotations' : 'Show all frames'
+                    }
+                  >
+                    <div
+                      className={`w-3 h-3 rounded border ${
+                        showAllFrames ? 'bg-blue-500 border-blue-500' : 'border-slate-500'
+                      }`}
+                    >
+                      {showAllFrames && (
+                        <svg className="w-full h-full text-white" viewBox="0 0 12 12" fill="none">
+                          <path
+                            d="M2 6L5 9L10 3"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                    </div>
+                    <span className="text-slate-300">Show All Frames</span>
+                  </button>
+                </div>
                 <div
                   ref={el => {
-                    if (el && frames.length > 0) {
+                    if (el && filteredFrames.length > 0) {
                       // Scroll to the right (last frame) when mounted
                       requestAnimationFrame(() => {
                         el.scrollLeft = el.scrollWidth;
@@ -3237,7 +3322,7 @@ function SessionViewerLiveStreamWindowComponent({
                   }}
                   className="flex gap-2 overflow-x-auto p-3 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
                 >
-                  {frames.map((frame, idx) => {
+                  {filteredFrames.map((frame, idx) => {
                     const frameSrc = resolveSessionAssetSrc([frame.path]);
                     const isActive = idx === currentFrameIndex;
 

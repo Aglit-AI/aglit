@@ -6045,8 +6045,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const title = await session.page.title();
       const currentUrl = session.page.url();
 
-      // Capture screenshot
-      const screenshotPath = await this.captureScreenshot(session.sessionId, sessionPath);
+      // Get screenshot from live stream instead of capturing a new one
+      const screenshotPath = await this.getLiveStreamScreenshot(
+        session.sessionId,
+        session.agentId,
+        session.browserId,
+        sessionPath
+      );
 
       await this.savePageHtmlSnapshot(session, path.join(sessionPath, 'index.html'));
 
@@ -6071,6 +6076,68 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to save metadata:`, error);
+    }
+  }
+
+  /**
+   * Get the latest screenshot from the live stream and copy it to the session folder
+   */
+  private async getLiveStreamScreenshot(
+    sessionId: string,
+    agentId: string,
+    browserId: string,
+    sessionPath: string
+  ): Promise<string | null> {
+    try {
+      // Construct the stream ID for browser streams
+      const streamId = `${sessionId}:browser:browser-${browserId}`;
+      const sanitizedStreamId = streamId.replace(/[^a-zA-Z0-9_:-]/g, '_');
+
+      // Get the live stream frames directory
+      const liveStreamFramesPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
+        { ensureDirectory: false }
+      );
+
+      if (!fs.existsSync(liveStreamFramesPath)) {
+        console.warn(
+          `⚠️ [BrowserService] Live stream frames directory not found: ${liveStreamFramesPath}`
+        );
+        return null;
+      }
+
+      // Find the latest frame
+      const frameFiles = fs
+        .readdirSync(liveStreamFramesPath)
+        .filter(f => f.startsWith('frame-') && f.endsWith('.jpg'))
+        .sort()
+        .reverse();
+
+      if (frameFiles.length === 0) {
+        console.warn(`⚠️ [BrowserService] No live stream frames found in ${liveStreamFramesPath}`);
+        return null;
+      }
+
+      const latestFrame = frameFiles[0];
+      const sourceFramePath = path.join(liveStreamFramesPath, latestFrame);
+
+      // Copy to session screenshots directory
+      const screenshotDir = path.join(sessionPath, 'screenshots');
+      await fs.promises.mkdir(screenshotDir, { recursive: true });
+
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const destPath = path.join(screenshotDir, `${timestamp}-from-livestream.jpg`);
+
+      await fs.promises.copyFile(sourceFramePath, destPath);
+
+      console.log(
+        `📸 [BrowserService] Copied live stream screenshot ${latestFrame} to ${destPath}`
+      );
+
+      return destPath;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to get live stream screenshot:`, error);
+      return null;
     }
   }
 
