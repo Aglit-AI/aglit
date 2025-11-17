@@ -1108,7 +1108,10 @@ export class SessionOrchestratorService {
 
     // Build stdin content if image attachment is present
     const stdinContent = sanitized.imageAttachment
-      ? adapter.buildStdinContent(sanitized.imageAttachment)
+      ? adapter.buildStdinContent({
+          ...sanitized.imageAttachment,
+          prompt: sanitized.imageAttachment.prompt || effectivePrompt || undefined,
+        })
       : null;
 
     const handle = this.providerInvocationService.spawnInvocation({

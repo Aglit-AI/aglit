@@ -391,7 +391,10 @@ const defaultInteractionForType = (type: SessionStreamType): StreamInteractionDe
   }
 };
 
-const deriveStreamType = (eventType: string, fallback?: SessionStreamType): SessionStreamType => {
+const deriveStreamType = (
+  eventType: string,
+  fallback?: SessionStreamType
+): SessionStreamType | undefined => {
   if (eventType.startsWith('browser_stream_') || eventType.startsWith('browser_console_stream_')) {
     return 'browser';
   }
@@ -419,7 +422,7 @@ const deriveStreamType = (eventType: string, fallback?: SessionStreamType): Sess
   if (eventType.startsWith('video_stream')) {
     return 'video';
   }
-  return fallback ?? 'other';
+  return fallback;
 };
 
 const deriveStreamStatus = (
@@ -1149,6 +1152,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       let existingEntry = existingSessionStreams[streamId] ?? null;
       const resolvedStreamType =
         deriveStreamType(event.type, existingEntry?.streamType) ?? streamType;
+
+      // Skip events with unknown stream types
+      if (!resolvedStreamType) {
+        console.warn(
+          `[sessionStreamingStore] Skipping event with unknown streamType: ${event.type} for ${streamId}`
+        );
+        return;
+      }
 
       // Check if we need to migrate from old rawStreamId to normalized streamId
       const needsMigration =

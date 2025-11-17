@@ -122,24 +122,6 @@ interface SessionViewerLiveStreamWindowProps {
   formatRelativeTime: (value: number | Date) => string;
 }
 
-const formatRecordingDuration = (durationMs?: number): string | null => {
-  if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1000) {
-    return null;
-  }
-  const totalSeconds = Math.round(durationMs / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes >= 60) {
-    const hours = Math.floor(minutes / 60);
-    const remainingMinutes = minutes % 60;
-    return `${hours}h ${remainingMinutes}m`;
-  }
-  if (minutes > 0) {
-    return `${minutes}m ${seconds.toString().padStart(2, '0')}s`;
-  }
-  return `${seconds}s`;
-};
-
 const stripTruncationNotice = (value: string | null | undefined): string => {
   if (!value) {
     return '';
@@ -342,18 +324,27 @@ function SessionViewerLiveStreamWindowComponent({
   const liveStreamType: LiveStreamEntry['streamType'] =
     liveEntry?.streamType ??
     (stream.kind === 'browser'
-      ? 'browser'
+      ? ('browser' as const)
       : stream.kind === 'desktop'
-        ? 'desktop'
-        : stream.kind === 'terminal'
-          ? 'terminal'
-          : stream.kind === 'file'
-            ? 'file'
-            : stream.kind === 'image'
-              ? 'image'
-              : stream.kind === 'video'
-                ? 'video'
-                : 'other');
+        ? ('desktop' as const)
+        : stream.kind === 'app'
+          ? ('app' as const)
+          : stream.kind === 'terminal'
+            ? ('terminal' as const)
+            : stream.kind === 'file'
+              ? ('file' as const)
+              : stream.kind === 'image'
+                ? ('image' as const)
+                : stream.kind === 'video'
+                  ? ('video' as const)
+                  : stream.kind === 'image_annotation'
+                    ? ('image_annotation' as const)
+                    : (() => {
+                        console.error(
+                          `[SessionViewerLiveStreamWindow] Unknown stream kind: ${stream.kind}`
+                        );
+                        return 'file' as const; // Safe fallback for unknown types
+                      })());
   const isConsoleStream =
     (stream.streamId ?? '').includes(':browser_console') ||
     (typeof mediaMetadata === 'object' &&
@@ -449,8 +440,8 @@ function SessionViewerLiveStreamWindowComponent({
 
         if (metadataUrl) {
           fetch(metadataUrl)
-            .then((res) => res.json())
-            .then((data) => {
+            .then(res => res.json())
+            .then(data => {
               // Convert string keys to numbers
               const timestamps: Record<number, number> = {};
               Object.entries(data).forEach(([key, value]) => {
@@ -464,7 +455,7 @@ function SessionViewerLiveStreamWindowComponent({
                 `[SessionViewerLiveStreamWindow] Loaded ${Object.keys(timestamps).length} frame timestamps for stream ${streamId}`
               );
             })
-            .catch((error) => {
+            .catch(error => {
               console.warn(
                 `[SessionViewerLiveStreamWindow] Failed to load frame metadata for ${streamId}:`,
                 error
@@ -573,7 +564,7 @@ function SessionViewerLiveStreamWindowComponent({
 
   const fallbackStatusMessage =
     mediaMetadata && typeof mediaMetadata === 'object'
-      ? ((mediaMetadata as Record<string, unknown>).statusMessage as string | undefined) ?? null
+      ? (((mediaMetadata as Record<string, unknown>).statusMessage as string | undefined) ?? null)
       : null;
 
   const statusFallbackAction = useMemo(() => {
@@ -594,9 +585,7 @@ function SessionViewerLiveStreamWindowComponent({
       }
       const type = typeof actionObj.type === 'string' ? (actionObj.type as string) : 'action';
       const description =
-        typeof actionObj.description === 'string'
-          ? (actionObj.description as string)
-          : type;
+        typeof actionObj.description === 'string' ? (actionObj.description as string) : type;
       return {
         type,
         description,
@@ -604,9 +593,8 @@ function SessionViewerLiveStreamWindowComponent({
       };
     };
 
-    const latestAction = actions.length > 0
-      ? (actions[actions.length - 1] as Record<string, unknown>)
-      : null;
+    const latestAction =
+      actions.length > 0 ? (actions[actions.length - 1] as Record<string, unknown>) : null;
 
     if (!currentFrame) {
       return describeAction(latestAction) ?? statusFallbackAction;
@@ -1804,28 +1792,23 @@ function SessionViewerLiveStreamWindowComponent({
   const mediaContainerScrollClass = pointerInteractionsActive ? 'overflow-hidden' : 'overflow-auto';
 
   const disableTextButton =
-    !supportsTyping ||
-    !interactionModeEnabled ||
-    isSendingText ||
-    !liveModeAvailable;
+    !supportsTyping || !interactionModeEnabled || isSendingText || !liveModeAvailable;
   const textInteractionTitle = interactionDisabledReason
     ? interactionDisabledReason
     : !liveModeAvailable
       ? (liveModeDisabledReason ?? 'Live stream is no longer available.')
       : !interactionModeEnabled
-          ? 'Enable interaction mode first'
-          : !supportsTyping
-            ? 'This stream does not support text input.'
-            : isSendingText
-              ? 'Sending text to the stream…'
-              : isDesktopStream
-                ? 'Send keyboard input to the application'
-                : 'Send keyboard input to the browser';
+        ? 'Enable interaction mode first'
+        : !supportsTyping
+          ? 'This stream does not support text input.'
+          : isSendingText
+            ? 'Sending text to the stream…'
+            : isDesktopStream
+              ? 'Send keyboard input to the application'
+              : 'Send keyboard input to the browser';
 
   const showBrowserNavigationBar =
-    isBrowserVideoStream &&
-    interactionModeEnabled &&
-    !interactionDisabledReason;
+    isBrowserVideoStream && interactionModeEnabled && !interactionDisabledReason;
 
   const isNavigateActionDisabled =
     !showBrowserNavigationBar ||
@@ -2978,8 +2961,7 @@ function SessionViewerLiveStreamWindowComponent({
       return;
     }
 
-    const shouldEnableBrowserHighFps =
-      isBrowserVideoStream && isStreamActive;
+    const shouldEnableBrowserHighFps = isBrowserVideoStream && isStreamActive;
     const shouldEnableDesktopHighFps = isDesktopStream && isStreamActive;
 
     const applyHighFpsChanges = async () => {
@@ -3598,7 +3580,9 @@ function SessionViewerLiveStreamWindowComponent({
             {isAnnotationStream ? annotationLabel : (stream.description ?? 'Live stream preview.')}
           </span>
           {stream.lastUpdatedAt ? (
-            <span className="shrink-0 whitespace-nowrap">Updated {formatRelativeTime(stream.lastUpdatedAt)}</span>
+            <span className="shrink-0 whitespace-nowrap">
+              Updated {formatRelativeTime(stream.lastUpdatedAt)}
+            </span>
           ) : null}
         </div>
       </div>

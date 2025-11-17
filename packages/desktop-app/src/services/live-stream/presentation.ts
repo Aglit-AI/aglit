@@ -81,7 +81,10 @@ const statusToScreenStatus = (
   }
 };
 
-const ALLOWED_STREAM_TYPES = new Set<LiveStreamEntry['streamType']>([
+import type { LiveStreamType } from '@aglit-ai/types';
+
+// Exhaustive list - TypeScript will error if we miss any LiveStreamType values
+const ALLOWED_STREAM_TYPES = new Set<LiveStreamType>([
   'browser',
   'app',
   'desktop',
@@ -90,7 +93,7 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamEntry['streamType']>([
   'image',
   'video',
   'image_annotation',
-]);
+] as const satisfies readonly LiveStreamType[]);
 
 const SCREEN_CAPTURE_ERROR_PATTERNS = [
   'screenshot capture failed',
@@ -120,11 +123,6 @@ const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
   file: 'File',
   image: 'Image',
   video: 'Video',
-  tool: 'Tool',
-  delegate: 'Delegate',
-  agent: 'Agent',
-  system: 'System',
-  other: 'Other',
 };
 
 const FILE_TITLE_MAX_SEGMENTS = 1;
@@ -363,24 +361,7 @@ export const mapLiveStreamEntryToScreenCard = (
     streamId: entry.streamId,
     sessionId: entry.sessionId,
     title: resolvedTitle,
-    kind:
-      entry.streamType === 'browser'
-        ? 'browser'
-        : entry.streamType === 'terminal'
-          ? 'terminal'
-          : entry.streamType === 'desktop'
-            ? 'desktop'
-            : entry.streamType === 'app'
-              ? 'app'
-              : entry.streamType === 'image_annotation'
-                ? 'image_annotation'
-                : entry.streamType === 'file'
-                  ? 'file'
-                  : entry.streamType === 'image'
-                    ? 'image'
-                    : entry.streamType === 'video'
-                      ? 'video'
-                      : 'other',
+    kind: entry.streamType, // All valid types are now in SessionStreamType
     status: screenStatus,
     timestamp,
     ...(statusMessage ? { description: statusMessage } : {}),

@@ -1,4 +1,8 @@
 /* eslint-disable max-lines */
+import { usePerformanceMonitor } from '@/utils/performanceMonitor';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
+import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -11,10 +15,6 @@ import {
   ToolName,
 } from '@aglit-ai/types';
 import {
-  ROOT_AGENT_CONTEXT_IDS,
-  resolveRootAgentContext,
-} from '@/utils/rootAgentContext';
-import {
   Clock,
   Copy,
   Earth as Globe,
@@ -25,11 +25,9 @@ import {
   Shield,
   Sparkles,
   Trash2,
-  Wrench
+  Wrench,
 } from 'lucide-react';
 
-import { usePerformanceMonitor } from '@/utils/performanceMonitor';
-import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { GradientButton } from '../../components/GradientButton';
 import {
   ActionConfig,
@@ -104,9 +102,8 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
   (EVALUATION_TOOL_IDS as readonly string[]).includes(toolId);
 
-const toExamplePhrase = (
-  input?: string | AgentExamplePhrase | null
-): AgentExamplePhrase | null => normalizeExamplePhrase(input);
+const toExamplePhrase = (input?: string | AgentExamplePhrase | null): AgentExamplePhrase | null =>
+  normalizeExamplePhrase(input);
 
 const normalizeExamplePhrases = (
   phrases?: Array<string | AgentExamplePhrase> | AgentExamplePhrase[] | null
@@ -381,20 +378,9 @@ const EvaluationTabContent = ({
 
 const DEFAULT_TOOL_TIMEOUT_SECONDS: number | null = null;
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
-const HIDDEN_SYSTEM_AGENT_IDS = new Set([ROOT_AGENT_ID]);
 
 const shouldHideAgent = (agent: Agent | AgentConfig | undefined | null): boolean => {
-  if (!agent) {
-    return false;
-  }
-  const categories = (agent.categories ?? []).map((category: string) => category.toLowerCase());
-  if (categories.includes('system')) {
-    return true;
-  }
-  const id = (agent.id ?? '').toLowerCase();
-  if (HIDDEN_SYSTEM_AGENT_IDS.has(id)) {
-    return true;
-  }
+  // No filtering - show all agents
   return false;
 };
 
@@ -658,7 +644,6 @@ export function AgentsPage() {
     enabled: filteredAgents.length > 30, // Only enable for larger lists
   });
 
-
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
   const current: AgentConfig | null =
@@ -788,7 +773,7 @@ export function AgentsPage() {
     const savedTimeoutSeconds =
       agentConfig.toolTimeoutSeconds === undefined
         ? DEFAULT_TOOL_TIMEOUT_SECONDS
-        : agentConfig.toolTimeoutSeconds ?? null;
+        : (agentConfig.toolTimeoutSeconds ?? null);
     const timeoutChanged = toolTimeoutSeconds !== savedTimeoutSeconds;
 
     return toolsChanged || evaluationToggleChanged || timeoutChanged;
@@ -831,9 +816,9 @@ export function AgentsPage() {
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
-  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<
-    string | string[] | null
-  >(null);
+  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
+    null
+  );
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const preferredProviderRef = useRef<SessionProvider>('claude');
@@ -1554,7 +1539,7 @@ export function AgentsPage() {
     const timeoutFromConfig =
       agentConfig.toolTimeoutSeconds === undefined
         ? DEFAULT_TOOL_TIMEOUT_SECONDS
-        : agentConfig.toolTimeoutSeconds ?? null;
+        : (agentConfig.toolTimeoutSeconds ?? null);
     setToolTimeoutSeconds(timeoutFromConfig);
     setSaveStatus('idle');
   }, [
@@ -1997,9 +1982,7 @@ export function AgentsPage() {
           : [];
 
     const enhancePhrases =
-      builderUpdateExamplePhrases.length > 0
-        ? builderUpdateExamplePhrases
-        : [];
+      builderUpdateExamplePhrases.length > 0 ? builderUpdateExamplePhrases : [];
 
     const isPublished = currentAgentStatus?.remotePublicChatEnabled;
 

@@ -4645,9 +4645,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
       const dumpPath = path.join(traceDataPath, `periodic-${timestamp}.zip`);
 
-      // Take an explicit screenshot first (before stopping tracing)
-      const screenshotPath = await this.capturePeriodicScreenshot(sessionId, timestamp);
-
       const tracingReady = session.tracingSupported && session.tracingActive;
 
       if (tracingReady) {
@@ -4712,45 +4709,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
         );
       }
 
-      // Save current network and console logs with screenshot info for immediate analysis
-      await this.saveCurrentSessionLogs(session, screenshotPath);
+      // Save current network and console logs for immediate analysis (screenshots available via stream frames)
+      await this.saveCurrentSessionLogs(session);
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Periodic trace dump failed for ${sessionId}:`, error);
-    }
-  }
-
-  /**
-   * Capture a screenshot during periodic dumps
-   */
-  private async capturePeriodicScreenshot(
-    sessionId: string,
-    timestamp: string
-  ): Promise<string | null> {
-    const session = this.findSession(sessionId);
-    if (!session) {
-      return null;
-    }
-
-    try {
-      if (typeof session.page.isClosed === 'function' && session.page.isClosed()) {
-        console.log(
-          `ℹ️ [BrowserService] Page already closed for session ${sessionId}; skipping periodic screenshot.`
-        );
-        return null;
-      }
-
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
-      const screenshotsDir = path.join(sessionPath, 'trace-data', 'screenshots');
-      await fs.promises.mkdir(screenshotsDir, { recursive: true });
-
-      const screenshotName = `periodic-${timestamp}.png`;
-      const screenshotPath = path.join(screenshotsDir, screenshotName);
-
-      const captured = await this.writeScreenshot(session, screenshotPath, { fullPage: false });
-      return captured ? screenshotPath : null;
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to capture periodic screenshot:`, error);
-      return null;
     }
   }
 
@@ -4925,26 +4887,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Convert JPEG to WebP if the path requests webp
     if (screenshotPath.endsWith('.webp')) {
-      const targetBytes = 100 * 1024; // match 1p_terminal_read limit
-      const minQuality = 40;
-      const step = 5;
-      let quality = 85;
-      let webpBuffer = await sharp(buffer).webp({ quality, effort: 4 }).toBuffer();
-
-      while (webpBuffer.length > targetBytes && quality > minQuality) {
-        quality = Math.max(minQuality, quality - step);
-        webpBuffer = await sharp(buffer).webp({ quality, effort: 4 }).toBuffer();
-        if (quality === minQuality) {
-          break;
-        }
-      }
-
-      if (webpBuffer.length > targetBytes) {
-        console.warn(
-          `⚠️ [BrowserService] Screenshot still ${webpBuffer.length} bytes after compression (target ${targetBytes}).`
-        );
-      }
-
+      // Use quality 60 with effort 4 for fast compression that typically stays under 100KB
+      // Single compression attempt instead of iterative loop for better performance
+      const webpBuffer = await sharp(buffer).webp({ quality: 60, effort: 4 }).toBuffer();
       await fs.promises.writeFile(screenshotPath, webpBuffer);
     } else {
       await fs.promises.writeFile(screenshotPath, buffer);
@@ -8634,24 +8579,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return {};
     }
 
-    const targetBytes = 100 * 1024;
-    const minQuality = 35;
-    const step = 5;
-    let quality = 80;
-
     let bufferToWrite: Uint8Array = rawBuffer;
     let extension = format === 'png' ? 'png' : 'jpg';
     let mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
 
     try {
-      let webpBuffer = await sharp(rawBuffer).webp({ quality, effort: 4 }).toBuffer();
-      while (webpBuffer.length > targetBytes && quality > minQuality) {
-        quality = Math.max(minQuality, quality - step);
-        webpBuffer = await sharp(rawBuffer).webp({ quality, effort: 4 }).toBuffer();
-        if (quality === minQuality) {
-          break;
-        }
-      }
+      // Use quality 60 with effort 4 for fast compression that typically stays under 100KB
+      // Single compression attempt instead of iterative loop for better performance
+      const webpBuffer = await sharp(rawBuffer).webp({ quality: 60, effort: 4 }).toBuffer();
       bufferToWrite = webpBuffer;
       extension = 'webp';
       mimeType = 'image/webp';
@@ -8701,30 +8636,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
       (frame.format === 'png' ? 'image/png' : frame.format === 'jpeg' ? 'image/jpeg' : 'image/png');
     session.latestStreamFrame.mimeType = mimeType;
 
-    const frameReference =
-      persistedFrame?.assetPath ??
-      persistedFrame?.hostPath ??
-      `data:${mimeType};base64,${frame.data}`;
-
     const liveEvent: LiveStreamEvent = {
       type: 'browser_stream_frame',
       streamId,
       streamName: streamLabel,
-      frame: frameReference,
+      frame: '', // Empty - continuous persistence manages media
       timestamp,
-      media: persistedFrame?.assetPath
-        ? {
-            kind: 'image',
-            path: persistedFrame.assetPath,
-            mimeType,
-            label: streamLabel,
-            metadata: {
-              previewFramePath: persistedFrame.assetPath,
-              capturedAt: timestamp,
-              url: safePageUrl(session.page),
-            },
-          }
-        : undefined,
     };
 
     await this.liveStreamControllerService.publishEvent(
@@ -8733,21 +8650,41 @@ Remember: This data persists until the browser session is closed. Use it to unde
       liveEvent
     );
 
-    // Note: Don't update media or paths here - continuous persistence manages everything
-    // Only update metadata like URL and status
-    await this.liveStreamControllerService.persistStreamSnapshot({
-      agentId: session.agentId,
-      sessionId: session.sessionId,
-      streamId,
-      streamType: 'browser',
-      snapshot: {
-        title: streamLabel,
-        status: 'running',
-        updatedAt: timestamp,
-        url: safePageUrl(session.page),
-        // Don't pass media/thumbnailPath/recordingPath - managed by continuous persistence
+    // Update URL metadata - preserve annotations while updating URL
+    const streamStateRepository = container.resolve<any>('StreamStateRepository');
+    streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
+      updatedAt: timestamp,
+      url: safePageUrl(session.page),
+      media: {
+        metadata: {
+          url: safePageUrl(session.page),
+        },
       },
     });
+
+    // Broadcast a lightweight update so UI sees URL + preserved annotations
+    // This ensures annotations persist even when frames aren't actively arriving
+    const state = streamStateRepository.loadState(session.agentId, session.sessionId);
+    const currentStream = state[streamId];
+    if (currentStream?.media) {
+      const refreshEvent = {
+        type: 'browser_stream_update' as const,
+        streamId,
+        streamName: currentStream.title || streamLabel,
+        timestamp,
+        status: (currentStream.status as 'running' | 'ended' | 'error') ?? 'running',
+        media: currentStream.media, // Includes annotations from smart merge
+        metadata: {
+          ...currentStream.media.metadata,
+          snapshot: currentStream,
+        },
+      };
+      await this.liveStreamControllerService.publishEvent(
+        session.agentId,
+        session.sessionId,
+        refreshEvent
+      );
+    }
   }
 
   /**

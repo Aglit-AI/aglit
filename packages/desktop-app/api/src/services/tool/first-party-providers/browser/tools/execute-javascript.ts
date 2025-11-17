@@ -53,6 +53,11 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
           default: 'default',
         },
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why you are executing this JavaScript (e.g., "extract product data", "find button coordinates", "check page state")',
+        },
         code: { type: 'string', description: 'JavaScript code to execute in the browser context' },
         context: {
           type: 'object',
@@ -66,7 +71,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           maximum: 60000,
         },
       },
-      required: ['code'],
+      required: ['reason', 'code'],
     };
   }
 
@@ -435,6 +440,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         _meta: {
           action: 'execute_javascript',
           script: code,
+          reason: args.reason,
           browserId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,

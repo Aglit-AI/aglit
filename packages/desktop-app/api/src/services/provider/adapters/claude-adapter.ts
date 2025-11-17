@@ -822,8 +822,15 @@ export class ClaudeAdapter implements ProviderAdapter {
   }): string | null {
     // For Claude with stream-json, build the structured message
     const fs = require('fs');
+    console.log('[ClaudeAdapter] buildStdinContent called:', {
+      path: imageAttachment.path,
+      mimeType: imageAttachment.mimeType,
+      prompt: imageAttachment.prompt,
+      promptLength: imageAttachment.prompt?.length,
+    });
     try {
       const imageData = fs.readFileSync(imageAttachment.path, { encoding: 'base64' });
+      console.log('[ClaudeAdapter] Image read successfully, base64 length:', imageData.length);
 
       const message = {
         type: 'user',
@@ -846,7 +853,10 @@ export class ClaudeAdapter implements ProviderAdapter {
         },
       };
 
-      return JSON.stringify(message) + '\n';
+      const stdinJson = JSON.stringify(message) + '\n';
+      console.log('[ClaudeAdapter] Built stdin JSON, length:', stdinJson.length);
+      console.log('[ClaudeAdapter] Stdin preview (first 500 chars):', stdinJson.substring(0, 500));
+      return stdinJson;
     } catch (error) {
       console.error('[ClaudeAdapter] Failed to read image for stdin:', error);
       return null;

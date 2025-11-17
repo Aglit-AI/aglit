@@ -25,14 +25,10 @@ import { SnapshotRecordingInfo, StreamStateRepository } from './stream-state-rep
 
 type StreamStatus = 'running' | 'ended' | 'error';
 
+import type { LiveStreamType } from '@aglit-ai/types';
+
 export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal';
-export type ReplayStreamType =
-  | 'browser'
-  | 'app'
-  | 'desktop'
-  | 'terminal'
-  | 'image_annotation'
-  | 'other';
+export type ReplayStreamType = LiveStreamType;
 
 export interface ReplaySnapshotOptions {
   agentId: string;
@@ -326,13 +322,23 @@ export class LiveStreamControllerService {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     const currentStream = state[streamId];
 
-    if (!currentStream) {
+    if (!currentStream || !currentStream.streamType) {
+      console.warn(
+        `[LiveStreamControllerService] Cannot clear annotation - stream not found or missing streamType: ${streamId}`
+      );
       return;
     }
 
     await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-      ...currentStream,
+      streamType: currentStream.streamType,
+      title: currentStream.title,
+      status: currentStream.status,
       updatedAt: Date.now(),
+      recordingPath: currentStream.recordingPath,
+      thumbnailPath: currentStream.thumbnailPath,
+      recording: currentStream.recording,
+      interaction: currentStream.interaction,
+      url: currentStream.url,
       media: {
         ...currentStream.media,
         metadata: {
@@ -447,12 +453,10 @@ export class LiveStreamControllerService {
         ensureDirectory: false,
       });
 
-      console.log(`🔍 [ContinuousPersistence] Checking source path: ${sourcePath}`);
       if (!fs.existsSync(sourcePath)) {
         console.warn(`⚠️  [ContinuousPersistence] Source path does not exist: ${sourcePath}`);
         return;
       }
-      console.log(`✅ [ContinuousPersistence] Source path exists`);
 
       // Get the latest frame file
       const frameFiles = fs
@@ -465,14 +469,12 @@ export class LiveStreamControllerService {
         })
         .sort((a, b) => b.timestamp - a.timestamp); // Sort descending to get latest first
 
-      console.log(`🔍 [ContinuousPersistence] Found ${frameFiles.length} frames`);
       if (frameFiles.length === 0) {
         console.warn(`⚠️  [ContinuousPersistence] No frames found in ${sourcePath}`);
         return;
       }
 
       const latestFrame = frameFiles[0];
-      console.log(`📸 [ContinuousPersistence] Using latest frame: ${latestFrame.filename}`);
 
       // Validate source frame is non-empty before attempting copy
       const sourceStats = await fs.promises.stat(latestFrame.path);
@@ -482,9 +484,6 @@ export class LiveStreamControllerService {
         );
         return;
       }
-      console.log(
-        `✅ [ContinuousPersistence] Source frame validated: ${(sourceStats.size / 1024).toFixed(1)}KB`
-      );
 
       // Get or initialize frame counter
       const frameCounter = this.browserFrameCounters.get(cacheKey) ?? 0;
@@ -531,6 +530,7 @@ export class LiveStreamControllerService {
       );
 
       this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+        streamType, // Ensure streamType is set when creating new stream
         updatedAt: now,
         recordingPath: aglitSessionUrl,
         media: {
@@ -552,6 +552,27 @@ export class LiveStreamControllerService {
           },
         },
       });
+
+      // Broadcast stream update event to notify frontend about new frame with metadata
+      const state = this.streamStateRepository.loadState(agentId, sessionId);
+      const updatedStream = state[streamId];
+
+      if (updatedStream) {
+        const updateEvent: LiveStreamEvent = {
+          type: `${streamType}_stream_update`,
+          streamId,
+          streamName: updatedStream.title || `${streamType} stream`,
+          timestamp: now,
+          status: updatedStream.status as 'running' | 'ended' | 'error',
+          media: updatedStream.media,
+          metadata: {
+            ...updatedStream.media?.metadata,
+            snapshot: updatedStream,
+          },
+        };
+
+        await this.publishEvent(agentId, sessionId, updateEvent);
+      }
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamControllerService] Failed to persist ${streamType} frame continuously for ${streamId}:`,
@@ -648,9 +669,23 @@ export class LiveStreamControllerService {
       if (streamToUpdate) {
         const backlogPathUrl = `/session-assets/${agentId}/${sessionId}/terminal-assets/${backlogFilename}`;
 
+        if (!streamToUpdate.streamType) {
+          console.warn(
+            `[LiveStreamControllerService] Cannot update terminal backlog - missing streamType: ${streamId}`
+          );
+          return;
+        }
+
         await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-          ...streamToUpdate,
+          streamType: streamToUpdate.streamType,
+          title: streamToUpdate.title,
+          status: streamToUpdate.status,
           updatedAt: Date.now(),
+          recordingPath: streamToUpdate.recordingPath,
+          thumbnailPath: streamToUpdate.thumbnailPath,
+          recording: streamToUpdate.recording,
+          interaction: streamToUpdate.interaction,
+          url: streamToUpdate.url,
           media: {
             ...streamToUpdate.media,
             metadata: {
@@ -756,11 +791,25 @@ export class LiveStreamControllerService {
         ? toolResult._meta.annotation
         : undefined;
 
+    const actionType = String(toolResult._meta.action || fallbackStreamType);
+    const isScrollAction = actionType === 'scroll';
+    const isUserInitiated = toolResult._meta?.source === 'user';
+
+    // Skip annotation entirely for user-initiated scrolls (from interactive mode)
+    if (isScrollAction && isUserInitiated) {
+      console.log(
+        `[LiveStreamControllerService] Skipping annotation for user-initiated scroll on ${streamId}`
+      );
+      return;
+    }
+
     const actionData = {
-      type: String(toolResult._meta.action || fallbackStreamType),
+      type: actionType,
       timestamp: now,
       coordinates: this.extractClickCoordinates(toolResult._meta),
       description: actionDescription,
+      toolId: toolResult._meta?.toolId || toolResult._meta?.toolName || null,
+      executionId: toolResult._meta?.executionId || null,
     };
 
     const existingActions = Array.isArray(currentStream.media?.metadata?.actionHistory)
@@ -772,19 +821,27 @@ export class LiveStreamControllerService {
       `[LiveStreamControllerService] Action history now has ${actionHistory.length} entries. Latest: ${JSON.stringify(actionData)}`
     );
 
-    // Update stream state with new annotation
-    // Smart merge automatically preserves existing media paths and other metadata!
-    this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+    // Scroll actions are tracked in history but don't update lastAction/statusMessage
+    // This prevents noisy scroll actions from hiding meaningful actions (click, navigate, etc.)
+    const updatePayload: any = {
       updatedAt: now,
       media: {
         metadata: {
-          statusMessage: actionDescription,
-          lastAction: actionData,
           actionHistory,
           ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
         },
       },
-    });
+    };
+
+    // Only update lastAction and statusMessage for non-scroll actions
+    if (!isScrollAction) {
+      updatePayload.media.metadata.statusMessage = actionDescription;
+      updatePayload.media.metadata.lastAction = actionData;
+    }
+
+    // Update stream state with new annotation
+    // Smart merge automatically preserves existing media paths and other metadata!
+    this.streamStateRepository.updateStream(agentId, sessionId, streamId, updatePayload);
 
     console.log(
       `[LiveStreamControllerService] Successfully updated annotation in memory for streamId: ${streamId}`
@@ -794,12 +851,16 @@ export class LiveStreamControllerService {
       return;
     }
 
-    await this.broadcastAnnotationEvent(agentId, sessionId, streamId, currentStream, {
-      statusMessage: actionDescription,
-      lastAction: actionData,
-      actionHistory,
-      ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
-    });
+    // Only broadcast annotation event for non-scroll actions
+    // Scroll actions are too noisy and hide meaningful user actions
+    if (!isScrollAction) {
+      await this.broadcastAnnotationEvent(agentId, sessionId, streamId, currentStream, {
+        statusMessage: actionDescription,
+        lastAction: actionData,
+        actionHistory,
+        ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
+      });
+    }
   }
 
   private inferStreamType(streamId: string): ManagedStreamType {
@@ -899,7 +960,12 @@ export class LiveStreamControllerService {
         return 'Scrolled page';
       }
       case 'execute_javascript': {
-        const { script } = meta;
+        const { reason, script } = meta;
+        // Prefer showing the reason if provided
+        if (reason && typeof reason === 'string' && reason.trim().length > 0) {
+          return `Executed JavaScript to ${reason.trim()}`;
+        }
+        // Fallback to showing script preview
         if (!script || typeof script !== 'string') {
           return 'Executed JavaScript';
         }
@@ -1671,14 +1737,8 @@ export class LiveStreamControllerService {
         continue;
       }
 
-      const streamType: ReplayStreamType =
-        entry.streamType === 'browser' ||
-        entry.streamType === 'app' ||
-        entry.streamType === 'desktop' ||
-        entry.streamType === 'terminal' ||
-        entry.streamType === 'image_annotation'
-          ? (entry.streamType as ReplayStreamType)
-          : 'other';
+      // streamType is now always valid - no need for fallback
+      const streamType: ReplayStreamType = entry.streamType as ReplayStreamType;
 
       const title =
         typeof entry.title === 'string' && entry.title.trim().length > 0
@@ -2317,16 +2377,23 @@ export class LiveStreamControllerService {
   }
 
   private static normalizeReplayStreamType(streamType: ReplayStreamType): ReplayStreamType {
+    // Exhaustive check - all LiveStreamType values must be handled
     switch (streamType) {
       case 'browser':
       case 'app':
       case 'desktop':
       case 'terminal':
       case 'image_annotation':
-      case 'other':
+      case 'file':
+      case 'image':
+      case 'video':
         return streamType;
-      default:
-        return 'other';
+      default: {
+        // TypeScript will error if we miss any LiveStreamType value
+        const _exhaustiveCheck: never = streamType;
+        console.error(`[LiveStreamControllerService] Invalid streamType: ${_exhaustiveCheck}`);
+        return 'file'; // Safe fallback
+      }
     }
   }
 
