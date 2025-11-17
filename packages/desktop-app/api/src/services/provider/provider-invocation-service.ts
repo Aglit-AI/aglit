@@ -158,16 +158,26 @@ export class ProviderInvocationService {
     if (child.stdin && isNonInteractive) {
       // Write stdin content if provided (e.g., for Claude with stream-json images)
       if (options.stdinContent) {
-        verboseLog(`🖼️  [ProviderInvocationService] Writing provider-specific stdin content`);
+        console.log(
+          `🖼️  [ProviderInvocationService] Writing stdin content (${options.stdinContent.length} bytes) to provider=${provider}, pid=${pid}`
+        );
+        console.log(
+          `[ProviderInvocationService] Stdin preview (first 500 chars):`,
+          options.stdinContent.substring(0, 500)
+        );
         try {
           child.stdin.write(options.stdinContent);
-          verboseLog(`✅ [ProviderInvocationService] Stdin content written successfully`);
+          console.log(
+            `✅ [ProviderInvocationService] Stdin content written successfully to provider=${provider}`
+          );
         } catch (error) {
           console.error(`❌ [ProviderInvocationService] Failed to write stdin content:`, error);
         }
       }
 
-      verboseLog(`🔒 [ProviderInvocationService] Closing stdin for non-interactive --print mode`);
+      console.log(
+        `🔒 [ProviderInvocationService] Closing stdin for non-interactive --print mode (provider=${provider})`
+      );
       child.stdin.end();
     }
 

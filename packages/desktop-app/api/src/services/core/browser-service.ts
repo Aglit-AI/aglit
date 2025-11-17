@@ -1279,6 +1279,8 @@ export class BrowserService {
       return undefined;
     }
 
+    // With browserId-based profile isolation, each browserId gets its own Chrome process
+    // So we can safely reuse sessions - no live stream conflicts
     const normalizedBrowserId = this.normalizeBrowserId(browserId);
     const storedMap = this.agentActiveSessions.get(agentId);
     const stored = storedMap?.get(normalizedBrowserId);
@@ -1645,131 +1647,30 @@ export class BrowserService {
       });
     }
 
+    // Prepare session profile (fork by default, unless explicitly disabled)
     const {
       sessionPath: sessionProfilePath,
       sourceProfilePath,
       forked: profileForked,
     } = await this.prepareSessionProfile(sessionId, agentId, browserProfileId, forkProfile);
 
-    let existingChrome: ChromeProcessInfo | null = null;
-
+    // Check for existing Chrome process and kill it if found
+    // We always launch fresh Chrome processes now (no reconnection)
     if (isChromeRuntime) {
-      existingChrome = await this.findChromeProcessForProfile(sessionProfilePath);
-
-      if (existingChrome && existingChrome.debuggingPort === undefined) {
-        console.warn(
-          `⚠️ [BrowserService] Found Chrome process for ${sessionId} but could not determine debugging port. Terminating for clean relaunch.`
+      const existingChrome = await this.findChromeProcessForProfile(sessionProfilePath);
+      if (existingChrome) {
+        console.log(
+          `🔄 [BrowserService] Found existing Chrome process (PID: ${existingChrome.pid}), terminating for fresh launch`
         );
         await this.killChromeProcess(existingChrome.pid, sessionProfilePath);
         await this.delay(1000);
-        existingChrome = null;
       }
     }
 
+    // Allocate debugging port for fresh Chrome launch
     let debuggingPort: number | undefined;
     if (isChromeRuntime) {
-      if (existingChrome?.debuggingPort !== undefined) {
-        debuggingPort = existingChrome.debuggingPort;
-        this.registerExistingDebuggingPort(internalSessionId, debuggingPort);
-      } else {
-        debuggingPort = await this.acquireDebuggingPort(internalSessionId);
-      }
-    }
-
-    // Attempt to reconnect to an existing Chrome process when possible
-    if (isChromeRuntime && existingChrome && debuggingPort !== undefined) {
-      console.log(
-        `🔄 [BrowserService] Reusing Chrome process (PID: ${existingChrome.pid}) for session ${sessionId} on port ${debuggingPort}`
-      );
-
-      try {
-        const playwrightModule = await this.getPlaywrightModuleSafe();
-        const chromiumLauncher = playwrightModule.chromium;
-
-        const waitTimeout = Math.max(timeoutMs, 45000);
-        const wsEndpoint = await this.waitForChromeReady(debuggingPort, waitTimeout);
-        const browser = await chromiumLauncher.connectOverCDP(wsEndpoint);
-
-        let context = browser.contexts()[0];
-        if (!context) {
-          context = await browser.newContext();
-        }
-
-        let page = context.pages()[0];
-        if (!page) {
-          page = await context.newPage();
-        }
-
-        context.setDefaultTimeout(timeoutMs);
-        context.setDefaultNavigationTimeout(timeoutMs);
-        page.setDefaultTimeout(timeoutMs);
-
-        const session: BrowserSession = {
-          browser,
-          context,
-          page,
-          sessionId,
-          browserId: normalizedBrowserId,
-          internalSessionId,
-          browserProfileId,
-          networkLogs: [],
-          consoleLogs: [],
-          userActions: [],
-          agentId,
-          createdAt: new Date(),
-          runtime,
-          browserPid: existingChrome.pid,
-          debuggingPort,
-          tracingSupported: false,
-          tracingActive: false,
-          latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
-          devtoolsShown: false,
-          startInFocus,
-          previousFrontmostProcess: null,
-          needsWarmupFocus: false,
-          electronLogs: [],
-          electronLogListeners: {},
-          profileForked,
-          sessionProfilePath,
-          profileSourcePath: sourceProfilePath,
-          networkBlockingEnabled: false,
-          networkBlockingAllowedOrigins: null,
-        };
-
-        this.registerSessionInstance(session);
-        this.updateAgentActiveSession(agentId, sessionId, normalizedBrowserId);
-
-        const agentName = await this.resolveAgentName(agentId);
-        await this.sessionManager.initializeSession({
-          agentId,
-          sessionId,
-          agentName,
-          tools: ['browser'],
-        });
-
-        await this.setupConsoleLogging(session);
-        await this.setupNetworkLogging(session);
-        await this.setupNativeTracing(session);
-
-        await this.setupNetworkBlocking(session, allowedOrigins);
-
-        await this.registerProfileSessionStart(session);
-
-        console.log(
-          `✅ [BrowserService] Reconnected to existing Chrome process: ${sessionId} (port: ${debuggingPort})`
-        );
-
-        return session;
-      } catch (reconnectError) {
-        console.warn(
-          `⚠️ [BrowserService] Failed to reconnect to existing Chrome process: ${reconnectError}. Terminating and relaunching.`
-        );
-        this.releaseDebuggingPort(internalSessionId);
-        await this.killChromeProcess(existingChrome.pid, sessionProfilePath);
-        await this.delay(1000);
-        debuggingPort = await this.acquireDebuggingPort(internalSessionId);
-        existingChrome = null;
-      }
+      debuggingPort = await this.acquireDebuggingPort(internalSessionId);
     }
 
     if (isChromeRuntime) {
@@ -1888,7 +1789,13 @@ export class BrowserService {
             throw error;
           }
         }
-        page = context.pages()[0] || (await context.newPage());
+
+        // Fresh launch - use the default page that Chrome creates
+        // This is the first session, so just use the default window
+        const existingPages = context.pages();
+        page = existingPages[0] || (await context.newPage());
+        // Reduced verbosity: fresh launch success
+
         const launchedBrowser = context.browser();
         if (launchedBrowser) {
           browser = launchedBrowser;
@@ -1974,11 +1881,10 @@ export class BrowserService {
         );
       }
 
-      console.log(`📋 [BrowserService] Session created with on-demand trace analysis mode`);
+      // Reduced verbosity: session creation
 
       // Navigate to last URL if reopening a previous session
       if (lastUrl) {
-        console.log(`🌐 [BrowserService] Restoring session to last URL: ${lastUrl}`);
         page.goto(lastUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs }).catch(error => {
           console.warn(`⚠️ [BrowserService] Failed to restore last URL: ${error}`);
         });
@@ -1988,13 +1894,7 @@ export class BrowserService {
 
       await this.registerProfileSessionStart(session);
 
-      if (isChromeRuntime) {
-        console.log(
-          `✅ [BrowserService] Browser session ready: ${sessionId} (port: ${debuggingPort})`
-        );
-      } else {
-        console.log(`✅ [BrowserService] Electron session ready: ${sessionId}`);
-      }
+      // Reduced verbosity: session ready
 
       void this.startLiveStream(session).catch(error => {
         console.warn(
@@ -2768,7 +2668,7 @@ app.on('window-all-closed', () => {
       // Sync to truly active page before navigating
       await this.syncToTrulyActivePage(session);
 
-      console.log(`🌐 [BrowserService] Navigating to: ${url}`);
+      // Reduced verbosity: navigation logging
 
       const navigationTimeout = Math.min(
         typeof options.timeoutMs === 'number'
@@ -2842,7 +2742,7 @@ app.on('window-all-closed', () => {
       // Save basic page data including screenshot (network logs captured asynchronously)
       await this.saveBasicPageMetadata(session, sessionPath, url);
 
-      console.log(`✅ [BrowserService] Navigation completed: ${title || currentUrl}`);
+      // Reduced verbosity: navigation success
 
       return { title, currentUrl, sessionPath };
     };
@@ -3985,13 +3885,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
   /**
    * Prepare session profile directory
-   * @param forkProfile - If true, clone profile data to isolated session directory instead of using shared profile
+   * @param forkProfile - If explicitly false, uses shared profile. Otherwise forks by default.
    */
   private async prepareSessionProfile(
     sessionId: string,
     agentId: string,
     browserProfileId?: string,
-    forkProfile: boolean = false
+    forkProfile?: boolean
   ): Promise<{ sessionPath: string; sourceProfilePath?: string; forked: boolean }> {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
@@ -4000,8 +3900,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // If a browser profile is specified
     if (browserProfileId) {
       try {
-        // Fork mode: Clone profile data to isolated session directory
-        if (forkProfile) {
+        // Check if we should fork (default true, unless explicitly false)
+        const shouldFork = forkProfile !== false;
+
+        if (shouldFork) {
+          // Fork mode: Clone profile to isolated session directory
           const sessionProfilePath = this.storageManager.getFullFilePath(
             ['agents', agentId, 'sessions', sessionId, 'browser', 'profile'],
             { ensureDirectory: true }
@@ -4020,36 +3923,36 @@ Remember: This data persists until the browser session is closed. Use it to unde
             ),
             forked: true,
           };
-        }
+        } else {
+          // Shared mode: Use source profile directly (for credential configuration)
+          const profileDataPath =
+            this.browserProfileService.getProfileDataDirectory(browserProfileId);
+          const browserProfilePath = path.join(profileDataPath, 'browser-data');
 
-        // Shared mode: Use persistent profile directory (original behavior)
-        const profileDataPath =
-          this.browserProfileService.getProfileDataDirectory(browserProfileId);
-        const browserProfilePath = path.join(profileDataPath, 'browser-data');
-        await fs.promises.mkdir(browserProfilePath, { recursive: true });
-        console.log(
-          `🔄 [BrowserService] Using persistent profile directory: ${browserProfilePath}`
-        );
-        return {
-          sessionPath: browserProfilePath,
-          sourceProfilePath: browserProfilePath,
-          forked: false,
-        };
+          await fs.promises.mkdir(browserProfilePath, { recursive: true });
+
+          console.log(
+            `🔄 [BrowserService] Using shared profile directory (no fork): ${browserProfilePath}`
+          );
+          return {
+            sessionPath: browserProfilePath,
+            sourceProfilePath: browserProfilePath,
+            forked: false,
+          };
+        }
       } catch (error) {
         console.warn(
-          `⚠️ [BrowserService] Failed to use browser profile directory, falling back to temporary: ${error}`
+          `⚠️ [BrowserService] Failed to prepare browser profile, falling back to temporary: ${error}`
         );
       }
     }
 
-    // Fallback to temporary session-specific profile (no persistence)
+    // Fallback to temporary session profile
     const sessionProfilePath = this.storageManager.getFullFilePath(
       ['agents', agentId, 'sessions', sessionId, 'browser', 'profile'],
       { ensureDirectory: true }
     );
-    console.log(
-      `🔄 [BrowserService] Using session directory for profile data: ${sessionProfilePath}`
-    );
+    // Reduced verbosity: profile path logging
     return { sessionPath: sessionProfilePath, forked: false };
   }
 
@@ -5032,8 +4935,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
           const frameData = payload.data;
           if (typeof frameData === 'string' && frameData.length > 0) {
             const metadata = {
-              timestamp: Date.now(),
               ...payload.metadata,
+              timestamp: Date.now(), // Override any CDP timestamp (which is in seconds) with milliseconds
             };
 
             session.latestStreamFrame = {
@@ -6804,7 +6707,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       session.devtoolsShown = true;
-      console.log(`🛠️ [BrowserService] Developer console opened for session ${sessionId}`);
 
       try {
         const client = await session.page.context().newCDPSession(session.page);

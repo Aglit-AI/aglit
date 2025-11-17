@@ -152,6 +152,7 @@ export class LiveStreamControllerService {
   // Immediate persistence with throttling per stream
   private readonly browserFrameCounters = new Map<string, number>();
   private readonly lastFramePersistTime = new Map<string, number>();
+  private readonly frameTimestamps = new Map<string, Record<number, number>>(); // Tracks timestamps for each frame by stream
   private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Max 2 frames per second
 
   // Session-level locks to prevent race conditions on state.json writes
@@ -529,8 +530,13 @@ export class LiveStreamControllerService {
       // Increment counter for next frame
       this.browserFrameCounters.set(cacheKey, frameCounter + 1);
 
+      // Track frame timestamp in memory (keep in milliseconds to match action timestamps)
+      const currentTimestamps = this.frameTimestamps.get(cacheKey) ?? {};
+      currentTimestamps[frameCounter] = latestFrame.timestamp;
+      this.frameTimestamps.set(cacheKey, currentTimestamps);
+
       // Update stream state with the new frame
-      // Smart merge automatically preserves actionHistory and other metadata!
+      // Smart merge in updateStream automatically preserves actionHistory and other metadata!
       const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
       const localFramePath = destFilePath;
 
@@ -547,6 +553,7 @@ export class LiveStreamControllerService {
             previewFrameLocalPath: localFramePath,
             recordingPath: aglitSessionUrl,
             recordingUpdatedAt: now,
+            frameTimestamps: currentTimestamps,
           },
         },
         recording: {
@@ -560,8 +567,9 @@ export class LiveStreamControllerService {
 
       // Broadcast stream update event to notify frontend about new frame with metadata
       // Fire-and-forget to avoid blocking the continuous persistence pipeline
-      const state = this.streamStateRepository.loadState(agentId, sessionId);
-      const updatedStream = state[streamId];
+      // Reload state after update to get the merged result
+      const updatedState = this.streamStateRepository.loadState(agentId, sessionId);
+      const updatedStream = updatedState[streamId];
 
       if (updatedStream) {
         const updateEvent: LiveStreamEvent = {
@@ -722,10 +730,6 @@ export class LiveStreamControllerService {
     toolResult: { _meta?: Record<string, unknown> },
     fallbackStreamType: ManagedStreamType
   ): Promise<void> {
-    console.log(
-      `[LiveStreamControllerService] annotateLiveStreamWithAction called for streamId: ${streamId}, action: ${toolResult._meta?.action}`
-    );
-
     if (!toolResult._meta?.action) {
       return;
     }
@@ -789,13 +793,8 @@ export class LiveStreamControllerService {
 
     const currentStatusMessage = currentStream.media?.metadata?.statusMessage;
     if (currentStatusMessage === actionDescription) {
-      console.log(`[LiveStreamControllerService] Annotation unchanged, skipping update`);
       return;
     }
-
-    console.log(
-      `[LiveStreamControllerService] Updating stream ${streamId} with annotation: ${actionDescription}`
-    );
 
     const now = Date.now();
     const annotationMetadata =
@@ -829,10 +828,6 @@ export class LiveStreamControllerService {
       : [];
     const actionHistory = [...existingActions, actionData].slice(-100);
 
-    console.log(
-      `[LiveStreamControllerService] Action history now has ${actionHistory.length} entries. Latest: ${JSON.stringify(actionData)}`
-    );
-
     // Scroll actions are tracked in history but don't update lastAction/statusMessage
     // This prevents noisy scroll actions from hiding meaningful actions (click, navigate, etc.)
     const updatePayload: any = {
@@ -854,10 +849,6 @@ export class LiveStreamControllerService {
     // Update stream state with new annotation
     // Smart merge automatically preserves existing media paths and other metadata!
     this.streamStateRepository.updateStream(agentId, sessionId, streamId, updatePayload);
-
-    console.log(
-      `[LiveStreamControllerService] Successfully updated annotation in memory for streamId: ${streamId}`
-    );
 
     if (!streamExisted && !currentStream.media) {
       return;
@@ -1489,6 +1480,7 @@ export class LiveStreamControllerService {
       const framePaths: string[] = [];
       const localPaths: string[] = [];
       const frameTimestamps: Record<string, number> = {};
+      const frameTimestampsForSnapshot: Record<number, number> = {};
 
       for (let i = 0; i < frameFiles.length; i++) {
         const frameNum = String(i).padStart(6, '0');
@@ -1498,8 +1490,10 @@ export class LiveStreamControllerService {
         // Copy file (convert webp to jpg if needed)
         fs.copyFileSync(frameFiles[i].path, destFilePath);
 
-        // Store frame timestamp for metadata.json
-        frameTimestamps[String(i)] = frameFiles[i].timestamp;
+        // Store frame timestamp in milliseconds (to match action timestamps)
+        const timestampInMs = frameFiles[i].timestamp;
+        frameTimestamps[String(i)] = timestampInMs;
+        frameTimestampsForSnapshot[i] = timestampInMs;
 
         // Generate aglit-session:// URL
         const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
@@ -1518,6 +1512,10 @@ export class LiveStreamControllerService {
           metadataError
         );
       }
+
+      // Store frameTimestamps in snapshot metadata for instant access
+      const cacheKey = `${agentId}:${sessionId}:${streamId}`;
+      this.frameTimestamps.set(cacheKey, frameTimestampsForSnapshot);
 
       console.log(
         `✅ [LiveStreamControllerService] Copied ${frameFiles.length} browser frames to ${destPath}`
@@ -1576,6 +1574,8 @@ export class LiveStreamControllerService {
       if (framesResult && framesResult.frameCount > 0) {
         const metadata = (entry.media as any)?.metadata || {};
         const lastFrameIndex = framesResult.frameCount - 1;
+        const cacheKey = `${agentId}:${sessionId}:${streamId}`;
+        const frameTimestamps = this.frameTimestamps.get(cacheKey) ?? {};
 
         updatedMedia = {
           kind: 'image',
@@ -1588,6 +1588,7 @@ export class LiveStreamControllerService {
             previewFrameLocalPath: framesResult.localPaths[lastFrameIndex],
             recordingPath: framesResult.framePaths[0],
             recordingUpdatedAt: Date.now(),
+            frameTimestamps, // Include frame timestamps in snapshot
           },
         };
       }

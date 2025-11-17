@@ -1114,6 +1114,22 @@ export class SessionOrchestratorService {
         })
       : null;
 
+    if (stdinContent) {
+      console.log('[SessionOrchestrator] Built stdin content for image attachment:', {
+        length: stdinContent.length,
+        preview: stdinContent.substring(0, 300),
+        prompt: sanitized.imageAttachment?.prompt || effectivePrompt,
+      });
+    }
+
+    console.log('[SessionOrchestrator] Spawning provider invocation:', {
+      provider,
+      command: commandExecutable,
+      args: commandArgs,
+      hasStdinContent: !!stdinContent,
+      stdinContentLength: stdinContent?.length,
+    });
+
     const handle = this.providerInvocationService.spawnInvocation({
       provider,
       command: commandExecutable,

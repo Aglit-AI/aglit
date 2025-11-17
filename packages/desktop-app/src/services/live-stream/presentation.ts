@@ -360,6 +360,7 @@ export const mapLiveStreamEntryToScreenCard = (
     id: entry.streamId,
     streamId: entry.streamId,
     sessionId: entry.sessionId,
+    agentId: entry.agentId,
     title: resolvedTitle,
     kind: entry.streamType, // All valid types are now in SessionStreamType
     status: screenStatus,

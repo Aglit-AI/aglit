@@ -42,7 +42,7 @@ export class SystemToolsProvider {
     @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService,
     @inject('AgentMemoryService') private memoryService: AgentMemoryService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject('SessionOrchestratorService') private sessionOrchestrator: SessionOrchestratorService
+    @inject(SessionOrchestratorService) private sessionOrchestrator: SessionOrchestratorService
   ) {
     this.speakTool = new SpeakTool();
     this.listMemoriesTool = new ListMemoriesTool(this.memoryService);

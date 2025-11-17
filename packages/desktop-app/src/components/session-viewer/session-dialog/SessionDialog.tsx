@@ -2526,6 +2526,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         {activeStreamCard && !isToolDialogOpen ? (
           <SessionViewerLiveStreamWindow
             stream={activeStreamCard}
+            agentId={agentId}
             onDismiss={handleCloseLiveStream}
             onMinimize={handleMinimizeStream}
             onClose={handleCloseStream}
@@ -2600,6 +2601,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       {activeStreamCard && !isToolDialogOpen ? (
         <SessionViewerLiveStreamWindow
           stream={activeStreamCard}
+          agentId={agentId}
           onDismiss={handleCloseLiveStream}
           onMinimize={handleMinimizeStream}
           onClose={handleCloseStream}

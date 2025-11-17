@@ -261,6 +261,7 @@ export type LiveStreamMedia = StreamMedia;
 export interface LiveStreamEntry {
   streamId: string;
   sessionId?: string;
+  agentId?: string;
   title: string;
   streamType: SessionStreamType;
   status: 'running' | 'ended' | 'error';
@@ -308,7 +309,7 @@ interface SessionStreamingState {
     streamId?: string,
     options?: { broadcast?: boolean }
   ) => void;
-  ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => void;
+  ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent, agentId?: string) => void;
   markSessionEnded: (sessionId: string) => void;
 
   // Utility methods
@@ -1107,7 +1108,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       get().clearTerminalChunks(sessionId, streamId);
     },
 
-    ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => {
+    ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent, agentId?: string) => {
       if (!sessionId || !event || typeof event.streamId !== 'string') {
         return;
       }
@@ -1352,6 +1353,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       const entry: LiveStreamEntry = {
         streamId,
         sessionId,
+        agentId: agentId ?? existingEntry?.agentId,
         title,
         streamType: resolvedStreamType,
         status,

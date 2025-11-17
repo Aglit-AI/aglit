@@ -1841,7 +1841,10 @@ async function initializeServices() {
           const startTime = Date.now();
           res.on('finish', () => {
             const duration = Date.now() - startTime;
-            console.log(`📋 ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
+            // Skip logging frame asset requests to reduce noise
+            if (!req.path.includes('/frames/frame-') || res.statusCode !== 200) {
+              console.log(`📋 ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
+            }
           });
           next();
         });

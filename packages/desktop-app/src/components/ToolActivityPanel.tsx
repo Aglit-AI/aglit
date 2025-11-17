@@ -8,14 +8,7 @@ import type { StreamInteractionDefinition } from '../types/streamInteractionType
 import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
 
-type ScreenStatus =
-  | 'running'
-  | 'pending'
-  | 'done'
-  | 'error'
-  | 'proposed'
-  | 'ended'
-  | 'stopped';
+type ScreenStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed' | 'ended' | 'stopped';
 type ScreenKind =
   | 'browser'
   | 'desktop'
@@ -79,13 +72,13 @@ export interface SessionScreenCard {
   builderHighlight?: BuilderHighlight;
   streamId?: string;
   sessionId?: string;
+  agentId?: string;
   isLive?: boolean;
   lastUpdatedAt?: number;
   interaction?: StreamInteractionDefinition | null;
   recordingPath?: string; // Video recording path for replay
   thumbnailPath?: string; // Thumbnail image path for video replay
   recording?: LiveStreamRecordingInfo | null;
-  agentId?: string | null;
   fileHistory?: FileStreamHistoryEntry[];
   url?: string; // Current URL (for browser streams)
 }

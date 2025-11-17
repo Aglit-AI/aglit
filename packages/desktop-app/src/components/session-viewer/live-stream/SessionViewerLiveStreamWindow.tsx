@@ -3,7 +3,6 @@ import {
   type WheelEvent as ReactWheelEvent,
   memo,
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -17,6 +16,7 @@ import { Loader2 } from 'lucide-react';
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
+import { useAgentStore } from '../../../stores/agentStore';
 import { usePageStore } from '../../../stores/pageStore';
 import {
   type LiveStreamEntry,
@@ -116,6 +116,7 @@ interface RecordingOption extends RecordingCandidate {
 
 interface SessionViewerLiveStreamWindowProps {
   stream: SessionScreenCard;
+  agentId?: string;
   onDismiss: () => void;
   onMinimize: (streamId: string) => void;
   onClose: (streamId: string) => void;
@@ -135,26 +136,19 @@ const stripTruncationNotice = (value: string | null | undefined): string => {
 
 function SessionViewerLiveStreamWindowComponent({
   stream: streamProp,
+  agentId,
   onDismiss,
   onMinimize,
   onClose,
   formatRelativeTime,
 }: SessionViewerLiveStreamWindowProps) {
-  const stream = useDeferredValue(streamProp);
-  // Log stream prop at entry point
-  console.log('[SessionViewerLiveStreamWindow] Component rendered with stream prop', {
-    streamId: stream.streamId,
-    hasFileHistory: !!stream.fileHistory,
-    fileHistoryLength: stream.fileHistory?.length ?? 0,
-    fileHistoryIds: stream.fileHistory?.map(e => e.id) ?? [],
-    fileHistoryWithDiffs: stream.fileHistory?.filter(e => e.diffText).length ?? 0,
-    streamKeys: Object.keys(stream),
-  });
+  const stream = streamProp;
 
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const markActive = useSessionStreamingStore(state => state.markActive);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const agents = useAgentStore(state => state.agents);
   const manualCloseRef = useRef(false);
 
   const streamId = stream.streamId;
@@ -280,6 +274,7 @@ function SessionViewerLiveStreamWindowComponent({
     return Boolean(activeSession.pausedAction);
   }, [owningSessionId, activeSessions]);
 
+  // Get live entry from store - always includes liveStreams to ensure updates
   const liveEntry = useMemo(() => {
     if (!owningSessionId || !streamKey) {
       return null;
@@ -408,64 +403,29 @@ function SessionViewerLiveStreamWindowComponent({
     stream.kind === 'desktop' || stream.kind === 'app' || stream.kind === 'browser';
   const isFramePlayback = isDesktopOrAppStream;
 
-  // Load frame timestamps from metadata.json
-  const [frameTimestamps, setFrameTimestamps] = useState<Record<number, number>>({});
-
-  useEffect(() => {
-    if (!isFramePlayback || !owningSessionId || !streamId) {
-      return;
+  // Load frame timestamps from snapshot metadata (in-memory, no file fetch)
+  const frameTimestamps = useMemo(() => {
+    if (!isFramePlayback || !mediaMetadata || typeof mediaMetadata !== 'object') {
+      return {};
     }
 
-    const sanitizedStreamId = streamId.replace(/:/g, '_');
-    const previewFramePath =
-      mediaMetadata && typeof mediaMetadata === 'object'
-        ? (mediaMetadata as Record<string, unknown>).previewFramePath ||
-          (mediaMetadata as Record<string, unknown>).previewFrameLocalPath
-        : null;
-
-    if (typeof previewFramePath === 'string' && previewFramePath.includes('/frames/')) {
-      let agentIdForFrames: string | null = null;
-      if (previewFramePath.includes('aglit-session://agents/')) {
-        const agentMatch = previewFramePath.match(/aglit-session:\/\/agents\/([^/]+)\//);
-        if (agentMatch) {
-          agentIdForFrames = agentMatch[1];
-        }
-      }
-
-      if (agentIdForFrames) {
-        // Load frame timestamps from metadata.json
-        const metadataUrl = resolveSessionAssetSrc([
-          `aglit-session://agents/${agentIdForFrames}/sessions/${owningSessionId}/live-streams/${sanitizedStreamId}/frames/metadata.json`,
-        ]);
-
-        if (metadataUrl) {
-          fetch(metadataUrl)
-            .then(res => res.json())
-            .then(data => {
-              // Convert string keys to numbers and timestamps from seconds to milliseconds
-              const timestamps: Record<number, number> = {};
-              Object.entries(data).forEach(([key, value]) => {
-                const frameIndex = parseInt(key, 10);
-                if (!isNaN(frameIndex) && typeof value === 'number') {
-                  // Convert from seconds to milliseconds to match action timestamps
-                  timestamps[frameIndex] = Math.floor(value * 1000);
-                }
-              });
-              setFrameTimestamps(timestamps);
-              console.log(
-                `[SessionViewerLiveStreamWindow] Loaded ${Object.keys(timestamps).length} frame timestamps for stream ${streamId}`
-              );
-            })
-            .catch(error => {
-              console.warn(
-                `[SessionViewerLiveStreamWindow] Failed to load frame metadata for ${streamId}:`,
-                error
-              );
-            });
-        }
-      }
+    const rawTimestamps = (mediaMetadata as Record<string, unknown>).frameTimestamps;
+    if (!rawTimestamps || typeof rawTimestamps !== 'object') {
+      return {};
     }
-  }, [isFramePlayback, owningSessionId, streamId, mediaMetadata]);
+
+    // Convert string keys to numbers (timestamps are already in milliseconds)
+    const timestamps: Record<number, number> = {};
+    Object.entries(rawTimestamps as Record<string, unknown>).forEach(([key, value]) => {
+      const frameIndex = parseInt(key, 10);
+      if (!isNaN(frameIndex) && typeof value === 'number') {
+        // Timestamps are already in milliseconds to match action timestamps
+        timestamps[frameIndex] = Math.floor(value);
+      }
+    });
+
+    return timestamps;
+  }, [isFramePlayback, mediaMetadata]);
 
   let frames: Array<{ path: string; index: number; timestamp: number }> = [];
 
@@ -521,16 +481,6 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return [];
   }, [actionHistoryRaw, metadataLastAction]);
-
-  // Debug: Log action history for app streams
-  useEffect(() => {
-    if (actions.length > 0) {
-      console.log(
-        `[SessionViewerLiveStreamWindow] Stream ${streamId} has ${actions.length} action(s):`,
-        actions
-      );
-    }
-  }, [actions.length, streamId]);
 
   // Frame filtering: by default, only show frames with tool annotations
   const [showAllFrames, setShowAllFrames] = useState(false);
@@ -658,6 +608,7 @@ function SessionViewerLiveStreamWindowComponent({
     if (actions.length === 0) {
       return statusFallbackAction;
     }
+
     let closestAction: Record<string, unknown> | null = null;
     let minTimeDiff = Infinity;
     for (const action of actions) {
@@ -673,6 +624,7 @@ function SessionViewerLiveStreamWindowComponent({
         closestAction = actionObj;
       }
     }
+
     // Increased tolerance from 2000ms to 5000ms to catch actions that happen slightly before/after frame capture
     if (closestAction && minTimeDiff < 5000) {
       return describeAction(closestAction);
@@ -1055,6 +1007,14 @@ function SessionViewerLiveStreamWindowComponent({
   }, [isTerminalStream, mediaMetadata, owningSessionId, stream.id, stream.streamId]);
 
   const streamAgentId = useMemo(() => {
+    // Check liveEntry first (most reliable source after SSE updates)
+    if (
+      liveEntry?.agentId &&
+      typeof liveEntry.agentId === 'string' &&
+      liveEntry.agentId.trim().length > 0
+    ) {
+      return liveEntry.agentId.trim();
+    }
     if (typeof stream.agentId === 'string' && stream.agentId.trim().length > 0) {
       return stream.agentId.trim();
     }
@@ -1072,7 +1032,7 @@ function SessionViewerLiveStreamWindowComponent({
       }
     }
     return null;
-  }, [activeSessions, mediaMetadata, owningSessionId, stream.agentId]);
+  }, [liveEntry, activeSessions, mediaMetadata, owningSessionId, stream.agentId]);
 
   const liveMediaMetadata = useMemo(() => {
     if (!liveEntry || !liveEntry.media || typeof liveEntry.media !== 'object') {
@@ -1127,25 +1087,6 @@ function SessionViewerLiveStreamWindowComponent({
       sources.push(...metadataFileHistoryEntries);
     }
 
-    console.log('[SessionViewerLiveStreamWindow] fileHistory sources', {
-      streamId,
-      fromStream: stream.fileHistory?.length ?? 0,
-      fromLive: liveHistory?.length ?? 0,
-      fromMetadata: metadataFileHistoryEntries.length,
-      totalSources: sources.length,
-      hasDiffs: sources.filter(s => s.diffText).length,
-      streamFileHistoryEntries: stream.fileHistory?.map(e => ({
-        summary: e.summary,
-        hasDiff: !!e.diffText,
-        diffLen: e.diffText?.length ?? 0,
-      })),
-      allSourceEntries: sources.map(e => ({
-        summary: e.summary,
-        hasDiff: !!e.diffText,
-        diffLen: e.diffText?.length ?? 0,
-      })),
-    });
-
     if (sources.length === 0 && streamMedia?.kind === 'text') {
       const fallbackSummary =
         assetStatusMessage && assetStatusMessage.trim().length > 0
@@ -1166,36 +1107,10 @@ function SessionViewerLiveStreamWindowComponent({
       });
     }
 
-    console.log('[SessionViewerLiveStreamWindow] RAW sources before normalization', {
-      streamId,
-      sourcesCount: sources.length,
-      rawSources: sources.map(s => ({
-        id: s.id,
-        summary: s.summary,
-        hasDiff: !!s.diffText,
-        diffLen: s.diffText?.length ?? 0,
-        diffTextType: typeof s.diffText,
-        diffTextValue: s.diffText?.substring(0, 50) ?? null,
-      })),
-    });
-
     const normalized = normalizeFileHistoryEntriesForView(sources, streamId);
 
     // Sort by updatedAt ascending (oldest first) for correct timeline order
     const sorted = [...normalized].sort((a, b) => a.updatedAt - b.updatedAt);
-
-    console.log('[SessionViewerLiveStreamWindow] NORMALIZED fileHistoryEntries', {
-      streamId,
-      normalizedCount: sorted.length,
-      normalizedEntries: sorted.map(e => ({
-        id: e.id,
-        summary: e.summary,
-        hasDiff: !!e.diffText,
-        diffLen: e.diffText?.length ?? 0,
-        diffTextType: typeof e.diffText,
-        updatedAt: e.updatedAt,
-      })),
-    });
 
     return sorted;
   }, [
@@ -1213,14 +1128,6 @@ function SessionViewerLiveStreamWindowComponent({
   ]);
 
   useEffect(() => {
-    console.log('[SessionViewerLiveStreamWindow] File history selection effect', {
-      streamId,
-      entriesCount: fileHistoryEntries.length,
-      currentSelectedId: selectedFileHistoryId,
-      userSelection: userFileHistorySelectionRef.current,
-      entryIds: fileHistoryEntries.map(e => e.id),
-    });
-
     if (fileHistoryEntries.length === 0) {
       if (!userFileHistorySelectionRef.current) {
         setSelectedFileHistoryId(null);
@@ -1231,21 +1138,10 @@ function SessionViewerLiveStreamWindowComponent({
       ? fileHistoryEntries.some(entry => entry.id === selectedFileHistoryId)
       : false;
     if (!selectedFileHistoryId && !userFileHistorySelectionRef.current) {
-      console.log('[SessionViewerLiveStreamWindow] Auto-selecting first history entry', {
-        streamId,
-        firstEntryId: fileHistoryEntries[0].id,
-        firstEntrySummary: fileHistoryEntries[0].summary,
-        hasDiff: !!fileHistoryEntries[0].diffText,
-      });
       setSelectedFileHistoryId(fileHistoryEntries[0].id);
       return;
     }
     if (selectedFileHistoryId && !exists) {
-      console.log('[SessionViewerLiveStreamWindow] Selected ID not found, auto-selecting first', {
-        streamId,
-        oldId: selectedFileHistoryId,
-        newId: fileHistoryEntries[0].id,
-      });
       setSelectedFileHistoryId(fileHistoryEntries[0].id);
     }
   }, [fileHistoryEntries, selectedFileHistoryId, streamId]);
@@ -1302,22 +1198,6 @@ function SessionViewerLiveStreamWindowComponent({
     return null;
   }, [activeFileHistoryEntry, filePreviewPath]);
 
-  console.log('[SessionViewerLiveStreamWindow] activeFileHistoryEntry', {
-    streamId,
-    hasActiveEntry: !!activeFileHistoryEntry,
-    selectedIndex: selectedHistoryIndex,
-    totalEntries: fileHistoryEntries.length,
-    hasDiffText: !!fileHistoryDiffText,
-    diffLength: fileHistoryDiffText?.length ?? 0,
-    diffSource: activeFileHistoryEntry?.diffText
-      ? 'stored'
-      : activeFileHistoryEntry?.beforeSnapshot
-        ? 'generated'
-        : 'none',
-    hasBeforeSnapshot: !!activeFileHistoryEntry?.beforeSnapshot,
-    beforeSnapshotLength: activeFileHistoryEntry?.beforeSnapshot?.length ?? 0,
-    entrySummary: activeFileHistoryEntry?.summary,
-  });
   const isFileHistoryViewActive = Boolean(activeFileHistoryEntry);
   const hasComparisonView = Boolean(isFileHistoryViewActive && previousFileHistoryEntry);
   const previousFilePreviewText = previousFileHistoryEntry?.snapshotText ?? streamMediaText;
@@ -3190,20 +3070,70 @@ function SessionViewerLiveStreamWindowComponent({
             </p>
           </div>
         </div>
-        {/* <div className="flex items-center gap-3">
-          {supportsTyping && interactionModeEnabled && !isRecordingViewActive ? (
+        <div className="flex items-center gap-3">
+          {/* Configure Credentials button - only show for browser streams in desktop mode */}
+          {!isRemoteChat && liveStreamType === 'browser' ? (
             <button
               type="button"
-              onClick={openTextDialog}
-              disabled={disableTextButton}
-              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-violet-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
-              title={textInteractionTitle}
+              onClick={async () => {
+                try {
+                  // Use agentId prop passed from parent SessionDialog
+                  if (!agentId) {
+                    showError('No agent found for this session');
+                    return;
+                  }
+
+                  // Find the agent in the agent store
+                  const agent = agents.find(a => a.id === agentId);
+                  if (!agent) {
+                    showError('Agent configuration not found');
+                    return;
+                  }
+
+                  // Get browserProfileId from agent's security config
+                  const browserProfileId = agent.securityConfig?.browserProfileId;
+                  if (!browserProfileId) {
+                    showError('No browser profile configured for this agent');
+                    return;
+                  }
+
+                  // Launch browser profile - exact same pattern as BrowserPage
+                  const response = await api.call({
+                    method: 'POST',
+                    path: '/browser-profiles/:profileId/launch',
+                    params: { profileId: browserProfileId },
+                    body: {
+                      headless: false,
+                      url: 'about:blank',
+                    },
+                  });
+
+                  if (response.success) {
+                    showSuccess('Browser profile opened for credential configuration');
+                  } else {
+                    const errorMessage = response.error || 'Failed to launch browser profile.';
+                    showError(errorMessage);
+                  }
+                } catch (error) {
+                  console.error('[Configure Credentials] Error:', error);
+                  showError('Failed to launch browser profile');
+                }
+              }}
+              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-slate-100 shadow-sm transition hover:bg-slate-800/80"
+              title="You can login to pages that can be used in future sessions"
             >
-              <Keyboard size={14} className="text-violet-200" />
-              Type Text
+              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"
+                />
+              </svg>
+              Configure Credentials
             </button>
           ) : null}
-        </div> */}
+        </div>
       </div>
 
       <div className="relative flex flex-1 flex-col overflow-hidden">
