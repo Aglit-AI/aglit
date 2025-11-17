@@ -802,6 +802,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       } else {
         cliArgs.push('--output-format', 'stream-json');
       }
+
+      // Ensure --verbose is present (required for stream-json output in print mode)
+      if (!cliArgs.includes('--verbose')) {
+        cliArgs.push('--verbose');
+      }
     }
 
     return {

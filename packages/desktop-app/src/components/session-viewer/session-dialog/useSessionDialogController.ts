@@ -4502,6 +4502,7 @@ export function useSessionDialogController({
         const envelope = event as unknown as {
           event?: LiveStreamEvent | null;
           sessionId?: string | null;
+          agentId?: string | null;
         };
         const liveEvent = envelope?.event;
         if (!liveEvent) {
@@ -4516,6 +4517,11 @@ export function useSessionDialogController({
           return;
         }
 
+        const envelopeAgentId =
+          typeof envelope?.agentId === 'string' && envelope.agentId.trim().length > 0
+            ? envelope.agentId.trim()
+            : undefined;
+
         if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
           terminalControllerLog('Live terminal event received', {
             sessionId: targetSessionId,
@@ -4526,7 +4532,9 @@ export function useSessionDialogController({
           });
         }
 
-        useSessionStreamingStore.getState().ingestLiveStreamEvent(targetSessionId, liveEvent);
+        useSessionStreamingStore
+          .getState()
+          .ingestLiveStreamEvent(targetSessionId, liveEvent, envelopeAgentId);
 
         if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
           const sessionStreams =
@@ -5452,30 +5460,10 @@ export function useSessionDialogController({
       }
     };
 
-    console.log('[liveStreams] Processing entries', {
-      sessionId,
-      storeEntriesCount: storeEntries.length,
-      snapshotEntriesCount: snapshotEntries.length,
-      storeTerminals: storeEntries.filter(e => e.streamType === 'terminal').map(e => e.streamId),
-      snapshotTerminals: snapshotEntries
-        .filter(e => e.streamType === 'terminal')
-        .map(e => e.streamId),
-    });
-
     storeEntries.forEach(insertEntry);
     snapshotEntries.forEach(insertEntry);
 
     const finalStreams = merged.size > 0 ? normalizeAndSort(Array.from(merged.values())) : [];
-    console.log('[liveStreams] Merged and normalized', {
-      mergedSize: merged.size,
-      finalCount: finalStreams.length,
-      mergedTerminals: Array.from(merged.values())
-        .filter(e => e.streamType === 'terminal')
-        .map(e => ({ streamId: e.streamId, status: e.status })),
-      finalTerminals: finalStreams
-        .filter(e => e.streamType === 'terminal')
-        .map(e => ({ streamId: e.streamId, status: e.status })),
-    });
 
     if (finalStreams.length > 0) {
       return finalStreams;

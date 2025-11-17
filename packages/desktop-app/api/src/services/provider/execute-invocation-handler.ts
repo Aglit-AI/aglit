@@ -424,6 +424,116 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
+      // Check if conversation history exists
+      let hasConversationHistory = false;
+      if (fs.existsSync(conversationLogPath)) {
+        try {
+          const conversationStat = fs.statSync(conversationLogPath);
+          hasConversationHistory = conversationStat.size > 0;
+        } catch (conversationStatError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to inspect existing conversation log:',
+            conversationStatError
+          );
+        }
+      }
+
+      // Build conversation history prefill
+      const buildConversationPrefill = (providerName: string): string | null => {
+        const TOOL_RESPONSE_PREVIEW_LIMIT = 500;
+        try {
+          if (!fs.existsSync(conversationLogPath)) {
+            return null;
+          }
+
+          const raw = fs.readFileSync(conversationLogPath, 'utf-8').trim();
+          if (!raw) {
+            return null;
+          }
+
+          const lines = raw.split(/\r?\n/);
+          const transcriptParts: string[] = [];
+
+          for (const line of lines) {
+            if (!line.trim()) {
+              continue;
+            }
+
+            try {
+              const entry = JSON.parse(line);
+              if (!entry || typeof entry !== 'object') {
+                continue;
+              }
+
+              const role = typeof entry.role === 'string' ? entry.role.toLowerCase() : '';
+              const isToolEntry = role === 'tool';
+              const roleLabel =
+                role === 'assistant'
+                  ? 'Assistant'
+                  : role === 'user'
+                    ? 'User'
+                    : isToolEntry
+                      ? 'Tool'
+                      : 'System';
+
+              let content = '';
+              if (typeof entry.content === 'string') {
+                content = entry.content;
+              } else if (Array.isArray(entry.content)) {
+                content = entry.content
+                  .map((chunk: any) => (typeof chunk?.text === 'string' ? chunk.text : ''))
+                  .filter(Boolean)
+                  .join('\n');
+              }
+
+              if (!content.trim()) {
+                continue;
+              }
+
+              if (isToolEntry && content.length > TOOL_RESPONSE_PREVIEW_LIMIT) {
+                content =
+                  content.slice(0, TOOL_RESPONSE_PREVIEW_LIMIT) +
+                  '… [tool output truncated to 500 chars]';
+              }
+
+              transcriptParts.push(`${roleLabel}: ${content}`);
+            } catch (parseError) {
+              // Skip invalid lines
+            }
+          }
+
+          if (transcriptParts.length === 0) {
+            return null;
+          }
+
+          const transcript = transcriptParts.join('\n');
+          return [
+            `You are resuming an ongoing Aglit ${providerName} session.`,
+            'Use the following conversation transcript to continue seamlessly:',
+            '',
+            transcript,
+            '',
+            'Continue the conversation naturally from this context.',
+          ].join('\n');
+        } catch (error) {
+          console.warn(
+            `⚠️ [ProviderInvocationRouter] Failed to build ${providerName} conversation prefill:`,
+            error
+          );
+          return null;
+        }
+      };
+
+      const conversationPrefill = hasConversationHistory
+        ? buildConversationPrefill(effectiveProviderForAgent === 'claude' ? 'Claude' : 'Codex')
+        : null;
+
+      if (conversationPrefill) {
+        verboseLog(
+          `📜 [ProviderInvocationRouter] Conversation prefill built (${conversationPrefill.length} chars)`
+        );
+      }
+
       // Log user message to conversation.jsonl (unless suppressed)
       if (!suppressUserMessageLog) {
         const userLogEntry = {
@@ -481,13 +591,16 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         agentId,
       });
 
-      // Effective prompt: system prompt + context + user query
+      // Effective prompt: system prompt + context + conversation history + user query
       const promptParts: string[] = [];
       if (systemPromptForSession) {
         promptParts.push(`System: ${systemPromptForSession}`);
       }
       if (sessionContextForPrompt) {
         promptParts.push(sessionContextForPrompt);
+      }
+      if (conversationPrefill) {
+        promptParts.push(conversationPrefill);
       }
       promptParts.push(String(query));
       const effectivePrompt = promptParts.join('\n\n');
@@ -584,7 +697,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             if (typeof adapter.handleInvocationStart === 'function') {
               try {
                 adapter.handleInvocationStart(
-                  { prompt: effectivePrompt, conversationPrefill: null },
+                  { prompt: effectivePrompt, conversationPrefill },
                   adapterContext
                 );
               } catch (adapterError) {
