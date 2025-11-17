@@ -3353,11 +3353,44 @@ function SessionViewerLiveStreamWindowComponent({
                             alt={`Frame ${idx + 1}`}
                             className="h-20 w-32 object-cover rounded border border-slate-700"
                             draggable={false}
+                            onLoad={e => {
+                              const img = e.currentTarget;
+                              if (frameAction && (frameAction as any).coordinates) {
+                                // Store natural dimensions on the image element for click marker positioning
+                                img.setAttribute('data-natural-width', String(img.naturalWidth));
+                                img.setAttribute('data-natural-height', String(img.naturalHeight));
+                              }
+                            }}
                           />
+                          {/* Click location marker */}
+                          {frameAction &&
+                          (frameAction as any).coordinates?.x !== undefined &&
+                          (frameAction as any).coordinates?.y !== undefined ? (
+                            <div
+                              className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                              style={{
+                                // Position based on percentage using windowBounds dimensions
+                                // This works regardless of how the image is scaled in the UI
+                                left: `${((frameAction as any).coordinates.x / ((frameAction as any).coordinates.windowBounds?.width || 1280)) * 100}%`,
+                                top: `${((frameAction as any).coordinates.y / ((frameAction as any).coordinates.windowBounds?.height || 720)) * 100}%`,
+                              }}
+                            >
+                              <div className="absolute inset-0 bg-red-500 rounded-full opacity-70 animate-ping" />
+                              <div className="absolute inset-0 bg-red-500 rounded-full ring-2 ring-red-400" />
+                            </div>
+                          ) : null}
                         </div>
                         {/* Action description below thumbnail */}
                         {frameAction ? (
-                          <div className="text-center text-[9px] text-sky-400 mt-0.5 px-1 truncate max-w-[128px]">
+                          <div
+                            className="text-center text-[9px] text-sky-400 mt-0.5 px-1 truncate max-w-[128px] cursor-pointer hover:text-sky-300 hover:underline"
+                            onClick={e => {
+                              e.stopPropagation();
+                              // TODO: Open tool execution dialog
+                              console.log('Clicked tool annotation:', frameAction);
+                            }}
+                            title="Click to view tool execution details"
+                          >
                             {(frameAction as any).description}
                           </div>
                         ) : (
@@ -3411,7 +3444,7 @@ function SessionViewerLiveStreamWindowComponent({
                 </div>
               </div>
             ) : (
-              <div className="flex h-full w-full items-center justify-center">
+              <div className="relative flex h-full w-full items-center justify-center">
                 <img
                   ref={setMediaElementRef as any}
                   src={streamMedia.src}
@@ -3419,6 +3452,21 @@ function SessionViewerLiveStreamWindowComponent({
                   className="max-h-full max-w-full select-none object-contain p-4 transition-opacity duration-150"
                   draggable={false}
                 />
+                {/* Click location marker for main preview */}
+                {currentActionStatus &&
+                currentActionStatus.coordinates?.x !== undefined &&
+                currentActionStatus.coordinates?.y !== undefined ? (
+                  <div
+                    className="absolute w-6 h-6 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{
+                      left: `${(currentActionStatus.coordinates.x / (currentActionStatus.coordinates.windowBounds?.width || 1280)) * 100}%`,
+                      top: `${(currentActionStatus.coordinates.y / (currentActionStatus.coordinates.windowBounds?.height || 720)) * 100}%`,
+                    }}
+                  >
+                    <div className="absolute inset-0 bg-red-500 rounded-full opacity-70 animate-ping" />
+                    <div className="absolute inset-0 bg-red-500 rounded-full ring-2 ring-red-400" />
+                  </div>
+                ) : null}
               </div>
             )
           ) : isTerminalStream ? (
