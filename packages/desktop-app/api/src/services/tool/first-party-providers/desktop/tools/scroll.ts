@@ -120,7 +120,46 @@ export class DesktopScrollTool extends BaseDesktopTool {
       await this.desktopService.scroll(amount, direction);
       const method = this.desktopService.getAutomationMethod();
       const locationSummary =
-        x !== undefined && y !== undefined ? `at (${Math.round(x)}, ${Math.round(y)})` : 'at cursor';
+        x !== undefined && y !== undefined
+          ? `at (${Math.round(x)}, ${Math.round(y)})`
+          : 'at cursor';
+
+      // Capture desktop frame after scroll if we have context
+      if (context?.agentId && context?.sessionId) {
+        try {
+          const { deriveDesktopStreamId } = await import(
+            '../../../../provider/utils/tool-event-utils'
+          );
+
+          // Determine which display to capture based on scroll location
+          let displayId = 1; // Default to primary display
+          if (x !== undefined && y !== undefined) {
+            const displays = await this.desktopService.getDisplays();
+            for (const display of displays) {
+              const bounds = display.bounds;
+              if (
+                x >= bounds.x &&
+                x < bounds.x + bounds.width &&
+                y >= bounds.y &&
+                y < bounds.y + bounds.height
+              ) {
+                displayId = display.id;
+                break;
+              }
+            }
+          }
+
+          const streamId = deriveDesktopStreamId(context.sessionId, { displayId });
+          await this.desktopService.captureDesktopFrame({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            streamId,
+            displayId,
+          });
+        } catch (error) {
+          console.warn('⚠️  [DesktopScroll] Failed to capture frame:', error);
+        }
+      }
 
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 

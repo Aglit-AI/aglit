@@ -130,7 +130,7 @@ export class DesktopService {
     return undefined;
   }
 
-  private async ensureDesktopStreamStarted(params: {
+  public async ensureDesktopStreamStarted(params: {
     agentId: string;
     sessionId: string;
     streamId: string;
@@ -294,6 +294,127 @@ export class DesktopService {
         updatedAt: Date.now(),
       },
     });
+  }
+
+  /**
+   * Capture a desktop frame and write it to the source directory for continuous persistence
+   */
+  async captureDesktopFrame(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    displayId: number;
+  }): Promise<{ hostPath: string; timestamp: number } | null> {
+    if (!this.desktopCapturerService) {
+      console.warn('⚠️  [DesktopService] DesktopCapturerService not available');
+      return null;
+    }
+
+    try {
+      const { agentId, sessionId, streamId, displayId } = params;
+      const timestamp = Date.now();
+
+      // Extract resource ID from stream ID (display ID)
+      const resourceId = streamId.split(':').pop();
+      if (!resourceId) {
+        console.warn('⚠️  [DesktopService] Invalid streamId - no resource ID found');
+        return null;
+      }
+
+      // Create source frames directory following the expected structure
+      const framesDir = this.storageManager.getFullFilePath(
+        [
+          'agents',
+          agentId,
+          'sessions',
+          sessionId,
+          'desktop',
+          resourceId,
+          'live-stream',
+          'desktop',
+          streamId,
+        ],
+        { ensureDirectory: true }
+      );
+
+      // Generate filename with timestamp and random ID (matching browser pattern)
+      const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.webp`;
+      const hostPath = path.join(framesDir, filename);
+
+      // Capture display screenshot (webp format, quality 60 to match browser)
+      await this.desktopCapturerService.captureDisplayScreenshot(displayId, hostPath, {
+        format: 'webp',
+        quality: 60,
+      });
+
+      return { hostPath, timestamp };
+    } catch (error) {
+      console.error('❌ [DesktopService] Failed to capture desktop frame:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Capture an app window frame and write it to the source directory for continuous persistence
+   */
+  async captureAppFrame(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    bundleId: string;
+    windowId: number;
+  }): Promise<{ hostPath: string; timestamp: number } | null> {
+    if (!this.desktopCapturerService) {
+      console.warn('⚠️  [DesktopService] DesktopCapturerService not available');
+      return null;
+    }
+
+    try {
+      const { agentId, sessionId, streamId, bundleId, windowId } = params;
+      const timestamp = Date.now();
+
+      // Extract resource ID from stream ID (app identifier)
+      const resourceId = streamId.split(':').pop();
+      if (!resourceId) {
+        console.warn('⚠️  [DesktopService] Invalid streamId - no resource ID found');
+        return null;
+      }
+
+      // Create source frames directory following the expected structure
+      const framesDir = this.storageManager.getFullFilePath(
+        [
+          'agents',
+          agentId,
+          'sessions',
+          sessionId,
+          'app',
+          resourceId,
+          'live-stream',
+          'app',
+          streamId,
+        ],
+        { ensureDirectory: true }
+      );
+
+      // Generate filename with timestamp and random ID (matching browser pattern)
+      const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.webp`;
+      const hostPath = path.join(framesDir, filename);
+
+      // Capture window screenshot (webp format, quality 60 to match browser)
+      await this.desktopCapturerService.captureWindowScreenshot(
+        { bundleId, numericId: windowId },
+        hostPath,
+        {
+          format: 'webp',
+          quality: 60,
+        }
+      );
+
+      return { hostPath, timestamp };
+    } catch (error) {
+      console.error('❌ [DesktopService] Failed to capture app frame:', error);
+      return null;
+    }
   }
 
   private startAutomationPrewarm(): void {

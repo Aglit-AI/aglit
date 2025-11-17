@@ -100,7 +100,7 @@ export class AppScrollTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Check platform compatibility
       this.desktopService.checkPlatformSupported();
@@ -164,6 +164,34 @@ export class AppScrollTool extends BaseDesktopTool {
 
       const method = this.desktopService.getAutomationMethod();
       console.log(`✅ [AppScroll] Scroll performed using ${method}`);
+
+      // Capture app frame after scroll if we have context and bundleId
+      if (context?.agentId && context?.sessionId && bundleId) {
+        try {
+          // Get the frontmost window for this app
+          const windows = await this.desktopService.getWindows(bundleId);
+          const frontmostWindow = windows.find(w => w.isFrontmost) || windows[0];
+
+          if (frontmostWindow) {
+            const { deriveDesktopStreamId } = await import(
+              '../../../../provider/utils/tool-event-utils'
+            );
+            const streamId = deriveDesktopStreamId(context.sessionId, {
+              bundleId,
+              windowId: frontmostWindow.id,
+            });
+            await this.desktopService.captureAppFrame({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+              streamId,
+              bundleId,
+              windowId: frontmostWindow.id,
+            });
+          }
+        } catch (error) {
+          console.warn('⚠️  [AppScroll] Failed to capture frame:', error);
+        }
+      }
 
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 
