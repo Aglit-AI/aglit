@@ -3444,29 +3444,44 @@ function SessionViewerLiveStreamWindowComponent({
                 </div>
               </div>
             ) : (
-              <div className="relative flex h-full w-full items-center justify-center">
-                <img
-                  ref={setMediaElementRef as any}
-                  src={streamMedia.src}
-                  alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
-                  className="max-h-full max-w-full select-none object-contain p-4 transition-opacity duration-150"
-                  draggable={false}
-                />
-                {/* Click location marker for main preview */}
-                {currentActionStatus &&
-                currentActionStatus.coordinates?.x !== undefined &&
-                currentActionStatus.coordinates?.y !== undefined ? (
-                  <div
-                    className="absolute w-6 h-6 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                    style={{
-                      left: `${(currentActionStatus.coordinates.x / (currentActionStatus.coordinates.windowBounds?.width || 1280)) * 100}%`,
-                      top: `${(currentActionStatus.coordinates.y / (currentActionStatus.coordinates.windowBounds?.height || 720)) * 100}%`,
-                    }}
-                  >
-                    <div className="absolute inset-0 bg-red-500 rounded-full opacity-70 animate-ping" />
-                    <div className="absolute inset-0 bg-red-500 rounded-full ring-2 ring-red-400" />
-                  </div>
-                ) : null}
+              <div className="flex h-full w-full items-center justify-center p-4">
+                <div className="relative max-h-full max-w-full">
+                  <img
+                    ref={setMediaElementRef as any}
+                    src={streamMedia.src}
+                    alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
+                    className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                    draggable={false}
+                  />
+                  {/* Click location marker for main preview */}
+                  {currentActionStatus &&
+                  currentActionStatus.coordinates?.x !== undefined &&
+                  currentActionStatus.coordinates?.y !== undefined ? (
+                    <div
+                      className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2"
+                      style={{
+                        left: `${(currentActionStatus.coordinates.x / (currentActionStatus.coordinates.windowBounds?.width || 1280)) * 100}%`,
+                        top: `${(currentActionStatus.coordinates.y / (currentActionStatus.coordinates.windowBounds?.height || 720)) * 100}%`,
+                      }}
+                    >
+                      {/* Pulsing outer ring */}
+                      <div className="absolute inset-0 animate-ping rounded-full bg-red-500 opacity-50" />
+                      {/* Static ring */}
+                      <div className="absolute inset-0 rounded-full bg-red-500/30 ring-2 ring-red-400" />
+                      {/* Center crosshair */}
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="h-4 w-0.5 bg-red-500" />
+                      </div>
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="h-0.5 w-4 bg-red-500" />
+                      </div>
+                      {/* Center dot */}
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="h-1.5 w-1.5 rounded-full bg-red-500 ring-1 ring-white" />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
               </div>
             )
           ) : isTerminalStream ? (
