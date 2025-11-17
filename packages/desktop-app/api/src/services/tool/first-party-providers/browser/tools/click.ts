@@ -54,6 +54,11 @@ export class ClickTool extends BaseBrowserTool {
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
           default: 'default',
         },
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why you are clicking here (e.g., "open menu", "submit form", "select option")',
+        },
         x: {
           type: 'number',
           description: 'X coordinate (pixels from left edge) where to click',
@@ -68,7 +73,7 @@ export class ClickTool extends BaseBrowserTool {
           default: 300,
         },
       },
-      required: ['x', 'y'],
+      required: ['reason', 'x', 'y'],
     };
   }
 
@@ -191,6 +196,7 @@ Session: ${metadata.sessionId}`;
         _meta: {
           metadata,
           action: 'click',
+          reason: args.reason,
           sessionId: metadata.sessionId,
           browserId,
           agentId: metadata.agentId,
@@ -199,6 +205,7 @@ Session: ${metadata.sessionId}`;
           url: currentUrl,
           title,
           timestamp: metadata.timestamp,
+          coordinates: { x: args.x, y: args.y },
           clickCoordinates: { x: args.x, y: args.y },
           clickResult,
           humanReadableContent: metadata.humanReadableContent,

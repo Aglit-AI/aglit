@@ -662,7 +662,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     label?: string;
     hostPath: string;
     metadata?: Record<string, unknown>;
-    finalize?: boolean;
   }): Promise<void> {
     const agentId = options.context?.agentId;
     const sessionId = options.context?.sessionId;
@@ -679,6 +678,11 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       },
     });
 
+    // Determine stream type based on streamId format:
+    // - App streams: sessionId:app_...
+    // - Desktop streams: sessionId:desktop:display...
+    const streamType: 'desktop' | 'app' = streamId.includes(':app_') ? 'app' : 'desktop';
+
     await this.desktopService.publishDesktopFrame({
       agentId,
       sessionId,
@@ -690,7 +694,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         bundleId: options.bundleId,
         displayId: options.displayId,
       },
-      finalize: options.finalize,
+      streamType,
     });
   }
 

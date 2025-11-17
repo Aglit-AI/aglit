@@ -576,6 +576,11 @@ function SessionViewerLiveStreamWindowComponent({
       }
     });
 
+    // Always include the last frame to show current state
+    if (frames.length > 0) {
+      actionFrameIndices.add(frames.length - 1);
+    }
+
     // Return frames in original order
     return frames.filter((_, index) => actionFrameIndices.has(index));
   }, [frames, actions, showAllFrames]);
