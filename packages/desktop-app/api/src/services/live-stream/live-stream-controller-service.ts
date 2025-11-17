@@ -554,6 +554,7 @@ export class LiveStreamControllerService {
       });
 
       // Broadcast stream update event to notify frontend about new frame with metadata
+      // Fire-and-forget to avoid blocking the continuous persistence pipeline
       const state = this.streamStateRepository.loadState(agentId, sessionId);
       const updatedStream = state[streamId];
 
@@ -571,7 +572,13 @@ export class LiveStreamControllerService {
           },
         };
 
-        await this.publishEvent(agentId, sessionId, updateEvent);
+        // Don't await - fire-and-forget to prevent blocking
+        this.publishEvent(agentId, sessionId, updateEvent).catch(error => {
+          console.warn(
+            `⚠️ [ContinuousPersistence] Failed to broadcast ${streamType}_stream_update for ${streamId}:`,
+            error
+          );
+        });
       }
     } catch (error) {
       console.warn(
