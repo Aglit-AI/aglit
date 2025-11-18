@@ -227,10 +227,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
     verboseLog('🎯 [ProviderInvocationRouter] Request params:', req.params);
     verboseLog('🎯 [ProviderInvocationRouter] Request body:', req.body);
 
-    // Ensure SSE headers
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
+    // Ensure SSE headers (only if not already sent, e.g., by remote access proxy)
+    if (!res.headersSent) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+    }
 
     let queuedMessageFinalized = false;
     let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
