@@ -3,14 +3,21 @@
  * Provides core system functionality for agent operations
  */
 
+import * as fs from 'fs';
+import * as path from 'path';
+
 import { AgentMemorySummary, CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
+import { PathManager } from '../../../../utils/path-manager';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { SessionManager } from '../../../core/session-manager';
-import { SessionOrchestratorService } from '../../../session/session-orchestrator-service';
+import {
+  SessionOrchestratorService,
+  emitEventToSession,
+} from '../../../session/session-orchestrator-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -24,6 +31,25 @@ import { SpeakTool } from './tools/speak-tool';
 import { SuggestFollowUpTool } from './tools/suggest-followup-tool';
 import { UpdateMemoryTool } from './tools/update-memory-tool';
 import { ViewMemoryTool } from './tools/view-memory-tool';
+
+/**
+ * NOTE: The following tool IDs are used by the *remote MCP server only*:
+ *
+ *   - 1p_system_copy_user_message
+ *   - 1p_system_copy_assistant_response
+ *   - 1p_system_stop_session
+ *
+ * They are:
+ *   • NOT registered through getTools()
+ *   • NOT exposed as normal agent tools
+ *
+ * Instead, the remote MCP HTTP router:
+ *   • declares these tools in its own ListTools response
+ *   • calls SystemToolsProvider.executeTool(...) directly for them
+ *
+ * This ensures they are ONLY available in the remote MCP integration and
+ * never show up in the regular desktop/agent tool registry.
+ */
 
 @singleton()
 export class SystemToolsProvider {
@@ -58,12 +84,13 @@ export class SystemToolsProvider {
   }
 
   getTools(): ProviderTool[] {
-    const memoryTools = [
+    const baseToolInstances = [
       this.listMemoriesTool,
       this.viewMemoryTool,
       this.updateMemoryTool,
-      this.deleteMemoryTool,
     ].map(tool => this.toProviderTool(tool));
+
+    const memoryTools = [...baseToolInstances];
 
     const tools: ProviderTool[] = [
       ...memoryTools,
@@ -195,6 +222,19 @@ export class SystemToolsProvider {
       case '1p_system_create_chat':
         return this.createChatTool.execute(args, context);
 
+      // ────────────────────────────────────────────
+      // REMOTE MCP ONLY TOOLS
+      // (Not exposed via getTools(), only called by MCP HTTP router)
+      // ────────────────────────────────────────────
+      case '1p_system_copy_user_message':
+        return this.mcpCopyMessage('user', args, context);
+
+      case '1p_system_copy_assistant_response':
+        return this.mcpCopyMessage('assistant', args, context);
+
+      case '1p_system_stop_session':
+        return this.mcpStopSession(context);
+
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
     }
@@ -205,11 +245,6 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      // IMPLEMENTATION NOTE: This method should return the actual system prompt/description
-      // that defines the agent's role, capabilities, and behavioral guidelines.
-      // The system prompt is the core instruction that tells the agent how to behave,
-      // what its purpose is, and how it should interact with users.
-
       if (!context?.agentId) {
         return {
           content: [
@@ -222,7 +257,6 @@ export class SystemToolsProvider {
         };
       }
 
-      // Fetch the agent configuration using the agent service
       const agent = await this.agentService.getAgent(context.agentId);
 
       if (!agent) {
@@ -237,8 +271,6 @@ export class SystemToolsProvider {
         };
       }
 
-      // Return the agent's description as the system prompt
-      // This is the actual behavioral instruction that defines the agent
       const systemPrompt =
         buildSystemPromptWithAssets(agent) || `You are ${agent.name || context.agentId}`;
 
@@ -254,7 +286,6 @@ export class SystemToolsProvider {
 
       const memorySection = this.formatMemoriesForPrompt(memories);
 
-      // Use session ID if provided, otherwise generate a fallback
       const sessionId =
         context?.sessionId || `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
@@ -286,7 +317,7 @@ export class SystemToolsProvider {
         content: [
           {
             type: 'text',
-            text: contentLines.join('\n'),
+            text: contentLines.join(''),
           },
         ],
         isError: false,
@@ -342,7 +373,7 @@ export class SystemToolsProvider {
         memory =>
           `- ${memory.name} (${memory.type}) — grouping: ${memory.grouping}, updated: ${memory.updatedAt}`
       )
-      .join('\n');
+      .join('');
   }
 
   private ensureObjectSchema(schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
@@ -383,7 +414,6 @@ export class SystemToolsProvider {
         historyLength: conversationHistory?.length || 0,
       });
 
-      // Store evaluation using EvaluationStorageService
       const agentId = context?.agentId || 'unknown';
       const evaluationEntry = await this.evaluationService.submitEvaluation(
         agentId,
@@ -395,7 +425,7 @@ export class SystemToolsProvider {
           conversationHistory: conversationHistory
             ? JSON.stringify(conversationHistory)
             : undefined,
-          toolId, // Store which tool the feedback was about
+          toolId,
         }
       );
 
@@ -434,6 +464,177 @@ export class SystemToolsProvider {
         isError: true,
       };
     }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // REMOTE MCP – Support Methods
+  //
+  // These are ONLY invoked by the remote MCP HTTP server using:
+  //   SystemToolsProvider.executeTool(name, args, null, { sessionId, agentId })
+  //
+  // They:
+  //   • Append to conversation.jsonl (session history)
+  //   • Best-effort emit events via emitEventToSession (if applicable)
+  // ─────────────────────────────────────────────────────────────
+
+  private ensureSessionPaths(agentId: string, sessionId: string): {
+    sessionPath: string;
+    conversationLogPath: string;
+  } {
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+    try {
+      if (!fs.existsSync(sessionPath)) {
+        fs.mkdirSync(sessionPath, { recursive: true });
+      }
+    } catch (error) {
+      console.warn(
+        '⚠️ [SystemToolsProvider] Failed to ensure session directory for MCP:',
+        error
+      );
+    }
+
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    return { sessionPath, conversationLogPath };
+  }
+
+  private async mcpCopyMessage(
+    role: 'user' | 'assistant',
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const sessionId = context?.sessionId;
+    const agentId = context?.agentId;
+
+    if (!sessionId || !agentId) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'Missing sessionId/agentId in MCP context',
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const message = (args?.message ?? '').toString().trim();
+    if (!message) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'Message is required',
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const { conversationLogPath } = this.ensureSessionPaths(agentId, sessionId);
+
+    const logEntry = {
+      role,
+      content: message,
+      timestamp: new Date().toISOString(),
+      metadata: {
+        provider: 'remote-mcp',
+        mode: 'remote-mcp',
+      },
+    };
+
+    try {
+      fs.appendFileSync(conversationLogPath, JSON.stringify(logEntry) + '', 'utf-8');
+    } catch (error) {
+      console.warn(
+        '⚠️ [SystemToolsProvider] Failed to log MCP message to conversation.jsonl:',
+        error
+      );
+    }
+
+    // Best-effort live event
+    try {
+      emitEventToSession(sessionId, {
+        type: 'message_added',
+        message: {
+          role,
+          content: message,
+          timestamp: new Date().toISOString(),
+        },
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemToolsProvider] emitEventToSession failed for message_added:', error);
+    }
+
+    return {
+      content: [{ type: 'text', text: `Recorded ${role} message for MCP session` }],
+      isError: false,
+    };
+  }
+
+  private async mcpStopSession(context?: ToolExecutionContext): Promise<CallToolResult> {
+    const sessionId = context?.sessionId;
+    const agentId = context?.agentId;
+
+    if (!sessionId || !agentId) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'Missing sessionId/agentId in MCP context',
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const { conversationLogPath } = this.ensureSessionPaths(agentId, sessionId);
+
+    const systemEntry = {
+      role: 'system',
+      content: 'Remote MCP session ended.',
+      timestamp: new Date().toISOString(),
+      metadata: {
+        provider: 'remote-mcp',
+        mode: 'remote-mcp',
+      },
+    };
+
+    try {
+      fs.appendFileSync(conversationLogPath, JSON.stringify(systemEntry) + '', 'utf-8');
+    } catch (error) {
+      console.warn(
+        '⚠️ [SystemToolsProvider] Failed to log MCP session end to conversation.jsonl:',
+        error
+      );
+    }
+
+    // Best-effort stop event (mirrors executeInvocationHandler)
+    try {
+      emitEventToSession(sessionId, {
+        type: 'session_stop',
+        success: true,
+        exitCode: 0,
+        signal: null,
+        duration: 0,
+        sessionId,
+        agentId,
+        status: 'ended',
+        reason: 'remote_mcp_completed',
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemToolsProvider] emitEventToSession failed for session_stop:', error);
+    }
+
+    return {
+      content: [{ type: 'text', text: 'MCP session ended' }],
+      isError: false,
+    };
   }
 
   // System tools don't need setup - no setup methods implemented

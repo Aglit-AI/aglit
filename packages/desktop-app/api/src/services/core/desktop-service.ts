@@ -1,33 +1,31 @@
-import { container, inject, singleton, delay } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
-import {
-  RecordingState,
-  DesktopSessionRecord,
-  DisplayInfo,
-  CoordinateValidation,
-  DesktopWindow,
-  ClickType,
-  ClickActionType,
-  MenuSelectionRequest,
-  MenuStructureRequest,
-  MenuItemNode,
-  DesktopApplicationLaunchOptions,
-  DesktopApplicationLaunchResult,
-  RunningApplicationInfo,
-  AccessibilityTreeRequest,
-  AccessibilityTreeResponse,
-} from '../tool/first-party-providers/desktop/types';
-import { FileStorageManager } from './file-storage-manager';
+import { container, delay, inject, singleton } from 'tsyringe';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants';
 import { IDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/IDesktopAutomation';
+import { LinuxDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation';
 import { MacOSDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation';
 import { WindowsDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/windows/WindowsDesktopAutomation';
-import { LinuxDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation';
+import {
+  AccessibilityTreeRequest,
+  AccessibilityTreeResponse,
+  ClickActionType,
+  CoordinateValidation,
+  DesktopApplicationLaunchOptions,
+  DesktopApplicationLaunchResult,
+  DesktopSessionRecord,
+  DesktopWindow,
+  DisplayInfo,
+  MenuItemNode,
+  MenuSelectionRequest,
+  MenuStructureRequest,
+  RecordingState,
+  RunningApplicationInfo
+} from '../tool/first-party-providers/desktop/types';
 import { DesktopCapturerService } from './desktop-capturer-service';
-import { StreamStateRepository } from '../live-stream/stream-state-repository';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
-import { deriveDesktopStreamId } from '../provider/utils/tool-event-utils';
+import { FileStorageManager } from './file-storage-manager';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -57,7 +55,11 @@ export class DesktopService {
     @inject(delay(() => StreamStateRepository)) liveStreamStateService?: StreamStateRepository
   ) {
     this.storageManager = storageManager;
-    this.desktopCapturerService = desktopCapturerService || null;
+    this.desktopCapturerService =
+      desktopCapturerService ??
+      (container.isRegistered(DesktopCapturerService)
+        ? container.resolve(DesktopCapturerService)
+        : null);
     this.liveStreamStateService =
       liveStreamStateService ??
       (container.isRegistered(StreamStateRepository)

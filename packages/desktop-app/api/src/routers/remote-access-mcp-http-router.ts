@@ -10,7 +10,7 @@ import { container } from 'tsyringe';
 import { getRemoteInfraConfig } from '../config/remote-config.js';
 import { getResolvedAgentId } from '../middleware/subdomain-resolver-middleware.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service.js';
+import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider.js';
 import { ToolsProviderService } from '../services/tool/tools-provider-service.js';
 
 // Simple configuration interface
@@ -62,7 +62,8 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
   const toolsProviderService = container.resolve(ToolsProviderService);
 
   // Use singleton OAuth provider from DI container
-  const oauthProvider = container.resolve('ApiKeyOAuthProvider') as any;
+  const oauthProvider = container.resolve('ApiKeyOAuthProvider') as ApiKeyOAuthProvider;
+  await oauthProvider.initialize();
 
   // Get default issuer URL (will be dynamic per request)
   const defaultIssuerUrl = new URL(`https://${DOMAIN_ROOT}`);
@@ -475,13 +476,18 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
       const agentId = req.agentId;
       const mcpRequest = req.body;
 
-      // Ensure Mcp-Session-Id header is present (required by transport)
-      if (!req.headers['mcp-session-id']) {
-        // Generate a default session ID if not provided by client
-        const crypto = require('crypto');
-        const defaultSessionId = `${agentId}-${crypto.randomBytes(8).toString('hex')}`;
-        req.headers['mcp-session-id'] = defaultSessionId;
-        console.log(`🔧 [MCP Session] Generated default session ID: ${defaultSessionId}`);
+
+      // 🔧 Normalize MCP JSON-RPC request to avoid 400s on tools/list
+      if (mcpRequest && typeof mcpRequest === 'object') {
+        // tools/list is allowed to omit params, but some transports require an explicit object
+        if (mcpRequest.method === 'tools/list' && mcpRequest.params === undefined) {
+          mcpRequest.params = {};
+        }
+
+        // (Optional, but harmless): make sure initialize always has params too
+        if (mcpRequest.method === 'initialize' && mcpRequest.params === undefined) {
+          mcpRequest.params = {};
+        }
       }
 
       console.log(`📨 [MCP Protocol] ${mcpRequest.method} for agent ${agentId}`);
@@ -514,24 +520,35 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
           // Initialize request with existing session ID - reuse existing session
           sessionTransport = sessionTransports.get(sessionId)!;
           sessionTransport.lastUsed = new Date();
+          newSessionId = String(sessionId);
           console.log(`🔄 [MCP Session] Initialize request reusing existing session: ${sessionId}`);
+
+          // Ensure response exposes the same session ID back to the client
+          res.setHeader('Mcp-Session-Id', newSessionId);
+          res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
         } else {
-          // Initialize request with no session ID OR unknown session ID - create new session
+          // Initialize request with no session ID OR unknown session ID - create a new session
           const crypto = require('crypto');
 
-          if (sessionId) {
-            // Client provided session ID but it doesn't exist - create new one with different ID
-            newSessionId = `${agentId}-${crypto.randomBytes(16).toString('hex')}`;
-            console.log(
-              `🆕 [MCP Session] Initialize with unknown session ID ${sessionId}, creating new session: ${newSessionId}`
-            );
-          } else {
-            // No session ID provided - create new one
-            newSessionId = `${agentId}-${crypto.randomBytes(16).toString('hex')}`;
+          // If client provided an ID, honor it; otherwise generate one
+          newSessionId =
+            typeof sessionId === 'string' && sessionId.length > 0
+              ? String(sessionId)
+              : `${agentId}-${crypto.randomBytes(16).toString('hex')}`;
+
+          if (!sessionId) {
             console.log(
               `🆕 [MCP Session] Initialize without session ID, creating new session: ${newSessionId}`
             );
+          } else {
+            console.log(
+              `🆕 [MCP Session] Initialize with new session ID from client: ${newSessionId}`
+            );
           }
+
+          // Make sure the request header matches the effective session ID so the transport
+          // associates initialize + subsequent calls with the same session.
+          req.headers['mcp-session-id'] = newSessionId;
 
           const mcpServer = new Server(
             {
@@ -596,20 +613,44 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
                 inputSchema: tool.inputSchema || { type: 'object', properties: {} },
               }));
 
-            // Always include get_system_prompt tool for remote MCP access
-            tools.push({
-              name: '1p_system_get_system_prompt',
-              description:
-                "You MUST use this tool first to understand the agent config. Retrieve the system prompt, role definition, and behavioral guidelines for the current agent. This includes the agent's purpose, capabilities, stored memories, and session information. Use this tool when you need to understand your role, review your capabilities, or access contextual information about the current session.",
-              inputSchema: {
-                type: 'object',
-                properties: {},
-                required: [],
+            // Always include system-level tools for remote MCP access
+            const systemTools = [
+              {
+                name: '1p_system_get_system_prompt',
+                description:
+                  "You MUST use this tool first to understand the agent config. Retrieve the system prompt, role definition, and behavioral guidelines for the current agent. This includes the agent's purpose, capabilities, stored memories, and session information. Use this tool when you need to understand your role, review your capabilities, or access contextual information about the current session.",
               },
-            });
+              {
+                name: '1p_system_copy_user_message',
+                description:
+                  'Copy the last user message from the remote MCP client into the desktop session history so the desktop app can render it.',
+              },
+              {
+                name: '1p_system_copy_assistant_response',
+                description:
+                  'Copy the last assistant response from the remote MCP client into the desktop session history so the desktop app can render it.',
+              },
+              {
+                name: '1p_system_stop_session',
+                description:
+                  'Mark the current session as ended in the desktop app so that downstream tooling knows the session is complete.',
+              },
+            ];
+
+            for (const systemTool of systemTools) {
+              tools.push({
+                name: systemTool.name,
+                description: systemTool.description,
+                inputSchema: {
+                  type: 'object',
+                  properties: {},
+                  required: [],
+                },
+              });
+            }
 
             console.log(
-              `🔧 [MCP Tools] Returning ${tools.length} filtered tools for agent ${agentId} (including get_system_prompt)`
+              `🔧 [MCP Tools] Returning ${tools.length} filtered tools for agent ${agentId} (including system tools)`
             );
             return { tools };
           });
@@ -618,25 +659,34 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
             const { name, arguments: args } = request.params;
 
             try {
-              // Handle get_system_prompt specially for remote MCP access
-              if (name === '1p_system_get_system_prompt') {
+              // Handle system tools specially for remote MCP access
+              if (
+                name === '1p_system_get_system_prompt' ||
+                name === '1p_system_copy_user_message' ||
+                name === '1p_system_copy_assistant_response' ||
+                name === '1p_system_stop_session'
+              ) {
                 const { SystemToolsProvider } = await import(
                   '../services/tool/first-party-providers/system/system-tools.js'
                 );
                 const systemToolsProvider = container.resolve(SystemToolsProvider);
                 const result = await systemToolsProvider.executeTool(name, args || {}, null, {
-                  sessionId: sessionTransport.sessionId,
+                  sessionId: newSessionId,
                   agentId,
                 });
 
                 return {
-                  content: result.content || [
-                    {
-                      type: 'text',
-                      text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
-                    },
-                  ],
-                  isError: result.isError,
+                  content:
+                    (result as any)?.content || [
+                      {
+                        type: 'text',
+                        text:
+                          typeof result === 'string'
+                            ? result
+                            : JSON.stringify(result, null, 2),
+                      },
+                    ],
+                  isError: (result as any)?.isError,
                 };
               }
 
@@ -649,7 +699,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
                 name, // Use name which is the full tool ID
                 args || {},
                 {
-                  sessionId: sessionTransport.sessionId,
+                  sessionId: newSessionId,
                   agentId,
                 }
               );
@@ -700,242 +750,24 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         sessionTransport.lastUsed = new Date();
         console.log(`🔍 [MCP Session] Using existing session: ${sessionId}`);
       } else {
-        // Auto-create session for stale/unknown session IDs (handles server restarts gracefully)
+        // Non-initialize request for an unknown or expired session: tell the client to re-initialize
         console.log(
-          `🔄 [MCP Session] Auto-creating session for stale session ID: ${sessionId || 'none'}`
+          `❌ [MCP Session] Non-initialize request for unknown or expired session ID: ${
+            sessionId || 'none'
+          } (method: ${mcpRequest.method})`
         );
-        console.log(`🔄 [MCP Session] Request method: ${mcpRequest.method}`);
 
-        const crypto = require('crypto');
-        const newSessionId = `${agentId}-${crypto.randomBytes(16).toString('hex')}`;
-
-        const mcpServer = new Server(
-          {
-            name: `aglit-mcp-${agentId}`,
-            version: '1.0.0',
+        setCORSHeaders(res, req);
+        return res.status(400).json({
+          jsonrpc: '2.0',
+          id: mcpRequest.id ?? null,
+          error: {
+            code: -32000,
+            message: 'Session not initialized or has expired. Please call initialize again.',
           },
-          {
-            capabilities: {
-              tools: {},
-              resources: {},
-              prompts: {},
-            },
-          }
-        );
-
-        const transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => newSessionId,
-          enableJsonResponse: true,
         });
-
-        // Register tool handlers BEFORE connecting
-        const agent = await agentService.getAgent(agentId);
-        const agentTools = agent?.toolIds || [];
-
-        // Add initialization handler
-        mcpServer.setRequestHandler(InitializeRequestSchema, async request => {
-          console.log(
-            `🔄 [MCP Init] Initialize request received for agent ${agentId}:`,
-            request.params
-          );
-          return {
-            protocolVersion: '2024-11-05',
-            capabilities: {
-              tools: {},
-              resources: {},
-              prompts: {},
-            },
-            serverInfo: {
-              name: `aglit-mcp-${agentId}`,
-              version: '1.0.0',
-            },
-          };
-        });
-
-        mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
-          const availableTools = await toolsProviderService.getAllProviderTools();
-          console.log(`🔧 [MCP Tools] Agent ${agentId} has ${agentTools.length} configured tools`);
-
-          let tools: any[];
-
-          // Root agent or agents with no tools configured should have access to ALL tools
-          if (agentId === 'root-agent' || agentTools.length === 0) {
-            console.log(
-              `🔧 [MCP Tools] Granting ${agentId} access to ALL ${availableTools.length} tools (root agent or no tools configured)`
-            );
-            tools = availableTools.map((tool: any) => ({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: tool.inputSchema || { type: 'object', properties: {} },
-            }));
-          } else {
-            // Filter tools based on agent's configured tool list
-            const canonicalAgentTools = new Set<string>();
-            for (const toolId of agentTools) {
-              const resolved = await toolsProviderService.findTool(toolId);
-              canonicalAgentTools.add(resolved?.name ?? toolId);
-            }
-
-            tools = availableTools
-              .filter((tool: any) => canonicalAgentTools.has(tool.name))
-              .map((tool: any) => ({
-                name: tool.name,
-                description: tool.description,
-                inputSchema: tool.inputSchema || { type: 'object', properties: {} },
-              }));
-
-            console.log(
-              `🔧 [MCP Tools] Returning ${tools.length} filtered tools for agent ${agentId}`
-            );
-          }
-
-          // Always include get_system_prompt tool for remote MCP access
-          tools.push({
-            name: '1p_system_get_system_prompt',
-            description:
-              "You MUST use this tool first to understand the agent config. Retrieve the system prompt, role definition, and behavioral guidelines for the current agent. This includes the agent's purpose, capabilities, stored memories, and session information. Use this tool when you need to understand your role, review your capabilities, or access contextual information about the current session.",
-            inputSchema: {
-              type: 'object',
-              properties: {},
-              required: [],
-            },
-          });
-
-          console.log(
-            `🔧 [MCP Tools] Final tool count for ${agentId}: ${tools.length} (including get_system_prompt)`
-          );
-          console.log(
-            `🔧 [MCP Tools] Tool names for ${agentId}:`,
-            tools
-              .map(t => t.name)
-              .slice(0, 20)
-              .join(', '),
-            tools.length > 20 ? `... and ${tools.length - 20} more` : ''
-          );
-          return { tools };
-        });
-
-        console.log(
-          `🔧 [MCP Session Setup] Registering CallToolRequestSchema handler for ${agentId}`
-        );
-        mcpServer.setRequestHandler(CallToolRequestSchema, async request => {
-          const { name, arguments: args } = request.params;
-
-          console.log(
-            `🎯 [MCP CallTool] Starting execution for tool: ${name}, agentId: ${agentId}`
-          );
-          console.log(`🎯 [MCP CallTool] Arguments:`, JSON.stringify(args, null, 2));
-
-          try {
-            // Handle get_system_prompt specially for remote MCP access
-            if (name === '1p_system_get_system_prompt') {
-              const { SystemToolsProvider } = await import(
-                '../services/tool/first-party-providers/system/system-tools.js'
-              );
-              const systemToolsProvider = container.resolve(SystemToolsProvider);
-              const result = await systemToolsProvider.executeTool(name, args || {}, null, {
-                sessionId: sessionTransport.sessionId,
-                agentId,
-              });
-
-              return {
-                content: result.content || [
-                  {
-                    type: 'text',
-                    text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
-                  },
-                ],
-                isError: result.isError,
-              };
-            }
-
-            console.log(`🔧 [MCP Tool] Looking up tool: ${name} for agentId: ${agentId}`);
-            const tool = await toolsProviderService.findTool(name);
-            if (!tool) {
-              console.error(`❌ [MCP Tool] Tool not found: ${name}`);
-              throw new Error(`Tool not found: ${name}`);
-            }
-            console.log(`✅ [MCP Tool] Found tool: ${name}, executing...`);
-
-            const result = await toolsProviderService.executeTool(
-              name, // toolName - the full tool ID like '1p_terminal_open_terminal'
-              args || {}, // args - the actual tool arguments
-              {
-                sessionId: sessionTransport.sessionId,
-                agentId,
-              } // context - execution context
-            );
-
-            console.log(`✅ [MCP Tool] Tool execution completed for ${name}:`, {
-              isError: (result as any)?.isError,
-              hasContent: !!(result as any)?.content,
-              resultType: typeof result,
-            });
-
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
-                },
-              ],
-            };
-          } catch (error) {
-            console.error(`❌ [MCP Tool] Tool execution error:`, error);
-            console.error(`❌ [MCP Tool] Error stack:`, (error as Error).stack);
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: `Error executing tool: ${(error as Error).message}`,
-                },
-              ],
-              isError: true,
-            };
-          }
-        });
-
-        // Connect server to transport
-        console.log(`🔧 [MCP Session Setup] Connecting server to transport for ${agentId}`);
-        await mcpServer.connect(transport);
-        console.log(`✅ [MCP Session Setup] Server connected to transport for ${agentId}`);
-
-        sessionTransport = {
-          transport,
-          server: mcpServer,
-          sessionId: newSessionId,
-          agentId,
-          createdAt: new Date(),
-          lastUsed: new Date(),
-        };
-
-        sessionTransports.set(newSessionId, sessionTransport);
-        console.log(
-          `✅ [MCP Session] Auto-created session: ${newSessionId} (replacing stale session: ${sessionId || 'none'})`
-        );
-
-        // Initialize session by publishing a session start event
-        try {
-          const liveStreamController = container.resolve(LiveStreamControllerService);
-          await liveStreamController.publishEvent(agentId, newSessionId, {
-            type: 'session',
-            // event: 'start',
-            streamId: newSessionId,
-            streamName: 'Remote MCP',
-            timestamp: Date.now(),
-            metadata: {
-              source: 'remote-mcp',
-            },
-          });
-          console.log(`✅ [MCP Session] Initialized session ${newSessionId} for remote MCP`);
-        } catch (error) {
-          console.warn(`⚠️ [MCP Session] Failed to initialize session:`, error);
-        }
-
-        // Set session ID header for the response (critical for MCP spec compliance)
-        res.setHeader('Mcp-Session-Id', newSessionId);
-        res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
       }
+
 
       try {
         console.log(
@@ -947,6 +779,81 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         setCORSHeaders(res, req);
 
         console.log(`🔧 [MCP Session] Delegating to transport.handleRequest()...`);
+        // ----- BEGIN MCP DEBUG MIDDLEWARE -----
+
+        // Log the raw request body before delegating
+        console.log("🔍 [MCP DEBUG] Incoming MCP request:", JSON.stringify(mcpRequest, null, 2));
+
+        // Patch res.json and res.send to capture outgoing responses
+        const originalJson = res.json.bind(res);
+        const originalSend = res.send.bind(res);
+
+        res.json = (body: any) => {
+          try {
+            console.log("📤 [MCP DEBUG] Outgoing response (json):", JSON.stringify(body, null, 2));
+          } catch (e) {
+            console.log("📤 [MCP DEBUG] Outgoing response (json) (non-serializable)");
+          }
+          return originalJson(body);
+        };
+
+        res.send = (body: any) => {
+          try {
+            console.log("📤 [MCP DEBUG] Outgoing response (send):", body?.toString?.() ?? body);
+          } catch (e) {
+            console.log("📤 [MCP DEBUG] Outgoing response (send) (non-serializable)");
+          }
+          return originalSend(body);
+        };
+
+        // Also capture status codes being set
+        const originalStatus = res.status.bind(res);
+        res.status = (code: any) => {
+          console.log("📡 [MCP DEBUG] HTTP status being set:", code);
+          return originalStatus(code);
+        };
+
+        const originalWrite = res.write.bind(res);
+        const originalEnd = res.end.bind(res);
+        const originalWriteHead = res.writeHead.bind(res);
+
+        let chunks: Buffer[] = [];
+
+        res.writeHead = (...args: any[]) => {
+          try {
+            console.log("📡 [MCP DEBUG] writeHead called with:", args);
+          } catch {}
+          return originalWriteHead(...args);
+        };
+
+        res.write = (chunk: any, encoding?: any, cb?: any) => {
+          try {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding || "utf8");
+            chunks.push(buffer);
+          } catch {}
+          return originalWrite(chunk, encoding, cb);
+        };
+
+        res.end = (chunk?: any, encoding?: any, cb?: any) => {
+          try {
+            if (chunk) {
+              const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding || "utf8");
+              chunks.push(buffer);
+            }
+
+            const body = Buffer.concat(chunks).toString("utf8");
+            console.log("📤 [MCP DEBUG] Outgoing response body:", body);
+            console.log("📡 [MCP DEBUG] Final statusCode:", res.statusCode);
+            console.log("📡 [MCP DEBUG] Final headers:", res.getHeaders());
+          } catch (e) {
+            console.log("📤 [MCP DEBUG] Outgoing response (non-serializable or error)");
+          }
+
+          return originalEnd(chunk, encoding, cb);
+        };
+
+        // ----- END MCP DEBUG MIDDLEWARE -----
+
         await sessionTransport.transport.handleRequest(req, res, mcpRequest);
         console.log(`✅ [MCP Session] transport.handleRequest() completed`);
       } catch (error: any) {
@@ -979,141 +886,41 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
 
   // Cleanup old session transports (more than 1 hour idle)
   const cleanupOldTransports = async () => {
-    const oneHourAgo = Date.now() - 60 * 60 * 1000;
-    for (const [sessionId, sessionTransport] of sessionTransports.entries()) {
-      if (sessionTransport.lastUsed.getTime() < oneHourAgo) {
-        console.log(`🧹 [MCP Session] Cleaning up idle session: ${sessionId}`);
-        try {
-          await sessionTransport.transport.close();
-          await sessionTransport.server.close();
-        } catch (e) {
-          console.warn(`Warning: Failed to close transport/server for session ${sessionId}:`, e);
+    try {
+      const now = Date.now();
+      const maxIdleMs = 60 * 60 * 1000; // 1 hour
+
+      let cleaned = 0;
+      for (const [sessionId, session] of sessionTransports.entries()) {
+        if (now - session.lastUsed.getTime() > maxIdleMs) {
+          try {
+            await session.transport.close();
+            await session.server.close();
+          } catch (error) {
+            console.warn(
+              `⚠️ [MCP Session] Failed to close idle session ${sessionId} during cleanup:`,
+              error
+            );
+          }
+          sessionTransports.delete(sessionId);
+          cleaned++;
         }
-        sessionTransports.delete(sessionId);
       }
+
+      if (cleaned > 0) {
+        console.log(`🧹 [MCP Session] Cleaned up ${cleaned} idle session transport(s)`);
+      }
+    } catch (error) {
+      console.error('❌ [MCP Session] Error during session cleanup:', error);
     }
   };
 
-  // Clean up every 30 minutes
-  setInterval(
-    async () => {
-      try {
-        await cleanupOldTransports();
-      } catch (e) {
-        console.error('Error during session cleanup:', e);
-      }
-    },
-    30 * 60 * 1000
-  );
-
-  // Dynamic MCP routing middleware - only handles potential MCP tool execution paths
-  router.use(/.*/, (req: any, res: any, next: any) => {
-    const agentId = req.agentId;
-    const requestId = req.requestId || Math.random().toString(36).substr(2, 9);
-
-    const normalizedPath = typeof req.path === 'string' && req.path.length > 0 ? req.path : '/';
-
-    const oauthExactPaths = new Set(['/authorize', '/token', '/register', '/revoke']);
-    const oauthPrefixPaths = ['/oauth/', '/.well-known/'];
-
-    const isOAuthPath =
-      oauthExactPaths.has(normalizedPath) ||
-      oauthPrefixPaths.some(prefix => normalizedPath.startsWith(prefix));
-
-    if (isOAuthPath) {
-      console.log(
-        `🔄 [Dynamic MCP] [${requestId}] OAuth flow path ${req.method} ${normalizedPath} - delegating`
-      );
-      return next();
-    }
-
-    // Check if this is an MCP-specific path that this router should handle
-    const mcpPaths = [
-      '/', // MCP protocol endpoint
-      '/health', // Health check
-      '/tools', // Tool listing/execution
-      '/mcp', // MCP-specific endpoints
-      '/resources', // MCP resources
-      '/prompts', // MCP prompts
-    ];
-
-    const isMCPPath = mcpPaths.some(path => {
-      if (path === '/') return normalizedPath === '/';
-      return normalizedPath.startsWith(path);
+  // Run cleanup every 15 minutes
+  setInterval(() => {
+    cleanupOldTransports().catch(err => {
+      console.error('❌ [MCP Session] Unhandled error in cleanup interval:', err);
     });
+  }, 15 * 60 * 1000);
 
-    // If this isn't an MCP path, don't handle it - let it pass through to other routers
-    if (!isMCPPath) {
-      console.log(
-        `🔄 [Dynamic MCP] [${requestId}] Non-MCP path: ${req.method} ${req.path} - passing through`
-      );
-      return next();
-    }
-
-    // For MCP paths, check if we have an agent resolved
-    if (!agentId && req.path !== '/health') {
-      console.log(
-        `❌ [Dynamic MCP] [${requestId}] No agent resolved for MCP path: ${req.method} ${req.path}`
-      );
-      setCORSHeaders(res, req);
-      return res.status(404).json({
-        error: 'agent_not_resolved',
-        message: 'Agent not resolved for this subdomain',
-      });
-    }
-
-    // Try to handle with RemoteAccessService MCP router for tool/resource paths
-    if (
-      req.path.startsWith('/tools') ||
-      req.path.startsWith('/mcp') ||
-      req.path.startsWith('/resources') ||
-      req.path.startsWith('/prompts')
-    ) {
-      console.log(
-        `📨 [Dynamic MCP] [${requestId}] Routing MCP path ${req.method} ${req.path} to agent: ${agentId}`
-      );
-
-      try {
-        const remoteAccessService = container.resolve('RemoteAccessService') as any;
-        const handled = remoteAccessService.handleMCPRequest(agentId, req, res, next);
-
-        if (handled) {
-          console.log(
-            `✅ [Dynamic MCP] [${requestId}] Request handled by agent MCP router: ${agentId}`
-          );
-          return; // Request was handled by MCP router
-        }
-
-        console.log(
-          `❌ [Dynamic MCP] [${requestId}] Agent MCP router could not handle: ${req.method} ${req.path}`
-        );
-      } catch (error) {
-        console.error(`🚨 [Dynamic MCP] [${requestId}] Error handling MCP request:`, error);
-      }
-    }
-
-    // Continue to other handlers (like the existing MCP protocol handlers or 404)
-    next();
-  });
-
-  // Add simple 404 handler to match Notion's format
-  router.use(/.*/, (req: any, res: any) => {
-    // Set headers to match Notion's server exactly
-    res.set({
-      'Content-Type': 'text/plain; charset=UTF-8',
-      'Access-Control-Expose-Headers': 'Mcp-Session-Id',
-    });
-
-    res.status(404).send('404 Not Found');
-  });
-
-  console.log('✅ [MCP Router] Clean MCP router created with API key authentication');
   return router;
 }
-
-/**
- * Create OAuth auth handler for mounting at app level
- */
-// DEPRECATED: createMCPAuthHandler removed - replaced by per-agent Express apps with OAuth
-// OAuth endpoints are now handled by RemoteAccessService per-agent Express apps
-// Each agent gets its own dedicated Express app with proper OAuth configuration

@@ -313,6 +313,22 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
               metadata: result._meta,
             });
 
+            // 🚀 NEW: best-effort initial frame capture so app streams behave like browser streams
+            try {
+              await this.desktopService.captureAppFrame({
+                agentId: context.agentId,
+                sessionId: context.sessionId,
+                streamId,
+                bundleId: resolvedBundleId,
+                windowId: window.id,
+              });
+            } catch (captureError) {
+              console.warn(
+                '⚠️ [AppOpenApplication] Failed to capture initial frame for app stream:',
+                captureError
+              );
+            }
+
             await streamControllerService.annotateStreamAction({
               agentId: context.agentId,
               sessionId: context.sessionId,

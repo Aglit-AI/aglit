@@ -70,6 +70,12 @@ class MCPRouterManager {
 
     const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
+    // 🔑 Ensure OAuthCredentialService is registered before resolving DynamicClientRegistry
+    if (!container.isRegistered('OAuthCredentialService')) {
+      const { OAuthCredentialService } = await import('../services/remote/oauth-credential-service.js');
+      container.registerSingleton('OAuthCredentialService', OAuthCredentialService);
+    }
+
     let dynamicClientRegistry: any;
     if (container.isRegistered('DynamicClientRegistry')) {
       dynamicClientRegistry = container.resolve('DynamicClientRegistry');
@@ -77,6 +83,7 @@ class MCPRouterManager {
       dynamicClientRegistry = container.resolve(DynamicClientRegistry);
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
     }
+
 
     let storageManager: any;
     if (container.isRegistered('StorageManager')) {
@@ -87,9 +94,7 @@ class MCPRouterManager {
     }
 
     const oauthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
-    if (typeof (oauthProvider as any).initialize === 'function') {
-      await oauthProvider.initialize();
-    }
+    await oauthProvider.initialize();
     container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
   }
 }

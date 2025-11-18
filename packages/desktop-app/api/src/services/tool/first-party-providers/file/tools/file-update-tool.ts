@@ -12,13 +12,16 @@ import {
   resolveAbsoluteFilePath,
 } from './file-tool-utils';
 
+type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
+
 interface FileUpdateArgs {
   file_path: string;
-  content: string;
+  content?: string;
   line_numbers?: number[];
   start_line?: number;
   end_line?: number;
   terminal_id?: string;
+  mode?: FileUpdateMode;
 }
 
 export class FileUpdateTool {
@@ -31,17 +34,20 @@ export class FileUpdateTool {
   }
 
   get description(): string {
-    return `Replace a contiguous range of lines inside an existing file.
+    return `Update, delete, or insert lines inside an existing file.
 
 Usage:
 - Provide \`file_path\` (absolute or relative to the terminal working directory).
-- Specify the replacement lines via \`content\`.
 - Identify the target span with either \`start_line\`/\`end_line\` or \`line_numbers: [start, end]\` (1-indexed, inclusive).
-- The tool rewrites only the selected block and returns a unified diff for quick review.`;
+- Control behavior via optional \`mode\`:
+  - Omit or set to \`"replace"\` to overwrite the range with \`content\`.
+  - Use \`"delete"\` to remove the selected range without providing \`content\`.
+  - Use \`"insert_after"\` to insert \`content\` immediately after the selected range.
+- The tool rewrites only the affected block and returns a unified diff for quick review.`;
   }
 
   get shortDescription(): string {
-    return 'Replace specific lines in a file and show a diff';
+    return 'Update, delete, or insert lines in a file and show a diff';
   }
 
   get categories(): string[] {
@@ -62,11 +68,19 @@ Usage:
         },
         content: {
           type: 'string',
-          description: 'Replacement text that will occupy the specified line range.',
+          description:
+            'Text to apply to the selected range. Required for "replace" and "insert_after" modes; optional for "delete".',
+        },
+        mode: {
+          type: 'string',
+          description:
+            'How to apply content to the selected range: "replace" (default), "delete", or "insert_after".',
+          enum: ['replace', 'delete', 'insert_after'],
         },
         line_numbers: {
           type: 'array',
-          description: 'Two-element array: [startLine, endLine]. If a single value is provided, endLine defaults to startLine.',
+          description:
+            'Two-element array: [startLine, endLine]. If a single value is provided, endLine defaults to startLine.',
           items: {
             type: 'number',
           },
@@ -75,11 +89,13 @@ Usage:
         },
         start_line: {
           type: 'number',
-          description: '1-indexed start line. Use along with end_line when you prefer named fields.',
+          description:
+            '1-indexed start line. Use along with end_line when you prefer named fields.',
         },
         end_line: {
           type: 'number',
-          description: '1-indexed end line (inclusive). Defaults to start_line when omitted.',
+          description:
+            '1-indexed end line (inclusive). Defaults to start_line when omitted.',
         },
         terminal_id: {
           type: 'string',
@@ -87,7 +103,7 @@ Usage:
             'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
         },
       },
-      required: ['file_path', 'content'],
+      required: ['file_path'],
     };
   }
 
@@ -98,9 +114,24 @@ Usage:
     if (typeof args.file_path !== 'string' || !args.file_path.trim()) {
       throw new Error('file_path is required and must be a non-empty string.');
     }
-    if (typeof args.content !== 'string') {
-      throw new Error('content is required and must be a string.');
+
+    const mode: FileUpdateMode =
+      args.mode === 'delete' || args.mode === 'insert_after' || args.mode === 'replace'
+        ? args.mode
+        : 'replace';
+
+    if (args.mode && mode !== args.mode) {
+      throw new Error('mode must be one of "replace", "delete", or "insert_after" when provided.');
     }
+
+    if (mode !== 'delete' && typeof args.content !== 'string') {
+      throw new Error('content is required and must be a string unless mode is "delete".');
+    }
+
+    if (mode === 'delete' && args.content !== undefined && typeof args.content !== 'string') {
+      throw new Error('content must be a string when provided.');
+    }
+
     if (args.line_numbers && !Array.isArray(args.line_numbers)) {
       throw new Error('line_numbers must be an array when provided.');
     }
@@ -116,6 +147,11 @@ Usage:
 
     try {
       this.validateArgs(args);
+
+      const mode: FileUpdateMode =
+        args.mode === 'delete' || args.mode === 'insert_after' || args.mode === 'replace'
+          ? args.mode
+          : 'replace';
 
       const { sessionId, terminalId } = await ensureTerminalSessionForFileOps(
         terminalService,
@@ -167,11 +203,34 @@ Usage:
       const replaced = workingLines.slice(startIndex, endIndex + 1);
       const after = workingLines.slice(endIndex + 1);
 
-      const replacementNormalized = args.content.replace(/\r\n/g, '\n');
-      const replacementLines =
-        replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
+      let replacementLines: string[] = [];
+      if (mode !== 'delete') {
+        const replacementNormalized = (args.content ?? '').replace(/\r\n/g, '\n');
+        replacementLines =
+          replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
+      }
 
-      const updatedLines = [...before, ...replacementLines, ...after];
+      let updatedLines: string[];
+      let removedForDiff: string[];
+      let addedForDiff: string[];
+
+      if (mode === 'delete') {
+        // Remove the selected range entirely
+        updatedLines = [...before, ...after];
+        removedForDiff = replaced;
+        addedForDiff = [];
+      } else if (mode === 'insert_after') {
+        // Keep the selected range and insert new content after it
+        updatedLines = [...before, ...replaced, ...replacementLines, ...after];
+        removedForDiff = [];
+        addedForDiff = replacementLines;
+      } else {
+        // Default: replace the range with new content
+        updatedLines = [...before, ...replacementLines, ...after];
+        removedForDiff = replaced;
+        addedForDiff = replacementLines;
+      }
+
       let updatedNormalized = updatedLines.join('\n');
       const originalEndedWithNewline = normalizedOriginal.endsWith('\n');
       if (originalEndedWithNewline && !updatedNormalized.endsWith('\n') && updatedNormalized.length > 0) {
@@ -187,12 +246,24 @@ Usage:
       const bytesAfter = Buffer.byteLength(finalOutput, 'utf8');
       const diff = this.buildUnifiedDiff(
         absolutePath,
-        startLine,
-        replaced,
-        replacementLines
+        mode === 'insert_after' ? endLine + 1 : startLine,
+        removedForDiff,
+        addedForDiff
       );
       const fence = 'diff';
-      const summary = `Updated lines ${startLine}-${endLine} in \`${absolutePath}\``;
+
+      const baseSummaryPath = `\`${absolutePath}\``;
+      let summary: string;
+      if (mode === 'delete') {
+        summary = `Deleted lines ${startLine}-${endLine} in ${baseSummaryPath}`;
+      } else if (mode === 'insert_after') {
+        const insertedCount = addedForDiff.length;
+        const linesLabel = insertedCount === 1 ? 'line' : 'lines';
+        summary = `Inserted ${insertedCount} ${linesLabel} after line ${endLine} in ${baseSummaryPath}`;
+      } else {
+        summary = `Updated lines ${startLine}-${endLine} in ${baseSummaryPath}`;
+      }
+
       const formatHint = inferTextFormatFromPath(absolutePath);
       const changeId = `update-${Date.now()}`;
 
@@ -219,6 +290,7 @@ Usage:
             format: formatHint,
             metadata: {
               operation: 'file_update',
+              mode,
               lineStart: startLine,
               lineEnd: endLine,
               originalLineCount: replaced.length,
@@ -235,7 +307,7 @@ Usage:
       };
 
       console.log(
-        `✅ [FileUpdateTool:${executionId}] Updated lines ${startLine}-${endLine} in ${absolutePath}`
+        `✅ [FileUpdateTool:${executionId}] ${summary.replace(/`/g, '')}`
       );
 
       // Flush terminal session backlog to ensure persistence after file update
@@ -269,7 +341,10 @@ Usage:
     }
   }
 
-  private resolveLineRange(args: FileUpdateArgs, totalLines: number): { startLine: number; endLine: number } {
+  private resolveLineRange(args: FileUpdateArgs, totalLines: number): {
+    startLine: number;
+    endLine: number;
+  } {
     let startLine: number | undefined;
     let endLine: number | undefined;
 

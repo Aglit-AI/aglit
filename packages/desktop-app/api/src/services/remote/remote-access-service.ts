@@ -6,19 +6,19 @@ import type { Application } from 'express';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import { inject, singleton } from 'tsyringe';
+import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
+import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { SystemSettingsService } from '../system-settings-service';
-import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../core/oauth-storage-schema';
+import { SystemSettingsService } from '../system-settings-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
-import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
-import { TunnelProvider, TryCloudflareTunnelProvider } from './tunnel-providers';
+import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -2578,13 +2578,19 @@ export class RemoteAccessService extends EventEmitter {
         return true;
       }
 
-      // Import required modules
       const { container } = await import('tsyringe');
       const { ApiKeyOAuthProvider } = await import('../auth/api-key-oauth-provider');
       const { mcpAuthRouter } = await import('@modelcontextprotocol/sdk/server/auth/router.js');
 
       // Ensure required OAuth dependencies are registered before proceeding
       const apiKeyService = container.resolve('ApiKeyService') as any;
+
+      // 🔑 Ensure OAuthCredentialService is registered before resolving DynamicClientRegistry
+      if (!container.isRegistered('OAuthCredentialService')) {
+        const { OAuthCredentialService } = await import('../remote/oauth-credential-service');
+        container.registerSingleton('OAuthCredentialService', OAuthCredentialService);
+      }
+
       let dynamicClientRegistry: any;
       if (container.isRegistered('DynamicClientRegistry')) {
         dynamicClientRegistry = container.resolve('DynamicClientRegistry');
@@ -2595,6 +2601,7 @@ export class RemoteAccessService extends EventEmitter {
         verboseLog('✅ [Agent Router] Registered DynamicClientRegistry singleton on demand');
       }
 
+
       let oauthProvider: any;
       if (container.isRegistered('ApiKeyOAuthProvider')) {
         oauthProvider = container.resolve('ApiKeyOAuthProvider');
@@ -2604,12 +2611,11 @@ export class RemoteAccessService extends EventEmitter {
           dynamicClientRegistry,
           this.storageManager
         );
-        if (typeof oauthProvider.initialize === 'function') {
-          await oauthProvider.initialize();
-        }
+        await oauthProvider.initialize();
         container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
         verboseLog('✅ [Agent Router] Registered ApiKeyOAuthProvider singleton on demand');
       }
+      await oauthProvider.initialize();
 
       // Create OAuth router with agent's specific subdomain URL
       // The baseUrl should be the subdomain root (OAuth router mounted at root)
