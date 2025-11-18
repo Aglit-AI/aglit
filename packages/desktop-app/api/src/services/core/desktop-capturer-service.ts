@@ -1,11 +1,11 @@
-import { singleton, container } from 'tsyringe';
 import { exec, execFile } from 'child_process';
 import { nativeImage, type NativeImage, type Screen } from 'electron';
-import { promisify } from 'util';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import sharp from 'sharp';
+import { container, singleton } from 'tsyringe';
+import { promisify } from 'util';
 
 import { enumerateWindows } from './window-enumerator';
 
@@ -1328,10 +1328,6 @@ export class DesktopCapturerService {
       height?: number;
     }
   ): Promise<void> {
-    if (!this.desktopCapturer) {
-      throw new Error('Desktop capturer not initialized');
-    }
-
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
     const derivedWidth = options?.width ?? windowInfo.bounds?.width ?? 0;
@@ -1340,6 +1336,22 @@ export class DesktopCapturerService {
     const height = derivedHeight > 0 ? Math.round(derivedHeight) : 0;
 
     verboseLog(`📸 [DesktopCapturerService] Capturing screenshot to ${outputPath}`, windowInfo);
+
+    // 🔁 NEW BEHAVIOUR:
+    // If we're not in an Electron context, use CLI fallback directly instead of throwing.
+    if (!this.desktopCapturer || !this.isElectronContext) {
+      const cliBuffer = await this.captureWindowBufferViaCli(windowInfo, format, quality);
+      if (cliBuffer) {
+        await fs.writeFile(outputPath, cliBuffer);
+        verboseLog(
+          `✅ [DesktopCapturerService] CLI-only window screenshot saved: ${outputPath} (${cliBuffer.length} bytes)`
+        );
+        return;
+      }
+      throw new Error(
+        'Desktop capturer not initialized and CLI window capture failed or is unavailable'
+      );
+    }
 
     try {
       const matchWindowSource = (
@@ -1458,6 +1470,7 @@ export class DesktopCapturerService {
     }
   }
 
+
   /**
    * Capture a single screenshot of a display and save to file
    * This is a one-shot operation, not a continuous capture
@@ -1472,10 +1485,6 @@ export class DesktopCapturerService {
       height?: number;
     }
   ): Promise<void> {
-    if (!this.desktopCapturer) {
-      throw new Error('Desktop capturer not initialized');
-    }
-
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
     const width = options?.width && options.width > 0 ? Math.round(options.width) : 0;
@@ -1493,6 +1502,22 @@ export class DesktopCapturerService {
     verboseLog(
       `📸 [DesktopCapturerService] Capturing screenshot of display ${logDisplayLabel} to ${outputPath}`
     );
+
+    // 🔁 NEW BEHAVIOUR:
+    // If we're not in an Electron context, use CLI fallback directly instead of throwing.
+    if (!this.desktopCapturer || !this.isElectronContext) {
+      const cliBuffer = await this.captureDisplayBufferViaCli(displayId, format, quality);
+      if (cliBuffer) {
+        await fs.writeFile(outputPath, cliBuffer);
+        verboseLog(
+          `✅ [DesktopCapturerService] CLI-only display screenshot saved: ${outputPath} (${cliBuffer.length} bytes)`
+        );
+        return;
+      }
+      throw new Error(
+        `Desktop capturer not initialized and CLI display capture failed or is unavailable for display ${logDisplayLabel}`
+      );
+    }
 
     try {
       // Get screen sources
@@ -1546,6 +1571,7 @@ export class DesktopCapturerService {
       throw error;
     }
   }
+
 
   private async encodeScreenshotWithSizeLimit(
     thumbnail: NativeImage,

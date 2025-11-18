@@ -1,20 +1,20 @@
 import { exec, spawnSync } from 'child_process';
 import { randomBytes, randomInt } from 'crypto';
 import * as dotenv from 'dotenv';
-import log from 'electron-log/main';
 import type { WebContents } from 'electron';
+import log from 'electron-log/main';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import * as http from 'http';
 import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
-import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
+import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
@@ -328,13 +328,11 @@ import {
   DesktopService,
   DynamicClientRegistry,
   EvaluationStorageService,
-  LiveStreamEventStore,
-  StreamStateRepository,
   killProviderInvocation,
+  LiveStreamEventStore,
   OAuthCredentialService,
   OAuthManager,
   PdfConversionService,
-  PerformanceMetricsService,
   RemoteAccessService,
   RouteRegistry,
   SessionManager,
@@ -343,6 +341,7 @@ import {
   setupCSRFMiddleware,
   startRemoteAccessServer,
   StorageManager,
+  StreamStateRepository,
   SubscriptionService,
   SystemSettingsService,
   TaskSchedulerService,
@@ -355,7 +354,7 @@ import {
   VmRemoteExecutionService,
   VMService,
   VmTunnelManager,
-  WarmSessionManager,
+  WarmSessionManager
 } from '../api/src';
 
 import { ProviderInvocationService } from '../api/src/services/provider/provider-invocation-service';
@@ -668,15 +667,15 @@ import { RSAKeyManagerService } from '../api/src';
 import { ToolApprovalService } from '../api/src/services/agent/tool-approval-service';
 
 // Live stream orchestration
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { LiveStreamControllerService } from '../api/src/services/live-stream/live-stream-controller-service';
 import {
-  getActiveProviderInvocations,
   emitEventToSession,
-  removePersistedInvocationsForSession,
+  getActiveProviderInvocations,
   killProcessBySessionId,
+  removePersistedInvocationsForSession,
   waitForSessionCompletion,
 } from '../api/src/services/session/session-orchestrator-service';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
 // Load environment variables from project root
 // Find project root by looking for package.json

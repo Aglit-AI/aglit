@@ -1,12 +1,12 @@
 import { SessionHistoryQuery } from '@aglit-ai/types';
 import { Request, Response } from 'express';
-import { SessionsService } from '../services/sessions-service';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { transcribeAudio, isWhisperAvailable } from '../services/whisper-bridge';
 import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
 import multer from 'multer';
+import * as os from 'os';
+import * as path from 'path';
+import { SessionsService } from '../services/sessions-service';
+import { isWhisperAvailable, transcribeAudio } from '../services/whisper-bridge';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionHistoryRouterDependencies {
   sessionHistoryService: SessionsService;
@@ -471,48 +471,30 @@ export function createSessionHistoryRouter(
    */
   const logUserActionHandler = async (req: Request, res: Response) => {
     try {
-      const { sessionId } = req.params;
-      const { agentId, action, arguments: actionArgs, description } = req.body;
+      const { sessionId, agentId, action, arguments: args, description } = req.body;
 
-      if (!agentId) {
-        res.status(400).json({
-          success: false,
-          error: 'agentId is required',
-        });
+      if (!sessionId || !agentId || !action) {
+        res.status(400).json({ error: 'Missing required fields: sessionId, agentId, action' });
         return;
       }
 
-      if (!action || typeof action !== 'string') {
-        res.status(400).json({
-          success: false,
-          error: 'action is required and must be a string',
-        });
-        return;
-      }
+      // ✅ Ensure the session folder + conversation.jsonl exist
+      await sessionHistoryService.ensureSessionExists(agentId, sessionId);
 
-      // Log the user action to the session
       await sessionHistoryService.logUserAction(sessionId, agentId, {
         action,
-        arguments: actionArgs || {},
-        description: description || null,
+        arguments: args ?? {},
+        description: description ?? null,
         timestamp: new Date(),
       });
 
-      res.json({
-        success: true,
-        message: 'User action logged successfully',
-      });
-    } catch (error: any) {
-      console.error(
-        `❌ [SessionHistoryRouter] Failed to log user action for session ${req.params.sessionId}:`,
-        error
-      );
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to log user action',
-      });
+      res.json({ success: true });
+    } catch (error) {
+      console.error('❌ [SessionHistoryRouter] Failed to log user action:', error);
+      res.status(500).json({ error: 'Failed to log user action' });
     }
   };
+
 
   /**
    * POST /sessions/:sessionId/user-message
@@ -520,47 +502,29 @@ export function createSessionHistoryRouter(
    */
   const logUserMessageHandler = async (req: Request, res: Response) => {
     try {
-      const { sessionId } = req.params;
-      const { agentId, content, metadata } = req.body;
+      const { sessionId, agentId, content, metadata } = req.body;
 
-      if (!agentId) {
-        res.status(400).json({
-          success: false,
-          error: 'agentId is required',
-        });
+      if (!sessionId || !agentId || !content) {
+        res.status(400).json({ error: 'Missing required fields: sessionId, agentId, content' });
         return;
       }
 
-      if (!content || typeof content !== 'string') {
-        res.status(400).json({
-          success: false,
-          error: 'content is required and must be a string',
-        });
-        return;
-      }
+      // ✅ Ensure the session folder + conversation.jsonl exist
+      await sessionHistoryService.ensureSessionExists(agentId, sessionId);
 
-      // Log the user message to the session
       await sessionHistoryService.logUserMessage(sessionId, agentId, {
         content,
         timestamp: new Date(),
-        metadata: metadata || {},
+        metadata: metadata ?? {},
       });
 
-      res.json({
-        success: true,
-        message: 'User message logged successfully',
-      });
-    } catch (error: any) {
-      console.error(
-        `❌ [SessionHistoryRouter] Failed to log user message for session ${req.params.sessionId}:`,
-        error
-      );
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to log user message',
-      });
+      res.json({ success: true });
+    } catch (error) {
+      console.error('❌ [SessionHistoryRouter] Failed to log user message:', error);
+      res.status(500).json({ error: 'Failed to log user message' });
     }
   };
+
 
   // Register routes
   baseRouter.registerRoutes([
