@@ -53,7 +53,7 @@ export class DesktopService {
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
     @inject(delay(() => LiveStreamControllerService))
     liveStreamControllerService?: LiveStreamControllerService,
-    desktopCapturerService?: DesktopCapturerService,
+    @inject(delay(() => DesktopCapturerService)) desktopCapturerService?: DesktopCapturerService,
     @inject(delay(() => StreamStateRepository)) liveStreamStateService?: StreamStateRepository
   ) {
     this.storageManager = storageManager;
