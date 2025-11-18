@@ -89,7 +89,7 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     label: 'App Tool Builder',
     sessionContext: join([
       '# App Tool Builder Context',
-      'Build macOS automation tools using a `main.actions` plan plus `metadata.json` (bundle ID, auth hints, schema). Prefer AppleScript when available, but always back it up with desktop primitives like `1p_app_click`, `1p_app_type`, and `1p_desktop_visual_analysis` for discovery.',
+      'Build macOS automation tools using a `main.actions` plan plus `metadata.json` (bundle ID, auth hints, schema). Prefer AppleScript when available, but always back it up with desktop primitives like `1p_app_click` and `1p_app_type` for discovery.',
       'Document how coordinates were captured, note any accessibility requirements, and version the tool directory with git so commit SHAs can be referenced when calling `create_app_tool` or `update_app_tool`. Highlight risks (window focus, permissions, etc.) before execution.',
     ]),
     defaultInitialMessage:

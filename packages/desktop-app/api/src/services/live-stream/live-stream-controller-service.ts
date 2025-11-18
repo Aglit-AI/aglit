@@ -27,7 +27,7 @@ type StreamStatus = 'running' | 'ended' | 'error';
 
 import type { LiveStreamType } from '@aglit-ai/types';
 
-export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal';
+export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
 export type ReplayStreamType = LiveStreamType;
 
 export interface ReplaySnapshotOptions {
@@ -121,6 +121,10 @@ class TerminalStreamMetadataController extends BaseStreamController {
   readonly type: ManagedStreamType = 'terminal';
 }
 
+class FileStreamMetadataController extends BaseStreamController {
+  readonly type: ManagedStreamType = 'file';
+}
+
 interface AnnotateParams {
   agentId?: string | null;
   sessionId?: string | null;
@@ -170,6 +174,7 @@ export class LiveStreamControllerService {
     this.registerController(new DesktopStreamMetadataController(this.streamStateRepository));
     this.registerController(new AppStreamMetadataController(this.streamStateRepository));
     this.registerController(new TerminalStreamMetadataController(this.streamStateRepository));
+    this.registerController(new FileStreamMetadataController(this.streamStateRepository));
   }
 
   registerController(controller: StreamController): void {
@@ -195,7 +200,7 @@ export class LiveStreamControllerService {
     }
 
     // Debug logging to detect duplicate publications
-    if (event.type === 'terminal_stream_data') {
+    if (event.type === 'terminal') {
       const framePreview =
         event.frame && event.frame.length > 0
           ? event.frame.length > 50
@@ -217,37 +222,30 @@ export class LiveStreamControllerService {
     }
 
     // Persist stream content immediately (with throttling to prevent excessive writes)
-    if (event.streamId) {
-      if (event.type === 'browser_stream_frame' || event.type === 'browser_stream_begin') {
-        await this.persistVisualStreamFrameContinuously(
-          agentId,
-          sessionId,
-          event.streamId,
-          'browser'
-        );
-      } else if (event.type === 'desktop_stream_frame' || event.type === 'desktop_stream_begin') {
-        await this.persistVisualStreamFrameContinuously(
-          agentId,
-          sessionId,
-          event.streamId,
-          'desktop'
-        );
-      } else if (event.type === 'app_stream_frame' || event.type === 'app_stream_begin') {
-        await this.persistVisualStreamFrameContinuously(agentId, sessionId, event.streamId, 'app');
-      } else if (event.type === 'terminal_stream_data') {
-        await this.persistTerminalBacklogContinuously(agentId, sessionId, event.streamId);
+    if (event.streamId && event.type) {
+      // Determine stream type from event type or infer from streamId
+      const visualStreamTypes: ManagedStreamType[] = ['browser', 'desktop', 'app'];
+      let streamType: ManagedStreamType | null = null;
+
+      if (visualStreamTypes.includes(event.type as ManagedStreamType) ||
+          event.type === 'terminal' ||
+          event.type === 'file') {
+        streamType = event.type as ManagedStreamType;
       } else if (event.type === 'live_stream_action') {
-        // When annotations are broadcast, trigger continuous persistence for visual streams
-        // This ensures frontend gets updated frames after tool annotations
-        const streamType = this.inferStreamType(event.streamId);
-        if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app') {
-          await this.persistVisualStreamFrameContinuously(
-            agentId,
-            sessionId,
-            event.streamId,
-            streamType
-          );
-        }
+        // For annotation events, infer stream type from streamId
+        streamType = this.inferStreamType(event.streamId);
+      }
+
+      // Persist based on stream type
+      if (streamType && visualStreamTypes.includes(streamType)) {
+        await this.persistVisualStreamFrameContinuously(
+          agentId,
+          sessionId,
+          event.streamId,
+          streamType as 'browser' | 'desktop' | 'app'
+        );
+      } else if (streamType === 'terminal') {
+        await this.persistTerminalBacklogContinuously(agentId, sessionId, event.streamId);
       }
     }
 
@@ -255,15 +253,15 @@ export class LiveStreamControllerService {
       const activeSessions = getActiveProviderInvocations();
       const session = activeSessions.find(s => s.sessionId === sessionId);
 
-      if (event.type === 'terminal_stream_data') {
-        console.log(`[LiveStreamControllerService] Looking up session for terminal event:`, {
-          sessionId,
-          foundSession: !!session,
-          sessionStreamId: session?.streamId,
-          activeSessionsCount: activeSessions.length,
-          activeSessionIds: activeSessions.map(s => ({ sid: s.sessionId, streamId: s.streamId })),
-        });
-      }
+      // if (event.type === 'terminal_stream_data') {
+      //   console.log(`[LiveStreamControllerService] Looking up session for terminal event:`, {
+      //     sessionId,
+      //     foundSession: !!session,
+      //     sessionStreamId: session?.streamId,
+      //     activeSessionsCount: activeSessions.length,
+      //     activeSessionIds: activeSessions.map(s => ({ sid: s.sessionId, streamId: s.streamId })),
+      //   });
+      // }
 
       if (session) {
         const entry = getProviderInvocationEntry(session.streamId);
@@ -277,14 +275,14 @@ export class LiveStreamControllerService {
         const hasSubscribers = entry?.subscribers && entry.subscribers.size > 0;
         const hasWriteEvent = typeof entry?.writeEvent === 'function';
 
-        if (event.type === 'terminal_stream_data') {
-          console.log(`[LiveStreamControllerService] Emitting terminal event:`, {
-            streamId: session.streamId,
-            subscriberCount: entry?.subscribers?.size ?? 0,
-            hasWriteEvent,
-            willBroadcast: hasSubscribers ? 'subscribers' : hasWriteEvent ? 'writeEvent' : 'none',
-          });
-        }
+        // if (event.type === 'terminal_stream_data') {
+        //   console.log(`[LiveStreamControllerService] Emitting terminal event:`, {
+        //     streamId: session.streamId,
+        //     subscriberCount: entry?.subscribers?.size ?? 0,
+        //     hasWriteEvent,
+        //     willBroadcast: hasSubscribers ? 'subscribers' : hasWriteEvent ? 'writeEvent' : 'none',
+        //   });
+        // }
 
         if (entry?.writeEvent) {
           entry.writeEvent(eventPayload);
@@ -679,10 +677,10 @@ export class LiveStreamControllerService {
         metadata.terminalSessionId || // Prefer raw terminal ID from metadata
         terminalService.normalizeTerminalId(streamId); // Fallback: convert sanitized to raw
 
-      console.log(
-        `🔍 [LiveStreamControllerService] Terminal backlog persistence for ${streamId}:`,
-        { rawTerminalId, streamId }
-      );
+      // console.log(
+      //   `🔍 [LiveStreamControllerService] Terminal backlog persistence for ${streamId}:`,
+      //   { rawTerminalId, streamId }
+      // );
 
       const backlog = await terminalService.getTerminalBacklogSnapshot(
         rawTerminalId,
@@ -1889,7 +1887,7 @@ export class LiveStreamControllerService {
         continue;
       }
 
-      // Handle other stream types (browser, image_annotation, etc.)
+      // Handle other stream types (browser, image, video, etc.)
       const media = entry.media as Record<string, unknown> | null | undefined;
       const mediaPath =
         media &&
@@ -2305,26 +2303,12 @@ export class LiveStreamControllerService {
   }
 
   private resolveEventType(streamType: ReplayStreamType, status: StreamStatus): string {
-    if (streamType === 'terminal') {
-      return 'terminal_stream_stop';
+    // Simple stream types - no granular event types needed
+    if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app' || streamType === 'terminal') {
+      return streamType;
     }
-
-    const base =
-      streamType === 'browser'
-        ? 'browser_stream'
-        : streamType === 'desktop'
-          ? 'desktop_stream'
-          : streamType === 'app'
-            ? 'app_stream'
-            : 'live_stream';
-
-    if (status === 'ended') {
-      return `${base}_end`;
-    }
-    if (status === 'error') {
-      return `${base}_error`;
-    }
-    return `${base}_update`;
+    // For other types (file, image, video, etc.), return as-is
+    return streamType;
   }
 
   private buildStatusFrame(
@@ -2429,7 +2413,6 @@ export class LiveStreamControllerService {
       case 'app':
       case 'desktop':
       case 'terminal':
-      case 'image_annotation':
       case 'file':
       case 'image':
       case 'video':

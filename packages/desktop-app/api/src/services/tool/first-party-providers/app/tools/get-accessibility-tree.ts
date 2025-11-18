@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-service';
-import { DESKTOP_CATEGORIES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DESKTOP_CATEGORIES } from '../../desktop/constants';
 
 export class GetAccessibilityTreeTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
@@ -49,7 +49,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_app_visual_analysis`. If omitted, uses the focused or main window.',
+            'Optional window ID. If omitted, uses the focused or main window.',
         },
         maxDepth: {
           type: 'number',

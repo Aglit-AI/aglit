@@ -5,9 +5,9 @@
 
 import { AgentMemorySummary, CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
+import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentMemoryService } from '../../../agent/agent-memory-service';
-import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { SessionManager } from '../../../core/session-manager';
 import { SessionOrchestratorService } from '../../../session/session-orchestrator-service';
@@ -16,14 +16,14 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { ListMemoriesTool } from './tools/list-memories-tool';
-import { ViewMemoryTool } from './tools/view-memory-tool';
-import { UpdateMemoryTool } from './tools/update-memory-tool';
+import { BaseTool } from '../base-tool';
+import { CreateChatTool } from './tools/create-chat-tool';
 import { DeleteMemoryTool } from './tools/delete-memory-tool';
+import { ListMemoriesTool } from './tools/list-memories-tool';
 import { SpeakTool } from './tools/speak-tool';
 import { SuggestFollowUpTool } from './tools/suggest-followup-tool';
-import { CreateChatTool } from './tools/create-chat-tool';
-import { BaseTool } from '../base-tool';
+import { UpdateMemoryTool } from './tools/update-memory-tool';
+import { ViewMemoryTool } from './tools/view-memory-tool';
 
 @singleton()
 export class SystemToolsProvider {

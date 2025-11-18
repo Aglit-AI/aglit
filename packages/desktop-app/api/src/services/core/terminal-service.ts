@@ -1002,15 +1002,15 @@ export class TerminalService {
       return existingSession;
     }
 
-    console.log(
-      `🚀 [TerminalService] Creating new terminal: ${terminalId} (session: ${sessionId}, agent: ${normalizedAgentId})`
-    );
-    console.log(
-      `🔍 [TerminalService] Session options - profileId: ${profileId}, executionMode: ${executionMode}`
-    );
-    console.log(
-      `🔍 [TerminalService] Expected Session Sandbox ID: ${DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX}`
-    );
+    // console.log(
+    //   `🚀 [TerminalService] Creating new terminal: ${terminalId} (session: ${sessionId}, agent: ${normalizedAgentId})`
+    // );
+    // console.log(
+    //   `🔍 [TerminalService] Session options - profileId: ${profileId}, executionMode: ${executionMode}`
+    // );
+    // console.log(
+    //   `🔍 [TerminalService] Expected Session Sandbox ID: ${DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX}`
+    // );
 
     // Security override: Force isolation for Session Sandbox profile only
     let resolvedWorkingDirectory: string | undefined;
@@ -1327,12 +1327,12 @@ export class TerminalService {
 
       // Fire and forget any outstanding async operations (metadata writes, etc.)
       Promise.allSettled(asyncOperations).then(() => {
-        console.log(
-          `✅ [TerminalService] All async session operations completed for: ${sessionId}`
-        );
+        // console.log(
+        //   `✅ [TerminalService] All async session operations completed for: ${sessionId}`
+        // );
       });
 
-      console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
+      // console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
       return session;
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to create session: ${error}`);
@@ -2612,9 +2612,9 @@ This README is generated once per session and provides guidance for analyzing te
       throw new Error(`Session ${terminalId} is not active`);
     }
 
-    console.log(
-      `⌨️ [TerminalService] Sending input to terminal ${terminalId} (session: ${session.sessionId}): ${JSON.stringify(input)}`
-    );
+    // console.log(
+    //   `⌨️ [TerminalService] Sending input to terminal ${terminalId} (session: ${session.sessionId}): ${JSON.stringify(input)}`
+    // );
 
     try {
       const pty = this.ensurePty(session);
@@ -3611,12 +3611,12 @@ This README is generated once per session and provides guidance for analyzing te
     };
 
     // Debug logging to detect duplicate publications
-    if (event.type === 'terminal_stream_data' && event.frame) {
-      const framePreview =
-        event.frame.length > 50 ? event.frame.substring(0, 50) + '...' : event.frame;
-      console.log(
-        `[TerminalService] Publishing terminal_stream_data for ${context.streamId}: ${JSON.stringify(framePreview)}`
-      );
+    if (event.type === 'terminal' && event.frame) {
+      // const framePreview =
+      //   event.frame.length > 50 ? event.frame.substring(0, 50) + '...' : event.frame;
+      // console.log(
+      //   `[TerminalService] Publishing terminal for ${context.streamId}: ${JSON.stringify(framePreview)}`
+      // );
     }
 
     await this.liveStreamControllerService.publishEvent(
@@ -3711,7 +3711,7 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Publish batched chunk
     await this.publishTerminalEvent(session, {
-      type: 'terminal_stream_data',
+      type: 'terminal',
       frame: bufferedChunk,
       streamName: context.streamName,
       timestamp: Date.now(),
@@ -3754,7 +3754,7 @@ This README is generated once per session and provides guidance for analyzing te
     const bufferedChunk = this.streamChunkBuffers.get(terminalId);
     if (bufferedChunk && bufferedChunk.length > 0) {
       await this.publishTerminalEvent(session, {
-        type: 'terminal_stream_data',
+        type: 'terminal',
         frame: bufferedChunk,
         streamName: context.streamName,
         timestamp: Date.now(),
@@ -3786,7 +3786,7 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     await this.publishTerminalEvent(session, {
-      type: 'terminal_stream_stop',
+      type: 'terminal',
       frame,
       streamName: context.streamName,
       timestamp: Date.now(),

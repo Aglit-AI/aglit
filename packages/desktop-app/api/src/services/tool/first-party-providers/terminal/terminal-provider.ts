@@ -26,10 +26,7 @@ import {
 } from '../../tool-provider-types';
 import { DesktopService } from '../../../core/desktop-service';
 import { CloseTerminalTool } from './tools/close-terminal';
-import { FileUpdateTool } from './tools/file-update-tool';
-import { FileWriteTool } from './tools/file-write-tool';
 import { OpenTerminalTool } from './tools/open-terminal';
-import { ReadTool } from './tools/read-tool';
 import { TerminalSnapshotTool } from './tools/snapshot';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
@@ -59,12 +56,10 @@ export class TerminalProvider {
     });
 
     // Register all terminal tools dynamically, passing DesktopService to tools that need it
+    // Note: File operations (read, write, update) are now handled by the dedicated FileProvider
     this.registerTools([
       OpenTerminalTool,
       TypeTool,
-      ReadTool,
-      FileWriteTool,
-      FileUpdateTool,
       CloseTerminalTool,
       { class: ViewTerminalTool, params: [desktopService] },
       // Snapshot tool for session state recreation

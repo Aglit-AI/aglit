@@ -1,11 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { analyzeImageAttachment } from '../../common/capture-analysis-helper';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { ScreenVisionService, ScreenVisionPayload } from '../../../../vision/screen-vision-service';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
   webp: 'image/webp',
@@ -14,30 +14,83 @@ const FORMAT_MIME_TYPE: Record<string, string> = {
   jpeg: 'image/jpeg',
 };
 
+interface ScreenVisionAttachment {
+  indexPath: string;
+  sessionAssetUri?: string;
+  payload: ScreenVisionPayload;
+}
+
 @singleton()
-export class BrowserVisualAnalysisTool extends BaseBrowserTool {
+export class BrowserViewTool extends BaseBrowserTool {
+  private screenVisionService?: ScreenVisionService;
+
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
+  private getVisionService(): ScreenVisionService | null {
+    if (this.screenVisionService) {
+      return this.screenVisionService;
+    }
+    try {
+      this.screenVisionService = container.resolve(ScreenVisionService);
+      return this.screenVisionService;
+    } catch (error) {
+      console.warn('⚠️ [BrowserView] ScreenVisionService unavailable:', error);
+      return null;
+    }
+  }
+
+  private async generateVisionIndex(params: {
+    screenshotPath: string;
+    artifactPath: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<ScreenVisionAttachment | null> {
+    const service = this.getVisionService();
+    if (!service || !params.screenshotPath || !params.artifactPath) {
+      return null;
+    }
+    try {
+      const result = await service.analyzeScreenshot({
+        imagePath: params.screenshotPath,
+        outputDir: params.artifactPath,
+        metadata: params.metadata,
+      });
+      if (!result) {
+        return null;
+      }
+      return {
+        indexPath: result.indexPath,
+        sessionAssetUri: this.browserService.toSessionAssetUri(result.indexPath),
+        payload: result.payload,
+      };
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserView] Failed to generate vision index for ${params.screenshotPath}:`,
+        error
+      );
+      return null;
+    }
+  }
+
   get id(): string {
-    return '1p_browser_visual_analysis';
+    return '1p_browser_view';
   }
 
   get name(): string {
-    return '1p_browser_visual_analysis';
+    return '1p_browser_view';
   }
 
   get description(): string {
-    return 'Last-resort visual inspection for a browser tab. Only call this after DOM helpers (1p_browser_execute_javascript, accessibility parsing, trace/network data) cannot answer your question. This captures a screenshot and asks an LLM to describe it, so lean on scripted inspection first and treat this as a confirmation step for layout/visual issues.';
+    return 'Capture browser screenshot with visual element detection. Returns structured UI data (index.json) without AI analysis. Use this for fast snapshots when you need page captures and element coordinates but not LLM interpretation.';
   }
 
   get shortDescription(): string {
-    return 'Browser screenshot, analyzed cautiously';
+    return 'Browser screenshot with element detection';
   }
 
   get categories(): string[] {
-    return ['Browser', 'Screenshot', 'Visual Analysis'];
+    return ['Browser', 'Screenshot', 'View'];
   }
 
   get providerId(): string {
@@ -58,22 +111,13 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
           default: 'default',
         },
-        query: {
-          type: 'string',
-          description:
-            'What do you need to confirm from this screenshot? Example: "Is the LinkedIn composer visible at the top?" Be concise and specific.',
-        },
       },
-      required: ['query'],
+      required: [],
     };
   }
 
   validateArgs(args: any): void {
-    if (typeof args?.query !== 'string' || args.query.trim().length === 0) {
-      throw new Error(
-        'query is required and must describe the verification you need from the screenshot.'
-      );
-    }
+    // No strict validation needed for browserId
   }
 
   protected async executeWithBrowser(
@@ -81,7 +125,6 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
-    const query = typeof args?.query === 'string' ? args.query.trim() : undefined;
     let sessionId: string | undefined;
 
     try {
@@ -108,7 +151,7 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
       sessionId = session.sessionId;
 
       // Capture screenshot
-      console.log(`📸 [BrowserVisualAnalysis] Capturing screenshot for session: ${sessionId}`);
+      console.log(`📸 [BrowserView] Capturing screenshot for session: ${sessionId}`);
       const screenshotPath = await this.browserService.captureScreenshot(sessionId);
 
       if (!screenshotPath) {
@@ -133,7 +176,20 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
       const title = await session.page.title();
       const currentUrl = session.page.url();
 
-      console.log(`✅ [BrowserVisualAnalysis] Screenshot captured successfully`);
+      console.log(`✅ [BrowserView] Screenshot captured successfully`);
+
+      // Generate vision index
+      const artifactPath = path.dirname(screenshotPath);
+      const vision = await this.generateVisionIndex({
+        screenshotPath,
+        artifactPath,
+        metadata: {
+          browserId,
+          sessionId,
+          url: currentUrl,
+          title,
+        },
+      });
 
       let fileSizeLabel = 'unknown size';
       try {
@@ -158,13 +214,12 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
         `Size: ${fileSizeLabel}`,
         resourceUri ? `File: ${resourceUri}` : 'File: (not available)',
       ];
-      if (query) {
-        summaryLines.push(`Query: ${query}`);
+      if (vision?.indexPath) {
+        summaryLines.push(`Elements JSON: ${vision.indexPath}`);
       }
       summaryLines.push(
         '',
-        'Inline screenshot is resized/compressed for analysis (target ≤50KB). Use the session asset path for full fidelity.',
-        'Prefer DOM/JS helpers before falling back to this tool.'
+        'Screenshots are resized/compressed for context (target ≤50KB). Use the session asset path for full fidelity.'
       );
       const summary = summaryLines.join('\n');
 
@@ -175,8 +230,15 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
         sessionAssetUri,
         url: currentUrl,
         title,
-        query,
         mimeType,
+        vision: vision
+          ? {
+              indexPath: vision.indexPath,
+              sessionAssetUri: vision.sessionAssetUri,
+              status: vision.payload.analysisSummary.status,
+              elementCount: vision.payload.elements.length,
+            }
+          : null,
       };
       const content: CallToolResult['content'] = [];
 
@@ -198,41 +260,26 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
           },
         });
       }
-      let analysisFailure: string | undefined;
 
-      if (query) {
-        const analysisAgentId = context?.agentId ?? agentId;
-        const analysisSessionId = context?.sessionId ?? sessionId;
-
-        if (!analysisAgentId || !analysisSessionId) {
-          console.warn(
-            `⚠️ [BrowserVisualAnalysis] Missing agent/session context for analysis (agentId: ${analysisAgentId}, sessionId: ${analysisSessionId}). Skipping helper invocation.`
-          );
-        } else {
-          try {
-            const analysisAnswer = await analyzeImageAttachment({
-              agentId: analysisAgentId,
-              sessionId: analysisSessionId,
-              query,
-              imagePath: screenshotPath,
-            });
-
-            content.push({
-              type: 'text',
-              text: [`🧠 Browser analysis for query:\n${query}`, '', analysisAnswer].join('\n'),
-            });
-          } catch (analysisError: any) {
-            console.error(
-              `❌ [BrowserVisualAnalysis] Analysis failed for session ${analysisSessionId}:`,
-              analysisError
-            );
-            content.push({
-              type: 'text',
-              text: `⚠️ Captured the browser screenshot, but automated analysis failed (${analysisError?.message ?? analysisError}). Review the metadata below or rerun when the helper is available.`,
-            });
-            analysisFailure = analysisError?.message || String(analysisError);
-          }
-        }
+      // Add vision index.json resource_link if available
+      if (vision?.indexPath && vision?.sessionAssetUri) {
+        content.push({
+          type: 'resource_link',
+          name: 'Vision index (index.json)',
+          uri: vision.sessionAssetUri,
+          description: 'Structured UI elements plus OCR text extracted from this browser screenshot.',
+          _meta: {
+            browserId,
+            sessionId,
+            url: currentUrl,
+            title,
+            screenshotPath,
+            sessionAssetUri: vision.sessionAssetUri,
+            visionIndexPath: vision.indexPath,
+            visionSummary: vision.payload.analysisSummary,
+            visionElementCount: vision.payload.elements.length,
+          },
+        });
       }
 
       content.push({
@@ -244,7 +291,7 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
         content,
         isError: false,
         _meta: {
-          action: 'visual_analysis',
+          action: 'view_browser',
           visualTarget: 'browser',
           browserId,
           sessionId,
@@ -252,8 +299,14 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
           title,
           screenshotPath,
           sessionAssetUri,
-          query,
-          analysisFailure,
+          vision: vision
+            ? {
+                indexPath: vision.indexPath,
+                sessionAssetUri: vision.sessionAssetUri,
+                status: vision.payload.analysisSummary.status,
+                elementCount: vision.payload.elements.length,
+              }
+            : null,
         },
       };
 
@@ -264,7 +317,7 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
         skipAutomaticCapture: true, // We already captured
       };
     } catch (error) {
-      console.error(`❌ [BrowserVisualAnalysis] Error: ${error}`);
+      console.error(`❌ [BrowserView] Error: ${error}`);
       const result: CallToolResult = {
         content: [
           {
@@ -274,11 +327,10 @@ export class BrowserVisualAnalysisTool extends BaseBrowserTool {
         ],
         isError: true,
         _meta: {
-          action: 'visual_analysis',
+          action: 'view_browser',
           visualTarget: 'browser',
           browserId,
           agentId: args.agentId || context?.agentId,
-          query,
         },
       };
       return {

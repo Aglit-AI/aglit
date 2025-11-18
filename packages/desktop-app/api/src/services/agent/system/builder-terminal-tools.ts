@@ -5,11 +5,16 @@ const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
 export const BUILDER_TERMINAL_TOOL_IDS: ToolId[] = [
   '1p_terminal_open_terminal',
   '1p_terminal_terminal_type',
-  '1p_terminal_file_write',
-  '1p_terminal_file_update',
   '1p_terminal_view_terminal',
   '1p_terminal_close_terminal',
   '1p_terminal_terminal_snapshot',
+];
+
+export const BUILDER_FILE_TOOL_IDS: ToolId[] = [
+  '1p_file_view',
+  '1p_file_write',
+  '1p_file_update',
+  '1p_file_delete',
 ];
 
 export const BUILDER_MEMORY_TOOL_IDS: ToolId[] = [
@@ -39,7 +44,6 @@ export const BUILDER_BROWSER_TOOL_IDS: ToolId[] = [
 
 export const BUILDER_DESKTOP_TOOL_IDS = [
   '1p_desktop_get_displays',
-  '1p_desktop_visual_analysis',
   '1p_desktop_list_applications',
   '1p_app_open',
   '1p_app_visual_analysis',

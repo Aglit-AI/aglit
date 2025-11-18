@@ -3,7 +3,7 @@ import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-utils';
 import {
   createTextAssetEventMetadata,
   ensureParentDirectoryExists,
@@ -21,32 +21,33 @@ interface FileWriteArgs {
 
 export class FileWriteTool {
   get name(): string {
-    return '1p_terminal_file_write';
+    return '1p_file_write';
   }
 
   get id(): string {
-    return '1p_terminal_file_write';
+    return '1p_file_write';
   }
 
   get description(): string {
-    return `Write (or overwrite) an entire file with new contents directly from the agent. You MUST use this tool to write files. Do NOT try to write it in the terminal with the type tool.
+    return `Create a new file with the provided content. Errors if file already exists.
 
 Usage:
 - Provide \`file_path\` as an absolute path or a path relative to the active terminal's working directory.
-- Pass the full file body via \`content\`. The file is rewritten atomically using UTF-8 encoding.
+- Pass the full file body via \`content\`. The file is created atomically using UTF-8 encoding.
+- If the file already exists, use \`1p_file_update\` to modify it or \`1p_file_delete\` to remove it first.
 - If you need to target a specific terminal session for path resolution, include \`terminal_id\`.`;
   }
 
   get shortDescription(): string {
-    return 'Overwrite a file with the provided content';
+    return 'Create a new file (errors if exists)';
   }
 
   get categories(): string[] {
-    return ['Terminal', 'File System', 'Write'];
+    return ['File', 'File System', 'Write'];
   }
 
   get providerId(): string {
-    return 'system';
+    return 'file';
   }
 
   get inputSchema() {
@@ -109,16 +110,22 @@ Usage:
       }
 
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, terminalId);
-      const existedBefore = fs.existsSync(absolutePath);
-      let beforeSnapshot: string | null = null;
 
-      if (existedBefore) {
+      // Check if file already exists
+      if (fs.existsSync(absolutePath)) {
         const stats = fs.statSync(absolutePath);
         if (stats.isDirectory()) {
           throw new Error(`Cannot write to directory: ${absolutePath}`);
         }
-        // Store snapshot of file before overwriting
-        beforeSnapshot = fs.readFileSync(absolutePath, 'utf8');
+
+        // File exists - error and hint to use update or delete
+        throw new Error(
+          `File already exists: ${absolutePath}\n\n` +
+          `To modify the file, use:\n` +
+          `- \`1p_file_update\` to update specific lines\n` +
+          `- \`1p_file_delete\` to delete it first, then write\n\n` +
+          `The \`1p_file_write\` tool only creates new files.`
+        );
       }
 
       ensureParentDirectoryExists(absolutePath);
@@ -127,11 +134,7 @@ Usage:
       fs.writeFileSync(absolutePath, content, 'utf8');
       const bytesWritten = Buffer.byteLength(content, 'utf8');
       const formatHint = inferTextFormatFromPath(absolutePath);
-      const fenceLang = formatHint === 'plain' ? '' : formatHint;
-      const codeBlock = `\`\`\`${fenceLang}\n${content}\n\`\`\``;
-      const statusLine = existedBefore
-        ? `Overwrote existing file (${bytesWritten} bytes)`
-        : `Created new file (${bytesWritten} bytes)`;
+      const statusLine = `Created new file (${bytesWritten} bytes)`;
 
       const changeId = `write-${Date.now()}`;
 
@@ -139,11 +142,7 @@ Usage:
         content: [
           {
             type: 'text',
-            text: `✅ ${statusLine} at \`${absolutePath}\``,
-          },
-          {
-            type: 'text',
-            text: codeBlock,
+            text: `✅ ${statusLine} at \`${absolutePath}\`\n\nUse the \`1p_file_view\` tool to see the file contents. Full content is available in the file stream.`,
           },
         ],
         isError: false,
@@ -156,13 +155,12 @@ Usage:
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
             message: statusLine,
-            content,
+            content, // Full content goes to stream
             format: formatHint,
             metadata: {
               operation: 'file_write',
               bytesWritten,
-              existedBefore,
-              beforeSnapshot: beforeSnapshot,
+              existedBefore: false,
               eventId: changeId,
             },
           }),

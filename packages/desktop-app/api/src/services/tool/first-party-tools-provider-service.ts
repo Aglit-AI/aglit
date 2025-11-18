@@ -56,6 +56,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     chatbuilder: 'System',
     containerbuilder: 'System',
     desktop: 'App',
+    file: 'System',
     google: 'App',
     'google-workspace': 'App',
     github: 'App',
@@ -88,6 +89,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
       async () => (await import('./first-party-providers/app/app-provider')).AppProvider,
+      async () => (await import('./first-party-providers/file/file-provider')).FileProvider,
       // Temporarily disable mobile tools until the mobile stack is ready again.
       // async () =>
       //   (await import('./first-party-providers/mobile/mobile-provider')).MobileProvider,

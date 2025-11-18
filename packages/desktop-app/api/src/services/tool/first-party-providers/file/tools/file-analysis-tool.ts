@@ -6,15 +6,15 @@ import * as path from 'path';
 
 import { container } from 'tsyringe';
 
+import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { TerminalService } from '../../../../core/terminal-service';
 import {
   ProviderInvocationHandle,
   SessionOrchestratorService,
 } from '../../../../session/session-orchestrator-service';
-import { TerminalService } from '../../../../core/terminal-service';
-import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-utils';
 import {
   ensureTerminalSessionForFileOps,
   formatFileSize,
@@ -33,13 +33,13 @@ interface ReadArgs {
   terminal_id?: string;
 }
 
-export class ReadTool {
+export class FileAnalysisTool {
   get name(): string {
-    return '1p_terminal_read';
+    return '1p_file_analyze';
   }
 
   get id(): string {
-    return '1p_terminal_read';
+    return '1p_file_analyze';
   }
 
   get description(): string {

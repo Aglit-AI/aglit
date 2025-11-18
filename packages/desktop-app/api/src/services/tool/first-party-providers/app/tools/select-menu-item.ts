@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { DesktopService } from '../../../../core/desktop-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { DesktopService } from '../../../../core/desktop-service';
 import { MenuBarTarget, MenuSelectionRequest } from '../../desktop/types';
 
 /**
@@ -78,7 +78,7 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID to focus before selecting the menu item. Use IDs from `1p_app_visual_analysis`.',
+            'Optional window ID to focus before selecting the menu item.',
         },
         includeHidden: {
           type: 'boolean',
@@ -224,8 +224,7 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         (menuBar ? `\n**Menu Bar:** ${String(menuBar)}` : '') +
         (windowId !== undefined ? `\n**Window ID:** ${windowId}` : '') +
         (includeHidden ? '\n**Include Hidden:** true' : '') +
-        (!exactMatch ? '\n**Exact Match:** false' : '') +
-        `\n\nNeed to inspect the UI? Run \`1p_app_visual_analysis\`.`;
+        (!exactMatch ? '\n**Exact Match:** false' : '')
 
       return this.formatSuccessResult(
         successSummary,

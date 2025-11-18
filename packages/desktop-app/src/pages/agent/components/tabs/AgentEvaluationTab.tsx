@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import type { SessionConversation } from '@aglit-ai/types';
-import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   CartesianGrid,
   Line,
@@ -52,7 +52,7 @@ type EvaluationEntry = {
   promptText?: string | null;
 };
 
-const TRY_AGAIN_MESSAGE = 'Try again';
+const TRY_AGAIN_MESSAGE = 'Replay';
 
 interface PromptSetPrompt {
   id: string;
@@ -1089,17 +1089,6 @@ export function AgentEvaluation({
     return result;
   }, [trendData, uniqueVersions]);
 
-  const evaluateHeaderButton = (
-    <GradientButton
-      onClick={handleRunEvaluations}
-      disabled={Boolean(runEvaluationsDialog?.isOpen)}
-      variant="secondary"
-      size="sm"
-    >
-      Evaluate
-    </GradientButton>
-  );
-
   const dialogs = (
     <>
       <Dialog
@@ -1116,7 +1105,6 @@ export function AgentEvaluation({
       >
         {detailsEntry ? (
           <div className="space-y-6">
-            <div className="grid gap-6 lg:grid-cols-[2fr,1fr]">
               <div className="space-y-4">
                 <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1311,7 +1299,6 @@ export function AgentEvaluation({
                     )}
                   </div>
                 </div>
-              </div>
             </div>
           </div>
         ) : (
@@ -1507,13 +1494,13 @@ export function AgentEvaluation({
                           >
                             View
                           </button>
-                          <button
+                          {/* <button
                             onClick={() => handleTryAgain(entry)}
                             disabled={!canOpenSession}
                             className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            Try Again
-                          </button>
+                            Replay
+                          </button> */}
                         </div>
                       </div>
                     );
@@ -1535,12 +1522,11 @@ export function AgentEvaluation({
     return (
       <>
         {dialogs}
-        <div className="space-y-6 py-8 h-full overflow-y-auto">
+        {/* <div className="space-y-6 py-8 h-full overflow-y-auto">
           {promptSetsSection}
           <DetailSectionCard
             title="Evaluation History"
             description="Once this agent runs evaluations, scores and feedback will appear here."
-            headerRight={evaluateHeaderButton}
           >
             <div className="py-12 text-center">
               <BarChart3 className="mx-auto mb-4 h-16 w-16 text-neutral-400 dark:text-neutral-500" />
@@ -1552,7 +1538,7 @@ export function AgentEvaluation({
               </p>
             </div>
           </DetailSectionCard>
-        </div>
+        </div> */}
       </>
     );
   }
@@ -1561,7 +1547,7 @@ export function AgentEvaluation({
     <>
       {dialogs}
       <div className="space-y-6 py-8 h-full overflow-y-auto">
-        {promptSetsSection}
+        {/* {promptSetsSection} */}
         <DetailSectionCard
           title="Weighted Average Score"
           description={`A weighted score between 1-100 for ${agent.name} based on recent evaluations.`}
@@ -1691,7 +1677,6 @@ export function AgentEvaluation({
         <DetailSectionCard
           title="Evaluation Feedback"
           description="Review feedback quickly and open detailed evaluation context."
-          headerRight={evaluateHeaderButton}
         >
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
@@ -1742,13 +1727,13 @@ export function AgentEvaluation({
                           >
                             View
                           </button>
-                          <button
+                          {/* <button
                             onClick={() => handleTryAgain(entry)}
                             disabled={!canOpenSession}
                             className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            Try Again
-                          </button>
+                            Replay
+                          </button> */}
                         </div>
                       </td>
                     </tr>

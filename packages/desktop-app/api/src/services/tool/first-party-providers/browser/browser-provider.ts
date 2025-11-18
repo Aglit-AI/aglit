@@ -39,7 +39,7 @@ import { StopCaptureTool } from './tools/stop-capture';
 import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
-import { BrowserVisualAnalysisTool } from './tools/visual-analysis';
+import { BrowserViewTool } from './tools/view-browser';
 import { SetInputFilesTool } from './tools/set-input-files';
 
 @singleton()
@@ -110,8 +110,8 @@ export class BrowserProvider {
       // Snapshot tool for user flow recreation
       SnapshotTool,
       ViewBrowserLogsTool,
-      // Visual analysis tool for screenshots
-      BrowserVisualAnalysisTool,
+      // View tool for screenshots (without LLM analysis, faster)
+      BrowserViewTool,
       ElectronLogsTool,
       InputLoginTool,
     ]);

@@ -8434,7 +8434,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     try {
       await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
-        type: 'browser_stream_begin',
+        type: 'browser',
         streamId,
         streamName: streamLabel,
         frame: `${streamLabel} stream starting…`,
@@ -8505,7 +8505,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       reason === 'error' ? `${label} stream ended due to an error.` : `${label} stream ended.`;
 
     await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
-      type: 'browser_stream_end',
+      type: 'browser',
       streamId,
       streamName: label,
       frame: message,
@@ -8606,7 +8606,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     session.latestStreamFrame.mimeType = mimeType;
 
     const liveEvent: LiveStreamEvent = {
-      type: 'browser_stream_frame',
+      type: 'browser',
       streamId,
       streamName: streamLabel,
       frame: '', // Empty - continuous persistence manages media

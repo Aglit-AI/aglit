@@ -26,7 +26,6 @@ import { MoveCursorTool } from './tools/move-cursor';
 import { DesktopScrollTool } from './tools/scroll';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
-import { DesktopVisualAnalysisTool } from './tools/visual-analysis';
 import { DesktopViewTool } from './tools/view-desktop';
 
 /**
@@ -50,7 +49,6 @@ export class DesktopProvider {
       DragTool,
       DesktopClickTool,
       DesktopScrollTool,
-      DesktopVisualAnalysisTool,
       DesktopViewTool,
       MoveCursorTool,
       GetDisplaysTool,

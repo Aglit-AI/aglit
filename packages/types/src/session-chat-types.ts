@@ -165,8 +165,7 @@ export type LiveStreamType =
   | 'terminal'
   | 'file'
   | 'image'
-  | 'video'
-  | 'image_annotation';
+  | 'video';
 
 export interface SessionLiveStreamSnapshot {
   streamId: string;

@@ -373,7 +373,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
 
     const contentLines: string[] = [
       `✅ App opened: ${identifier}${activateApp && frontmost === true ? ' (active)' : ''}`,
-      'ℹ️ Note: Some apps might take a while to fully open. Use `1p_app_visual_analysis` to verify the app window is ready.',
+      'ℹ️ Note: Some apps might take a while to fully open.',
     ];
 
     if (!launchConfirmed) {

@@ -1300,31 +1300,7 @@ const snapshotToLiveStreamEntry = (
     return null;
   }
 
-  const rawStreamType = snapshot.streamType as SessionStreamType;
-  let streamType: SessionStreamType =
-    rawStreamType === 'browser' ||
-    rawStreamType === 'app' ||
-    rawStreamType === 'desktop' ||
-    rawStreamType === 'terminal' ||
-    rawStreamType === 'file' ||
-    rawStreamType === 'image' ||
-    rawStreamType === 'video' ||
-    rawStreamType === 'image_annotation' ||
-    rawStreamType === 'tool' ||
-    rawStreamType === 'delegate' ||
-    rawStreamType === 'agent' ||
-    rawStreamType === 'system'
-      ? rawStreamType
-      : (() => {
-          console.error(
-            `[snapshotToLiveStreamEntry] Unknown streamType "${rawStreamType}" for ${snapshot.streamId} - skipping`
-          );
-          return null as any; // Will cause return null below
-        })();
-
-  if (!streamType) {
-    return null;
-  }
+  let streamType = snapshot.streamType as SessionStreamType;
 
   if (looksTerminal && streamType !== 'terminal') {
     // Override to terminal if strong indicators

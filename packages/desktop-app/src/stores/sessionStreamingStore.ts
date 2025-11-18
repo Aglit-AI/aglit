@@ -355,8 +355,6 @@ const defaultTitleForType = (type: SessionStreamType): string => {
       return 'Image';
     case 'video':
       return 'Video';
-    case 'image_annotation':
-      return 'Annotation';
     default:
       return 'Live Stream';
   }
@@ -396,33 +394,21 @@ const deriveStreamType = (
   eventType: string,
   fallback?: SessionStreamType
 ): SessionStreamType | undefined => {
-  if (eventType.startsWith('browser_stream_') || eventType.startsWith('browser_console_stream_')) {
-    return 'browser';
+  // Simple stream types - event type matches stream type directly
+  const validStreamTypes: SessionStreamType[] = [
+    'browser',
+    'desktop',
+    'app',
+    'terminal',
+    'file',
+    'image',
+    'video',
+  ];
+
+  if (validStreamTypes.includes(eventType as SessionStreamType)) {
+    return eventType as SessionStreamType;
   }
-  if (eventType.startsWith('desktop_stream_')) {
-    return 'desktop';
-  }
-  if (eventType.startsWith('app_stream_')) {
-    return 'app';
-  }
-  if (eventType.startsWith('terminal_stream_')) {
-    return 'terminal';
-  }
-  if (
-    eventType.startsWith('annotation_stream') ||
-    eventType.startsWith('image_annotation_stream')
-  ) {
-    return 'image_annotation';
-  }
-  if (eventType.startsWith('file_stream')) {
-    return 'file';
-  }
-  if (eventType.startsWith('image_stream')) {
-    return 'image';
-  }
-  if (eventType.startsWith('video_stream')) {
-    return 'video';
-  }
+
   return fallback;
 };
 
@@ -436,16 +422,14 @@ const deriveStreamStatus = (
     return explicitStatus;
   }
   const lowerFrame = frame?.toLowerCase() ?? '';
+
+  // Check frame content for status indicators
   if (eventType.includes('error') || lowerFrame.includes('error')) {
     return 'error';
   }
 
-  if (eventType.endsWith('_stop') || eventType.endsWith('_end')) {
+  if (lowerFrame.includes('ended') || lowerFrame.includes('stopped') || lowerFrame.includes('completed')) {
     return lowerFrame.includes('error') ? 'error' : 'ended';
-  }
-
-  if (eventType === 'terminal_stream_data') {
-    return 'running';
   }
 
   return 'running';

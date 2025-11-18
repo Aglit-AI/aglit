@@ -31,18 +31,18 @@ export const SOFTWARE_ENGINEERING_TOOL_IDS: ToolId[] = [
   // Terminal tools
   '1p_terminal_open_terminal',
   '1p_terminal_terminal_type',
-  '1p_terminal_read',
-  '1p_terminal_file_write',
-  '1p_terminal_file_update',
   '1p_terminal_view_terminal',
   '1p_terminal_close_terminal',
   '1p_terminal_terminal_snapshot',
+  // File tools
+  '1p_file_view',
+  '1p_file_write',
+  '1p_file_update',
+  '1p_file_delete',
   // Desktop tools
   '1p_desktop_get_displays',
-  '1p_desktop_visual_analysis',
   '1p_desktop_list_applications',
   '1p_app_open',
-  '1p_app_visual_analysis',
   '1p_app_click',
   '1p_app_type',
   '1p_app_enter',

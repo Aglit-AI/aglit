@@ -5,7 +5,7 @@ import { SessionManager } from '../../../../core/session-manager';
 import { SessionOrchestratorService } from '../../../../session/session-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
-import { inferMimeTypeFromPath } from '../../terminal/tools/file-tool-utils';
+import { inferMimeTypeFromPath } from '../../file/tools/file-tool-utils';
 
 interface CreateChatArgs {
   initial_text: string;

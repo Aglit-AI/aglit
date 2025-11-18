@@ -220,7 +220,6 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamType>([
   'app',
   'desktop',
   'terminal',
-  'image_annotation',
   'file',
   'image',
   'video',
@@ -401,7 +400,7 @@ export class StreamStateRepository {
     const keysToFlush = Array.from(this.dirtyKeys);
     this.dirtyKeys.clear();
 
-    console.log(`💾 [StreamStateRepository] Flushing ${keysToFlush.length} dirty state(s) to disk`);
+    // console.log(`💾 [StreamStateRepository] Flushing ${keysToFlush.length} dirty state(s) to disk`);
 
     for (const cacheKey of keysToFlush) {
       const [agentId, sessionId] = cacheKey.split(':');
@@ -749,12 +748,12 @@ export class StreamStateRepository {
           ...incomingMetadata,
         };
 
-        console.log(`🔍 [StreamStateRepository] Merging terminal metadata for ${streamId}:`, {
-          hasExistingBacklog: Boolean(existingMetadata.terminalBacklogPath),
-          hasIncomingBacklog: Boolean(incomingMetadata.terminalBacklogPath),
-          hasMergedBacklog: Boolean(mergedMetadata.terminalBacklogPath),
-          mergedBacklogPath: mergedMetadata.terminalBacklogPath,
-        });
+        // console.log(`🔍 [StreamStateRepository] Merging terminal metadata for ${streamId}:`, {
+        //   hasExistingBacklog: Boolean(existingMetadata.terminalBacklogPath),
+        //   hasIncomingBacklog: Boolean(incomingMetadata.terminalBacklogPath),
+        //   hasMergedBacklog: Boolean(mergedMetadata.terminalBacklogPath),
+        //   mergedBacklogPath: mergedMetadata.terminalBacklogPath,
+        // });
 
         next.media = {
           kind: 'text',
@@ -1683,7 +1682,7 @@ export class StreamStateRepository {
       } else if (streamType === 'browser' || streamType === 'app' || streamType === 'desktop') {
         updates.browserSnapshots = { [streamId]: persisted };
       } else if (
-        streamType === 'image_annotation' &&
+        streamType === 'image' &&
         (persisted.kind === 'image' || persisted.kind === 'video')
       ) {
         updates.browserSnapshots = { [streamId]: persisted };

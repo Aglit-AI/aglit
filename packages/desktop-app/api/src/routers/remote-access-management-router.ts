@@ -3,9 +3,9 @@ import { container } from 'tsyringe';
 import {
   clearAgentConfigCache,
 } from '../middleware/remote-api-access-security-middleware.js';
-import { RemoteAccessService, RateLimitError, RegistrationError, TunnelError } from '../services/remote/remote-access-service.js';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
 import type { ChatStreamPreferences, PersistedStreamSnapshot, StreamSnapshotUpdates } from '../services/remote/remote-access-service.js';
+import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service.js';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
 import { sanitizeChatConfigForClient } from './remote-access-chat-utils.js';
 import { getMCPRouterManager } from './remote-access-mcp-router.js';
 
@@ -33,6 +33,8 @@ export function createRemoteAccessManagementRouter(
         type?: 'mcp' | 'chat' | 'public-chat';
       };
 
+      console.log(`\n🚀 [RemoteAccess] Configure request received - agentId: ${agentId}, type: ${type}`);
+
       if (!agentId) {
         return res.status(400).json({
           success: false,
@@ -48,6 +50,7 @@ export function createRemoteAccessManagementRouter(
         });
       }
 
+      console.log(`🔧 [RemoteAccess] Enabling ${normalizedType} for agent ${agentId}...`);
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       let mapping;
       if (normalizedType === 'mcp') {
@@ -55,6 +58,7 @@ export function createRemoteAccessManagementRouter(
       } else {
         mapping = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
       }
+      console.log(`✅ [RemoteAccess] Successfully enabled ${normalizedType} - subdomain: ${mapping.subdomainHash}`);
 
       clearAgentConfigCache(agentId);
 
@@ -67,7 +71,8 @@ export function createRemoteAccessManagementRouter(
         message: `Agent ${normalizedType} published successfully.`,
       });
     } catch (error) {
-      console.error('❌ [RemoteAccess] Configure remote failed:', error);
+      console.error('\n❌ [RemoteAccess] Configure remote failed:', error);
+      console.error('Error stack:', error instanceof Error ? error.stack : 'No stack trace');
 
       if (error instanceof RateLimitError) {
         return res.status(429).json({
@@ -300,8 +305,7 @@ export function createRemoteAccessManagementRouter(
       if (subdomainHash) {
         try {
           const managementServiceUrl =
-            process.env.AGLIT_DOMAIN_URL ||
-            'https://subdomain-manager.aglit-ai.workers.dev';
+            process.env.AGLIT_DOMAIN_URL;
           const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
 
           const response = await fetch(revokeUrl, {
