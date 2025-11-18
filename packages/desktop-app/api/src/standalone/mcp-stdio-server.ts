@@ -16,7 +16,6 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import log from 'electron-log/node.js';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
@@ -64,7 +63,11 @@ if (enableFileLogging) {
   }
 }
 
-process.stderr.write = ((chunk: any, encoding?: BufferEncoding, callback?: (err?: Error) => void) => {
+process.stderr.write = ((
+  chunk: any,
+  encoding?: BufferEncoding,
+  callback?: (err?: Error) => void
+) => {
   try {
     const snippet =
       typeof chunk === 'string'
@@ -136,7 +139,9 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 
-process.stderr.write(`🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}\n`);
+process.stderr.write(
+  `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}\n`
+);
 
 const resolveApiBase = (): URL => {
   const candidates = [
@@ -254,7 +259,9 @@ async function getAgentConfig() {
     process.stderr.write(
       `⚠️  [MCP Stdio] Could not load agent config, using default name: ${error}\n`
     );
-    process.stderr.write(`⚠️  [MCP Stdio] Error details: ${error instanceof Error ? error.stack : 'N/A'}\n`);
+    process.stderr.write(
+      `⚠️  [MCP Stdio] Error details: ${error instanceof Error ? error.stack : 'N/A'}\n`
+    );
   }
 }
 
@@ -341,18 +348,6 @@ function setupMCPHandlers(server: Server) {
       const allTools = allToolsResponse.tools || [];
       process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} tools\n`);
 
-      const TERMINAL_TOOL_DESCRIPTIONS: Record<string, string> = {
-        '1p_terminal_open_terminal':
-          'Open a managed workspace terminal. Call this once before running shell commands.',
-        '1p_terminal_terminal_type':
-          'Send keystrokes to the focused terminal. Include "\\n" at the end of commands to press Enter.',
-        '1p_terminal_view_terminal': 'Retrieve the current terminal buffer to see command output.',
-        '1p_terminal_close_terminal': 'Close the specified terminal session when you are finished.',
-        '1p_terminal_file_write':
-          'Overwrite the entire contents of a file. Provide an absolute (or terminal-relative) path and the full text.',
-        '1p_terminal_file_update':
-          'Replace a specific range of lines within a file. Provide start/end line numbers plus the replacement text.',
-      };
       const TERMINAL_WORKFLOW_HINT =
         'Preferred workflow: open_terminal → terminal_type (send commands/keystrokes) → view_terminal → close_terminal. Use terminal_file_write or terminal_file_update for editing files directly.';
 
@@ -369,17 +364,12 @@ function setupMCPHandlers(server: Server) {
         }
 
         const fullToolName = toolMetadata?.name || stableId;
-        const terminalDescription =
-          TERMINAL_TOOL_DESCRIPTIONS[fullToolName] || TERMINAL_TOOL_DESCRIPTIONS[stableId];
         const fallbackDescription =
           context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`;
-        const combinedDescription = terminalDescription
-          ? `${terminalDescription}\n\n${TERMINAL_WORKFLOW_HINT}`
-          : fallbackDescription;
 
         return {
           name: fullToolName,
-          description: combinedDescription,
+          description: fallbackDescription,
           inputSchema: toolMetadata?.inputSchema || {
             type: 'object',
             properties: {},
@@ -423,9 +413,7 @@ function setupMCPHandlers(server: Server) {
 
       // Call the agent tool execution endpoint with version support
       const versionPath = agentVersion ? `/${agentVersion}` : '';
-      const url = resolveTargetUrl(
-        `/agents/${agentId}${versionPath}/tools/execute`
-      ).toString();
+      const url = resolveTargetUrl(`/agents/${agentId}${versionPath}/tools/execute`).toString();
       const effectiveSessionPath = await ensureSessionPath();
 
       process.stderr.write(`📡 [MCP Stdio] POST ${url}\n`);
@@ -513,7 +501,9 @@ async function main() {
       process.stderr.write(
         `⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`
       );
-      process.stderr.write(`⚠️  [MCP Stdio] Error stack: ${error instanceof Error ? error.stack : 'N/A'}\n`);
+      process.stderr.write(
+        `⚠️  [MCP Stdio] Error stack: ${error instanceof Error ? error.stack : 'N/A'}\n`
+      );
     }
 
     // Load agent configuration
@@ -578,7 +568,9 @@ async function main() {
     await server.connect(transport);
 
     const totalDuration = Date.now() - startTime;
-    process.stderr.write(`\n✅ [MCP Stdio] MCP server connected via stdio (total startup: ${totalDuration}ms)\n`);
+    process.stderr.write(
+      `\n✅ [MCP Stdio] MCP server connected via stdio (total startup: ${totalDuration}ms)\n`
+    );
     process.stderr.write(
       `📋 [MCP Stdio] Agent: ${agentName} (${agentId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`
     );
@@ -588,9 +580,15 @@ async function main() {
     process.stderr.write(`🎉 [MCP Stdio] Ready to receive requests!\n\n`);
   } catch (error) {
     process.stderr.write(`\n❌ [MCP Stdio] Failed to start server: ${error}\n`);
-    process.stderr.write(`❌ [MCP Stdio] Error type: ${error instanceof Error ? error.constructor.name : typeof error}\n`);
-    process.stderr.write(`❌ [MCP Stdio] Error message: ${error instanceof Error ? error.message : String(error)}\n`);
-    process.stderr.write(`❌ [MCP Stdio] Stack trace:\n${error instanceof Error ? error.stack : 'N/A'}\n`);
+    process.stderr.write(
+      `❌ [MCP Stdio] Error type: ${error instanceof Error ? error.constructor.name : typeof error}\n`
+    );
+    process.stderr.write(
+      `❌ [MCP Stdio] Error message: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    process.stderr.write(
+      `❌ [MCP Stdio] Stack trace:\n${error instanceof Error ? error.stack : 'N/A'}\n`
+    );
     process.exit(1);
   }
 }
@@ -632,7 +630,9 @@ process.on('SIGTERM', async () => {
 process.stderr.write(`🔵 [MCP Stdio] Calling main() to start server...\n`);
 main().catch(error => {
   process.stderr.write(`\n❌ [MCP Stdio] Unhandled startup error: ${error}\n`);
-  process.stderr.write(`❌ [MCP Stdio] Error type: ${error instanceof Error ? error.constructor.name : typeof error}\n`);
+  process.stderr.write(
+    `❌ [MCP Stdio] Error type: ${error instanceof Error ? error.constructor.name : typeof error}\n`
+  );
   process.stderr.write(`❌ [MCP Stdio] Stack:\n${error instanceof Error ? error.stack : 'N/A'}\n`);
   process.exit(1);
 });
