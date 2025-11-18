@@ -2,13 +2,12 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
-import { DesktopService } from '../../../../core/desktop-service';
 import { AppService } from '../../../../core/app-service';
+import { DesktopService } from '../../../../core/desktop-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ClickActionType, DisplayInfo } from '../../desktop/types';
-import { deriveDesktopStreamId } from '../../../../provider/utils/tool-event-utils';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -32,7 +31,7 @@ export class AppClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app. Optionally provide a windowId from `1p_app_visual_analysis` so clicks can target dialogs or secondary windows. Works in background with minimal disruption to the user.';
+    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app.';
   }
 
   get shortDescription(): string {
@@ -80,7 +79,7 @@ export class AppClickTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_app_visual_analysis`. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
+            'Optional window ID. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
         },
         coordinateSystem: {
           type: 'string',

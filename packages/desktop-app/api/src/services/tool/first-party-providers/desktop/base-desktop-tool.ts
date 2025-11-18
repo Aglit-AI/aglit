@@ -163,6 +163,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       sessionDirs?: SessionDirectoryInfo | null;
       dimensions?: { width?: number; height?: number };
       quality?: number;
+      generateVision?: boolean;
     }
   ): Promise<{
     outputPath: string;
@@ -280,15 +281,18 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       },
     });
 
-    const vision = await this.generateVisionIndex({
-      screenshotPath,
-      artifactPath,
-      metadata: {
-        bundleId,
-        windowId: window.id,
-        appName,
-      },
-    });
+    const shouldGenerateVision = options?.generateVision !== false; // Default to true
+    const vision = shouldGenerateVision
+      ? await this.generateVisionIndex({
+          screenshotPath,
+          artifactPath,
+          metadata: {
+            bundleId,
+            windowId: window.id,
+            appName,
+          },
+        })
+      : null;
 
     return {
       outputPath,
@@ -315,6 +319,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       format?: 'webp' | 'png' | 'jpg';
       recordLatest?: boolean;
       sessionDirs?: SessionDirectoryInfo | null;
+      generateVision?: boolean;
     }
   ): Promise<{
     outputPath: string;
@@ -414,14 +419,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       },
     });
 
-    const vision = await this.generateVisionIndex({
-      screenshotPath,
-      artifactPath,
-      metadata: {
-        displayId: display.id,
-        bounds: display.bounds,
-      },
-    });
+    const shouldGenerateVision = options?.generateVision !== false; // Default to true
+    const vision = shouldGenerateVision
+      ? await this.generateVisionIndex({
+          screenshotPath,
+          artifactPath,
+          metadata: {
+            displayId: display.id,
+            bounds: display.bounds,
+          },
+        })
+      : null;
 
     return {
       outputPath,

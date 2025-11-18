@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import type { RootAgentContextId } from '@aglit-ai/types';
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
 import { LogoBadge } from '../components/LogoBadge';
@@ -25,10 +26,9 @@ import {
   getOAuthRedirectUri,
   useAuth,
 } from '../hooks/useAuth';
-import type { RootAgentContextId } from '@aglit-ai/types';
-import { AppPortalHomePage } from './AppPortalHomePage';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
+import { AppPortalHomePage } from './AppPortalHomePage';
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const ROOT_AGENT_ID = 'root-agent';
@@ -740,7 +740,7 @@ function MarketingHomePage() {
                           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-pulse"></div>
                         </div>
                         <Sparkles className="relative h-4 w-4 transition-all duration-1000 group-hover:scale-125 group-hover:rotate-[360deg]" />
-                        <span className="relative">Download for Mac</span>
+                        <span className="relative">Download for Mac (M)</span>
                         <ArrowRight className="relative h-4 w-4 transition-all duration-700 group-hover:translate-x-2 group-hover:scale-125" />
                       </button>
                       <button
@@ -782,27 +782,6 @@ function MarketingHomePage() {
           </div>
         </div>
       </main>
-
-      {/* Anywhere Access Banner */}
-      <section className="relative z-20 border-t border-blue-400/20 bg-blue-500/5 backdrop-blur-sm">
-        <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6">
-          <div className="flex flex-col items-center gap-2 text-center sm:flex-row sm:justify-between sm:text-left">
-            <span className="text-xs font-semibold uppercase tracking-[0.3em] text-cyan-300 sm:text-sm">
-              Anywhere Access
-            </span>
-            <p className="max-w-3xl text-xs text-blue-100/80 sm:text-sm">
-              Enable Anywhere Access to control your Computer Agent from your phone or the web. Just download the mobile app or log in at{' '}
-              <a
-                href="https://aglit.ai"
-                className="text-cyan-300 underline transition-colors duration-300 hover:text-cyan-200"
-              >
-                aglit.ai
-              </a>
-              .
-            </p>
-          </div>
-        </div>
-      </section>
 
       {/* Footer */}
       <footer className="relative z-10 flex-shrink-0 border-t border-blue-400/10 py-5 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">

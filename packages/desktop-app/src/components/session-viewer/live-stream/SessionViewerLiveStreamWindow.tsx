@@ -332,14 +332,12 @@ function SessionViewerLiveStreamWindowComponent({
                 ? ('image' as const)
                 : stream.kind === 'video'
                   ? ('video' as const)
-                  : stream.kind === 'image_annotation'
-                    ? ('image_annotation' as const)
-                    : (() => {
-                        console.error(
-                          `[SessionViewerLiveStreamWindow] Unknown stream kind: ${stream.kind}`
-                        );
-                        return 'file' as const; // Safe fallback for unknown types
-                      })());
+                  : (() => {
+                      console.error(
+                        `[SessionViewerLiveStreamWindow] Unknown stream kind: ${stream.kind}`
+                      );
+                      return 'file' as const; // Safe fallback for unknown types
+                    })());
 
   // Debug: Log button visibility condition
   useEffect(() => {
@@ -377,7 +375,7 @@ function SessionViewerLiveStreamWindowComponent({
   const isBrowserStream = liveStreamType === 'browser';
   const isBrowserVideoStream = isBrowserStream && !isConsoleStream;
   const isDesktopStream = liveStreamType === 'app' || liveStreamType === 'desktop';
-  const isAnnotationStream = stream.kind === 'image_annotation';
+  const isAnnotationStream = stream.kind === 'image' && Boolean(stream.media?.metadata?.annotationId);
   const isInteractiveStream = interactionActions.length > 0;
   const isStreamActive = stream.status === 'running' && stream.isLive !== false;
   const streamFinished =
@@ -3375,8 +3373,14 @@ function SessionViewerLiveStreamWindowComponent({
                                 top: `${((frameAction as any).coordinates.y / ((frameAction as any).coordinates.windowBounds?.height || 720)) * 100}%`,
                               }}
                             >
-                              <div className="absolute inset-0 bg-red-500 rounded-full opacity-70 animate-ping" />
-                              <div className="absolute inset-0 bg-red-500 rounded-full ring-2 ring-red-400" />
+                              {/* Pulsing outer ring */}
+                              <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
+                              {/* Static ring - transparent center */}
+                              <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
+                              {/* Center dot */}
+                              <div className="absolute inset-0 flex items-center justify-center">
+                                <div className="h-1 w-1 rounded-full bg-red-600 ring-1 ring-white" />
+                              </div>
                             </div>
                           ) : null}
                         </div>
@@ -3391,7 +3395,7 @@ function SessionViewerLiveStreamWindowComponent({
                             }}
                             title="Click to view tool execution details"
                           >
-                            {(frameAction as any).description}
+                            {((frameAction as any).description as string)?.replace(/^(Click|Navigate|Scroll|Type):\s*/i, '') || (frameAction as any).description}
                           </div>
                         ) : (
                           <div className="h-[14px]" />
@@ -3454,32 +3458,47 @@ function SessionViewerLiveStreamWindowComponent({
                     draggable={false}
                   />
                   {/* Click location marker for main preview */}
-                  {currentActionStatus &&
-                  currentActionStatus.coordinates?.x !== undefined &&
-                  currentActionStatus.coordinates?.y !== undefined ? (
-                    <div
-                      className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2"
-                      style={{
-                        left: `${(currentActionStatus.coordinates.x / (currentActionStatus.coordinates.windowBounds?.width || 1280)) * 100}%`,
-                        top: `${(currentActionStatus.coordinates.y / (currentActionStatus.coordinates.windowBounds?.height || 720)) * 100}%`,
-                      }}
-                    >
-                      {/* Pulsing outer ring */}
-                      <div className="absolute inset-0 animate-ping rounded-full bg-red-500 opacity-50" />
-                      {/* Static ring */}
-                      <div className="absolute inset-0 rounded-full bg-red-500/30 ring-2 ring-red-400" />
-                      {/* Center crosshair */}
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="h-4 w-0.5 bg-red-500" />
+                  {currentAction &&
+                  currentAction.coordinates?.x !== undefined &&
+                  currentAction.coordinates?.y !== undefined ? (
+                    <>
+                      {(() => {
+                        // Debug: Log coordinates and bounds
+                        const coords = currentAction.coordinates;
+                        console.log('[Click Marker Debug]', {
+                          x: coords.x,
+                          y: coords.y,
+                          windowBounds: coords.windowBounds,
+                          windowCoordinates: coords.windowCoordinates,
+                          calculatedPercentX: (coords.x / (coords.windowBounds?.width || 1280)) * 100,
+                          calculatedPercentY: (coords.y / (coords.windowBounds?.height || 720)) * 100,
+                        });
+                        return null;
+                      })()}
+                      <div
+                        className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2"
+                        style={{
+                          left: `${(currentAction.coordinates.x / (currentAction.coordinates.windowBounds?.width || 1280)) * 100}%`,
+                          top: `${(currentAction.coordinates.y / (currentAction.coordinates.windowBounds?.height || 720)) * 100}%`,
+                        }}
+                      >
+                        {/* Pulsing outer ring */}
+                        <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
+                        {/* Static ring */}
+                        <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
+                        {/* Center crosshair */}
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="h-5 w-0.5 bg-red-600" />
+                        </div>
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="h-0.5 w-5 bg-red-600" />
+                        </div>
+                        {/* Center dot */}
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="h-2 w-2 rounded-full bg-red-600 ring-2 ring-white shadow-lg" />
+                        </div>
                       </div>
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="h-0.5 w-4 bg-red-500" />
-                      </div>
-                      {/* Center dot */}
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="h-1.5 w-1.5 rounded-full bg-red-500 ring-1 ring-white" />
-                      </div>
-                    </div>
+                    </>
                   ) : null}
                 </div>
               </div>

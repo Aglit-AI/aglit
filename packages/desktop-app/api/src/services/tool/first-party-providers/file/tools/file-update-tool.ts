@@ -3,7 +3,7 @@ import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-utils';
 import {
   createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
@@ -23,11 +23,11 @@ interface FileUpdateArgs {
 
 export class FileUpdateTool {
   get name(): string {
-    return '1p_terminal_file_update';
+    return '1p_file_update';
   }
 
   get id(): string {
-    return '1p_terminal_file_update';
+    return '1p_file_update';
   }
 
   get description(): string {
@@ -45,11 +45,11 @@ Usage:
   }
 
   get categories(): string[] {
-    return ['Terminal', 'File System', 'Edit'];
+    return ['File', 'File System', 'Edit'];
   }
 
   get providerId(): string {
-    return 'system';
+    return 'file';
   }
 
   get inputSchema() {
@@ -200,11 +200,7 @@ Usage:
         content: [
           {
             type: 'text',
-            text: `✅ ${summary}`,
-          },
-          {
-            type: 'text',
-            text: `\`\`\`${fence}\n${diff}\n\`\`\``,
+            text: `✅ ${summary}\n\nUse the \`1p_file_view\` tool to see the updated file contents. Full content is available in the file stream.`,
           },
         ],
         isError: false,
@@ -219,7 +215,7 @@ Usage:
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
             message: summary,
-            content: finalOutput,
+            content: finalOutput, // Full updated content goes to stream
             format: formatHint,
             metadata: {
               operation: 'file_update',

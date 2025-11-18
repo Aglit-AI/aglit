@@ -1,19 +1,16 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, singleton, delay } from 'tsyringe';
+import { container, delay, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
-import { FileStorageManager } from '../../../core/file-storage-manager';
+import { DesktopService } from '../../../core/desktop-service';
+import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from '../desktop/types';
-import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
-import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
-import { container } from 'tsyringe';
-import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 
 // Import app-specific tools
 import { AppClickTool } from './tools/click';
@@ -26,11 +23,10 @@ import { AppScreenshotTool } from './tools/screenshot';
 import { AppScrollTool } from './tools/scroll';
 import { AppSelectMenuItemTool } from './tools/select-menu-item';
 import { SetWindowBoundsTool } from './tools/set-window-bounds';
-import { AppTypeTool } from './tools/type';
-import { AppVisualAnalysisTool } from './tools/visual-analysis';
-import { AppViewTool } from './tools/view-application';
 import { AppStartRecordingTool } from './tools/start-recording';
 import { AppStopRecordingTool } from './tools/stop-recording';
+import { AppTypeTool } from './tools/type';
+import { AppViewTool } from './tools/view-application';
 
 /**
  * App Provider - Provides app-specific automation tools
@@ -53,7 +49,6 @@ export class AppProvider implements FirstPartyToolProvider {
       AppTypeTool,
       AppEnterStringTool,
       AppScrollTool,
-      AppVisualAnalysisTool,
       AppViewTool,
       AppScreenshotTool,
       AppSelectMenuItemTool,

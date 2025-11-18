@@ -12,7 +12,7 @@ import {
   type ProviderIdentifier,
 } from '../../../session/session-orchestrator-service';
 import { PathManager } from '../../../../utils/path-manager';
-import { formatFileSize, inferMimeTypeFromPath } from '../terminal/tools/file-tool-utils';
+import { formatFileSize, inferMimeTypeFromPath } from '../file/tools/file-tool-utils';
 
 const TARGET_IMAGE_BYTES = 50 * 1024;
 

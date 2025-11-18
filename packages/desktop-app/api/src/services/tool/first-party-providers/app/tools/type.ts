@@ -86,7 +86,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_app_visual_analysis`. Use this when the target app has multiple windows or dialogs (e.g., file pickers) to ensure the correct surface receives the keystrokes.',
+            'Optional window ID. Use this when the target app has multiple windows or dialogs (e.g., file pickers) to ensure the correct surface receives the keystrokes.',
         },
       },
       required: ['bundleId', 'text'],

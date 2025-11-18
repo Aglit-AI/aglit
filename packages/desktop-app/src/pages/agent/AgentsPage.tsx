@@ -1556,10 +1556,12 @@ export function AgentsPage() {
     if (confirm('Are you sure you want to delete this agent? This action cannot be undone.')) {
       try {
         await deleteAgentMutation.mutateAsync(current.id);
-        // Clear current agent if it was deleted
-        if (currentAgentId === current.id) {
-          setCurrentAgent(null);
-        }
+
+        // Update the Zustand store to remove the deleted agent
+        useAgentStore.setState(state => ({
+          agents: state.agents.filter(a => a.id !== current.id),
+          currentAgentId: state.currentAgentId === current.id ? null : state.currentAgentId,
+        }));
       } catch (e) {
         console.error('Failed to delete agent:', e);
       }
@@ -1808,10 +1810,12 @@ export function AgentsPage() {
       try {
         await deleteAgentMutation.mutateAsync(current.id);
         setShowSettingsModal(false);
-        // Clear current agent if it was deleted
-        if (currentAgentId === current.id) {
-          setCurrentAgent(null);
-        }
+
+        // Update the Zustand store to remove the deleted agent
+        useAgentStore.setState(state => ({
+          agents: state.agents.filter(a => a.id !== current.id),
+          currentAgentId: state.currentAgentId === current.id ? null : state.currentAgentId,
+        }));
       } catch (e) {
         console.warn('Delete agent failed', e);
       }

@@ -14,7 +14,6 @@ type ScreenKind =
   | 'desktop'
   | 'app'
   | 'terminal'
-  | 'image_annotation'
   | 'file'
   | 'image'
   | 'video'
@@ -108,7 +107,6 @@ const kindToIcon: Record<
   desktop: ScreenShare,
   app: ScreenShare,
   terminal: TerminalSquare,
-  image_annotation: Sparkles,
   file: Play,
   image: Play,
   video: Play,

@@ -8,7 +8,6 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { analyzeImageAttachment } from '../../common/capture-analysis-helper';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
   webp: 'image/webp',
@@ -37,25 +36,25 @@ const inferMimeType = (format?: string | null, filePath?: string): string => {
   return DEFAULT_MIME_TYPE;
 };
 
-export class AppVisualAnalysisTool extends BaseDesktopTool {
+export class AppViewTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_app_visual_analysis';
+    return '1p_app_view';
   }
 
   get name(): string {
-    return '1p_app_visual_analysis';
+    return '1p_app_view';
   }
 
   get description(): string {
-    return 'Last-resort visual inspection for a macOS app window. Only call this after native automation (click/type, accessibility tree, AppleScript helpers) cannot answer your question. It captures a screenshot and asks an LLM to interpret it, so use it sparingly to confirm visual states when scripted inspection truly can’t.';
+    return 'Capture screenshots of macOS app windows with visual element detection. Returns structured UI data (index.json) without AI analysis. Use this for fast snapshots when you need window captures and element coordinates but not LLM interpretation.\n\nNote: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (1p_desktop_view) which capture the entire screen.';
   }
 
   get shortDescription(): string {
-    return 'Mac app screenshot (visual analysis)';
+    return 'Mac app screenshot with element detection';
   }
 
   get categories(): string[] {
-    return [...DESKTOP_CATEGORIES, 'Visual Analysis'];
+    return [...DESKTOP_CATEGORIES, 'View'];
   }
 
   get providerId(): string {
@@ -81,13 +80,8 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
           description: 'Screenshot format (default: webp).',
           default: 'webp',
         },
-        query: {
-          type: 'string',
-          description:
-            'What do you need to confirm from this window capture? Example: "Did Xcode finish compiling?" Be concise and specific.',
-        },
       },
-      required: ['bundleId', 'query'],
+      required: ['bundleId'],
     };
   }
 
@@ -97,11 +91,6 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
     }
     if (args.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
-    }
-    if (typeof args?.query !== 'string' || args.query.trim().length === 0) {
-      throw new Error(
-        'query is required and must describe the verification you need from the capture.'
-      );
     }
   }
 
@@ -116,7 +105,6 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
     }
 
     const bundleId: string = args.bundleId;
-    const query: string = args.query.trim();
     let appName: string | null = null;
     let streamErrorMarked = false;
 
@@ -187,14 +175,14 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
               if (!focused) {
                 if (process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true') {
                   console.log(
-                    `ℹ️ [AppVisualAnalysis] focusWindow returned false for ${appName} (${bundleId}), window ${window.id}`
+                    `ℹ️ [AppView] focusWindow returned false for ${appName} (${bundleId}), window ${window.id}`
                   );
                 }
               }
               await new Promise(resolve => setTimeout(resolve, 1500));
             } catch (focusError) {
               console.warn(
-                `⚠️ [AppVisualAnalysis] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,
+                `⚠️ [AppView] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,
                 focusError
               );
             }
@@ -217,7 +205,7 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
           });
         } catch (error: any) {
           console.warn(
-            `⚠️ [AppVisualAnalysis] Failed to capture window ${window.id} for ${appName}:`,
+            `⚠️ [AppView] Failed to capture window ${window.id} for ${appName}:`,
             error?.message || error
           );
           failures.push({
@@ -243,8 +231,6 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
           failures,
         });
       }
-
-      const desktopVisionCaptures = await this.captureDesktopVisionSnapshots(context, format);
 
       const summaryLines: string[] = [];
 
@@ -275,20 +261,6 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         summaryLines.push('');
       }
 
-      if (desktopVisionCaptures.length > 0) {
-        summaryLines.push('Desktop snapshot analysis:');
-        summaryLines.push('');
-        for (const capture of desktopVisionCaptures) {
-          summaryLines.push(
-            `Display ${capture.displayId}: Screenshot → \`${capture.screenshotPath}\``
-          );
-          if (capture.vision?.indexPath) {
-            summaryLines.push(`Elements JSON → \`${capture.vision.indexPath}\``);
-          }
-          summaryLines.push('');
-        }
-      }
-
       if (failures.length > 0) {
         summaryLines.push(
           `⚠️ Failed to capture ${failures.length} window${failures.length === 1 ? '' : 's'} (see metadata for details).`
@@ -302,10 +274,9 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
       summaryLines.push(
         `Example: \`1p_app_click\` with \`windowId: ${captures[0]?.windowId}\` to click in "${captures[0]?.title || 'this window'}"`
       );
-      summaryLines.push(`Query: ${query}`);
       summaryLines.push(
         '',
-        'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.'
+        'Screenshots are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.'
       );
 
       const windowsData = captures.map(capture => ({
@@ -336,23 +307,8 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
       const timestampIso = captureTimestamp.toISOString();
       const streamLabel = timestampIso.substring(11, 19);
 
-      const desktopVisionMetadata = desktopVisionCaptures.map(capture => ({
-        displayId: capture.displayId,
-        bounds: capture.bounds,
-        screenshotPath: capture.screenshotPath,
-        vision: capture.vision
-          ? {
-              indexPath: capture.vision.indexPath,
-              sessionAssetUri:
-                capture.vision.sessionAssetUri ?? this.toSessionAssetUri(capture.vision.indexPath),
-              elementCount: capture.vision.payload.elements.length,
-              status: capture.vision.payload.analysisSummary.status,
-            }
-          : null,
-      }));
-
       const metadata = {
-        action: 'visual_analysis',
+        action: 'view_app',
         visualTarget: 'app',
         appName,
         bundleId,
@@ -363,14 +319,11 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         timestamp: timestampIso,
         desktopAppleBundleId: bundleId,
         latestScreenshot: captures[0]?.screenshot.screenshotPath,
-        query,
         streamLabel,
-        desktopVision: desktopVisionMetadata,
       };
 
       const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
       const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
-      let analysisFailure: string | undefined;
 
       // Add resource_links for app window screenshots and vision data
       for (const capture of captures) {
@@ -423,85 +376,12 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         }
       }
 
-      for (const capture of desktopVisionCaptures) {
-        const screenshotUri =
-          capture.screenshotSessionAssetUri ??
-          this.toSessionAssetUri(capture.screenshotPath) ??
-          capture.screenshotPath;
-        content.push({
-          type: 'resource_link',
-          name: `Display ${capture.displayId} Screenshot`,
-          uri: screenshotUri,
-          description: 'Desktop display screenshot',
-          _meta: {
-            displayId: capture.displayId,
-            bounds: capture.bounds,
-            screenshotPath: capture.screenshotPath,
-            sessionAssetUri: screenshotUri,
-          },
-        });
-
-        if (capture.vision?.indexPath) {
-          const visionUri =
-            capture.vision.sessionAssetUri ??
-            this.toSessionAssetUri(capture.vision.indexPath) ??
-            capture.vision.indexPath;
-          content.push({
-            type: 'resource_link',
-            name: `Display ${capture.displayId} Elements (index.json)`,
-            uri: visionUri,
-            description: 'Structured UI map for this desktop display.',
-            _meta: {
-              displayId: capture.displayId,
-              sessionAssetUri: visionUri,
-              visionSummary: capture.vision.payload.analysisSummary,
-              visionElementCount: capture.vision.payload.elements.length,
-            },
-          });
-        }
-      }
-
-      const primaryCapture = captures[0];
-      if (!primaryCapture?.screenshot?.screenshotPath) {
-        return this.formatErrorResult(
-          'Captured windows, but the primary screenshot path is unavailable. Try again or inspect manually.',
-          { bundleId, appName }
-        );
-      }
-
-      try {
-        const analysisAnswer = await analyzeImageAttachment({
-          agentId: context.agentId,
-          sessionId: context.sessionId,
-          query,
-          imagePath: primaryCapture.screenshot.screenshotPath,
-        });
-
-        content.unshift({
-          type: 'text',
-          text: [`🧠 Window analysis for query:\n${query}`, '', analysisAnswer].join('\n'),
-        });
-      } catch (analysisError: any) {
-        console.error(
-          `❌ [AppVisualAnalysis] Analysis failed for ${bundleId} (${context.sessionId}):`,
-          analysisError
-        );
-        analysisFailure = analysisError?.message || String(analysisError);
-        content.unshift({
-          type: 'text',
-          text: `⚠️ Captured ${appName ?? bundleId}, but automated analysis failed (${analysisFailure}). Review the metadata below or rerun when the helper is available.`,
-        });
-      }
-
       const finalMeta: Record<string, unknown> = {
         ...(baseResult._meta ?? {}),
         action: 'view_app',
         appName,
         bundleId,
-        windows: windowsData, // All windows metadata with their unique IDs
-        query,
-        analysisFailure,
-        desktopVision: desktopVisionMetadata,
+        windows: windowsData,
       };
       finalMeta.skipAutoAnnotation = true;
 
@@ -511,8 +391,7 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         _meta: finalMeta,
       };
 
-      // Annotate both app and desktop live streams with the view action
-      // Annotate even if captures failed, so the tool action appears in frame history
+      // Annotate app live streams with the view action
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
           const { LiveStreamControllerService } = await import(
@@ -520,25 +399,15 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
           );
           const streamControllerService = container.resolve(LiveStreamControllerService);
 
-          // Annotate windows - use captures if successful, otherwise use prioritizedWindows
+          // Annotate windows
           const windowsToAnnotate = captures.length > 0 ? captures : prioritizedWindows;
-
-          // Get displays once for all windows
-          let displays: any[] = [];
-          try {
-            displays = await this.desktopService.getDisplays();
-          } catch (error) {
-            console.warn('⚠️ [AppVisualAnalysis] Failed to get displays:', error);
-          }
-
-          const annotatedDisplays = new Set<string>();
 
           for (const window of windowsToAnnotate) {
             const windowId = 'windowId' in window ? window.windowId : window.id;
 
             // Skip if no windowId (defensive check)
             if (!windowId) {
-              console.warn(`⚠️ [AppVisualAnalysis] Skipping window with no ID`);
+              console.warn(`⚠️ [AppView] Skipping window with no ID`);
               continue;
             }
 
@@ -565,56 +434,15 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
               streamType: 'app',
               toolResult: annotationResult,
             });
-
-            // Also annotate the desktop stream (for desktop full screen view)
-            // Find which display contains the window's center point
-            const windowBounds = window.bounds;
-            if (windowBounds && displays.length > 0) {
-              const centerX = windowBounds.x + windowBounds.width / 2;
-              const centerY = windowBounds.y + windowBounds.height / 2;
-
-              for (const display of displays) {
-                const bounds = display.bounds;
-                if (
-                  centerX >= bounds.x &&
-                  centerX < bounds.x + bounds.width &&
-                  centerY >= bounds.y &&
-                  centerY < bounds.y + bounds.height
-                ) {
-                  // Only annotate each display once (avoid duplicates for multiple windows on same display)
-                  if (!annotatedDisplays.has(display.id)) {
-                    annotatedDisplays.add(display.id);
-                    const desktopStreamId = deriveDesktopStreamId(context.sessionId, {
-                      displayId: display.id,
-                      metadata: finalResult._meta,
-                    });
-                    await streamControllerService.annotateStreamAction({
-                      agentId: context.agentId,
-                      sessionId: context.sessionId,
-                      streamId: desktopStreamId,
-                      streamType: 'desktop',
-                      toolResult: annotationResult,
-                    });
-                    console.log(
-                      `✅ [AppVisualAnalysis] Annotated desktop stream ${desktopStreamId} for display ${display.id}`
-                    );
-                  }
-                  break;
-                }
-              }
-            }
           }
         } catch (error: any) {
-          console.warn(
-            `⚠️ [AppVisualAnalysis] Failed to annotate live stream:`,
-            error?.message || error
-          );
+          console.warn(`⚠️ [AppView] Failed to annotate live stream:`, error?.message || error);
         }
       }
 
       return finalResult;
     } catch (error: any) {
-      console.error('❌ [AppVisualAnalysis] Error:', error);
+      console.error('❌ [AppView] Error:', error);
       const bundleId: string = args.bundleId;
       const fallbackAppName = appName ?? bundleId ?? 'Application';
       if (!streamErrorMarked) {
@@ -703,7 +531,7 @@ export class AppVisualAnalysisTool extends BaseDesktopTool {
         );
       }
     } catch (error) {
-      console.warn('⚠️ [AppVisualAnalysis] Failed to mark app stream error:', error);
+      console.warn('⚠️ [AppView] Failed to mark app stream error:', error);
     }
   }
 }

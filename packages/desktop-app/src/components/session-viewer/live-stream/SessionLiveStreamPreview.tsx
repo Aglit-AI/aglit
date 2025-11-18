@@ -72,8 +72,6 @@ const streamTypeToKind = (streamType?: string | null): SessionScreenCard['kind']
       return 'app';
     case 'terminal':
       return 'terminal';
-    case 'image_annotation':
-      return 'image_annotation';
     case 'file':
       return 'file';
     case 'image':
@@ -213,11 +211,11 @@ export function SessionLiveStreamPreview({
       : null;
   const isVideo = Boolean(videoMedia);
   const isText = Boolean(textMedia);
-  const isAnnotation = displayCard.kind === 'image_annotation' && Boolean(imageMedia);
   const mediaMetadata =
     (effectiveMedia && 'metadata' in effectiveMedia
       ? (effectiveMedia.metadata as Record<string, unknown> | null)
       : null) ?? null;
+  const isAnnotation = displayCard.kind === 'image' && Boolean(imageMedia) && Boolean(mediaMetadata?.annotationId);
   const filePreviewUri = useMemo(() => {
     if (displayCard.kind !== 'file' || !mediaMetadata) {
       return null;

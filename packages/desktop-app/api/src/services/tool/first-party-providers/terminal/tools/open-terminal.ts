@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
-import { TerminalService } from '../../../../core/terminal-service';
 import { SessionManager } from '../../../../core/session-manager';
+import { TerminalService } from '../../../../core/terminal-service';
 import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
@@ -40,17 +40,6 @@ export class OpenTerminalTool {
     return {
       type: 'object' as const,
       properties: {
-        workingDirectory: {
-          type: 'string',
-          description:
-            'Optional starting working directory. Defaults to home directory or terminal profile setting.',
-        },
-        headless: {
-          type: 'boolean',
-          description:
-            'Deprecated. Visible terminals are no longer supported; the session will always run headless.',
-          default: true,
-        },
       },
       required: [],
     };
@@ -87,16 +76,7 @@ export class OpenTerminalTool {
 
       // Extract browserProfile from agent tool context security settings
       const browserProfile = context?.toolContext?.securitySettings?.browserProfile;
-      const requestedHeadless = args.headless ?? true;
-      const headless = true;
       console.log(`🔍 [OpenTerminalTool] Browser profile from agent context:`, browserProfile);
-      console.log(`🔍 [OpenTerminalTool] Requested headless mode:`, requestedHeadless);
-      if (requestedHeadless === false) {
-        console.log(
-          'ℹ️ [OpenTerminalTool] Visible terminals are no longer supported. Falling back to headless stream.'
-        );
-      }
-
       // Create security options from the provided arguments
       // Terminal profile integration would be handled by the terminal service or agent context
       let resolvedWorkingDirectory: string | undefined;
@@ -117,24 +97,6 @@ export class OpenTerminalTool {
             pathError
           );
         }
-      }
-
-      // Only override with explicit directory if provided AND not '.' (which means "use default")
-      if (
-        typeof args.workingDirectory === 'string' &&
-        args.workingDirectory.trim().length > 0 &&
-        args.workingDirectory !== '.'
-      ) {
-        resolvedWorkingDirectory = args.workingDirectory;
-        console.log(
-          `🔍 [OpenTerminalTool] Using explicit working directory from args: ${resolvedWorkingDirectory}`
-        );
-      }
-
-      if (!resolvedWorkingDirectory) {
-        console.warn(
-          '⚠️ [OpenTerminalTool] No working directory resolved, terminal will use process.cwd()'
-        );
       }
 
       const securityOptions: any = {
@@ -176,12 +138,12 @@ export class OpenTerminalTool {
         }
         // IMPORTANT: Don't override workingDirectory if we already resolved it from session path
         // Profile workingDirectory should only be used if no explicit directory was provided
-        if (securitySettings.workingDirectory && !resolvedWorkingDirectory) {
-          console.log(
-            `🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`
-          );
-          securityOptions.workingDirectory = securitySettings.workingDirectory;
-        }
+        // if (securitySettings.workingDirectory && !resolvedWorkingDirectory) {
+        //   console.log(
+        //     `🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`
+        //   );
+        //   securityOptions.workingDirectory = securitySettings.workingDirectory;
+        // }
       } else if (args.terminalProfileId) {
         // Fallback: load profile if not already in context
         try {
@@ -217,14 +179,7 @@ export class OpenTerminalTool {
             if (securitySettings.networkAccess) {
               securityOptions.networkAccess = securitySettings.networkAccess;
             }
-            // IMPORTANT: Don't override workingDirectory if we already resolved it from session path
-            // Profile workingDirectory should only be used if no explicit directory was provided
-            if (securitySettings.workingDirectory && !resolvedWorkingDirectory) {
-              console.log(
-                `🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`
-              );
-              securityOptions.workingDirectory = securitySettings.workingDirectory;
-            }
+            securityOptions.workingDirectory = resolvedWorkingDirectory;
           }
         } catch (profileError) {
           console.warn(
@@ -284,16 +239,9 @@ export class OpenTerminalTool {
 
 **Shell:** ${session.shell}
 **Working Directory:** ${session.workingDirectory}
-**Headless Mode:** Always headless (visible terminals are no longer supported)
-${requestedHeadless === false ? '⚠️ Requested a visible terminal, but only the in-app headless stream is available.\n' : ''}**Created:** ${session.createdAt.toISOString()}
+**Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
 
-Use this terminal ID with other terminal tools:
-- \`terminal_type\` - Send interactive keystrokes (arrow keys, tab, Ctrl+C, etc.)
-- \`terminal_file_write\` - Overwrite an entire file with new content
-- \`terminal_file_update\` - Replace specific lines inside an existing file
-- \`view_terminal\` - View terminal history
-- \`close_terminal\` - Close this terminal session
 
 Available terminal apps on this system: ${availableApps.join(', ')}
 
@@ -307,10 +255,7 @@ Available terminal apps on this system: ${availableApps.join(', ')}
           workingDirectory: session.workingDirectory,
           shell: session.shell,
           executionMode: session.executionMode,
-          headless: headless,
           browserProfile: browserProfile, // Include browserProfile from agent context for security section display
-          agentId: context?.agentId,
-          terminalOpened: false,
         },
       };
 

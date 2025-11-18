@@ -606,7 +606,7 @@ export class AssetProvider {
       };
 
       if (context?.streamUpdate) {
-        context.streamUpdate('annotation_stream', annotationPayload);
+        context.streamUpdate('image', annotationPayload);
       }
 
       const resultContent: CallToolResult['content'] = [

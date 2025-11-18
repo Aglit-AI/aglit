@@ -6,27 +6,26 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
 import type { ScreenVisionPayload } from '../../../../vision/screen-vision-service';
-import { analyzeImageAttachment } from '../../common/capture-analysis-helper';
 
-export class DesktopVisualAnalysisTool extends BaseDesktopTool {
+export class DesktopViewTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_desktop_visual_analysis';
+    return '1p_desktop_view';
   }
 
   get name(): string {
-    return '1p_desktop_visual_analysis';
+    return '1p_desktop_view';
   }
 
   get description(): string {
-    return 'Capture all displays only when targeted tools (browser/app visual analysis, automation hooks) cannot answer the question. This runs a full-desktop screenshot through an LLM, so treat it as an expensive last resort for confirming complex UI states.';
+    return 'Capture screenshots of all desktop displays with visual element detection. Returns structured UI data (index.json) without AI analysis. Use this for fast snapshots when you need element coordinates but not LLM interpretation.';
   }
 
   get shortDescription(): string {
-    return 'Desktop-wide visual analysis';
+    return 'Desktop screenshot with element detection';
   }
 
   get categories(): string[] {
-    return [...DESKTOP_CATEGORIES, 'Visual Analysis'];
+    return [...DESKTOP_CATEGORIES, 'View'];
   }
 
   get providerId(): string {
@@ -47,22 +46,14 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
           description: 'Screenshot format for each display capture (default: webp).',
           default: 'webp',
         },
-        query: {
-          type: 'string',
-          description:
-            'What do you need to verify from this desktop capture? Example: "Is the security prompt still open on display 1?" Be concise and specific.',
-        },
       },
-      required: ['query'],
+      required: [],
     };
   }
 
   validateArgs(args: any): void {
     if (args?.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
-    }
-    if (typeof args?.query !== 'string' || args.query.trim().length === 0) {
-      throw new Error('query is required and must describe the verification you need.');
     }
   }
 
@@ -75,7 +66,6 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
     }
 
     const activeContext = context as ToolExecutionContext & { agentId: string; sessionId: string };
-    const query: string = args.query.trim();
 
     const reusedFrames = await this.collectLiveStreamFrames(context);
     if (reusedFrames.length > 0) {
@@ -100,11 +90,8 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
         lines.push('');
       });
 
-      lines.push(`Query: ${query}`);
       lines.push(
-        '',
-        'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.',
-        'Prefer targeted DOM/app helpers before taking full-desktop captures.'
+        'Screenshots are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.'
       );
 
       const captureTimestamp = new Date();
@@ -121,7 +108,6 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
         })),
         reusedFromLiveStream: true,
         timestamp: timestampIso,
-        query,
         streamLabel,
         visualTarget: 'desktop',
       };
@@ -131,7 +117,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
         .filter((id): id is number => typeof id === 'number');
 
       const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
-        action: 'visual_analysis',
+        action: 'view_desktop',
         visualTarget: 'desktop',
         source: args?.initiatedBy === 'user' ? 'user' : 'automation',
         streamKind: 'desktop',
@@ -144,54 +130,12 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
       const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
         ? [...baseResult.content]
         : [];
-      let analysisFailure: string | undefined;
-
-      const firstFrameWithPath = reusedFrames.find(frame =>
-        (frame.localPath ?? frame.screenshotPath)?.trim?.()
-      );
-
-      if (
-        !firstFrameWithPath ||
-        !(firstFrameWithPath.localPath || firstFrameWithPath.screenshotPath)
-      ) {
-        return this.formatErrorResult(
-          'Reused live-stream frames were found, but no accessible screenshot path could be located. Try capturing again.',
-          { reusedFrames: reusedFrames.length }
-        );
-      }
-
-      try {
-        const imagePath = firstFrameWithPath.localPath ?? firstFrameWithPath.screenshotPath!;
-        const analysisAnswer = await analyzeImageAttachment({
-          agentId: activeContext.agentId,
-          sessionId: activeContext.sessionId,
-          query,
-          imagePath,
-        });
-
-        content.unshift({
-          type: 'text',
-          text: [`🧠 Desktop analysis for query:\n${query}`, '', analysisAnswer].join('\n'),
-        });
-      } catch (analysisError: any) {
-        console.error(
-          `❌ [DesktopVisualAnalysis] Analysis failed for reused frame in session ${activeContext.sessionId}:`,
-          analysisError
-        );
-        analysisFailure = analysisError?.message || String(analysisError);
-        content.unshift({
-          type: 'text',
-          text: `⚠️ Reused ${reusedFrames.length} frame${reusedFrames.length === 1 ? '' : 's'}, but the helper failed (${analysisFailure}). Review the capture metadata below or retry once the delegated model is available.`,
-        });
-      }
 
       const finalMeta: Record<string, unknown> = {
         ...(baseResult._meta ?? {}),
-        action: 'visual_analysis',
+        action: 'view_desktop',
         visualTarget: 'desktop',
         displayIds,
-        query,
-        analysisFailure,
       };
       finalMeta.skipAutoAnnotation = true;
 
@@ -229,7 +173,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
           }
         } catch (error: any) {
           console.warn(
-            `⚠️ [DesktopVisualAnalysisTool] Failed to annotate live stream:`,
+            `⚠️ [DesktopViewTool] Failed to annotate live stream:`,
             error?.message || error
           );
         }
@@ -325,11 +269,8 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
       lines.push('');
     }
 
-    lines.push(`Query: ${query}`);
     lines.push(
-      '',
-      'Screenshots analyzed by this tool are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.',
-      'Prefer targeted DOM/app helpers before taking full-desktop captures.'
+      'Screenshots are resized/compressed for context (target ≤50KB). Use the session asset paths for full fidelity.'
     );
 
     const displayIds = captures.map(capture => capture.displayId);
@@ -346,13 +287,12 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
       })),
       format,
       timestamp: timestampIso,
-      query,
       streamLabel,
       visualTarget: 'desktop',
     };
 
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
-      action: 'visual_analysis',
+      action: 'view_desktop',
       visualTarget: 'desktop',
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
       streamKind: 'desktop',
@@ -364,47 +304,12 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
     const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
       ? [...baseResult.content]
       : [];
-    let analysisFailure: string | undefined;
-
-    const primaryCapture = captures[0];
-    if (!primaryCapture?.screenshot?.screenshotPath) {
-      return this.formatErrorResult(
-        'Captured the desktop displays, but no screenshot path was returned for the primary capture. Try again.',
-        { format }
-      );
-    }
-
-    try {
-      const analysisAnswer = await analyzeImageAttachment({
-        agentId: activeContext.agentId,
-        sessionId: activeContext.sessionId,
-        query,
-        imagePath: primaryCapture.screenshot.screenshotPath,
-      });
-
-      content.unshift({
-        type: 'text',
-        text: [`🧠 Desktop analysis for query:\n${query}`, '', analysisAnswer].join('\n'),
-      });
-    } catch (analysisError: any) {
-      console.error(
-        `❌ [DesktopVisualAnalysis] Analysis failed for primary capture in session ${activeContext.sessionId}:`,
-        analysisError
-      );
-      analysisFailure = analysisError?.message || String(analysisError);
-      content.unshift({
-        type: 'text',
-        text: `⚠️ Captured the desktop displays, but the delegated analysis failed (${analysisFailure}). Use the metadata below or rerun when helpers are available.`,
-      });
-    }
 
     const finalMeta: Record<string, unknown> = {
       ...(baseResult._meta ?? {}),
-      action: 'visual_analysis',
+      action: 'view_desktop',
       visualTarget: 'desktop',
       displayIds,
-      query,
-      analysisFailure,
     };
     finalMeta.skipAutoAnnotation = true;
 
@@ -442,7 +347,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
         }
       } catch (error: any) {
         console.warn(
-          `⚠️ [DesktopVisualAnalysisTool] Failed to annotate live stream:`,
+          `⚠️ [DesktopViewTool] Failed to annotate live stream:`,
           error?.message || error
         );
       }
@@ -562,7 +467,7 @@ export class DesktopVisualAnalysisTool extends BaseDesktopTool {
 
       return frames;
     } catch (error) {
-      console.warn('⚠️ [DesktopVisualAnalysisTool] Failed to reuse live stream frames:', error);
+      console.warn('⚠️ [DesktopViewTool] Failed to reuse live stream frames:', error);
       return [];
     }
   }

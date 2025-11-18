@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { DesktopService } from '../../../../core/desktop-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { DesktopService } from '../../../../core/desktop-service';
 
 /**
  * SetWindowBoundsTool - moves and/or resizes a window
@@ -50,7 +50,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         },
         windowId: {
           type: 'number',
-          description: 'Window ID to move/resize. Get IDs from `1p_app_visual_analysis`.',
+          description: 'Window ID to move/resize.',
         },
         x: {
           type: 'number',
@@ -189,8 +189,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         `\n**Bundle ID:** ${bundleId}` +
         `\n**Changes:** ${changedProps.join(', ')}` +
         `\n**New Bounds:** x:${newBounds.x}, y:${newBounds.y}, ${newBounds.width}×${newBounds.height}` +
-        (ensureVisible ? '\n**Ensure Visible:** true' : '') +
-        `\n\nNeed a visual confirmation? Run \`1p_app_visual_analysis\`.`;
+        (ensureVisible ? '\n**Ensure Visible:** true' : '');
 
       return this.formatSuccessResult(
         successSummary,

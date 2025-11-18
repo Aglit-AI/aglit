@@ -758,11 +758,11 @@ export class AgentManagementService {
     }
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
-      console.log('[AgentManagement] getAgent returning default agent:', {
-        agentId,
-        examplePhrasesCount: defaultAgent.examplePhrases?.length ?? 0,
-        examplePhrasesSample: defaultAgent.examplePhrases?.slice(0, 3) ?? [],
-      });
+      // console.log('[AgentManagement] getAgent returning default agent:', {
+      //   agentId,
+      //   examplePhrasesCount: defaultAgent.examplePhrases?.length ?? 0,
+      //   examplePhrasesSample: defaultAgent.examplePhrases?.slice(0, 3) ?? [],
+      // });
       const agent = {
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
@@ -1480,17 +1480,17 @@ export class AgentManagementService {
         }
       }
 
-      console.log(`🔑 [AgentManagementService] Tool execution session context:`, {
-        toolName: rawToolName,
-        extractedSessionId: requestSessionId,
-        sources: {
-          conversationSessionId: sessionIdFromConversationMeta,
-          metaSessionId: sessionIdFromMeta,
-          paramsContextSessionId: sessionIdFromParamsContext,
-          bodyContextSessionId: sessionIdFromBodyContext,
-        },
-        agentId,
-      });
+      // console.log(`🔑 [AgentManagementService] Tool execution session context:`, {
+      //   toolName: rawToolName,
+      //   extractedSessionId: requestSessionId,
+      //   sources: {
+      //     conversationSessionId: sessionIdFromConversationMeta,
+      //     metaSessionId: sessionIdFromMeta,
+      //     paramsContextSessionId: sessionIdFromParamsContext,
+      //     bodyContextSessionId: sessionIdFromBodyContext,
+      //   },
+      //   agentId,
+      // });
 
       if (typeof rawToolName !== 'string' || rawToolName.trim().length === 0) {
         const errorResponse = {
@@ -1977,11 +1977,11 @@ export class AgentManagementService {
             sessionId: requestSessionId,
             timeoutMs: toolTimeoutMs ?? undefined,
           };
-          console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
-            toolName,
-            contextAgentId: executionContext.agentId,
-            contextSessionId: executionContext.sessionId,
-          });
+          // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
+          //   toolName,
+          //   contextAgentId: executionContext.agentId,
+          //   contextSessionId: executionContext.sessionId,
+          // });
           const executionPromise = toolsProviderService.executeTool(
             toolName, // Use toolName which is the full tool ID
             args,

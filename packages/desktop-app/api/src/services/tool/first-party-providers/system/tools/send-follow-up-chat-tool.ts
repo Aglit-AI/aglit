@@ -6,7 +6,7 @@ import { SessionOrchestratorService } from '../../../../session/session-orchestr
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { formatConversationHistory, loadConversationHistory } from './chat-history-utils';
-import { inferMimeTypeFromPath } from '../../terminal/tools/file-tool-utils';
+import { inferMimeTypeFromPath } from '../../file/tools/file-tool-utils';
 
 interface SendFollowUpArgs {
   follow_up_text: string;

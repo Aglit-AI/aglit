@@ -704,8 +704,7 @@ ${toolsList}
             entry.streamType === 'terminal' ||
             entry.streamType === 'file' ||
             entry.streamType === 'image' ||
-            entry.streamType === 'video' ||
-            entry.streamType === 'image_annotation'
+            entry.streamType === 'video'
               ? entry.streamType
               : 'other',
           title:

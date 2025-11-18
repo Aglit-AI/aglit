@@ -1,10 +1,10 @@
-import { spawn, execSync } from 'child_process';
+import type { ChildProcess } from 'child_process';
+import { execSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { ChildProcess } from 'child_process';
-import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 import type { TunnelProviderId } from '../../../config/remote-config';
+import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 
 type LogFn = (...args: any[]) => void;
 
@@ -32,12 +32,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   private readonly autoInstall: boolean;
   private readonly binaryName: string;
   private readonly binaryPathCandidates: string[];
-  private readonly logger: {
-    log: LogFn;
-    warn: LogFn;
-    error: LogFn;
-    debug: LogFn;
-  };
 
   constructor(options: TryCloudflareTunnelProviderOptions = {}) {
     this.binaryName = options.binaryName || 'cloudflared';
@@ -49,12 +43,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       typeof options.autoInstall === 'boolean'
         ? options.autoInstall
         : process.env.AGLIT_TUNNEL_AUTO_INSTALL !== '0';
-    this.logger = {
-      log: options.logger?.log ?? console.log,
-      warn: options.logger?.warn ?? console.warn,
-      error: options.logger?.error ?? console.error,
-      debug: options.logger?.debug ?? (() => {}),
-    };
   }
 
   public isSupported(): boolean {
@@ -69,11 +57,11 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   public async ensureDependencies(): Promise<boolean> {
     try {
       const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
-      this.logger.debug?.(`TryCloudflare binary resolved to: ${binaryPath}`);
+      console.debug?.(`TryCloudflare binary resolved to: ${binaryPath}`);
       this.execVersion(binaryPath);
       return true;
     } catch (error) {
-      this.logger.warn(
+      console.warn(
         `TryCloudflare binary unavailable: ${error instanceof Error ? error.message : error}`
       );
       if (!this.autoInstall) {
@@ -85,7 +73,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
         this.execVersion(binaryPath);
         return true;
       } catch (installError) {
-        this.logger.error(
+        console.error(
           `Failed to install cloudflared automatically: ${
             installError instanceof Error ? installError.message : installError
           }`
@@ -100,7 +88,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     const targetUrl =
       options.targetHost ?? `http://localhost:${options.localPort ?? this.defaultLocalPort()}`;
     const args = ['tunnel', '--url', targetUrl];
-    this.logger.log(
+    console.log(
       `🌐 [TryCloudflare] Spawning tunnel via ${binaryPath} -> ${targetUrl} ${
         options.agentId ? `(agent ${options.agentId})` : ''
       }`
