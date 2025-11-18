@@ -1,4 +1,4 @@
-import { container, inject, singleton } from 'tsyringe';
+import { container, inject, singleton, delay } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -51,10 +51,10 @@ export class DesktopService {
   private readonly liveStreamControllerService: LiveStreamControllerService | null;
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
-    @inject(LiveStreamControllerService)
+    @inject(delay(() => LiveStreamControllerService))
     liveStreamControllerService?: LiveStreamControllerService,
     desktopCapturerService?: DesktopCapturerService,
-    @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository
+    @inject(delay(() => StreamStateRepository)) liveStreamStateService?: StreamStateRepository
   ) {
     this.storageManager = storageManager;
     this.desktopCapturerService = desktopCapturerService || null;
@@ -149,10 +149,9 @@ export class DesktopService {
     this.activeDesktopStreams.add(key);
 
     const streamType = params.streamType ?? 'desktop';
-    const eventType = streamType === 'app' ? 'app_stream_begin' : 'desktop_stream_begin';
 
     await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
-      type: eventType,
+      type: streamType,
       streamId: params.streamId,
       streamName: params.label,
       frame: `${params.label} stream starting…`,
@@ -217,10 +216,9 @@ export class DesktopService {
             ? 'image/webp'
             : 'image/png';
     const timestamp = Date.now();
-    const eventType = streamType === 'app' ? 'app_stream_frame' : 'desktop_stream_frame';
 
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      type: eventType,
+      type: streamType,
       streamId,
       streamName: streamLabel,
       frame: framePath,
@@ -271,12 +269,11 @@ export class DesktopService {
     }
     this.activeDesktopStreams.delete(key);
 
-    const eventType = streamType === 'app' ? 'app_stream_end' : 'desktop_stream_end';
     const endMessage =
       reason === 'error' ? `${label} stream ended due to an error.` : `${label} stream ended.`;
 
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      type: eventType,
+      type: streamType,
       streamId,
       streamName: label,
       frame: endMessage,
