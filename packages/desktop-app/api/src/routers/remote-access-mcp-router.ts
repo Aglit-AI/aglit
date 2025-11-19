@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { container } from 'tsyringe';
-import { RemoteAccessRequest, mcpOAuthSecurity } from '../middleware/remote-api-access-security-middleware.js';
+import {
+  RemoteAccessRequest,
+  mcpOAuthSecurity,
+} from '../middleware/remote-api-access-security-middleware.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { ApiKeyService } from '../services/auth/api-key-service.js';
 import { RemoteAccessService } from '../services/remote/remote-access-service.js';
 
 export interface RemoteAccessMcpRouterConfig {
@@ -36,12 +38,14 @@ class MCPRouterManager {
     }
 
     try {
-      await this.ensureOAuthProvider();
-      const { createRemoteAccessMCPHttpRouter } = await import('./remote-access-mcp-http-router.js');
+      const { createRemoteAccessMCPHttpRouter } = await import(
+        './remote-access-mcp-http-router.js'
+      );
       const router = await createRemoteAccessMCPHttpRouter({
         enableToolExecution: true,
       });
       this.mcpRouters.set(agentId, router);
+      console.log(`✅ [MCPRouterMgr] Created MCP router for agent ${agentId}`);
       return router;
     } catch (error) {
       console.error(`❌ [MCPRouterMgr] Failed to create MCP router for ${agentId}:`, error);
@@ -52,50 +56,13 @@ class MCPRouterManager {
   async destroyMCPRouter(agentId: string): Promise<void> {
     if (this.mcpRouters.has(agentId)) {
       this.mcpRouters.delete(agentId);
+      console.log(`🗑️ [MCPRouterMgr] Destroyed MCP router for agent ${agentId}`);
     }
   }
 
   async destroyAll(): Promise<void> {
     this.mcpRouters.clear();
-  }
-
-  private async ensureOAuthProvider(): Promise<void> {
-    if (container.isRegistered('ApiKeyOAuthProvider')) {
-      return;
-    }
-
-    const { ApiKeyOAuthProvider } = await import('../services/auth/api-key-oauth-provider.js');
-    const { DynamicClientRegistry } = await import('../services/remote/dynamic-client-registry.js');
-    const { FileStorageManager } = await import('../services/core/file-storage-manager.js');
-
-    const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-
-    // 🔑 Ensure OAuthCredentialService is registered before resolving DynamicClientRegistry
-    if (!container.isRegistered('OAuthCredentialService')) {
-      const { OAuthCredentialService } = await import('../services/remote/oauth-credential-service.js');
-      container.registerSingleton('OAuthCredentialService', OAuthCredentialService);
-    }
-
-    let dynamicClientRegistry: any;
-    if (container.isRegistered('DynamicClientRegistry')) {
-      dynamicClientRegistry = container.resolve('DynamicClientRegistry');
-    } else {
-      dynamicClientRegistry = container.resolve(DynamicClientRegistry);
-      container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
-    }
-
-
-    let storageManager: any;
-    if (container.isRegistered('StorageManager')) {
-      storageManager = container.resolve('StorageManager');
-    } else {
-      storageManager = container.resolve(FileStorageManager);
-      container.registerInstance('StorageManager', storageManager);
-    }
-
-    const oauthProvider = new ApiKeyOAuthProvider(apiKeyService, dynamicClientRegistry, storageManager);
-    await oauthProvider.initialize();
-    container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
+    console.log('🗑️ [MCPRouterMgr] Destroyed all MCP routers');
   }
 }
 
@@ -108,8 +75,33 @@ export function getMCPRouterManager(): MCPRouterManager {
 export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig = {}): Router {
   const router = Router();
 
+  /**
+   * Top-level OAuth handler for browser flows.
+   *
+   * IMPORTANT: we now explicitly skip the .well-known endpoints here so that
+   * the agent-specific MCP router (createRemoteAccessMCPHttpRouter) can own
+   * the OAuth metadata responses and return token_endpoint_auth_methods_supported=["none"].
+   */
   if (config.enableOauth !== false) {
     router.use('/', async (req: any, res: any, next: any) => {
+      const path = req.path || req.url || '';
+
+      // 🚫 DO NOT handle OAuth metadata here.
+      // Let the MCP HTTP router own:
+      //   /.well-known/oauth-authorization-server
+      //   /.well-known/oauth-protected-resource
+      if (
+        path.startsWith('/.well-known/oauth-authorization-server') ||
+        path.startsWith('/.well-known/oauth-protected-resource')
+      ) {
+        // Debug log so you can confirm this guard is working
+        console.log(
+          '➡️ [RemoteAccessMcpRouter] Skipping handleOAuthRequest for .well-known path:',
+          path
+        );
+        return next();
+      }
+
       const agentId = req.resolvedAgent?.agentId;
       if (!agentId) {
         return next();
@@ -193,6 +185,8 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
         return res.status(400).json({ error: 'Agent ID not resolved' });
       }
 
+      // For the actual OAuth endpoints (/authorize, /token, /register, /revoke)
+      // we still allow RemoteAccessService to handle browser/flow details.
       if (oauthPathMatchers.some(matcher => matcher(normalizedPath))) {
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const handled = await remoteAccessService.handleOAuthRequest(agentId, req, res, next);

@@ -1,11 +1,11 @@
 import { Request, Response } from 'express';
 import { BrowserService } from '../services/core/browser-service';
-import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import {
   BrowserCredentialService,
   CreateBrowserCredentialRequest,
   UpdateBrowserCredentialRequest,
 } from '../services/profile/browser-credential-service';
+import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface BrowserProfileRouterDependencies {
@@ -14,10 +14,13 @@ export interface BrowserProfileRouterDependencies {
   browserCredentialService: BrowserCredentialService;
 }
 
-export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencies, config?: BaseRouterConfig) {
+export function createBrowserProfileRouter(
+  deps: BrowserProfileRouterDependencies,
+  config?: BaseRouterConfig
+) {
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'browser-profiles'
+    prefix: 'browser-profiles',
   });
 
   // List all browser profiles
@@ -60,7 +63,7 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
       const profile = await deps.browserProfileService.createProfile({
         name: name.trim(),
         description: description || '',
-        settings: settings || {}
+        settings: settings || {},
       });
 
       res.status(201).json({ profile });
@@ -134,7 +137,9 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
             ? 'forked (isolated instance)'
             : 'shared (single instance)'
           : 'profile default';
-      console.log(`🚀 [BrowserProfileRouter] Launching browser with profile ${mode}: ${profile.name} (${profileId})`);
+      console.log(
+        `🚀 [BrowserProfileRouter] Launching browser with profile ${mode}: ${profile.name} (${profileId})`
+      );
 
       // Mark profile as used
       await deps.browserProfileService.markProfileAsUsed(profileId);
@@ -149,7 +154,7 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
         allowedOrigins,
         browserProfileId: profileId,
         timeoutMs: 30000,
-        forkProfile: typeof forkProfile === 'boolean' ? forkProfile : undefined,
+        forkProfile: false,
       };
 
       // Generate unique session ID while associating with profile
@@ -181,29 +186,28 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
         profile: {
           id: profile.id,
           name: profile.name,
-          description: profile.description
+          description: profile.description,
         },
         session: {
           sessionId: session.sessionId,
           browserProfileId: session.browserProfileId,
           agentId: session.agentId,
           browserId,
-          createdAt: session.createdAt
+          createdAt: session.createdAt,
         },
         securitySettings: {
           allowedOrigins: allowedOrigins || null,
-          hasRestrictions: Boolean(allowedOrigins?.length)
+          hasRestrictions: Boolean(allowedOrigins?.length),
         },
         navigation: navigationResult,
-        stats: sessionStats
+        stats: sessionStats,
       });
-
     } catch (error) {
       console.error('Launch profile error:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         error: 'Failed to launch browser with profile',
-        details: errorMessage
+        details: errorMessage,
       });
     }
   };
@@ -346,9 +350,9 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
+        Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Cache-Control'
+        'Access-Control-Allow-Headers': 'Cache-Control',
       });
 
       // Send initial profile list
@@ -383,67 +387,69 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
     {
       path: '/',
       method: 'GET',
-      handler: listProfilesHandler
+      handler: listProfilesHandler,
     },
     {
       path: '/:profileId',
       method: 'GET',
-      handler: getProfileHandler
+      handler: getProfileHandler,
     },
     {
       path: '/',
       method: 'POST',
-      handler: createProfileHandler
+      handler: createProfileHandler,
     },
     {
       path: '/:profileId',
       method: 'PUT',
-      handler: updateProfileHandler
+      handler: updateProfileHandler,
     },
     {
       path: '/:profileId',
       method: 'DELETE',
-      handler: deleteProfileHandler
+      handler: deleteProfileHandler,
     },
     {
       path: '/:profileId/launch',
       method: 'POST',
-      handler: launchProfileHandler
+      handler: launchProfileHandler,
     },
     {
       path: '/:profileId/credentials',
       method: 'GET',
-      handler: listCredentialsHandler
+      handler: listCredentialsHandler,
     },
     {
       path: '/:profileId/credentials',
       method: 'POST',
-      handler: createCredentialHandler
+      handler: createCredentialHandler,
     },
     {
       path: '/:profileId/credentials/:credentialId',
       method: 'PUT',
-      handler: updateCredentialHandler
+      handler: updateCredentialHandler,
     },
     {
       path: '/:profileId/credentials/:credentialId',
       method: 'DELETE',
-      handler: deleteCredentialHandler
+      handler: deleteCredentialHandler,
     },
     {
       path: '/:profileId/sessions',
       method: 'GET',
-      handler: getProfileSessionsHandler
-    }
+      handler: getProfileSessionsHandler,
+    },
   ]);
 
   // Register custom streaming route separately
-  baseRouter.registerRoutes([{
-    path: '/stream',
-    method: 'GET',
-    handler: streamProfilesHandler,
-    streaming: true
-  }]);
+  baseRouter.registerRoutes([
+    {
+      path: '/stream',
+      method: 'GET',
+      handler: streamProfilesHandler,
+      streaming: true,
+    },
+  ]);
 
   return baseRouter.getRouter();
 }

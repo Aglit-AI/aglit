@@ -69,14 +69,41 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       console.log('🔍 [OAuth Provider] Initialized with config:', this.oauthConfig);
       console.log('🔍 [OAuth Provider] PKCE validation handled by MCP SDK');
     }
-    // Simple in-memory client store for MCP SDK compatibility
-    // We'll use the existing dynamic client registry for persistence later
 
+    /**
+     * OAuth client store
+     *
+     * - First tries to load clients from DynamicClientRegistry
+     *   (which has the Cloudflare / dynamic redirect_uris that were registered).
+     * - Falls back to a static config for dev / legacy clients.
+     * - registerClient persists dynamic clients via DynamicClientRegistry,
+     *   which means **any redirect_uri they register** will be allowed later.
+     */
     this._clientsStore = {
       getClient: async (clientId: string) => {
-        // Return a client configuration that accepts common OAuth redirect URI patterns
+        // 1️⃣ Try dynamic client registry (backed by your persisted DCR)
+        try {
+          const fromRegistry = await this.dynamicClientRegistry.getClient(clientId);
+          if (fromRegistry) {
+            if (this.oauthConfig.enableDebugLogging) {
+              console.log(
+                '🔍 [OAuth] getClient(fromRegistry)',
+                clientId,
+                'redirect_uris:',
+                fromRegistry.redirect_uris
+              );
+            }
+            return fromRegistry;
+          }
+        } catch (err) {
+          console.warn('⚠️ [OAuth] DynamicClientRegistry.getClient failed:', err);
+        }
+
+        // 2️⃣ Fallback: pre-registered / legacy clients that never used DCR
         const redirectUris = [
+          // Cloudflare Playground generic fallback (for old-style setups)
           'https://playground.ai.cloudflare.com/oauth/callback',
+          'https://playground.ai.cloudflare.com/agents/playground/Cloudflare-AI-Playground-miI0nad9MJMyRa3jS5ocb',
           'https://claude.ai/api/mcp/auth_callback',
           'https://claude.ai/connect/mcp/callback',
           'https://chatgpt.com/connector_platform_oauth_redirect',
@@ -87,31 +114,71 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           'http://127.0.0.1:8080/callback',
         ];
 
-        console.log(`🔍 [OAuth] getClient(${clientId}) - redirect_uris:`, redirectUris);
-
-        return {
+        const fallbackClient: OAuthClientInformationFull = {
           client_id: clientId,
-          client_name: 'MCP Client',
+          client_name: 'MCP Client (fallback)',
           redirect_uris: redirectUris,
           scope: 'mcp:read mcp:execute',
           grant_types: ['authorization_code', 'refresh_token'],
           response_types: ['code'],
           token_endpoint_auth_method: 'none', // Public client
         };
+
+        if (this.oauthConfig.enableDebugLogging) {
+          console.log(`🔍 [OAuth] getClient(fallback) ${clientId} - redirect_uris:`, redirectUris);
+        }
+
+        // Optionally cache this fallback client in DCR so future lookups are consistent
+        try {
+          await this.dynamicClientRegistry.saveClient(fallbackClient);
+        } catch (err) {
+          console.warn('⚠️ [OAuth] Failed to save fallback client to DCR:', err);
+        }
+
+        return fallbackClient;
       },
-      registerClient: async (clientInfo: any) => {
-        // Generate a new client ID
-        const clientId = crypto.randomUUID();
-        console.log(`🔑 [OAuth] Registered new MCP client: ${clientId}`);
-        return {
+
+      /**
+       * Dynamic client registration
+       *
+       * MCP clients (Cloudflare AI Playground, ChatGPT, etc.) can register with arbitrary
+       * redirect_uris. We:
+       *  - generate a client_id (if not provided),
+       *  - normalize the client metadata,
+       *  - persist it via DynamicClientRegistry.saveClient,
+       *  - and return it.
+       *
+       * Later, getClient(client_id) will return these exact redirect_uris, so the SDK’s
+       * redirect_uri validation passes even for dynamic callback paths.
+       */
+      registerClient: async (clientInfo: OAuthClientInformationFull) => {
+        const clientId = clientInfo.client_id || crypto.randomUUID();
+
+        const client: OAuthClientInformationFull = {
           client_id: clientId,
           client_name: clientInfo.client_name || 'MCP Client',
-          redirect_uris: clientInfo.redirect_uris || [], // Accept provided redirect URIs or empty array
+          redirect_uris: clientInfo.redirect_uris || [],
           scope: clientInfo.scope || 'mcp:read mcp:execute',
           grant_types: clientInfo.grant_types || ['authorization_code', 'refresh_token'],
           response_types: clientInfo.response_types || ['code'],
-          token_endpoint_auth_method: 'none',
+          token_endpoint_auth_method: clientInfo.token_endpoint_auth_method || 'none',
         };
+
+        if (this.oauthConfig.enableDebugLogging) {
+          console.log('🔑 [OAuth] registerClient:', {
+            client_id: client.client_id,
+            redirect_uris: client.redirect_uris,
+          });
+        }
+
+        try {
+          await this.dynamicClientRegistry.saveClient(client);
+          console.log(`🔑 [OAuth] Registered & saved MCP client: ${clientId}`);
+        } catch (err) {
+          console.error('❌ [OAuth] Failed to persist registered client:', err);
+        }
+
+        return client;
       },
     };
   }
@@ -121,9 +188,11 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
    * Must be called after construction and awaited
    */
   async initialize(): Promise<void> {
-    console.log('🔄 [OAuth Provider] Initializing and loading persisted tokens...');
-    await this.loadPersistedTokens();
-    console.log('✅ [OAuth Provider] Initialization complete');
+    if (this.accessTokens.size == 0) {
+      console.log('🔄 [OAuth Provider] Initializing and loading persisted tokens...');
+      await this.loadPersistedTokens();
+      console.log('✅ [OAuth Provider] Initialization complete');
+    }
   }
 
   get clientsStore(): OAuthRegisteredClientsStore {
@@ -184,11 +253,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
           const redirectUrl = await this.processAuthorizationForm(req.query, req);
           console.log(`🔑 [OAuth] Generated redirect URL: ${redirectUrl}`);
 
-          // Always do a standard OAuth 302 redirect - no special popup handling needed
-          // The client (Cloudflare AI Playground) will handle the popup callback with use-mcp
-
           // CRITICAL: Set COOP to unsafe-none to preserve window.opener relationship
-          // This allows the Cloudflare callback page to communicate back to the parent window
           res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
 
           console.log(`🔑 [OAuth] Standard OAuth 302 redirect to: ${redirectUrl}`);
@@ -475,8 +540,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
                 urlParams.set('resource', '${params.resource?.toString() || ''}');
                 urlParams.set('api_key', apiKey);
 
-                // Navigate to the authorize endpoint with absolute URL
-                // This will be handled by the MCP SDK's OAuth flow
                 window.location.href = window.location.origin + '/authorize?' + urlParams.toString();
               }
 
@@ -603,7 +666,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       }
 
       // PKCE validation is handled by MCP SDK before this method is called
-      // The SDK validates PKCE internally using the pkce-challenge library
       if (authData.codeChallenge) {
         console.log('✅ [OAuth] PKCE validation completed by MCP SDK');
         if (this.oauthConfig.enableDebugLogging) {
@@ -630,8 +692,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       // Generate tokens
       const accessToken = 'ak_' + crypto.randomBytes(32).toString('hex');
       const refreshToken = 'rt_' + crypto.randomBytes(32).toString('hex');
-      const expiresIn = 3600; // 1 hour
-      const expiresAt = new Date(Date.now() + expiresIn * 1000);
+      // OAuth tokens should never expire - they're validated against the underlying API key
+      const expiresIn = 0; // Never expires
+      const expiresAt = new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000); // 100 years
 
       // Store token data
       const tokenData: TokenData = {
@@ -766,11 +829,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       throw new Error('Invalid access token');
     }
 
-    if (tokenData.expiresAt < new Date()) {
-      this.accessTokens.delete(token);
-      await this.persistTokens(); // Persist deletion
-      throw new Error('Access token expired');
-    }
+    // OAuth tokens never expire - we only validate the underlying API key
 
     // Validate underlying API key is still valid
     const isValidApiKey = await this.apiKeyService.validateApiKey(
@@ -841,7 +900,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         const codes = authCodesData as any;
         for (const [key, value] of Object.entries(codes)) {
           const data = value as any;
-          // Check if auth code hasn't expired
           if (new Date(data.expiresAt) > new Date()) {
             this.authCodes.set(key, {
               ...data,
@@ -861,7 +919,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
             `📂 [OAuth Persistence] Access token ${key.slice(0, 20)}... expired: ${isExpired}, expires: ${data.expiresAt}`
           );
 
-          // Check if access token hasn't expired
           if (!isExpired) {
             this.accessTokens.set(key, {
               ...data,
@@ -882,7 +939,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         const tokens = refreshTokensData as any;
         for (const [key, value] of Object.entries(tokens)) {
           const data = value as any;
-          // Check if refresh token hasn't expired
           if (new Date(data.expiresAt) > new Date()) {
             this.refreshTokens.set(key, {
               ...data,
@@ -905,7 +961,6 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
    */
   private async persistTokens(): Promise<void> {
     try {
-      // Convert Maps to objects for JSON serialization
       const authCodesObj = Object.fromEntries(this.authCodes.entries());
       const accessTokensObj = Object.fromEntries(this.accessTokens.entries());
       const refreshTokensObj = Object.fromEntries(this.refreshTokens.entries());
@@ -931,8 +986,8 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
       api_key: string;
       state: string;
       response_type: string;
-      code_challenge?: string; // Make PKCE optional
-      code_challenge_method?: string; // Make PKCE optional
+      code_challenge?: string;
+      code_challenge_method?: string;
       redirect_uri: string;
       scope?: string;
       resource?: string;
@@ -964,7 +1019,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
         clientId: formData.client_id,
         agentId,
         apiKey: formData.api_key,
-        codeChallenge: formData.code_challenge || '', // Handle missing code_challenge
+        codeChallenge: formData.code_challenge || '',
         redirectUri: formData.redirect_uri,
         expiresAt,
       });

@@ -324,15 +324,16 @@ export class SessionsService {
     // Load tool executions FIRST so emptiness check sees them
     const allToolExecutions = await this.loadToolExecutions(sessionPath);
 
-    if (allMessages.length === 0 &&
-        allToolExecutions.length === 0 &&
-        !hasToolUseData &&
-        !hasTerminalData) {
+    if (
+      allMessages.length === 0 &&
+      allToolExecutions.length === 0 &&
+      !hasToolUseData &&
+      !hasTerminalData
+    ) {
       return null;
     }
 
     const toolExecutions = options.includeToolExecutions ? allToolExecutions : [];
-
 
     let pausedAction: SessionPausedAction | null = null;
     if (toolExecutions.length > 0) {
@@ -368,15 +369,18 @@ export class SessionsService {
       }
     }
 
-
     // Use messages based on options
     let messages = options.includeMessages ? allMessages : [];
 
-    // For external MCP sessions (provider: "unknown") with tool executions but no messages,
+    // Treat both "unknown" and explicit MCP providers as external MCP
+    const isExternalMcpProvider =
+      provider === 'unknown' || provider === 'mcp' || provider === 'remote-mcp';
+
+    // For external MCP sessions with tool executions but no messages,
     // add a synthetic message explaining the session
     if (
       options.includeMessages &&
-      provider === 'unknown' &&
+      isExternalMcpProvider &&
       toolExecutions.length > 0 &&
       allMessages.length === 0
     ) {
@@ -1201,297 +1205,295 @@ ${toolsList}
     };
   }
 
-    /**
+  /**
    * Clear conversation cache
    */
-    clearCache(): void {
-      this.agentNameCache.clear();
-      this.userAgentCacheLoaded = false;
-      verboseLog('🧹 [SessionHistoryService] Cache cleared');
+  clearCache(): void {
+    this.agentNameCache.clear();
+    this.userAgentCacheLoaded = false;
+    verboseLog('🧹 [SessionHistoryService] Cache cleared');
+  }
+
+  /**
+   * Refresh a specific session conversation
+   */
+  async refreshSession(agentId: string, sessionId: string): Promise<void> {
+    // No-op now that sessions are read directly from disk
+    verboseLog('ℹ️ [SessionHistoryService] refreshSession no longer caches results', {
+      agentId,
+      sessionId,
+    });
+  }
+
+  /**
+   * Delete all agent session data from filesystem
+   */
+  async deleteAllSessions(): Promise<number> {
+    if (this.warmSessionManager) {
+      try {
+        await this.warmSessionManager.resetAllWarmSessions();
+      } catch (error) {
+        console.warn(
+          '⚠️  [SessionHistoryService] Failed to reset warm sessions before deletion:',
+          error
+        );
+      }
     }
 
-    /**
-     * Refresh a specific session conversation
-     */
-    async refreshSession(agentId: string, sessionId: string): Promise<void> {
-      // No-op now that sessions are read directly from disk
-      verboseLog('ℹ️ [SessionHistoryService] refreshSession no longer caches results', {
-        agentId,
-        sessionId,
+    const agentsPath = this.storageManager.getFullFilePath(['agents']);
+    let deletedCount = 0;
+    let stubCount = 0;
+
+    if (!fs.existsSync(agentsPath)) {
+      console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
+      return 0;
+    }
+
+    const agents = fs.readdirSync(agentsPath).filter(name => {
+      const agentPath = path.join(agentsPath, name);
+      return fs.statSync(agentPath).isDirectory();
+    });
+
+    for (const agentId of agents) {
+      const sessionsPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions']);
+
+      if (!fs.existsSync(sessionsPath)) {
+        continue;
+      }
+
+      const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
+        const sessionPath = path.join(sessionsPath, name);
+        return fs.statSync(sessionPath).isDirectory();
       });
-    }
 
-    /**
-     * Delete all agent session data from filesystem
-     */
-    async deleteAllSessions(): Promise<number> {
-      if (this.warmSessionManager) {
+      for (const sessionDir of sessionDirs) {
+        const sessionPath = path.join(sessionsPath, sessionDir);
         try {
-          await this.warmSessionManager.resetAllWarmSessions();
+          // Delete the session directory recursively
+          fs.rmSync(sessionPath, { recursive: true, force: true });
+          if (this.isWarmSessionStub(sessionPath)) {
+            stubCount++;
+          } else {
+            deletedCount++;
+          }
+          verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionDir}`);
         } catch (error) {
-          console.warn(
-            '⚠️  [SessionHistoryService] Failed to reset warm sessions before deletion:',
+          console.error(
+            `❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`,
             error
           );
         }
       }
-
-      const agentsPath = this.storageManager.getFullFilePath(['agents']);
-      let deletedCount = 0;
-      let stubCount = 0;
-
-      if (!fs.existsSync(agentsPath)) {
-        console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
-        return 0;
-      }
-
-      const agents = fs.readdirSync(agentsPath).filter(name => {
-        const agentPath = path.join(agentsPath, name);
-        return fs.statSync(agentPath).isDirectory();
-      });
-
-      for (const agentId of agents) {
-        const sessionsPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions']);
-
-        if (!fs.existsSync(sessionsPath)) {
-          continue;
-        }
-
-        const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
-          const sessionPath = path.join(sessionsPath, name);
-          return fs.statSync(sessionPath).isDirectory();
-        });
-
-        for (const sessionDir of sessionDirs) {
-          const sessionPath = path.join(sessionsPath, sessionDir);
-          try {
-            // Delete the session directory recursively
-            fs.rmSync(sessionPath, { recursive: true, force: true });
-            if (this.isWarmSessionStub(sessionPath)) {
-              stubCount++;
-            } else {
-              deletedCount++;
-            }
-            verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionDir}`);
-          } catch (error) {
-            console.error(
-              `❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`,
-              error
-            );
-          }
-        }
-      }
-
-      // Clear cache after deletion
-      this.clearCache();
-
-      const totalRemoved = deletedCount + stubCount;
-      verboseLog(
-        `🗑️  [SessionHistoryService] Deleted ${totalRemoved} session folder(s); ${deletedCount} contained conversation data, ${stubCount} were warm-session placeholders`
-      );
-      return totalRemoved;
     }
 
-    /**
-     * Determine whether the folder only contains warm-session scaffolding
-     */
-    private isWarmSessionStub(sessionPath: string): boolean {
-      const warmArtifacts = new Set(['claude.md', 'session-config.json', 'agents.md', 'project']);
+    // Clear cache after deletion
+    this.clearCache();
 
-      try {
-        const entries = fs.readdirSync(sessionPath);
-        const hasExtraArtifacts = entries.some(item => !warmArtifacts.has(item));
-        if (hasExtraArtifacts) {
-          return false;
-        }
+    const totalRemoved = deletedCount + stubCount;
+    verboseLog(
+      `🗑️  [SessionHistoryService] Deleted ${totalRemoved} session folder(s); ${deletedCount} contained conversation data, ${stubCount} were warm-session placeholders`
+    );
+    return totalRemoved;
+  }
 
-        const configPath = path.join(sessionPath, 'session-config.json');
-        if (!fs.existsSync(configPath)) {
-          return true;
-        }
+  /**
+   * Determine whether the folder only contains warm-session scaffolding
+   */
+  private isWarmSessionStub(sessionPath: string): boolean {
+    const warmArtifacts = new Set(['claude.md', 'session-config.json', 'agents.md', 'project']);
 
-        try {
-          const raw = fs.readFileSync(configPath, 'utf-8');
-          const parsed = JSON.parse(raw) as { model?: unknown };
-          const model = parsed?.model;
-          if (typeof model === 'string' && model.trim().length > 0) {
-            return false;
-          }
-        } catch {
-          return true;
-        }
-
-        return true;
-      } catch {
+    try {
+      const entries = fs.readdirSync(sessionPath);
+      const hasExtraArtifacts = entries.some(item => !warmArtifacts.has(item));
+      if (hasExtraArtifacts) {
         return false;
       }
-    }
 
-    /**
-     * Ensure a local session directory + conversation.jsonl exist.
-     * Used when external MCP servers send logUserAction/logUserMessage
-     * before a session was created locally.
-     */
-    async ensureSessionExists(agentId: string, sessionId: string): Promise<void> {
-      const sessionPath = this.storageManager.getFullFilePath([
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-      ]);
-
-      if (!fs.existsSync(sessionPath)) {
-        fs.mkdirSync(sessionPath, { recursive: true });
+      const configPath = path.join(sessionPath, 'session-config.json');
+      if (!fs.existsSync(configPath)) {
+        return true;
       }
 
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-      if (!fs.existsSync(conversationLogPath)) {
-        await fs.promises.writeFile(conversationLogPath, '', 'utf-8');
+      try {
+        const raw = fs.readFileSync(configPath, 'utf-8');
+        const parsed = JSON.parse(raw) as { model?: unknown };
+        const model = parsed?.model;
+        if (typeof model === 'string' && model.trim().length > 0) {
+          return false;
+        }
+      } catch {
+        return true;
       }
-    }
 
-    /**
-     * Log a user interaction to the session's tool executions.
-     * Writes a ConversationLogEntry with role="tool" so SessionsService
-     * can reconstruct it in toolExecutions.
-     */
-    async logUserAction(
-      sessionId: string,
-      agentId: string,
-      action: {
-        action: string;
-        arguments: Record<string, unknown>;
-        description: string | null;
-        timestamp: Date;
-      }
-    ): Promise<void> {
-      const sessionPath = this.storageManager.getFullFilePath([
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-      ]);
-
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-
-      const entry: ConversationLogEntry = {
-        role: 'tool',
-        tool_use_id: `user-action-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-        tool_name: `user_${action.action}`,
-        arguments: action.arguments,
-        // content is typed as string | object; we keep it simple and safe
-        content:
-          action.description ??
-          `User action ${action.action} executed successfully`,
-        is_error: false,
-        timestamp: action.timestamp.toISOString(),
-        // Only use allowed metadata keys from ConversationLogEntry['metadata']
-        metadata: {
-          provider: 'mcp',
-          mode: 'user_action',
-          agentId,
-          sessionId,
-        },
-      };
-
-      const logLine = JSON.stringify(entry) + '\n';
-      await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
-
-      verboseLog(
-        `✅ [SessionsService] Logged user action: ${action.action} for session ${sessionId}`
-      );
-    }
-
-    /**
-     * Log a user interaction as a user message (not a tool execution)
-     * This creates a right-aligned user message that doesn't trigger LLM response
-     */
-    async logUserMessage(
-      sessionId: string,
-      agentId: string,
-      message: {
-        content: string;
-        timestamp: Date;
-        metadata?: Record<string, unknown>;
-      }
-    ): Promise<void> {
-      const sessionPath = this.storageManager.getFullFilePath([
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-      ]);
-
-      // Create a user message for the interaction
-      const userMessage = {
-        role: 'user',
-        content: message.content,
-        timestamp: message.timestamp,
-        metadata: {
-          ...message.metadata,
-          source: 'user_interaction',
-          excludeFromLLM: true, // Flag to prevent LLM from seeing this in context
-        },
-      };
-
-      // Append to conversation log
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-      const logLine = JSON.stringify(userMessage) + '\n';
-
-      await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
-
-      verboseLog(
-        `✅ [SessionsService] Logged user message for session ${sessionId}: ${message.content.substring(
-          0,
-          50
-        )}...`
-      );
+      return true;
+    } catch {
+      return false;
     }
   }
 
-  const normalizeSnapshotFileHistory = (value: unknown): FileStreamHistoryEntry[] => {
-    if (!Array.isArray(value)) {
-      return [];
+  /**
+   * Ensure a local session directory + conversation.jsonl exist.
+   * Used when external MCP servers send logUserAction/logUserMessage
+   * before a session was created locally.
+   */
+  async ensureSessionExists(agentId: string, sessionId: string): Promise<void> {
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
+
+    if (!fs.existsSync(sessionPath)) {
+      fs.mkdirSync(sessionPath, { recursive: true });
     }
-    const entries: FileStreamHistoryEntry[] = [];
-    for (const item of value) {
-      if (!item || typeof item !== 'object') {
-        continue;
-      }
-      const record = item as Record<string, unknown>;
-      const id =
-        typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : null;
-      const summary =
-        typeof record.summary === 'string' && record.summary.trim().length > 0
-          ? record.summary.trim()
-          : null;
-      const snapshotText = typeof record.snapshotText === 'string' ? record.snapshotText : null;
-      if (!id || !summary || snapshotText === null) {
-        continue;
-      }
-      entries.push({
-        id,
-        summary,
-        operation:
-          typeof record.operation === 'string' && record.operation.trim().length > 0
-            ? record.operation.trim()
-            : null,
-        updatedAt:
-          typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
-            ? (record.updatedAt as number)
-            : Date.now(),
-        snapshotText,
-        snapshotFormat: typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
-        diffText: typeof record.diffText === 'string' ? (record.diffText as string) : null,
-        diffFormat: typeof record.diffFormat === 'string' ? (record.diffFormat as string) : null,
-        metadata:
-          record.metadata && typeof record.metadata === 'object'
-            ? (record.metadata as Record<string, unknown>)
-            : null,
-      });
-      if (entries.length >= 50) {
-        break;
-      }
+
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    if (!fs.existsSync(conversationLogPath)) {
+      await fs.promises.writeFile(conversationLogPath, '', 'utf-8');
     }
-    return entries;
-  };
+  }
+
+  /**
+   * Log a user interaction to the session's tool executions.
+   * Writes a ConversationLogEntry with role="tool" so SessionsService
+   * can reconstruct it in toolExecutions.
+   */
+  async logUserAction(
+    sessionId: string,
+    agentId: string,
+    action: {
+      action: string;
+      arguments: Record<string, unknown>;
+      description: string | null;
+      timestamp: Date;
+    }
+  ): Promise<void> {
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
+
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+
+    const entry: ConversationLogEntry = {
+      role: 'tool',
+      tool_use_id: `user-action-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+      tool_name: `user_${action.action}`,
+      arguments: action.arguments,
+      // content is typed as string | object; we keep it simple and safe
+      content: action.description ?? `User action ${action.action} executed successfully`,
+      is_error: false,
+      timestamp: action.timestamp.toISOString(),
+      // Only use allowed metadata keys from ConversationLogEntry['metadata']
+      metadata: {
+        provider: 'mcp',
+        mode: 'user_action',
+        agentId,
+        sessionId,
+      },
+    };
+
+    const logLine = JSON.stringify(entry) + '\n';
+    await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
+
+    verboseLog(
+      `✅ [SessionsService] Logged user action: ${action.action} for session ${sessionId}`
+    );
+  }
+
+  /**
+   * Log a user interaction as a user message (not a tool execution)
+   * This creates a right-aligned user message that doesn't trigger LLM response
+   */
+  async logUserMessage(
+    sessionId: string,
+    agentId: string,
+    message: {
+      content: string;
+      timestamp: Date;
+      metadata?: Record<string, unknown>;
+    }
+  ): Promise<void> {
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
+
+    // Create a user message for the interaction
+    const userMessage = {
+      role: 'user',
+      content: message.content,
+      timestamp: message.timestamp,
+      metadata: {
+        ...message.metadata,
+        source: 'user_interaction',
+        excludeFromLLM: true, // Flag to prevent LLM from seeing this in context
+      },
+    };
+
+    // Append to conversation log
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    const logLine = JSON.stringify(userMessage) + '\n';
+
+    await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
+
+    verboseLog(
+      `✅ [SessionsService] Logged user message for session ${sessionId}: ${message.content.substring(
+        0,
+        50
+      )}...`
+    );
+  }
+}
+
+const normalizeSnapshotFileHistory = (value: unknown): FileStreamHistoryEntry[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const entries: FileStreamHistoryEntry[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const id =
+      typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : null;
+    const summary =
+      typeof record.summary === 'string' && record.summary.trim().length > 0
+        ? record.summary.trim()
+        : null;
+    const snapshotText = typeof record.snapshotText === 'string' ? record.snapshotText : null;
+    if (!id || !summary || snapshotText === null) {
+      continue;
+    }
+    entries.push({
+      id,
+      summary,
+      operation:
+        typeof record.operation === 'string' && record.operation.trim().length > 0
+          ? record.operation.trim()
+          : null,
+      updatedAt:
+        typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
+          ? (record.updatedAt as number)
+          : Date.now(),
+      snapshotText,
+      snapshotFormat: typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
+      diffText: typeof record.diffText === 'string' ? (record.diffText as string) : null,
+      diffFormat: typeof record.diffFormat === 'string' ? (record.diffFormat as string) : null,
+      metadata:
+        record.metadata && typeof record.metadata === 'object'
+          ? (record.metadata as Record<string, unknown>)
+          : null,
+    });
+    if (entries.length >= 50) {
+      break;
+    }
+  }
+  return entries;
+};

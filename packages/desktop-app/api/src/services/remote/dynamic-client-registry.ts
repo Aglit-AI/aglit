@@ -1,7 +1,7 @@
+import { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import * as crypto from 'crypto';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { OAuthCredentialService } from './oauth-credential-service';
 
 /**
  * Dynamic Client Registration Service
@@ -95,10 +95,7 @@ export class DynamicClientRegistry {
   private clientsByAgent = new Map<string, Set<string>>();
   private readonly DATABASE_NAME = 'oauth-clients';
 
-  constructor(
-    @inject('OAuthCredentialService') private oauthCredService: OAuthCredentialService,
-    @inject('StorageManager') private storageManager: FileStorageManager
-  ) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔑 [DCR] Initialized OAuth dynamic client registry with persistence');
     // Load persisted clients asynchronously to avoid blocking constructor
     this.loadPersistedClients().catch(error => {
@@ -302,9 +299,90 @@ export class DynamicClientRegistry {
   }
 
   /**
+   * Bridge: return OAuthClientInformationFull for a given clientId,
+   * used by ApiKeyOAuthProvider.clientsStore.getClient(...)
+   */
+  async getClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
+    const client = this.registeredClients.get(clientId);
+    if (!client) {
+      return undefined;
+    }
+
+    const metadata = client.registrationMetadata;
+
+    const oauthClient: OAuthClientInformationFull = {
+      client_id: client.clientId,
+      client_name: metadata.client_name || 'MCP Client',
+      redirect_uris: metadata.redirect_uris || [],
+      scope: metadata.scope || 'mcp:read mcp:execute',
+      grant_types: metadata.grant_types || ['authorization_code', 'refresh_token'],
+      response_types: metadata.response_types || ['code'],
+      token_endpoint_auth_method: metadata.token_endpoint_auth_method || 'none',
+    };
+
+    return oauthClient;
+  }
+
+  /**
+   * Bridge: save OAuthClientInformationFull into this registry,
+   * used by ApiKeyOAuthProvider.clientsStore.registerClient/saveClient(...)
+   *
+   * This is where we effectively support "dynamic/anything":
+   * whatever redirect_uris the MCP client provides will be stored and
+   * later returned by getClient(), so redirect_uri validation passes.
+   */
+  async saveClient(clientInfo: OAuthClientInformationFull): Promise<void> {
+    const now = Math.floor(Date.now() / 1000);
+    const clientId = clientInfo.client_id || this.generateClientId('mcp');
+    const existing = this.registeredClients.get(clientId);
+
+    const registrationMetadata: ClientRegistrationRequest = {
+      redirect_uris: clientInfo.redirect_uris || [],
+      client_name: clientInfo.client_name,
+      scope: clientInfo.scope,
+      grant_types: clientInfo.grant_types,
+      response_types: clientInfo.response_types,
+      token_endpoint_auth_method: clientInfo.token_endpoint_auth_method,
+      // all other fields are optional/unknown here
+    };
+
+    const agentId = existing?.agentId || 'mcp_dynamic';
+
+    const registeredClient: RegisteredClient = {
+      clientId,
+      clientSecret: existing?.clientSecret || this.generateClientSecret(),
+      agentId,
+      registrationMetadata,
+      registrationAccessToken:
+        existing?.registrationAccessToken || this.generateRegistrationAccessToken(),
+      createdAt: existing?.createdAt || new Date(),
+      lastUsed: new Date(),
+      issuedAt: existing?.issuedAt || now,
+      expiresAt: existing?.expiresAt,
+    };
+
+    this.registeredClients.set(clientId, registeredClient);
+
+    if (!this.clientsByAgent.has(agentId)) {
+      this.clientsByAgent.set(agentId, new Set());
+    }
+    this.clientsByAgent.get(agentId)!.add(clientId);
+
+    await this.saveClientToPersistentStorage(registeredClient);
+
+    console.log(
+      `💾 [DCR] Saved client ${clientId} via saveClient() with redirect_uris:`,
+      registrationMetadata.redirect_uris
+    );
+  }
+
+  /**
    * Validate registration request per RFC 7591
    */
   private validateRegistrationRequest(request: ClientRegistrationRequest): void {
+    // You’ve intentionally relaxed redirect_uris validation to allow dynamic callbacks.
+    // Keep or re-enable this if you want stricter checks.
+
     // if (!request.redirect_uris || !Array.isArray(request.redirect_uris) || request.redirect_uris.length === 0) {
     //   throw new Error('redirect_uris is required and must be a non-empty array');
     // }
