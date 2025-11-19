@@ -546,7 +546,6 @@ async function main() {
       {
         name: serverName,
         version: '1.0.0',
-        description: `${agentName} - MCP Server for Claude Desktop`,
       },
       {
         capabilities: {
