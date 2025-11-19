@@ -354,7 +354,7 @@ import {
   VmRemoteExecutionService,
   VMService,
   VmTunnelManager,
-  WarmSessionManager
+  WarmSessionManager,
 } from '../api/src';
 
 import { ProviderInvocationService } from '../api/src/services/provider/provider-invocation-service';
@@ -1582,6 +1582,20 @@ async function initializeServices() {
       container.registerInstance(ToolApprovalService, toolApprovalService);
       console.log('✅ Tool approval service initialized');
 
+      // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
+      const dynamicClientRegistry = container.resolve<DynamicClientRegistry>(DynamicClientRegistry);
+      container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
+
+      // Register OAuth provider as singleton (shared across all services)
+      const oauthProvider = new ApiKeyOAuthProvider(
+        apiKeyService,
+        dynamicClientRegistry,
+        storageManager
+      );
+      await oauthProvider.initialize();
+      container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
+      console.log('✅ OAuth provider registered as singleton');
+
       // Initialize RemoteAccessService early so dependent services can receive it
       const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
       container.registerInstance('RemoteAccessService', remoteAccessService);
@@ -1680,20 +1694,6 @@ async function initializeServices() {
       console.log('🔧 Refreshing tools provider cache...');
       await toolsProviderService.refreshToolCache();
       console.log('✅ Tools provider cache primed');
-
-      // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
-      const dynamicClientRegistry = container.resolve<DynamicClientRegistry>(DynamicClientRegistry);
-      container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
-
-      // Register OAuth provider as singleton (shared across all services)
-      const oauthProvider = new ApiKeyOAuthProvider(
-        apiKeyService,
-        dynamicClientRegistry,
-        storageManager
-      );
-      await oauthProvider.initialize();
-      container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
-      console.log('✅ OAuth provider registered as singleton');
 
       // StorageInterface already registered above with StorageManager
 

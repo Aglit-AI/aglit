@@ -1,3 +1,4 @@
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { exec, execFile } from 'child_process';
 import { randomUUID } from 'crypto';
 import { screen } from 'electron';
@@ -18,16 +19,15 @@ import type {
 import sharp from 'sharp';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
 import { deriveBrowserStreamId } from '../provider/utils/tool-event-utils';
 import { DesktopService } from './desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
-import { StreamStateRepository } from '../live-stream/stream-state-repository';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -1600,11 +1600,6 @@ export class BrowserService {
       try {
         loadedBrowserProfile = await this.browserProfileService.getProfile(browserProfileId);
         if (loadedBrowserProfile) {
-          if (forkProfile === undefined) {
-            const sharedSetting = loadedBrowserProfile.settings?.sessionOptions?.sharedProfileData;
-            forkProfile = sharedSetting === false;
-          }
-
           const resolvedForkProfile = forkProfile ?? false;
           const mode = resolvedForkProfile ? 'forked' : 'shared';
           console.log(

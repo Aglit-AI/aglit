@@ -1,10 +1,17 @@
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
+import { clearAgentConfigCache } from '../middleware/remote-api-access-security-middleware.js';
+import type {
+  ChatStreamPreferences,
+  PersistedStreamSnapshot,
+  StreamSnapshotUpdates,
+} from '../services/remote/remote-access-service.js';
 import {
-  clearAgentConfigCache,
-} from '../middleware/remote-api-access-security-middleware.js';
-import type { ChatStreamPreferences, PersistedStreamSnapshot, StreamSnapshotUpdates } from '../services/remote/remote-access-service.js';
-import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service.js';
+  RateLimitError,
+  RegistrationError,
+  RemoteAccessService,
+  TunnelError,
+} from '../services/remote/remote-access-service.js';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
 import { sanitizeChatConfigForClient } from './remote-access-chat-utils.js';
 import { getMCPRouterManager } from './remote-access-mcp-router.js';
@@ -33,7 +40,9 @@ export function createRemoteAccessManagementRouter(
         type?: 'mcp' | 'chat' | 'public-chat';
       };
 
-      console.log(`\n🚀 [RemoteAccess] Configure request received - agentId: ${agentId}, type: ${type}`);
+      console.log(
+        `\n🚀 [RemoteAccess] Configure request received - agentId: ${agentId}, type: ${type}`
+      );
 
       if (!agentId) {
         return res.status(400).json({
@@ -42,7 +51,7 @@ export function createRemoteAccessManagementRouter(
         });
       }
 
-      const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
+      const normalizedType = type === 'chat' ? 'public-chat' : (type ?? 'public-chat');
       if (!['mcp', 'public-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
@@ -58,7 +67,9 @@ export function createRemoteAccessManagementRouter(
       } else {
         mapping = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
       }
-      console.log(`✅ [RemoteAccess] Successfully enabled ${normalizedType} - subdomain: ${mapping.subdomainHash}`);
+      console.log(
+        `✅ [RemoteAccess] Successfully enabled ${normalizedType} - subdomain: ${mapping.subdomainHash}`
+      );
 
       clearAgentConfigCache(agentId);
 
@@ -223,11 +234,17 @@ export function createRemoteAccessManagementRouter(
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const rawBrowserSnapshots =
         typeof req.body?.browserSnapshots === 'object' && req.body.browserSnapshots
-          ? (req.body.browserSnapshots as Record<string, PersistedStreamSnapshot | null | undefined>)
+          ? (req.body.browserSnapshots as Record<
+              string,
+              PersistedStreamSnapshot | null | undefined
+            >)
           : undefined;
       const rawTerminalSnapshots =
         typeof req.body?.terminalSnapshots === 'object' && req.body.terminalSnapshots
-          ? (req.body.terminalSnapshots as Record<string, PersistedStreamSnapshot | null | undefined>)
+          ? (req.body.terminalSnapshots as Record<
+              string,
+              PersistedStreamSnapshot | null | undefined
+            >)
           : undefined;
 
       const sessionId =
@@ -261,6 +278,7 @@ export function createRemoteAccessManagementRouter(
   registerRoute('/agent/:agentId/snapshots', 'POST', updateSnapshots);
 
   const unpublishRemoteAccess = async (req: Request, res: Response) => {
+    console.log('Unpublish');
     try {
       const { agentId, accessToken, type } = req.body as {
         agentId: string;
@@ -275,7 +293,7 @@ export function createRemoteAccessManagementRouter(
         });
       }
 
-      const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
+      const normalizedType = type === 'chat' ? 'public-chat' : (type ?? 'public-chat');
       if (!['mcp', 'public-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
@@ -284,7 +302,7 @@ export function createRemoteAccessManagementRouter(
       }
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-
+      console.log('Normlaized type: ' + normalizedType);
       if (normalizedType === 'public-chat') {
         await remoteAccessService.disableRemotePublicChat(agentId);
         clearAgentConfigCache(agentId);
@@ -299,13 +317,13 @@ export function createRemoteAccessManagementRouter(
       const subdomainHash = mapping?.subdomainHash;
 
       await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
+      console.log('Destroying?!?!?');
       await getMCPRouterManager().destroyMCPRouter(agentId);
       clearAgentConfigCache(agentId);
 
       if (subdomainHash) {
         try {
-          const managementServiceUrl =
-            process.env.AGLIT_DOMAIN_URL;
+          const managementServiceUrl = process.env.AGLIT_DOMAIN_URL;
           const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
 
           const response = await fetch(revokeUrl, {

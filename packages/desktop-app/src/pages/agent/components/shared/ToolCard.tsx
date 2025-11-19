@@ -20,6 +20,8 @@ interface ToolCardProps {
   requireReason?: boolean;
 }
 
+const MAX_TOOL_DESCRIPTION_CHARS = 200;
+
 export function ToolCard({
   tool,
   isSelected,
@@ -47,14 +49,22 @@ export function ToolCard({
   })();
 
   const descriptionSections: string[] = [];
+
   if (tool.description) {
-    descriptionSections.push(tool.description);
+    const desc = tool.description.trim();
+    const truncated =
+      desc.length > MAX_TOOL_DESCRIPTION_CHARS
+        ? `${desc.slice(0, MAX_TOOL_DESCRIPTION_CHARS).trimEnd()}…`
+        : desc;
+    descriptionSections.push(truncated);
   }
+
   if (approvalActive) {
     descriptionSections.push(
       'Flag calls that could be destructive or write data by setting `x_aglit_ai_requires_approval` to `true`.'
     );
   }
+
   if (reasonActive) {
     descriptionSections.push(
       'The model MUST populate `x_aglit_ai_tool_reason` with a clear justification when requesting approval.'
@@ -117,6 +127,7 @@ export function ToolCard({
                 <p
                   key={index}
                   className="text-xs leading-relaxed text-neutral-500 dark:text-neutral-400"
+                  title={index === 0 && tool.description ? tool.description : undefined}
                 >
                   {section}
                 </p>

@@ -26,6 +26,7 @@ interface AgentToolSelectionProps {
   currentAgentId?: string;
   requireApproval?: boolean;
   requireReason?: boolean;
+  onViewTool?: (tool: MCPTool) => void;
 }
 
 export function AgentToolSelection({
@@ -42,6 +43,7 @@ export function AgentToolSelection({
   currentAgentId,
   requireApproval = false,
   requireReason = false,
+  onViewTool,
 }: AgentToolSelectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -284,6 +286,7 @@ export function AgentToolSelection({
                     disabled={disabled}
                     requireApproval={requireApproval}
                     requireReason={requireReason}
+                    onViewTool={onViewTool ? () => onViewTool(tool) : undefined}
                   />
                 ))}
               </div>

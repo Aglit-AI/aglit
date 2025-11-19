@@ -1,8 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
-import { Copy, Earth as Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
+import {
+  Copy,
+  Earth as Globe,
+  History,
+  Info,
+  RotateCcw,
+  Settings,
+  Shield,
+  Trash2,
+} from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
@@ -20,19 +30,16 @@ import {
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
+import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
-import {
-  ROOT_AGENT_CONTEXT_IDS,
-  resolveRootAgentContext,
-} from '../../utils/rootAgentContext';
 import { fetchProviderSettings } from '../../utils/providerSettings';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
-import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
 
 // Browser security settings interface
 interface BrowserSecuritySettings {
@@ -48,9 +55,7 @@ interface BrowserProfile extends BaseListItem {
   settings?: {
     securitySettings?: BrowserSecuritySettings;
     metadata?: Record<string, any>;
-    sessionOptions?: {
-      sharedProfileData?: boolean;
-    };
+    sessionOptions?: {};
     [key: string]: any;
   };
   usageStats?: {
@@ -136,14 +141,10 @@ const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
           .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
       : categories.map((category, index) => createTagFromLabel(category, index));
 
-  const sharedProfileData =
-    profile.settings?.sessionOptions?.sharedProfileData ?? true;
-
   const normalizedSettings = {
     ...(profile.settings || {}),
     sessionOptions: {
       ...(profile.settings?.sessionOptions || {}),
-      sharedProfileData,
     },
   };
 
@@ -385,7 +386,9 @@ export function BrowserPage() {
 
   const canProceed = useMemo(() => {
     if (creationStep === 'details') {
-      return creationDetails.name.trim().length > 0 && creationDetails.description.trim().length > 0;
+      return (
+        creationDetails.name.trim().length > 0 && creationDetails.description.trim().length > 0
+      );
     }
     return true;
   }, [creationDetails.description, creationDetails.name, creationStep]);
@@ -625,9 +628,7 @@ export function BrowserPage() {
           allowedOrigins: payload.allowedOrigins,
           blockedOrigins: payload.blockedOrigins,
         },
-        sessionOptions: {
-          sharedProfileData: payload.shareSessionDataAcrossAgents,
-        },
+        sessionOptions: {},
         metadata: {},
       },
     };
@@ -1139,7 +1140,14 @@ export function BrowserPage() {
       return;
     }
     handleCreationNext();
-  }, [closeCreationFlow, createProfileFromDraft, creationSaving, handleCreationNext, isOnFinalCreationStep, toast]);
+  }, [
+    closeCreationFlow,
+    createProfileFromDraft,
+    creationSaving,
+    handleCreationNext,
+    isOnFinalCreationStep,
+    toast,
+  ]);
 
   const applyBrowserContext = useCallback(() => {
     const contextPayload = resolveRootAgentContext(
@@ -1453,8 +1461,15 @@ export function BrowserPage() {
               Back
             </button>
 
-            <GradientButton onClick={handleCreationPrimary} disabled={!canProceed || creationSaving}>
-              {creationSaving ? 'Creating...' : isOnFinalCreationStep ? 'Create Browser Profile' : 'Next'}
+            <GradientButton
+              onClick={handleCreationPrimary}
+              disabled={!canProceed || creationSaving}
+            >
+              {creationSaving
+                ? 'Creating...'
+                : isOnFinalCreationStep
+                  ? 'Create Browser Profile'
+                  : 'Next'}
             </GradientButton>
           </div>
         </div>

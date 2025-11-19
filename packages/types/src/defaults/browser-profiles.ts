@@ -13,7 +13,6 @@ export interface BrowserSecuritySettingsDefinition {
 }
 
 export interface BrowserProfileSessionOptionsDefinition {
-  sharedProfileData?: boolean;
   [key: string]: unknown;
 }
 
@@ -78,11 +77,9 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
       metadata: {
         categories: ['Default'],
       },
-      sessionOptions: {
-        sharedProfileData: true,
-      },
+      sessionOptions: {},
     },
-  }
+  },
 ] as const;
 
 export const MANAGED_BROWSER_PROFILE_DEFINITIONS = MANAGED_BROWSER_PROFILES;

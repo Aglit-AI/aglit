@@ -141,6 +141,7 @@ export class NavigateTool extends BaseBrowserTool {
       displayNumber: args.displayNumber,
       timeoutMs,
       runtime: 'chrome',
+      forkProfile: true,
     };
 
     try {

@@ -4,10 +4,10 @@ import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
+  ManagedBrowserProfileDefinition,
   type BrowserProfileMetadataDefinition,
   type BrowserProfileSettingsDefinition,
   type BrowserSecuritySettingsDefinition,
-  ManagedBrowserProfileDefinition,
 } from './defaults';
 
 export type BrowserSecuritySettings = BrowserSecuritySettingsDefinition;
@@ -24,7 +24,6 @@ export type BrowserProfileSettings = Omit<
     [key: string]: unknown;
   };
   sessionOptions?: {
-    sharedProfileData?: boolean;
     [key: string]: unknown;
   };
   [key: string]: unknown;
@@ -83,10 +82,6 @@ export class BrowserProfileService {
       normalized.sessionOptions && typeof normalized.sessionOptions === 'object'
         ? { ...normalized.sessionOptions }
         : {};
-
-    if (typeof currentSessionOptions.sharedProfileData !== 'boolean') {
-      currentSessionOptions.sharedProfileData = true;
-    }
 
     normalized.sessionOptions = currentSessionOptions;
 
@@ -711,22 +706,13 @@ export class BrowserProfileService {
       const definitionSessionOptions = definitionSettingsRest.sessionOptions as
         | BrowserProfileSettings['sessionOptions']
         | undefined;
-      const existingSessionOptions = existingById.settings?.sessionOptions;
-      const normalizedExistingShared =
-        typeof existingSessionOptions?.sharedProfileData === 'boolean'
-          ? existingSessionOptions.sharedProfileData
-          : true;
-      const sessionOptionsChanged =
-        typeof definitionSessionOptions?.sharedProfileData === 'boolean' &&
-        definitionSessionOptions.sharedProfileData !== normalizedExistingShared;
       const needsUpdate =
         existingById.name !== definition.name ||
         existingById.description !== definition.description ||
         metadata.slug !== definition.slug ||
         metadata.managed !== true ||
         JSON.stringify(existingSecurity.allowedOrigins || []) !==
-          JSON.stringify(definitionSecurity.allowedOrigins || []) ||
-        sessionOptionsChanged;
+          JSON.stringify(definitionSecurity.allowedOrigins || []);
 
       if (!needsUpdate) {
         return;

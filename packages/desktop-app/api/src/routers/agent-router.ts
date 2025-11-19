@@ -9,7 +9,7 @@ import {
   AgentExamplePhrase,
   AgentToolContext,
   ApiKey,
-  CompareVersionsResponse
+  CompareVersionsResponse,
 } from '@aglit-ai/types';
 import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
 import { AgentManagementService } from '../services/agent/agent-management-service';
@@ -19,9 +19,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import type { RemoteAccessMapping } from '../services/remote/remote-access-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
-import {
-  SessionOrchestratorService
-} from '../services/session/session-orchestrator-service';
+import { SessionOrchestratorService } from '../services/session/session-orchestrator-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';
 
@@ -120,7 +118,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           remoteAccessEnabled: remoteMapping?.enabled ?? false,
           // Full version for agentStatusStore
           isOnline: agentStatus?.isOnline ?? false,
-          lastHeartbeat: agentStatus?.lastHeartbeat ? agentStatus.lastHeartbeat.toISOString() : null,
+          lastHeartbeat: agentStatus?.lastHeartbeat
+            ? agentStatus.lastHeartbeat.toISOString()
+            : null,
           remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
           remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
           remotePublicChatDomain: remoteMapping?.domain || null,
@@ -1194,67 +1194,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       .split(/\r?\n/)
       .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
       .join('\n');
-
-  const extractFinalCodexMessage = (rawOutput: string): string => {
-    if (!rawOutput) {
-      return '';
-    }
-
-    const normalized = rawOutput.replace(/\r/g, '');
-    const lines = normalized.split('\n');
-    let lastPromptIndex = -1;
-
-    for (let index = 0; index < lines.length; index += 1) {
-      const sanitized = stripAnsi(lines[index]).trim();
-      if (sanitized.endsWith('codex')) {
-        lastPromptIndex = index;
-      }
-    }
-
-    if (lastPromptIndex === -1) {
-      return stripAnsi(normalized).trim();
-    }
-
-    const collected: string[] = [];
-    let collecting = false;
-
-    for (let cursor = lastPromptIndex + 1; cursor < lines.length; cursor += 1) {
-      const originalLine = lines[cursor];
-      const sanitized = stripAnsi(originalLine);
-      const trimmed = sanitized.trim();
-
-      if (!collecting) {
-        if (!trimmed) {
-          continue;
-        }
-
-        if (/^\[/.test(trimmed)) {
-          break;
-        }
-
-        if (/^-+$/.test(trimmed)) {
-          continue;
-        }
-
-        collected.push(sanitized.trimEnd());
-        collecting = true;
-        continue;
-      }
-
-      if (/^\[/.test(trimmed)) {
-        break;
-      }
-
-      collected.push(sanitized.trimEnd());
-    }
-
-    if (collected.length === 0) {
-      return stripAnsi(normalized).trim();
-    }
-
-    const result = collected.join('\n');
-    return result.replace(/[\s\u00A0]+$/, '');
-  };
 
   // Execute one-shot command handler with streaming
   const initializeSessionHandler = async (req: Request, res: Response) => {
