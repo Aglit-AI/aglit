@@ -311,7 +311,7 @@ export function useTerminalStream({
   }, [sessionId, streamId, resetStreamState]);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !sessionId || !streamId) {
       return;
     }
 
@@ -330,31 +330,40 @@ export function useTerminalStream({
     if (!enabled) {
       return;
     }
-    if (!chunkSnapshot?.chunk || chunkSnapshot.chunk.length === 0) {
+    const nextChunk = chunkSnapshot?.chunk ?? null;
+    if (!nextChunk || nextChunk.length === 0) {
       return;
     }
-
-    const chunkSequence =
-      typeof chunkSnapshot.sequence === 'number' && Number.isFinite(chunkSnapshot.sequence)
-        ? chunkSnapshot.sequence
-        : undefined;
-
-    if (chunkSequence !== undefined) {
-      if (chunkSequence <= lastSequenceRef.current) {
-        return;
-      }
-      lastSequenceRef.current = chunkSequence;
+    const nextSequence = chunkSnapshot?.sequence;
+    if (typeof nextSequence === 'number' && nextSequence <= lastSequenceRef.current) {
+      return;
+    }
+    if (typeof nextSequence === 'number') {
+      lastSequenceRef.current = nextSequence;
     } else {
       lastSequenceRef.current += 1;
     }
 
     hasRealtimeUpdatesRef.current = true;
     historyHydratedRef.current = true;
-    setLastChunk(chunkSnapshot.chunk);
-    setLastChunkRevision(chunkSnapshot.revision ?? Date.now());
-    setContent(prev => prev + chunkSnapshot.chunk);
-    lastAppliedContentRef.current = (lastAppliedContentRef.current ?? '') + chunkSnapshot.chunk;
-  }, [chunkSnapshot?.chunk, chunkSnapshot?.revision, chunkSnapshot?.sequence, enabled]);
+    setLastChunk(nextChunk);
+    setLastChunkRevision(chunkSnapshot?.revision ?? Date.now());
+    setContent(prev => {
+      const nextContent = prev + nextChunk;
+      lastAppliedContentRef.current = nextContent;
+      return nextContent;
+    });
+
+    const clearChunks = useSessionStreamingStore.getState().clearTerminalChunks;
+    clearChunks(sessionId, streamId);
+  }, [
+    chunkSnapshot?.chunk,
+    chunkSnapshot?.revision,
+    chunkSnapshot?.sequence,
+    enabled,
+    sessionId,
+    streamId,
+  ]);
 
   const pendingUserInputRef = useRef<PendingUserInputBuffer>({ buffer: '', timerId: null });
   useEffect(

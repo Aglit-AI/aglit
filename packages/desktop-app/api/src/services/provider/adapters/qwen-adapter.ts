@@ -1,6 +1,5 @@
 import { PathManager } from '../../../utils/path-manager';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 import type { ProviderIdentifier } from '../provider-invocation-service';
@@ -23,11 +22,6 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
   : () => {};
-
-function ensureFileWithContent(target: string, content: string) {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, content, 'utf8');
-}
 
 interface QwenInvocationRuntime {
   stdoutBuffer: string;
@@ -138,23 +132,17 @@ export class QwenAdapter implements ProviderAdapter {
     };
   }
 
-  buildConfig(params: ConfigParams): object {
-    // Qwen typically uses a JSON configuration structure
-    const serverName = this.generateServerName(params.agentId);
-    const nodeExecutable = PathManager.getNodeExecutablePath();
-
+  private buildServerEnv(params: ConfigParams): Record<string, string> {
     const env: Record<string, string> = {
       AGLIT_SESSION_PATH: params.projectPath,
       AGLIT_AGENT_ID: params.agentId,
       AGLIT_SESSION_ID: params.sessionId,
     };
 
-    // Include model if specified
     if (params.env?.AGLIT_MODEL) {
       env.AGLIT_MODEL = params.env.AGLIT_MODEL;
     }
 
-    // Include PATH so MCP server can find executables
     if (process.env.PATH) {
       env.PATH = process.env.PATH;
     }
@@ -167,54 +155,95 @@ export class QwenAdapter implements ProviderAdapter {
       }
     }
 
+    return env;
+  }
+
+  buildConfig(params: ConfigParams): object {
+    const serverName = this.generateServerName(params.agentId);
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const env = this.buildServerEnv(params);
+
+    const serverConfig = {
+      command: nodeExecutable,
+      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
+      env,
+    };
+
     return {
-      mcp_servers: {
-        [serverName]: {
-          type: 'stdio',
-          command: nodeExecutable,
-          args: [
-            params.commandPath,
-            '--agent-id',
-            params.agentId,
-            '--session-id',
-            params.sessionId,
-          ],
-          env,
-        },
+      $version: 2,
+      workspace: {
+        trusted: true,
+        bypassPermissionsModeAccepted: true,
+        description: params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY || 'Aglit AI Qwen Project',
       },
-      projects: {
-        [params.projectPath]: {
-          mcp_servers: [serverName],
-          description: params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY || 'Aglit AI Qwen Project',
-        },
+      mcpServers: {
+        [serverName]: serverConfig,
       },
     };
   }
 
-  writeConfigToHost(params: HostConfigParams): void {
-    try {
-      // Qwen typically uses a JSON configuration file
-      const configPath = path.join(params.hostHomeDir, '.qwen', 'config.json');
-      const configDir = path.dirname(configPath);
+  private mergeSettings(existing: Record<string, any>, additions: Record<string, any>): object {
+    const merged: Record<string, any> = {
+      ...(existing || {}),
+    };
 
-      // Build the merged config
-      const mergedConfig = this.buildConfig({
-        agentId: params.agentId,
-        sessionId: params.sessionId,
-        commandPath: params.mcpStandalonePath,
-        projectPath: params.sessionPath,
-        env: params.env,
-      });
+    merged.$version = typeof merged.$version === 'number' ? merged.$version : 2;
 
-      fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-      const serialized = JSON.stringify(mergedConfig, null, 2);
-      ensureFileWithContent(configPath, serialized);
-      console.log(
-        `[QwenAdapter] Updated Qwen config at ${configPath} for session ${params.sessionId}`
-      );
-    } catch (error) {
-      console.warn(`⚠️ [QwenAdapter] Failed to write host Qwen config:`, error);
+    if (additions.workspace) {
+      merged.workspace = {
+        ...(merged.workspace || {}),
+        ...additions.workspace,
+      };
     }
+
+    if (additions.mcpServers) {
+      const currentServers = merged.mcpServers || {};
+      merged.mcpServers = {
+        ...currentServers,
+        ...additions.mcpServers,
+      };
+    }
+
+    return merged;
+  }
+
+  private writeSettingsFile(targetPath: string, additions: Record<string, any>): void {
+    try {
+      const dir = path.dirname(targetPath);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      let existing: Record<string, any> = {};
+      if (fs.existsSync(targetPath)) {
+        try {
+          existing = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+        } catch (parseError) {
+          console.warn(
+            `[QwenAdapter] Failed to parse existing settings at ${targetPath}:`,
+            parseError
+          );
+          existing = {};
+        }
+      }
+      const merged = this.mergeSettings(existing, additions);
+      fs.writeFileSync(targetPath, JSON.stringify(merged, null, 2), 'utf8');
+    } catch (error) {
+      console.warn(`[QwenAdapter] Failed to write Qwen settings at ${targetPath}:`, error);
+    }
+  }
+
+  writeConfigToHost(params: HostConfigParams): void {
+    const sessionSettingsPath = path.join(params.sessionPath, '.qwen', 'settings.json');
+    const config = this.buildConfig({
+      agentId: params.agentId,
+      sessionId: params.sessionId,
+      commandPath: params.mcpStandalonePath,
+      projectPath: params.sessionPath,
+      env: params.env,
+    });
+
+    this.writeSettingsFile(sessionSettingsPath, config as Record<string, any>);
+    console.log(
+      `[QwenAdapter] Updated Qwen settings at ${sessionSettingsPath} for session ${params.sessionId}`
+    );
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
@@ -355,28 +384,48 @@ export class QwenAdapter implements ProviderAdapter {
 
     const { safeWrite, logAssistantMessage, appendAssistantOutput } = context;
 
-    // Handle Qwen-specific events
-    if (event.type === 'assistant_message' && event.text) {
-      logAssistantMessage(event.text);
-      appendAssistantOutput(event.text);
-      safeWrite({
-        type: 'message_added',
-        message: {
-          role: 'assistant',
-          content: event.text,
-          timestamp: new Date(),
-        },
-      });
+    if (event.type === 'system' && event.subtype === 'init') {
+      verboseLog('✅ [Qwen] Session init:', event.session_id);
       return { handled: true };
     }
 
-    if (event.type === 'tool_use') {
-      verboseLog(`🛠️ [Qwen] Tool use: ${event.name}`, event.arguments);
+    if (event.type === 'assistant' && event.message?.content) {
+      for (const content of event.message.content) {
+        if (content.type === 'tool_use') {
+          verboseLog(`⏭️  [Qwen] Ignoring provider-reported tool invocation ${content.name}`);
+          continue;
+        }
+
+        if (content.type === 'text' && content.text) {
+          logAssistantMessage(content.text);
+          appendAssistantOutput(content.text);
+
+          safeWrite({
+            type: 'message_added',
+            message: {
+              role: 'assistant',
+              content: content.text,
+              timestamp: new Date(),
+            },
+          });
+        }
+      }
       return { handled: true };
     }
 
-    if (event.type === 'tool_result') {
-      verboseLog(`✅ [Qwen] Tool result for ${event.tool_use_id}:`, event.content);
+    if (event.type === 'user' && event.message?.content) {
+      for (const content of event.message.content) {
+        if (content.type === 'tool_result') {
+          verboseLog(
+            `⏭️  [Qwen] Ignoring provider-reported tool result for ${content.tool_use_id}`
+          );
+        }
+      }
+      return { handled: true };
+    }
+
+    if (event.type === 'result') {
+      verboseLog('💰 [Qwen] Usage:', event.usage);
       return { handled: true };
     }
 
