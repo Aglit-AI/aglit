@@ -278,6 +278,13 @@ export interface LiveStreamEntry {
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;
 
+type TerminalChunkSnapshot = {
+  chunk: string;
+  revision: number;
+  timestamp: number;
+  sequence?: number;
+};
+
 interface SessionStreamingState {
   // Read-only getters that proxy to SSESubscriptionManager
   activeSessions: Record<string, ActiveSessionEntry>;
@@ -287,6 +294,7 @@ interface SessionStreamingState {
   liveStreams: Record<string, SessionLiveStreamMap>;
   endedSessions: Record<string, boolean>;
   assetStreamAliases: Record<string, Record<string, string>>;
+  terminalChunks: Record<string, Record<string, TerminalChunkSnapshot>>;
 
   // Deprecated mutation methods (no-ops for backward compatibility)
   markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
@@ -310,6 +318,14 @@ interface SessionStreamingState {
 
   // Backend sync (called by SSE stream)
   syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => void;
+
+  recordTerminalChunk: (
+    sessionId: string,
+    streamId: string,
+    chunk: string,
+    sequence?: number | null
+  ) => void;
+  clearTerminalChunks: (sessionId: string, streamId?: string) => void;
 }
 
 // Increased from 20KB to 10MB to match backend limit and preserve complete terminal history
@@ -735,11 +751,11 @@ const buildMediaFromEvent = (
 
   if (streamType === 'terminal') {
     const previousText = existing?.media?.kind === 'text' ? (existing.media.text ?? '') : '';
-    const previousMetadata =
+    const previousTerminalMetadata =
       existing?.media?.kind === 'text' ? (existing.media.metadata ?? null) : null;
     const previousSequence =
-      typeof previousMetadata?.terminalSequence === 'number'
-        ? (previousMetadata.terminalSequence as number)
+      typeof previousTerminalMetadata?.terminalSequence === 'number'
+        ? (previousTerminalMetadata.terminalSequence as number)
         : undefined;
     const additionSource = rawFrameChunk ?? frame;
     const addition =
@@ -753,11 +769,31 @@ const buildMediaFromEvent = (
       typeof rawSequence === 'number' && Number.isFinite(rawSequence) ? rawSequence : undefined;
 
     const mergedMetadata =
-      mergeMetadata(previousMetadata, {
+      mergeMetadata(previousTerminalMetadata, {
         streamSubtype: 'terminal_log',
         isTerminalStream: true,
         terminalSequence,
       }) || {};
+
+    if (
+      terminalSequence !== undefined &&
+      previousSequence !== undefined &&
+      terminalSequence <= previousSequence
+    ) {
+      return (
+        existing?.media ?? {
+          kind: 'text',
+          text: previousText,
+          label: title,
+          format: 'ansi',
+          metadata: previousTerminalMetadata ?? undefined,
+        }
+      );
+    }
+    const nextText =
+      addition && addition.length > 0
+        ? truncateTerminalText(previousText + addition)
+        : previousText;
 
     if (rawStreamId && rawStreamId !== streamId && !mergedMetadata.rawStreamId) {
       mergedMetadata.rawStreamId = rawStreamId;
@@ -776,34 +812,14 @@ const buildMediaFromEvent = (
       }
     }
 
-    if (
-      terminalSequence !== undefined &&
-      previousSequence !== undefined &&
-      terminalSequence <= previousSequence
-    ) {
-      return (
-        existing?.media ?? {
-          kind: 'text',
-          text: previousText,
-          label: title,
-          format: 'ansi',
-          metadata: previousMetadata ?? undefined,
-        }
-      );
-    }
-    const nextText =
-      addition && addition.length > 0
-        ? truncateTerminalText(previousText + addition)
-        : previousText;
-
-    const metadataToUse = metadataShallowEqual(previousMetadata, mergedMetadata)
-      ? previousMetadata
+    const metadataToUse = metadataShallowEqual(previousTerminalMetadata, mergedMetadata)
+      ? previousTerminalMetadata
       : mergedMetadata;
 
     if (
       existing?.media?.kind === 'text' &&
       previousText === nextText &&
-      metadataToUse === previousMetadata
+      metadataToUse === previousTerminalMetadata
     ) {
       return existing.media;
     }
@@ -938,6 +954,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     liveStreams: {},
     endedSessions: {},
     assetStreamAliases: {},
+    terminalChunks: {},
 
     // DEPRECATED: markActive is now a no-op
     // Backend manages session state via SSE
@@ -1082,6 +1099,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       if (shouldBroadcast) {
         set({ liveStreams: nextStreams });
       }
+
+      get().clearTerminalChunks(sessionId, streamId);
     },
 
     ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent, agentId?: string) => {
@@ -1177,6 +1196,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       const baseFrame = typeof event.frame === 'string' ? event.frame : '';
       const rawFrameChunk = extractRawTerminalChunk(eventMetadata);
       const terminalChunk = rawFrameChunk ?? baseFrame;
+
+      if (resolvedStreamType === 'terminal' && terminalChunk.length > 0) {
+        get().recordTerminalChunk(sessionId, streamId, terminalChunk, metadataSequence);
+      }
 
       const media = buildMediaFromEvent(
         resolvedStreamType,
@@ -1358,6 +1381,95 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       set({ liveStreams: nextStreams });
     },
 
+    recordTerminalChunk: (
+      sessionId: string,
+      streamId: string,
+      chunk: string,
+      sequence?: number | null
+    ) => {
+      if (!sessionId || !streamId || typeof chunk !== 'string' || chunk.length === 0) {
+        return;
+      }
+
+      set(state => {
+        const normalizedId = normalizeTerminalStreamId(streamId);
+        if (!normalizedId) {
+          return {};
+        }
+        const existingSession = state.terminalChunks[sessionId] ?? {};
+        const sessionChunks = Object.keys(existingSession).length > 0 ? { ...existingSession } : {};
+        const previous = sessionChunks[normalizedId];
+        const normalizedSequence =
+          typeof sequence === 'number' && Number.isFinite(sequence) ? sequence : undefined;
+        const previousSequence =
+          typeof previous?.sequence === 'number' ? previous.sequence : undefined;
+
+        if (
+          normalizedSequence !== undefined &&
+          previousSequence !== undefined &&
+          normalizedSequence <= previousSequence
+        ) {
+          return {};
+        }
+
+        const assignedSequence =
+          normalizedSequence !== undefined ? normalizedSequence : (previousSequence ?? 0) + 1;
+
+        sessionChunks[normalizedId] = {
+          chunk,
+          revision: (previous?.revision ?? 0) + 1,
+          timestamp: Date.now(),
+          sequence: assignedSequence,
+        };
+
+        return {
+          terminalChunks: {
+            ...state.terminalChunks,
+            [sessionId]: sessionChunks,
+          },
+        };
+      });
+    },
+
+    clearTerminalChunks: (sessionId: string, streamId?: string) => {
+      if (!sessionId) {
+        return;
+      }
+
+      set(state => {
+        const currentSession = state.terminalChunks[sessionId];
+        if (!currentSession) {
+          return {};
+        }
+
+        if (!streamId) {
+          const next = { ...state.terminalChunks };
+          delete next[sessionId];
+          return { terminalChunks: next };
+        }
+
+        const normalizedId = normalizeTerminalStreamId(streamId);
+        const sessionChunks = { ...currentSession };
+        delete sessionChunks[streamId];
+        if (normalizedId && normalizedId !== streamId) {
+          delete sessionChunks[normalizedId];
+        }
+
+        if (Object.keys(sessionChunks).length === 0) {
+          const next = { ...state.terminalChunks };
+          delete next[sessionId];
+          return { terminalChunks: next };
+        }
+
+        return {
+          terminalChunks: {
+            ...state.terminalChunks,
+            [sessionId]: sessionChunks,
+          },
+        };
+      });
+    },
+
     markSessionEnded: (sessionId: string) => {
       if (!sessionId) {
         return;
@@ -1371,7 +1483,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
     clearAll: () => {
       // Clear local state only (backend state managed via SSE)
-      set({ liveStreams: {}, endedSessions: {} });
+      set({ liveStreams: {}, endedSessions: {}, terminalChunks: {} });
     },
 
     cleanupOldSessions: (_maxAgeMs?: number) => {

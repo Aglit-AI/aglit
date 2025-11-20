@@ -54,6 +54,10 @@ const filesToCopy = [
 const runtimeHelperFiles = [
   {
     source: path.join(packageDir, 'api', 'dist', 'runtime', 'remote-tunnel-proxy.js'),
+    target: path.join(packageDir, 'dist-electron', 'runtime', 'remote-tunnel-proxy.js'),
+  },
+  {
+    source: path.join(packageDir, 'api', 'dist', 'runtime', 'remote-tunnel-proxy.js'),
     target: path.join(
       packageDir,
       'dist-electron',

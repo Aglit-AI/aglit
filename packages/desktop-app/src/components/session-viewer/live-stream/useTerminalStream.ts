@@ -210,6 +210,25 @@ export function useTerminalStream({
     )
   );
 
+  const chunkSnapshot = useSessionStreamingStore(
+    useCallback(
+      state => {
+        if (!sessionId) {
+          return null;
+        }
+        const sessionChunks = state.terminalChunks[sessionId];
+        if (!sessionChunks) {
+          return null;
+        }
+        if (normalizedStreamId && sessionChunks[normalizedStreamId]) {
+          return sessionChunks[normalizedStreamId];
+        }
+        return sessionChunks[streamId] ?? null;
+      },
+      [sessionId, normalizedStreamId, streamId]
+    )
+  );
+
   const metadataRecord = useMemo(() => {
     if (metadata && typeof metadata === 'object') {
       return metadata;
@@ -295,58 +314,6 @@ export function useTerminalStream({
     if (!enabled) {
       return;
     }
-    const nextText =
-      liveStreamEntry && liveStreamEntry.media?.kind === 'text'
-        ? (liveStreamEntry.media.text ?? '')
-        : null;
-
-    if (typeof nextText !== 'string') {
-      return;
-    }
-
-    const previousText = lastAppliedContentRef.current ?? '';
-    if (nextText === previousText) {
-      return;
-    }
-
-    hasRealtimeUpdatesRef.current = true;
-
-    const metadataSequence = (() => {
-      const metadata = liveStreamEntry?.media?.metadata;
-      if (metadata && typeof metadata === 'object') {
-        const candidate = (metadata as Record<string, unknown>).terminalSequence;
-        if (typeof candidate === 'number' && Number.isFinite(candidate)) {
-          return candidate;
-        }
-      }
-      return undefined;
-    })();
-
-    if (metadataSequence !== undefined) {
-      lastSequenceRef.current = metadataSequence;
-    } else {
-      lastSequenceRef.current += 1;
-    }
-
-    if (previousText && nextText.startsWith(previousText)) {
-      const diff = nextText.slice(previousText.length);
-      if (diff.length > 0) {
-        setLastChunk(diff);
-        setLastChunkRevision(prev => prev + 1);
-      }
-    } else {
-      setLastChunk(null);
-      setLastChunkRevision(prev => prev + 1);
-    }
-
-    lastAppliedContentRef.current = nextText;
-    setContent(nextText);
-  }, [enabled, liveStreamEntry]);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
 
     if (liveStreamEntry) {
       const nextStatus: TerminalStreamStatus =
@@ -358,6 +325,36 @@ export function useTerminalStream({
       setStatus(prev => (prev === nextStatus ? prev : nextStatus));
     }
   }, [enabled, liveStreamEntry]);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    if (!chunkSnapshot?.chunk || chunkSnapshot.chunk.length === 0) {
+      return;
+    }
+
+    const chunkSequence =
+      typeof chunkSnapshot.sequence === 'number' && Number.isFinite(chunkSnapshot.sequence)
+        ? chunkSnapshot.sequence
+        : undefined;
+
+    if (chunkSequence !== undefined) {
+      if (chunkSequence <= lastSequenceRef.current) {
+        return;
+      }
+      lastSequenceRef.current = chunkSequence;
+    } else {
+      lastSequenceRef.current += 1;
+    }
+
+    hasRealtimeUpdatesRef.current = true;
+    historyHydratedRef.current = true;
+    setLastChunk(chunkSnapshot.chunk);
+    setLastChunkRevision(chunkSnapshot.revision ?? Date.now());
+    setContent(prev => prev + chunkSnapshot.chunk);
+    lastAppliedContentRef.current = (lastAppliedContentRef.current ?? '') + chunkSnapshot.chunk;
+  }, [chunkSnapshot?.chunk, chunkSnapshot?.revision, chunkSnapshot?.sequence, enabled]);
 
   const pendingUserInputRef = useRef<PendingUserInputBuffer>({ buffer: '', timerId: null });
   useEffect(
@@ -484,14 +481,13 @@ export function useTerminalStream({
             (record.rawContentEncoding === 'base64' && typeof record.rawContent === 'string'))
         ) {
           historyHydratedRef.current = true;
-          hasRealtimeUpdatesRef.current = true;
           let hydratedContent = typeof record.content === 'string' ? record.content : '';
           if (record.rawContentEncoding === 'base64' && typeof record.rawContent === 'string') {
             hydratedContent = decodeBase64TerminalHistory(record.rawContent) ?? hydratedContent;
           }
           setContent(hydratedContent);
           lastAppliedContentRef.current = hydratedContent;
-          setLastChunk(null);
+          setLastChunk(hydratedContent);
           setLastChunkRevision(prev => prev + 1);
           if (typeof record.sequence === 'number' && Number.isFinite(record.sequence)) {
             lastSequenceRef.current = record.sequence;

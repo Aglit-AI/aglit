@@ -14,6 +14,7 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
+import type { RemoteAccessServerConfig } from '../api/src/remote-access-server';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
 const execAsync = promisify(exec);
@@ -334,6 +335,7 @@ import {
   OAuthManager,
   PdfConversionService,
   RemoteAccessService,
+  RemoteTunnelService,
   RouteRegistry,
   SessionManager,
   SessionOrchestratorService,
@@ -3366,7 +3368,23 @@ async function initializeServices() {
       // Start the Remote Access Server (separate server for published agents)
       console.log('\n🔧 Starting Remote Access Server...');
       try {
-        await startRemoteAccessServer();
+        let remoteAccessServerConfig: RemoteAccessServerConfig = {};
+        try {
+          if (container.isRegistered(RemoteTunnelService)) {
+            const tunnelService = container.resolve(RemoteTunnelService);
+            const backendPort = tunnelService?.getBackendPort?.();
+            if (typeof backendPort === 'number' && Number.isFinite(backendPort)) {
+              remoteAccessServerConfig = { port: backendPort };
+            }
+          }
+        } catch (configError) {
+          console.warn(
+            '⚠️  [RemoteAccess] Unable to determine backend port for remote access server:',
+            configError instanceof Error ? configError.message : configError
+          );
+        }
+
+        await startRemoteAccessServer(remoteAccessServerConfig);
         console.log('✅ Remote Access Server started successfully');
       } catch (remoteServerError) {
         console.error('❌ Failed to start Remote Access Server:', remoteServerError);

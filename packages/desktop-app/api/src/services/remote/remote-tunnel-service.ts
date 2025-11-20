@@ -1,6 +1,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 
@@ -29,10 +30,22 @@ export class RemoteTunnelService {
     process.env.REMOTE_ACCESS_BACKEND_PORT = String(this.backendPort);
     process.env.REMOTE_ACCESS_TARGET_PORT = String(this.backendPort);
 
-    this.pidFilePath = this.storageManager.getFullFilePath(
-      ['remote-access', 'remote-tunnel-proxy.pid'],
-      { ensureDirectory: true }
-    );
+    const pidDir = this.storageManager.getFullFilePath(['remote-access'], {
+      ensureDirectory: true,
+    });
+    this.pidFilePath = path.join(pidDir, 'remote-tunnel-proxy.pid');
+
+    try {
+      if (fs.existsSync(this.pidFilePath) && fs.lstatSync(this.pidFilePath).isDirectory()) {
+        fs.rmSync(this.pidFilePath, { recursive: true, force: true });
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [RemoteTunnelService] Failed to clean existing PID path: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+    }
     this.proxyEntryPath = this.resolveProxyEntryPath();
   }
 
@@ -172,6 +185,19 @@ export class RemoteTunnelService {
   }
 
   private resolveProxyEntryPath(): string | null {
+    const runtimePath = path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'runtime',
+      'dist-electron',
+      'desktop-app',
+      'runtime',
+      'remote-tunnel-proxy.js'
+    );
+    if (fs.existsSync(runtimePath)) {
+      return runtimePath;
+    }
+
     const directPath = path.join(__dirname, '..', '..', 'runtime', 'remote-tunnel-proxy.js');
     if (fs.existsSync(directPath)) {
       return directPath;
@@ -182,9 +208,6 @@ export class RemoteTunnelService {
       'packages',
       'desktop-app',
       'dist-electron',
-      'desktop-app',
-      'api',
-      'src',
       'runtime',
       'remote-tunnel-proxy.js'
     );

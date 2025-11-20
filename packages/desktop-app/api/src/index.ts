@@ -100,6 +100,7 @@ export {
   type SignatureResult,
   type VerificationResult,
 } from './services/remote/rsa-key-manager-service';
+export { RemoteTunnelService } from './services/remote/remote-tunnel-service';
 
 // Export storage services
 export {
