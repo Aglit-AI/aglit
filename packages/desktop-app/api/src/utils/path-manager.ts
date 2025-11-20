@@ -335,11 +335,11 @@ export class PathManager {
   static getGeminiCliPath(): string {
     const candidatePaths: string[] = [];
 
-    this.appendProviderModuleCandidates(candidatePaths, ['@google', 'gemini-cli'], [
-      'cli.js',
-      path.join('dist', 'index.js'),
-      path.join('bin', 'gemini'),
-    ]);
+    this.appendProviderModuleCandidates(
+      candidatePaths,
+      ['@google', 'gemini-cli'],
+      ['cli.js', path.join('dist', 'index.js'), path.join('bin', 'gemini')]
+    );
 
     const userDataPath = this.getUserDataPath();
     candidatePaths.push(
@@ -362,11 +362,11 @@ export class PathManager {
   static getQwenCliPath(): string {
     const candidatePaths: string[] = [];
 
-    this.appendProviderModuleCandidates(candidatePaths, ['@qwen-code', 'qwen-code'], [
-      'cli.js',
-      path.join('dist', 'cli.js'),
-      'index.js',
-    ]);
+    this.appendProviderModuleCandidates(
+      candidatePaths,
+      ['@qwen-code', 'qwen-code'],
+      ['cli.js', path.join('dist', 'cli.js'), 'index.js']
+    );
 
     const userDataPath = this.getUserDataPath();
     candidatePaths.push(
@@ -393,5 +393,24 @@ export class PathManager {
     return {
       AGLIT_AI_PATH: appPath,
     };
+  }
+
+  static getRemoteTunnelProxyPath(): string {
+    const userDataPath = this.getUserDataPath();
+    const helperPath = path.join(
+      userDataPath,
+      'runtime',
+      'dist-electron',
+      'runtime',
+      'remote-tunnel-proxy.js'
+    );
+
+    if (!fs.existsSync(helperPath)) {
+      throw new Error(
+        `Remote tunnel proxy helper missing at ${helperPath}. Please run "npm run sync:runtime-scripts" and restart the desktop app.`
+      );
+    }
+
+    return helperPath;
   }
 }

@@ -313,6 +313,7 @@ class ProviderModuleInstaller {
 
     if (await this.isProviderInstalled('qwen', version)) {
       this.log(`Qwen ${version} already installed`);
+      await this.ensureQwenDependencies(destPath);
       return true;
     }
 
@@ -320,6 +321,7 @@ class ProviderModuleInstaller {
 
     try {
       await this.copyDirectory(sourcePath, destPath);
+      await this.ensureQwenDependencies(destPath);
       await this.writeVersionFile('qwen', version);
       this.log(`✅ Qwen ${version} installed successfully`);
       return true;
@@ -327,6 +329,60 @@ class ProviderModuleInstaller {
       this.error(`Failed to install Qwen: ${error.message}`);
       return false;
     }
+  }
+
+  async ensureQwenDependencies(destPath) {
+    try {
+      const nodeModulesDir = path.join(destPath, 'node_modules');
+      await mkdir(nodeModulesDir, { recursive: true });
+      await this.installPackageDependency(nodeModulesDir, 'tiktoken');
+    } catch (error) {
+      this.warn(
+        `Failed to install Qwen dependency: ${error instanceof Error ? error.message : error}`
+      );
+    }
+  }
+
+  async installPackageDependency(targetNodeModulesDir, packageName) {
+    if (!this.appRoot) {
+      this.warn(`Cannot install dependency ${packageName}: app root not found`);
+      return;
+    }
+
+    const sourcePath = path.join(this.appRoot, packageName);
+    if (!fs.existsSync(sourcePath)) {
+      this.warn(`Dependency ${packageName} not found in app bundle at ${sourcePath}`);
+      return;
+    }
+
+    const destPath = path.join(targetNodeModulesDir, packageName);
+    const sourcePkgPath = path.join(sourcePath, 'package.json');
+    const destPkgPath = path.join(destPath, 'package.json');
+
+    let sourceVersion = null;
+    if (fs.existsSync(sourcePkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(sourcePkgPath, 'utf8'));
+        sourceVersion = pkg.version ?? null;
+      } catch (error) {
+        this.warn(`Failed to read version for ${packageName}: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+
+    if (sourceVersion && fs.existsSync(destPkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(destPkgPath, 'utf8'));
+        if (pkg.version === sourceVersion) {
+          this.log(`${packageName}@${sourceVersion} already installed for Qwen`);
+          return;
+        }
+      } catch {
+        // Always reinstall if destination package.json cannot be read
+      }
+    }
+
+    this.log(`Installing dependency ${packageName}${sourceVersion ? `@${sourceVersion}` : ''} for Qwen`);
+    await this.copyDirectory(sourcePath, destPath);
   }
 
   /**

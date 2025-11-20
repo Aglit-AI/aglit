@@ -1167,11 +1167,46 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         process.env.PATH ?? '',
       ].join(path.delimiter);
 
+      const nodePathEntries = new Set<string>();
+      const addNodePath = (candidate?: string | null) => {
+        if (!candidate) {
+          return;
+        }
+        const trimmed = candidate.trim();
+        if (!trimmed) {
+          return;
+        }
+        if (fs.existsSync(trimmed)) {
+          nodePathEntries.add(trimmed);
+        }
+      };
+
+      try {
+        const appInstallPath = PathManager.getAppInstallationPath();
+        addNodePath(path.join(appInstallPath, 'node_modules'));
+      } catch (error) {
+        console.warn('⚠️ [Setup] Failed to resolve app installation path for NODE_PATH:', error);
+      }
+
+      addNodePath(path.join(process.cwd(), 'node_modules'));
+      if (process.env.NODE_PATH) {
+        process.env.NODE_PATH.split(path.delimiter)
+          .filter(Boolean)
+          .forEach(entry => addNodePath(entry));
+      }
+
+      const environmentVars: Record<string, string> = {
+        PATH: envPath,
+      };
+      if (nodePathEntries.size > 0) {
+        environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);
+      }
+
       const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
         terminalService,
         command,
         workingDirectory: os.homedir(),
-        environment: { PATH: envPath },
+        environment: environmentVars,
         prefaceLines: [],
       });
 
