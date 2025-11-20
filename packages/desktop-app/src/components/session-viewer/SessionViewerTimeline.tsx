@@ -967,25 +967,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     [examplePhrases]
   );
 
-  const hasAssistantToolPlaceholder = useMemo(() => {
-    return items.some(item => {
-      if (item.type !== 'message') {
-        return false;
-      }
-      const data = item.data as SessionConversation['messages'][number];
-      if (!data || data.role !== 'assistant') {
-        return false;
-      }
-      const tools = Array.isArray((data as any)?.tools) ? ((data as any).tools as unknown[]) : [];
-      if (tools.length === 0) {
-        return false;
-      }
-      return !hasRenderableContent((data as any)?.content);
-    });
-  }, [items]);
-
-  const showStreamingBanner =
-    items.length > 0 && isStreaming && !pendingToolApproval && !hasAssistantToolPlaceholder;
+  const showStreamingBanner = false;
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const examplePhraseCount = trimmedExamplePhrases.length;
@@ -2886,33 +2868,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
               </div>
             );
           })}
-          {showStreamingBanner ? (
-            <div className="px-1 pb-6 sm:px-3">
-              <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/80 px-4 py-4 shadow-[0_10px_28px_rgba(15,23,42,0.35)]">
-                <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
-                  <Bot size={14} className="text-emerald-400" />
-                  <span className="text-xs font-semibold uppercase text-emerald-300">
-                    {derivedAgentName}
-                  </span>
-                  <span className="text-xs text-emerald-200/80">working…</span>
-                  <span className="ml-auto flex gap-1">
-                    <span
-                      className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                      style={{ animationDelay: '0ms' }}
-                    />
-                    <span
-                      className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                      style={{ animationDelay: '150ms' }}
-                    />
-                    <span
-                      className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                      style={{ animationDelay: '300ms' }}
-                    />
-                  </span>
-                </div>
-              </div>
-            </div>
-          ) : null}
+          {/* Streaming banner removed */}
         </div>
       </div>
 

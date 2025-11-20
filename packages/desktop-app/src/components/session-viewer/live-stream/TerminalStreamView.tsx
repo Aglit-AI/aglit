@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -184,10 +184,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       // Let the new WebGL renderer handle bold text
       drawBoldTextInBrightColors: false,
       minimumContrastRatio: 1, // Trust the theme's contrast
-      // Enable WebGL-based rendering
-      overviewRuler: {
-        width: 15,
-      },
       // Ensure terminal fills container
       rows: 30, // Start with reasonable default, FitAddon will adjust
     });

@@ -17,7 +17,7 @@
  */
 
 import cookieParser from 'cookie-parser';
-import express, { NextFunction, Response } from 'express';
+import express, { NextFunction, Response, RequestHandler } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -217,6 +217,25 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     return modeHeader === 'oauth' || modeHeader === 'oauth-token' || modeHeader === 'session';
   };
 
+  const ensureAnywhereAccessEnabled: RequestHandler = async (_req, res, next) => {
+    try {
+      const info = await remoteAccessSvc.getUserRemoteAccessInfo();
+      if (!info.enabled) {
+        return res.status(403).json({
+          error: 'anywhere_access_disabled',
+          message: 'Anywhere Access must be enabled to use remote user chat endpoints.',
+        });
+      }
+      next();
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to verify anywhere access state:', error);
+      return res.status(500).json({
+        error: 'anywhere_access_check_failed',
+        message: 'Unable to verify Anywhere Access status. Please retry shortly.',
+      });
+    }
+  };
+
   // API Key authentication middleware for published agents
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
     const agentId = req.resolvedAgent?.agentId;
@@ -310,6 +329,14 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   };
 
+  const respondRemoteChatUnavailable = (res: Response) => {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({
+      error: 'remote_chat_initializing',
+      message: 'Remote chat gateway is restarting. Please retry in a few seconds.',
+    });
+  };
+
   const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
     createRemoteAccessPublicChatRouters();
   const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
@@ -323,7 +350,9 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       }
 
       const isChatConfig = req.originalUrl.endsWith('/chat-config');
-      const targetPath = isChatConfig ? `/agents/${agentId}/chat-config` : `/agents/${agentId}`;
+      const targetPath = isChatConfig
+        ? `/api/agents/${agentId}/chat-config`
+        : `/api/agents/${agentId}`;
 
       const targetUrl = `${MAIN_SERVER_URL}${targetPath}`;
 
@@ -395,8 +424,16 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   };
 
-  app.all('/remote-access/user/api/agents/:agentId/chat-config', proxyAgentRoutesToMainServer);
-  app.all('/remote-access/user/api/agents/:agentId', proxyAgentRoutesToMainServer);
+  app.all(
+    '/remote-access/user/api/agents/:agentId/chat-config',
+    ensureAnywhereAccessEnabled,
+    proxyAgentRoutesToMainServer
+  );
+  app.all(
+    '/remote-access/user/api/agents/:agentId',
+    ensureAnywhereAccessEnabled,
+    proxyAgentRoutesToMainServer
+  );
   app.all(
     '/remote-access/public/api/agents/:agentId/chat-config',
     requireApiKey,
@@ -406,8 +443,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
   app.use('/remote-access/public', requireApiKey, publicChatStaticRouter);
-  app.use('/remote-access/user/api', userChatApiRouter);
-  app.use('/remote-access/user', userChatStaticRouter);
+  app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userChatApiRouter);
+  app.use('/remote-access/user', ensureAnywhereAccessEnabled, userChatStaticRouter);
 
   const handleLegacyChatRoutes = (req: any, res: any) => {
     const agentId = req.params.agentId || req.query.agentId;

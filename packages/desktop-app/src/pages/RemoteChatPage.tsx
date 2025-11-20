@@ -882,7 +882,7 @@ export function RemoteChatPage() {
   };
 
   const containerClass =
-    'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col overflow-hidden px-4 pt-3 pb-3 sm:px-6 sm:pt-4 sm:pb-4';
+    'mx-auto flex w-full flex-1 min-h-0 flex-col overflow-hidden px-4 pt-3 pb-3 sm:px-6 sm:pt-4 sm:pb-4';
 
   if (requiresTwoFactor) {
     const challenge = twoFactorChallenge;

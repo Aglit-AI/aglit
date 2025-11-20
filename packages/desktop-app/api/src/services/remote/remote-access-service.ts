@@ -21,6 +21,7 @@ import {
 import { SystemSettingsService } from '../system-settings-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { RemoteTunnelService } from './remote-tunnel-service';
+import { RemoteChatGatewayService } from './remote-chat-gateway-service';
 import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -553,6 +554,17 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     if (this.remoteChatServer) {
+      if (this.remoteChatGatewayService) {
+        try {
+          await this.remoteChatGatewayService.ensureProxyRunning();
+          this.remoteChatBaseUrl = `http://127.0.0.1:${this.remoteChatGatewayService.getGatewayPort()}`;
+        } catch (error) {
+          console.warn(
+            '⚠️ [RemoteAccess] Failed to ensure remote chat proxy while server running:',
+            error instanceof Error ? error.message : error
+          );
+        }
+      }
       return;
     }
 
@@ -562,11 +574,26 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const port = parseInt(process.env.REMOTE_CHAT_PORT || '49119', 10);
+    process.env.REMOTE_CHAT_PORT = String(port);
     this.remoteChatServerPromise = (async () => {
       try {
         const server = await startRemoteChatServer({ port, host: '127.0.0.1' });
         this.remoteChatServer = { server, port };
-        this.remoteChatBaseUrl = `http://127.0.0.1:${port}`;
+        if (this.remoteChatGatewayService) {
+          try {
+            await this.remoteChatGatewayService.ensureProxyRunning();
+            const proxyPort = this.remoteChatGatewayService.getGatewayPort();
+            this.remoteChatBaseUrl = `http://127.0.0.1:${proxyPort}`;
+          } catch (proxyError) {
+            console.warn(
+              '⚠️ [RemoteAccess] Remote chat proxy ensure failed:',
+              proxyError instanceof Error ? proxyError.message : proxyError
+            );
+            this.remoteChatBaseUrl = `http://127.0.0.1:${port}`;
+          }
+        } else {
+          this.remoteChatBaseUrl = `http://127.0.0.1:${port}`;
+        }
         this.log(`✅ [RemoteAccess] Remote chat server listening on ${this.remoteChatBaseUrl}`);
       } catch (error) {
         console.error('❌ [RemoteAccess] Failed to start remote chat server:', error);
@@ -589,6 +616,7 @@ export class RemoteAccessService extends EventEmitter {
     }
     this.remoteChatServer = null;
     this.remoteChatBaseUrl = null;
+    void this.remoteChatGatewayService?.shutdownProxy();
   }
 
   private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
@@ -823,7 +851,9 @@ export class RemoteAccessService extends EventEmitter {
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject(RemoteTunnelService) private readonly remoteTunnelService?: RemoteTunnelService
+    @inject(RemoteTunnelService) private readonly remoteTunnelService?: RemoteTunnelService,
+    @inject(RemoteChatGatewayService)
+    private readonly remoteChatGatewayService?: RemoteChatGatewayService
   ) {
     super();
     // Use storage manager for remote access configs
@@ -834,6 +864,15 @@ export class RemoteAccessService extends EventEmitter {
       void this.remoteTunnelService.ensureGatewayProxyRunning().catch(error => {
         console.warn(
           '⚠️ [RemoteAccess] Failed to ensure gateway proxy:',
+          error instanceof Error ? error.message : error
+        );
+      });
+    }
+
+    if (this.remoteChatGatewayService) {
+      void this.remoteChatGatewayService.ensureProxyRunning().catch(error => {
+        console.warn(
+          '⚠️ [RemoteAccess] Failed to ensure remote chat proxy:',
           error instanceof Error ? error.message : error
         );
       });

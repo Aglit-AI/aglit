@@ -334,6 +334,25 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
 
     const cliArgs = [...sanitizedProviderArgs];
+
+    const ensureFlag = (flagNames: string[], value: string) => {
+      const has = cliArgs.some(arg =>
+        flagNames.some(flag => arg === flag || arg.startsWith(`${flag}=`))
+      );
+      if (!has) {
+        const flag = flagNames[0];
+        cliArgs.push(`${flag}=${value}`);
+      }
+    };
+
+    // Limit Claude to MCP + Read unless explicitly overridden.
+    ensureFlag(['--allowed-tools', '--allowedTools'], 'MCP,Read');
+    ensureFlag(
+      ['--disallowed-tools', '--disallowedTools'],
+      ['Bash', 'Write', 'Edit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'TodoWrite'].join(
+        ','
+      )
+    );
     if (prompt !== undefined) {
       // Truncate prompt if too long to prevent "Prompt is too long" errors
       const truncatedPrompt = this.truncatePrompt(prompt);

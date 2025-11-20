@@ -34,6 +34,14 @@ export class GeminiAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'gemini';
   readonly displayName = 'Gemini';
   private _cliPath: string | null = null;
+  private readonly pendingTools = new Map<
+    string,
+    {
+      toolName: string;
+      arguments: any;
+      startedAtIso: string;
+    }
+  >();
   private readonly streamSessions = new Map<
     string,
     {
@@ -310,6 +318,164 @@ export class GeminiAdapter implements ProviderAdapter {
     );
   }
 
+  private extractToolId(payload: any): string {
+    const candidates = [payload?.tool_use_id, payload?.toolUseId, payload?.tool_id, payload?.id]
+      .filter(value => typeof value === 'string' && value.trim().length > 0)
+      .map(value => value!.trim());
+
+    if (candidates.length > 0) {
+      return candidates[0];
+    }
+    return `gemini-tool-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  private extractToolName(payload: any): string {
+    const candidates = [
+      payload?.name,
+      payload?.tool_name,
+      payload?.toolName,
+      payload?.functionName,
+      payload?.function_call?.name,
+    ].filter(value => typeof value === 'string' && value.trim().length > 0);
+
+    if (candidates.length > 0) {
+      return candidates[0]!.trim();
+    }
+    return 'tool';
+  }
+
+  private normalizeToolArguments(raw: any): any {
+    if (raw === null || typeof raw === 'undefined') {
+      return {};
+    }
+    if (typeof raw === 'string') {
+      return { input: raw };
+    }
+    if (Array.isArray(raw)) {
+      return { input: raw };
+    }
+    if (typeof raw === 'object') {
+      return raw;
+    }
+    return { input: raw };
+  }
+
+  private normalizeToolContent(raw: any): Array<Record<string, any>> {
+    if (Array.isArray(raw)) {
+      return raw;
+    }
+    if (raw && typeof raw === 'object' && Array.isArray(raw.content)) {
+      return raw.content;
+    }
+    if (typeof raw === 'string') {
+      return [{ type: 'text', text: raw }];
+    }
+    if (typeof raw === 'number' || typeof raw === 'boolean') {
+      return [{ type: 'text', text: String(raw) }];
+    }
+    if (raw === null || typeof raw === 'undefined') {
+      return [];
+    }
+    try {
+      return [{ type: 'text', text: JSON.stringify(raw, null, 2) }];
+    } catch {
+      return [{ type: 'text', text: String(raw) }];
+    }
+  }
+
+  private normalizeToolResultPayload(raw: any): any {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const clone = { ...raw };
+      clone.content = this.normalizeToolContent(clone.content ?? clone.text ?? clone.output);
+      clone._meta = {
+        ...(clone._meta || {}),
+        source: 'gemini',
+      };
+      return clone;
+    }
+
+    return {
+      content: this.normalizeToolContent(raw),
+      _meta: {
+        source: 'gemini',
+      },
+    };
+  }
+
+  private emitToolStart(
+    toolId: string,
+    toolName: string,
+    args: any,
+    context: AdapterInvocationContext
+  ): void {
+    this.pendingTools.set(toolId, {
+      toolName,
+      arguments: args,
+      startedAtIso: new Date().toISOString(),
+    });
+
+    context.safeWrite({
+      type: 'tool_start',
+      data: {
+        id: toolId,
+        toolName,
+        arguments: args,
+        timestamp: new Date().toISOString(),
+        metadata: {
+          provider: 'gemini',
+          isExecuting: true,
+        },
+      },
+    });
+  }
+
+  private emitToolResult(toolId: string, payload: any, context: AdapterInvocationContext): void {
+    const pending = this.pendingTools.get(toolId);
+    const toolName = pending?.toolName || this.extractToolName(payload);
+    const args = pending?.arguments || this.normalizeToolArguments(payload?.input);
+    const isError = Boolean(payload?.is_error || payload?.status === 'error');
+    const resultPayload = this.normalizeToolResultPayload(
+      payload?.output ?? payload?.result ?? payload?.content ?? payload
+    );
+    const timestampIso = new Date().toISOString();
+
+    context.safeWrite({
+      type: 'tool_result',
+      data: {
+        id: toolId,
+        toolName,
+        arguments: args,
+        result: resultPayload,
+        isError,
+        timestamp: timestampIso,
+        metadata: {
+          provider: 'gemini',
+          isExecuting: false,
+        },
+      },
+    });
+
+    if (isError) {
+      context.safeWrite({
+        type: 'tool_error',
+        data: {
+          id: toolId,
+          toolName,
+          arguments: args,
+          result: resultPayload,
+          isError: true,
+          timestamp: timestampIso,
+          metadata: {
+            provider: 'gemini',
+            isExecuting: false,
+          },
+        },
+      });
+    }
+
+    this.pendingTools.delete(toolId);
+  }
+
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
     const sessionArgumentPrefixes = ['--session', '--session-id'];
@@ -338,6 +504,17 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     const cliArgs = [...sanitizedProviderArgs];
+
+    const ensureFlag = (flagNames: string[], value: string) => {
+      const has = cliArgs.some(arg =>
+        flagNames.some(flag => arg === flag || arg.startsWith(`${flag}=`))
+      );
+      if (!has) {
+        cliArgs.push(`${flagNames[0]}=${value}`);
+      }
+    };
+
+    ensureFlag(['--allowed-tools', '--allowedTools'], 'MCP,Read');
     if (prompt !== undefined) {
       const truncatedPrompt = this.truncatePrompt(prompt);
       const normalizedPrompt = this.normalizePrompt(truncatedPrompt);
@@ -380,6 +557,29 @@ export class GeminiAdapter implements ProviderAdapter {
     return process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
   }
 
+  private buildServerEnvironment(
+    projectPath: string,
+    env?: Record<string, string | undefined>
+  ): Record<string, string> {
+    const merged: Record<string, string> = {
+      AGLIT_SESSION_PATH: projectPath,
+    };
+
+    if (process.env.PATH) {
+      merged.PATH = process.env.PATH;
+    }
+
+    if (env) {
+      for (const [key, value] of Object.entries(env)) {
+        if (value !== undefined && value !== null && value !== '') {
+          merged[key] = value;
+        }
+      }
+    }
+
+    return merged;
+  }
+
   buildConfig(params: ConfigParams): object {
     const serverName = this.generateServerName(params.agentId, params.env);
     const configDir = this.resolveHostConfigDir(params.env?.GEMINI_CONFIG_DIR);
@@ -396,27 +596,7 @@ export class GeminiAdapter implements ProviderAdapter {
       disabledMcpjsonServers: [],
     };
 
-    const env: Record<string, string> = {
-      AGLIT_SESSION_PATH: params.projectPath,
-    };
-
-    // Include model if specified
-    if (params.env?.AGLIT_MODEL) {
-      env.AGLIT_MODEL = params.env.AGLIT_MODEL;
-    }
-
-    // Include PATH so MCP server can find executables
-    if (process.env.PATH) {
-      env.PATH = process.env.PATH;
-    }
-
-    if (params.env) {
-      for (const [key, value] of Object.entries(params.env)) {
-        if (value !== undefined && value !== null && value !== '') {
-          env[key] = value;
-        }
-      }
-    }
+    const env = this.buildServerEnvironment(params.projectPath, params.env);
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
     projectEntry.mcpServers = projectEntry.mcpServers ?? {};
@@ -519,10 +699,64 @@ export class GeminiAdapter implements ProviderAdapter {
     };
   }
 
+  private ensureMcpServerRegistration(
+    configDir: string,
+    serverName: string,
+    params: HostConfigParams
+  ): void {
+    try {
+      const settingsPath = path.join(configDir, 'settings.json');
+      let settings: Record<string, any> = {};
+      if (fs.existsSync(settingsPath)) {
+        const raw = fs.readFileSync(settingsPath, 'utf8').trim();
+        if (raw) {
+          settings = JSON.parse(raw);
+        }
+      }
+
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const env = this.buildServerEnvironment(params.sessionPath, params.env);
+      const serverConfig = {
+        type: 'stdio',
+        command: nodeExecutable,
+        args: [
+          params.mcpStandalonePath,
+          '--agent-id',
+          params.agentId,
+          '--session-id',
+          params.sessionId,
+        ],
+        env,
+      };
+
+      const existingServers: Record<string, any> = settings.mcpServers ?? {};
+      const previous = existingServers[serverName];
+      const nextServers = {
+        ...existingServers,
+        [serverName]: serverConfig,
+      };
+
+      const prevSerialized = previous ? JSON.stringify(previous) : null;
+      const nextSerialized = JSON.stringify(serverConfig);
+      if (prevSerialized === nextSerialized) {
+        return;
+      }
+
+      settings.mcpServers = nextServers;
+
+      const serialized = JSON.stringify(settings, null, 2);
+      ensureFileWithContent(settingsPath, serialized);
+      console.log(`[GeminiAdapter] Registered MCP server ${serverName} in ${settingsPath}`);
+    } catch (error) {
+      console.warn(`⚠️ [GeminiAdapter] Failed to ensure MCP server registration:`, error);
+    }
+  }
+
   writeConfigToHost(params: HostConfigParams): void {
     try {
       const configDir = this.resolveHostConfigDir(params.env?.GEMINI_CONFIG_DIR);
       const configPath = path.join(configDir, '.gemini.json');
+      const serverName = this.generateServerName(params.agentId, params.env);
 
       // Build the merged config (only modifying the projects section, preserving everything else)
       let mergedConfig = this.buildConfig({
@@ -543,8 +777,39 @@ export class GeminiAdapter implements ProviderAdapter {
       console.log(
         `[GeminiAdapter] Updated Gemini config at ${configPath} for session ${params.sessionId}`
       );
+
+      this.ensureMcpServerRegistration(configDir, serverName, params);
+      this.disablePreviewFeatures(configDir);
     } catch (error) {
       console.warn(`⚠️ [GeminiAdapter] Failed to write host Gemini config:`, error);
+    }
+  }
+
+  private disablePreviewFeatures(configDir: string): void {
+    try {
+      const settingsPath = path.join(configDir, 'settings.json');
+      let settings: Record<string, any> = {};
+      if (fs.existsSync(settingsPath)) {
+        settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      }
+
+      const current = settings.general?.previewFeatures;
+      if (current === false) {
+        return;
+      }
+
+      settings.general = {
+        ...(settings.general ?? {}),
+        previewFeatures: false,
+      };
+
+      const serialized = JSON.stringify(settings, null, 2);
+      ensureFileWithContent(settingsPath, serialized);
+      console.log(
+        `[GeminiAdapter] Disabled Gemini preview features in ${settingsPath} to avoid unsupported preview models`
+      );
+    } catch (error) {
+      console.warn(`⚠️ [GeminiAdapter] Failed to ensure preview features are disabled:`, error);
     }
   }
 
@@ -782,6 +1047,7 @@ export class GeminiAdapter implements ProviderAdapter {
 
   handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
     this.streamSessions.delete(context.sessionId);
+    this.pendingTools.clear();
   }
 
   handleStdoutChunk(_payload: StdoutChunkPayload, _context: AdapterInvocationContext): void {
@@ -803,7 +1069,10 @@ export class GeminiAdapter implements ProviderAdapter {
     if (event.type === 'assistant' && event.message?.content) {
       for (const content of event.message.content) {
         if (content.type === 'tool_use') {
-          verboseLog(`⏭️  [Gemini] Ignoring provider-reported tool invocation ${content.name}`);
+          const toolId = this.extractToolId(content);
+          const toolName = this.extractToolName(content);
+          const args = this.normalizeToolArguments(content.input ?? content.arguments);
+          this.emitToolStart(toolId, toolName, args, context);
           continue;
         }
 
@@ -827,9 +1096,8 @@ export class GeminiAdapter implements ProviderAdapter {
     if (event.type === 'user' && event.message?.content) {
       for (const content of event.message.content) {
         if (content.type === 'tool_result') {
-          verboseLog(
-            `⏭️  [Gemini] Ignoring provider-reported tool result for ${content.tool_use_id}`
-          );
+          const toolId = this.extractToolId(content);
+          this.emitToolResult(toolId, content, context);
         }
       }
       return { handled: true };

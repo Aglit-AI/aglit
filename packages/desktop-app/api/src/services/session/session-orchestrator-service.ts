@@ -44,6 +44,7 @@ export interface ProviderInvocationRequest {
   sessionId: string;
   sessionPath: string;
   prompt?: string;
+  model?: string | null;
   launchInteractiveTerminal?: boolean;
   agentConfig?: AgentConfig | null;
   providerArgs?: string[];
@@ -903,6 +904,10 @@ export class SessionOrchestratorService {
       params;
 
     const { provider, agentId, sessionId, sessionPath, prompt } = request;
+    const requestedModel =
+      typeof request.model === 'string' && request.model.trim().length > 0
+        ? request.model.trim()
+        : null;
 
     console.log(
       `🚀 [SessionOrchestratorService] Starting provider invocation for ${sessionId} using ${provider} (host execution)`
@@ -956,7 +961,13 @@ export class SessionOrchestratorService {
         this.mergePromptWithTerminalSummary(systemMessage, terminalProfileSummary) ?? systemMessage;
     }
 
-    const providerArgs = this.computeProviderArgs(provider, request.providerArgs ?? []);
+    const baseProviderArgs = request.providerArgs ?? [];
+    const normalizedProviderArgs =
+      requestedModel && !this.argsContainModel(baseProviderArgs)
+        ? [...baseProviderArgs, '--model', requestedModel]
+        : baseProviderArgs;
+
+    const providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs);
 
     this.writePromptDebugEntry(sessionPath, {
       timestamp: new Date().toISOString(),
@@ -999,6 +1010,26 @@ export class SessionOrchestratorService {
 
     if (terminalProfileSummary) {
       invocationEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
+    }
+
+    if (requestedModel) {
+      invocationEnv.AGLIT_MODEL = requestedModel;
+      switch (provider) {
+        case 'gemini':
+          invocationEnv.GEMINI_MODEL = requestedModel;
+          break;
+        case 'claude':
+          invocationEnv.ANTHROPIC_MODEL = requestedModel;
+          break;
+        case 'codex':
+          invocationEnv.OPENAI_MODEL = requestedModel;
+          break;
+        case 'qwen':
+          invocationEnv.QWEN_MODEL = requestedModel;
+          break;
+        default:
+          break;
+      }
     }
 
     const displayCommand = `${commandExecutable} ${this.stringifyArgs(commandArgs)}`;
@@ -1080,6 +1111,25 @@ export class SessionOrchestratorService {
     }
     if (terminalProfileSummary) {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
+    }
+    if (requestedModel) {
+      configEnv.AGLIT_MODEL = requestedModel;
+      switch (provider) {
+        case 'gemini':
+          configEnv.GEMINI_MODEL = requestedModel;
+          break;
+        case 'claude':
+          configEnv.ANTHROPIC_MODEL = requestedModel;
+          break;
+        case 'codex':
+          configEnv.OPENAI_MODEL = requestedModel;
+          break;
+        case 'qwen':
+          configEnv.QWEN_MODEL = requestedModel;
+          break;
+        default:
+          break;
+      }
     }
 
     const configHomeDirs =
@@ -1270,35 +1320,28 @@ export class SessionOrchestratorService {
     };
   }
 
+  private argsContainModel(args: string[]): boolean {
+    for (let i = 0; i < args.length; i++) {
+      const current = args[i];
+      if (typeof current !== 'string') {
+        continue;
+      }
+      if (current === '--model' || current === '-m') {
+        return true;
+      }
+      if (current.startsWith('--model=') || current.startsWith('-m=')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private computeProviderArgs(provider: ProviderIdentifier, baseArgs: string[]): string[] {
     const args = [...baseArgs];
     const enforceMcpOnly = true;
 
     const hasFlag = (candidates: string[]): boolean =>
       args.some(arg => candidates.some(flag => arg === flag || arg.startsWith(`${flag}=`)));
-
-    if (provider === 'claude' || provider === 'gemini') {
-      if (enforceMcpOnly && !hasFlag(['--allowed-tools', '--allowedTools'])) {
-        args.push('--allowed-tools=MCP,Read');
-      }
-
-      if (enforceMcpOnly) {
-        const claudeDisallowed = [
-          'Bash',
-          'Write',
-          'Edit',
-          'Glob',
-          'Grep',
-          'WebFetch',
-          'WebSearch',
-          'Task',
-          'TodoWrite',
-        ].join(',');
-        args.push(`--disallowed-tools=${claudeDisallowed}`);
-      }
-
-      return args;
-    }
 
     if (provider === 'codex') {
       const ensureConfigOverride = (key: string, value: string) => {
@@ -1341,6 +1384,7 @@ export class SessionOrchestratorService {
       return args;
     }
 
+    // Other providers manage their own flags inside their adapters.
     return args;
   }
 
