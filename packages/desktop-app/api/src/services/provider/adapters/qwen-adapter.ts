@@ -459,6 +459,17 @@ export class QwenAdapter implements ProviderAdapter {
         };
       }
     }
+
+    const fallback = runtime.stdoutBuffer.trim();
+    if (fallback.length > 0) {
+      console.warn(
+        `[QwenAdapter] Falling back to raw stdout response (JSON parse failed, length ${runtime.stdoutBuffer.length})`
+      );
+      return {
+        assistantResponse: fallback,
+      };
+    }
+    console.warn('[QwenAdapter] No response emitted; stdout buffer was empty');
     return undefined;
   }
 

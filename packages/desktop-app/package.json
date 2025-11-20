@@ -7,7 +7,7 @@
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
   "scripts": {
-    "predev": "node scripts/fix-node-pty-debug.js",
+    "predev": "node scripts/fix-node-pty-debug.js && npm run sync:runtime-scripts",
     "dev": "AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist AGLIT_DISABLE_DIST_CACHE=1 concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\" \"npm run dev:interfaces\" \"npm run dev:public-chat\" \"npm run type-check:watch\"",
     "dev:public-chat": "vite build --mode development --watch --emptyOutDir=false",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
