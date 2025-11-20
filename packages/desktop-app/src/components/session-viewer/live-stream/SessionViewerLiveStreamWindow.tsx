@@ -375,7 +375,8 @@ function SessionViewerLiveStreamWindowComponent({
   const isBrowserStream = liveStreamType === 'browser';
   const isBrowserVideoStream = isBrowserStream && !isConsoleStream;
   const isDesktopStream = liveStreamType === 'app' || liveStreamType === 'desktop';
-  const isAnnotationStream = stream.kind === 'image' && Boolean(stream.media?.metadata?.annotationId);
+  const isAnnotationStream =
+    stream.kind === 'image' && Boolean(stream.media?.metadata?.annotationId);
   const isInteractiveStream = interactionActions.length > 0;
   const isStreamActive = stream.status === 'running' && stream.isLive !== false;
   const streamFinished =
@@ -1256,7 +1257,7 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return null;
   }, [isSessionPaused, isStreamActive, streamFinished]);
-  const terminalLiveEnabled = Boolean(owningSessionId && liveModeAvailable);
+  const terminalLiveEnabled = Boolean(owningSessionId);
 
   const streamRecording = stream.recording ?? null;
   const combinedMetadataRecord =
@@ -3395,7 +3396,10 @@ function SessionViewerLiveStreamWindowComponent({
                             }}
                             title="Click to view tool execution details"
                           >
-                            {((frameAction as any).description as string)?.replace(/^(Click|Navigate|Scroll|Type):\s*/i, '') || (frameAction as any).description}
+                            {((frameAction as any).description as string)?.replace(
+                              /^(Click|Navigate|Scroll|Type):\s*/i,
+                              ''
+                            ) || (frameAction as any).description}
                           </div>
                         ) : (
                           <div className="h-[14px]" />
@@ -3470,8 +3474,10 @@ function SessionViewerLiveStreamWindowComponent({
                           y: coords.y,
                           windowBounds: coords.windowBounds,
                           windowCoordinates: coords.windowCoordinates,
-                          calculatedPercentX: (coords.x / (coords.windowBounds?.width || 1280)) * 100,
-                          calculatedPercentY: (coords.y / (coords.windowBounds?.height || 720)) * 100,
+                          calculatedPercentX:
+                            (coords.x / (coords.windowBounds?.width || 1280)) * 100,
+                          calculatedPercentY:
+                            (coords.y / (coords.windowBounds?.height || 720)) * 100,
                         });
                         return null;
                       })()}
@@ -3520,7 +3526,7 @@ function SessionViewerLiveStreamWindowComponent({
                   isLive={terminalLiveEnabled}
                   initialContent={terminalSnapshotText}
                 />
-                {!terminalLiveEnabled && !hasTerminalSnapshot ? (
+                {!liveModeAvailable && !hasTerminalSnapshot ? (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center border border-dashed border-slate-700 bg-slate-900/80 px-4 text-center text-sm font-semibold text-slate-200">
                     {liveModeDisabledReason ?? 'Live stream is unavailable.'}
                   </div>
@@ -4179,6 +4185,8 @@ const InteractiveTerminalStream = memo(function InteractiveTerminalStream({
   isLive = true,
   initialContent,
 }: InteractiveTerminalStreamProps) {
+  const seedContent = isLive ? undefined : initialContent;
+
   const { content, lastChunk, lastChunkRevision, sendInput, resize } = useTerminalStream({
     sessionId,
     streamId,
@@ -4186,7 +4194,7 @@ const InteractiveTerminalStream = memo(function InteractiveTerminalStream({
     terminalSessionId,
     metadata: metadata ?? null,
     agentId,
-    initialContent,
+    initialContent: seedContent,
   });
 
   const interactive = Boolean(isLive);

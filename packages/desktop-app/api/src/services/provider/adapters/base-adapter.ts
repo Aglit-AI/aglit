@@ -70,11 +70,12 @@ export interface InvocationStartPayload {
   conversationPrefill?: string | null;
 }
 
-export interface ToolFileEventPayload {
-  filename: string;
+export interface StdoutChunkPayload {
+  raw: string;
+  stripped: string;
 }
 
-export interface StdoutChunkPayload {
+export interface StderrChunkPayload {
   raw: string;
   stripped: string;
 }
@@ -176,11 +177,6 @@ export interface ProviderAdapter {
   handleInvocationStart?(payload: InvocationStartPayload, context: AdapterInvocationContext): void;
 
   /**
-   * Optional hook invoked when a tool file is updated
-   */
-  handleToolFileUpdate?(payload: ToolFileEventPayload, context: AdapterInvocationContext): void;
-
-  /**
    * Optional hook to decide whether to drop a plain text line from stdout
    */
   shouldFilterPlainTextLine?(line: string, context: AdapterInvocationContext): boolean;
@@ -189,6 +185,11 @@ export interface ProviderAdapter {
    * Optional hook invoked for each stdout chunk
    */
   handleStdoutChunk?(payload: StdoutChunkPayload, context: AdapterInvocationContext): void;
+
+  /**
+   * Optional hook invoked for each stderr chunk
+   */
+  handleStderrChunk?(payload: StderrChunkPayload, context: AdapterInvocationContext): void;
 
   /**
    * Optional hook invoked for provider-emitted JSON events

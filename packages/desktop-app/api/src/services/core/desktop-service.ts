@@ -22,7 +22,7 @@ import {
   MenuSelectionRequest,
   MenuStructureRequest,
   RecordingState,
-  RunningApplicationInfo
+  RunningApplicationInfo,
 } from '../tool/first-party-providers/desktop/types';
 import { DesktopCapturerService } from './desktop-capturer-service';
 import { FileStorageManager } from './file-storage-manager';
@@ -32,6 +32,10 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
+type DesktopStreamCaptureTarget =
+  | { type: 'display'; displayId: number | string }
+  | { type: 'app'; bundleId: string; windowId: number | string; appName?: string };
+
 /**
  * Desktop Service - Manages desktop automation state and utilities
  * Uses platform-specific automation implementations via the IDesktopAutomation interface
@@ -40,6 +44,9 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 export class DesktopService {
   private recordings: Map<string, RecordingState> = new Map();
   private readonly activeDesktopStreams = new Set<string>();
+  private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
+  private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
+  private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
   private automation: IDesktopAutomation;
   private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
@@ -139,39 +146,62 @@ export class DesktopService {
     label: string;
     url?: string;
     streamType?: 'desktop' | 'app';
+    captureTarget?: DesktopStreamCaptureTarget;
   }): Promise<void> {
     if (!this.liveStreamControllerService) {
       return;
     }
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
-    if (this.activeDesktopStreams.has(key)) {
-      return;
+    const streamType = params.streamType ?? 'desktop';
+    const wasActive = this.activeDesktopStreams.has(key);
+
+    if (!wasActive) {
+      this.activeDesktopStreams.add(key);
+
+      await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
+        type: streamType,
+        streamId: params.streamId,
+        streamName: params.label,
+        frame: `${params.label} stream starting…`,
+        timestamp: Date.now(),
+      });
+
+      await this.liveStreamControllerService.persistStreamSnapshot({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        streamId: params.streamId,
+        streamType: streamType,
+        snapshot: {
+          title: params.label,
+          status: 'running',
+          updatedAt: Date.now(),
+          ...(params.url ? { url: params.url } : {}),
+        },
+      });
     }
 
-    this.activeDesktopStreams.add(key);
+    if (params.captureTarget) {
+      const existingTarget = this.desktopStreamCaptureTargets.get(key);
+      const hasActiveCapture = this.desktopStreamCaptureLoopHandles.has(key);
+      const targetChanged =
+        !existingTarget || !this.captureTargetsEqual(existingTarget, params.captureTarget);
 
-    const streamType = params.streamType ?? 'desktop';
+      this.desktopStreamCaptureTargets.set(key, params.captureTarget);
 
-    await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
-      type: streamType,
-      streamId: params.streamId,
-      streamName: params.label,
-      frame: `${params.label} stream starting…`,
-      timestamp: Date.now(),
-    });
+      if (targetChanged && hasActiveCapture) {
+        await this.stopDesktopCaptureForStream(key);
+      }
 
-    await this.liveStreamControllerService.persistStreamSnapshot({
-      agentId: params.agentId,
-      sessionId: params.sessionId,
-      streamId: params.streamId,
-      streamType: streamType,
-      snapshot: {
-        title: params.label,
-        status: 'running',
-        updatedAt: Date.now(),
-        ...(params.url ? { url: params.url } : {}),
-      },
-    });
+      if (targetChanged || !hasActiveCapture) {
+        void this.startDesktopStreamCaptureLoop({
+          agentId: params.agentId,
+          sessionId: params.sessionId,
+          streamId: params.streamId,
+          streamType,
+          label: params.label,
+        });
+      }
+    }
   }
 
   async publishDesktopFrame(params: {
@@ -270,6 +300,8 @@ export class DesktopService {
       return;
     }
     this.activeDesktopStreams.delete(key);
+    this.desktopStreamCaptureTargets.delete(key);
+    await this.stopDesktopCaptureForStream(key);
 
     const endMessage =
       reason === 'error' ? `${label} stream ended due to an error.` : `${label} stream ended.`;
@@ -303,6 +335,7 @@ export class DesktopService {
     sessionId: string;
     streamId: string;
     displayId: number;
+    label?: string;
   }): Promise<{ hostPath: string; timestamp: number } | null> {
     if (!this.desktopCapturerService) {
       console.warn('⚠️  [DesktopService] DesktopCapturerService not available');
@@ -311,42 +344,26 @@ export class DesktopService {
 
     try {
       const { agentId, sessionId, streamId, displayId } = params;
-      const timestamp = Date.now();
+      const streamLabel = params.label ?? `Display ${displayId}`;
 
-      // Extract resource ID from stream ID (display ID)
-      const resourceId = streamId.split(':').pop();
-      if (!resourceId) {
-        console.warn('⚠️  [DesktopService] Invalid streamId - no resource ID found');
-        return null;
-      }
-
-      // Create source frames directory following the expected structure
-      const framesDir = this.storageManager.getFullFilePath(
-        [
-          'agents',
-          agentId,
-          'sessions',
-          sessionId,
-          'desktop',
-          resourceId,
-          'live-stream',
-          'desktop',
-          streamId,
-        ],
-        { ensureDirectory: true }
-      );
-
-      // Generate filename with timestamp and random ID (matching browser pattern)
-      const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.webp`;
-      const hostPath = path.join(framesDir, filename);
-
-      // Capture display screenshot (webp format, quality 60 to match browser)
-      await this.desktopCapturerService.captureDisplayScreenshot(displayId, hostPath, {
-        format: 'webp',
-        quality: 60,
+      await this.ensureDesktopStreamStarted({
+        agentId,
+        sessionId,
+        streamId,
+        label: streamLabel,
+        streamType: 'desktop',
+        captureTarget: { type: 'display', displayId },
       });
 
-      return { hostPath, timestamp };
+      return await this.captureFrameForTarget({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'desktop',
+        label: streamLabel,
+        captureTarget: { type: 'display', displayId },
+        metadata: { displayId, captureSource: 'desktop_tool' },
+      });
     } catch (error) {
       console.error('❌ [DesktopService] Failed to capture desktop frame:', error);
       return null;
@@ -362,6 +379,8 @@ export class DesktopService {
     streamId: string;
     bundleId: string;
     windowId: number;
+    label?: string;
+    appName?: string;
   }): Promise<{ hostPath: string; timestamp: number } | null> {
     if (!this.desktopCapturerService) {
       console.warn('⚠️  [DesktopService] DesktopCapturerService not available');
@@ -370,50 +389,245 @@ export class DesktopService {
 
     try {
       const { agentId, sessionId, streamId, bundleId, windowId } = params;
-      const timestamp = Date.now();
+      const streamLabel = params.label ?? params.appName ?? bundleId ?? 'App';
 
-      // Extract resource ID from stream ID (app identifier)
-      const resourceId = streamId.split(':').pop();
-      if (!resourceId) {
-        console.warn('⚠️  [DesktopService] Invalid streamId - no resource ID found');
-        return null;
-      }
+      await this.ensureDesktopStreamStarted({
+        agentId,
+        sessionId,
+        streamId,
+        label: streamLabel,
+        streamType: 'app',
+        captureTarget: { type: 'app', bundleId, windowId, appName: params.appName },
+      });
 
-      // Create source frames directory following the expected structure
-      const framesDir = this.storageManager.getFullFilePath(
-        [
-          'agents',
-          agentId,
-          'sessions',
-          sessionId,
-          'app',
-          resourceId,
-          'live-stream',
-          'app',
-          streamId,
-        ],
-        { ensureDirectory: true }
-      );
+      return await this.captureFrameForTarget({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'app',
+        label: streamLabel,
+        captureTarget: { type: 'app', bundleId, windowId, appName: params.appName },
+        metadata: {
+          bundleId,
+          windowId,
+          captureSource: 'app_tool',
+        },
+      });
+    } catch (error) {
+      console.error('❌ [DesktopService] Failed to capture app frame:', error);
+      return null;
+    }
+  }
 
-      // Generate filename with timestamp and random ID (matching browser pattern)
-      const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.webp`;
-      const hostPath = path.join(framesDir, filename);
+  private captureTargetsEqual(
+    a: DesktopStreamCaptureTarget,
+    b: DesktopStreamCaptureTarget
+  ): boolean {
+    if (a.type !== b.type) {
+      return false;
+    }
 
-      // Capture window screenshot (webp format, quality 60 to match browser)
-      await this.desktopCapturerService.captureWindowScreenshot(
-        { bundleId, numericId: windowId },
+    if (a.type === 'display' && b.type === 'display') {
+      return String(a.displayId) === String(b.displayId);
+    }
+
+    if (a.type === 'app' && b.type === 'app') {
+      return a.bundleId === b.bundleId && String(a.windowId) === String(b.windowId);
+    }
+
+    return false;
+  }
+
+  private buildWindowSessionId(windowId: number | string): string {
+    if (typeof windowId === 'string') {
+      return windowId.startsWith('window:') ? windowId : `window:${windowId}`;
+    }
+    return `window:${windowId}:0`;
+  }
+
+  private startDesktopStreamCaptureLoop(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    streamType: 'desktop' | 'app';
+    label: string;
+  }): void {
+    const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+    if (this.desktopStreamCaptureLoopHandles.has(key)) {
+      return;
+    }
+
+    this.desktopStreamCaptureLoopHandles.set(key, null);
+    void this.runDesktopStreamCaptureLoop(params).catch(error => {
+      console.warn('⚠️  [DesktopService] Desktop stream capture loop failed:', error);
+    });
+  }
+
+  private async runDesktopStreamCaptureLoop(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    streamType: 'desktop' | 'app';
+    label: string;
+  }): Promise<void> {
+    const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+    const target = this.desktopStreamCaptureTargets.get(key);
+    if (!target) {
+      this.desktopStreamCaptureLoopHandles.delete(key);
+      return;
+    }
+
+    try {
+      await this.captureFrameForTarget({
+        ...params,
+        captureTarget: target,
+        metadata:
+          target.type === 'display'
+            ? { displayId: target.displayId, captureSource: 'live_stream' }
+            : {
+                bundleId: target.bundleId,
+                windowId: target.windowId,
+                appName: target.appName,
+                captureSource: 'live_stream',
+              },
+      });
+    } catch (error) {
+      console.warn('⚠️  [DesktopService] Failed to capture live stream frame:', error);
+    }
+
+    const timeout = setTimeout(() => {
+      void this.runDesktopStreamCaptureLoop(params);
+    }, DesktopService.STREAM_CAPTURE_INTERVAL_MS);
+    timeout.unref?.();
+    this.desktopStreamCaptureLoopHandles.set(key, timeout);
+  }
+
+  private async stopDesktopCaptureForStream(key: string): Promise<void> {
+    const handle = this.desktopStreamCaptureLoopHandles.get(key);
+    if (handle) {
+      clearTimeout(handle);
+    }
+    this.desktopStreamCaptureLoopHandles.delete(key);
+  }
+
+  private async captureFrameForTarget(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    streamType: 'desktop' | 'app';
+    label: string;
+    captureTarget: DesktopStreamCaptureTarget;
+    metadata?: Record<string, unknown>;
+  }): Promise<{ hostPath: string; timestamp: number } | null> {
+    if (!this.desktopCapturerService) {
+      console.warn('⚠️  [DesktopService] DesktopCapturerService not available');
+      return null;
+    }
+
+    const resourceId = params.streamId.split(':').pop();
+    if (!resourceId) {
+      console.warn('⚠️  [DesktopService] Invalid streamId - no resource ID found');
+      return null;
+    }
+
+    const baseSegments =
+      params.streamType === 'desktop'
+        ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
+        : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
+
+    const framesDir = this.storageManager.getFullFilePath(
+      [...baseSegments, 'live-stream', params.streamType, params.streamId],
+      { ensureDirectory: true }
+    );
+
+    const timestamp = Date.now();
+    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.webp`;
+    const hostPath = path.join(framesDir, filename);
+
+    if (params.captureTarget.type === 'display') {
+      await this.desktopCapturerService.captureDisplayScreenshot(
+        params.captureTarget.displayId,
         hostPath,
         {
           format: 'webp',
           quality: 60,
         }
       );
+    } else {
+      const windowInfo = await this.buildWindowCaptureInfo(params.captureTarget);
+      if (!windowInfo) {
+        console.warn('⚠️  [DesktopService] Unable to resolve window info for capture');
+        return null;
+      }
+      await this.desktopCapturerService.captureWindowScreenshot(windowInfo, hostPath, {
+        format: 'webp',
+        quality: 60,
+      });
+    }
 
-      return { hostPath, timestamp };
-    } catch (error) {
-      console.error('❌ [DesktopService] Failed to capture app frame:', error);
+    await this.publishDesktopFrame({
+      agentId: params.agentId,
+      sessionId: params.sessionId,
+      streamId: params.streamId,
+      label: params.label,
+      hostPath,
+      streamType: params.streamType,
+      metadata: {
+        ...(params.metadata ?? {}),
+        captureTarget: params.captureTarget.type,
+      },
+    });
+
+    return { hostPath, timestamp };
+  }
+
+  private async buildWindowCaptureInfo(
+    target: Extract<DesktopStreamCaptureTarget, { type: 'app' }>
+  ): Promise<{
+    id: string;
+    numericId?: number | string;
+    bundleId: string;
+    appName?: string;
+    bounds?: { width: number; height: number };
+  } | null> {
+    let windowId: number | null = null;
+    if (typeof target.windowId === 'number') {
+      windowId = target.windowId;
+    } else if (typeof target.windowId === 'string') {
+      const match = target.windowId.match(/window:(\d+)/i);
+      if (match) {
+        windowId = Number.parseInt(match[1], 10);
+      } else {
+        const parsed = Number.parseInt(target.windowId, 10);
+        windowId = Number.isFinite(parsed) ? parsed : null;
+      }
+    }
+
+    if (!Number.isFinite(windowId)) {
       return null;
     }
+    const numericWindowId = windowId as number;
+
+    let bounds: { width: number; height: number } | undefined;
+    try {
+      const windowInfo = await this.getWindowById(numericWindowId, target.bundleId);
+      if (windowInfo?.bounds) {
+        bounds = {
+          width: windowInfo.bounds.width,
+          height: windowInfo.bounds.height,
+        };
+      }
+    } catch (error) {
+      console.warn('⚠️  [DesktopService] Failed to lookup window bounds for capture:', error);
+    }
+
+    return {
+      id: this.buildWindowSessionId(numericWindowId),
+      numericId: numericWindowId,
+      bundleId: target.bundleId,
+      appName: target.appName ?? target.bundleId,
+      bounds,
+    };
   }
 
   private startAutomationPrewarm(): void {

@@ -791,9 +791,7 @@ const buildMediaFromEvent = (
       );
     }
     const nextText =
-      addition && addition.length > 0
-        ? truncateTerminalText(previousText + addition)
-        : previousText;
+      addition && addition.length > 0 ? truncateTerminalText(addition) : previousText;
 
     if (rawStreamId && rawStreamId !== streamId && !mergedMetadata.rawStreamId) {
       mergedMetadata.rawStreamId = rawStreamId;

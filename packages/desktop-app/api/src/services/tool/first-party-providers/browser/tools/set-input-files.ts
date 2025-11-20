@@ -1,12 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import * as fs from 'fs';
-import * as path from 'path';
 
 /**
  * Set Input Files tool - uploads files to file input elements without triggering native file picker
@@ -36,7 +36,6 @@ Use this tool when you encounter file upload buttons/inputs on a webpage. When u
 2. Identify the file input element using selector or coordinates
 3. Use this tool to upload files (native dialog is bypassed automatically)
 4. Click submit button or form trigger to complete the upload
-5. Optionally verify success with 1p_browser_visual_analysis
 
 **Targeting the input element - TWO METHODS:**
 

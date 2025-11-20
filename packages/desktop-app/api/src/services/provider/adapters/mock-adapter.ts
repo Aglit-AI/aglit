@@ -15,7 +15,6 @@ import type {
   StdoutChunkPayload,
   StreamEventContext,
   StreamEventResult,
-  ToolFileEventPayload,
 } from './base-adapter';
 
 export class MockAdapter implements ProviderAdapter {
@@ -93,10 +92,6 @@ export class MockAdapter implements ProviderAdapter {
 
   handleInvocationStart(payload: InvocationStartPayload, context: AdapterInvocationContext): void {
     context.verboseLog('[MockAdapter] Invocation started.');
-  }
-
-  handleToolFileUpdate(payload: ToolFileEventPayload, context: AdapterInvocationContext): void {
-    context.verboseLog(`[MockAdapter] Tool file updated: ${payload.filename}`);
   }
 
   shouldFilterPlainTextLine(line: string, context: AdapterInvocationContext): boolean {

@@ -14,6 +14,7 @@ import type {
   ProviderAdapter,
   SanitizedArgs,
   StdoutChunkPayload,
+  StderrChunkPayload,
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
@@ -25,6 +26,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 
 interface QwenInvocationRuntime {
   stdoutBuffer: string;
+  stderrBuffer: string;
   deliveredResponse: boolean;
 }
 
@@ -63,7 +65,7 @@ export class QwenAdapter implements ProviderAdapter {
     const key = 'qwenRuntime';
     let runtime = context.runtimeState[key] as QwenInvocationRuntime | undefined;
     if (!runtime) {
-      runtime = { stdoutBuffer: '', deliveredResponse: false };
+      runtime = { stdoutBuffer: '', stderrBuffer: '', deliveredResponse: false };
       context.runtimeState[key] = runtime;
     }
     return runtime;
@@ -377,6 +379,11 @@ export class QwenAdapter implements ProviderAdapter {
     this.tryEmitResponse(context);
   }
 
+  handleStderrChunk(payload: StderrChunkPayload, context: AdapterInvocationContext): void {
+    const runtime = this.getRuntime(context);
+    runtime.stderrBuffer += payload.stripped;
+  }
+
   handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
     if (!event || typeof event !== 'object') {
       return null;
@@ -480,7 +487,7 @@ export class QwenAdapter implements ProviderAdapter {
     return lastCandidate;
   }
 
-  private parseJsonResponse(raw: string): { response?: string } | null {
+  private parseJsonPayload(raw: string): Record<string, unknown> | null {
     const candidate = this.extractLastJsonObject(raw);
     if (!candidate) {
       return null;
@@ -488,9 +495,13 @@ export class QwenAdapter implements ProviderAdapter {
     try {
       return JSON.parse(candidate);
     } catch (error) {
-      console.warn('[QwenAdapter] Failed to parse JSON response:', error);
+      console.warn('[QwenAdapter] Failed to parse JSON payload:', error);
       return null;
     }
+  }
+
+  private parseJsonResponse(raw: string): { response?: string } | null {
+    return this.parseJsonPayload(raw) as { response?: string } | null;
   }
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
@@ -521,7 +532,27 @@ export class QwenAdapter implements ProviderAdapter {
         assistantResponse: fallback,
       };
     }
-    console.warn('[QwenAdapter] No response emitted; stdout buffer was empty');
+
+    const errorPayload = this.parseJsonPayload(runtime.stderrBuffer);
+    if (errorPayload && typeof errorPayload === 'object') {
+      const errorMessage = this.extractErrorMessage(errorPayload);
+      if (errorMessage) {
+        console.warn(`[QwenAdapter] Emitting stderr error message: ${errorMessage}`);
+        return {
+          assistantResponse: `⚠️ Qwen could not finish the request: ${errorMessage}`,
+        };
+      }
+    }
+
+    const stderrFallback = runtime.stderrBuffer.trim();
+    if (stderrFallback.length > 0) {
+      console.warn('[QwenAdapter] Using stderr fallback message for response');
+      return {
+        assistantResponse: `⚠️ Qwen exited without a response: ${stderrFallback}`,
+      };
+    }
+
+    console.warn('[QwenAdapter] No response emitted; stdout/stderr buffers were empty');
     return undefined;
   }
 
@@ -554,5 +585,23 @@ export class QwenAdapter implements ProviderAdapter {
         timestamp: new Date(),
       },
     });
+  }
+
+  private extractErrorMessage(payload: Record<string, unknown>): string | null {
+    const error = payload?.error;
+    if (!error || typeof error !== 'object') {
+      return null;
+    }
+
+    const errorRecord = error as Record<string, unknown>;
+    if (typeof errorRecord.message === 'string' && errorRecord.message.trim().length > 0) {
+      return errorRecord.message.trim();
+    }
+
+    if (typeof errorRecord.type === 'string') {
+      return errorRecord.type;
+    }
+
+    return null;
   }
 }

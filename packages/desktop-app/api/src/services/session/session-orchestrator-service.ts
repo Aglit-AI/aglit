@@ -2,7 +2,7 @@ import type { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import {
   ActiveSessionSnapshot,
@@ -12,6 +12,13 @@ import {
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from '../sessions-service';
+
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import { BrowserService } from '../core/browser-service';
+import { DesktopService } from '../core/desktop-service';
+import { DesktopCapturerService } from '../core/desktop-capturer-service';
+import { TerminalService } from '../core/terminal-service';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 import { buildSystemPromptWithAssets } from '../agent/agent-asset-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
@@ -905,6 +912,10 @@ export class SessionOrchestratorService {
     const cleanupCallbacks: Array<() => Promise<void>> = [];
     const terminateCallbacks: Array<(signal?: NodeJS.Signals) => Promise<void>> = [];
 
+    cleanupCallbacks.push(async () => {
+      await this.finalizeLiveStreams(agentId, sessionId);
+    });
+
     const terminalProfileSummary = await this.buildTerminalProfileSummary(agentConfig, sessionPath);
     const effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
 
@@ -1339,6 +1350,77 @@ export class SessionOrchestratorService {
     terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   }): ProviderInvocationHandle {
     return this.providerInvocationService.spawnInvocation(options);
+  }
+
+  private resolveOptionalService<T>(
+    token: string,
+    ctor?: new (...args: any[]) => T
+  ): T | undefined {
+    try {
+      return container.resolve<T>(token as any);
+    } catch {
+      if (ctor) {
+        try {
+          return container.resolve<T>(ctor as any);
+        } catch {
+          return undefined;
+        }
+      }
+      return undefined;
+    }
+  }
+
+  private async finalizeLiveStreams(agentId: string, sessionId: string): Promise<void> {
+    let liveStreamController: LiveStreamControllerService | undefined;
+    try {
+      liveStreamController = container.resolve(LiveStreamControllerService);
+    } catch (error) {
+      console.warn(
+        '⚠️ [SessionOrchestratorService] Unable to resolve LiveStreamControllerService:',
+        error
+      );
+      return;
+    }
+
+    const storageManager =
+      this.resolveOptionalService<FileStorageManager>('StorageManager') ??
+      this.resolveOptionalService<FileStorageManager>('FileStorageManager', FileStorageManager);
+
+    if (!storageManager) {
+      console.warn(
+        '⚠️ [SessionOrchestratorService] StorageManager unavailable; skipping stream finalization'
+      );
+      return;
+    }
+
+    try {
+      await liveStreamController.finalizeSessionBeforeCancel({
+        sessionId,
+        agentId,
+        browserService: this.resolveOptionalService<BrowserService>(
+          'BrowserService',
+          BrowserService
+        ),
+        desktopService: this.resolveOptionalService<DesktopService>(
+          'DesktopService',
+          DesktopService
+        ),
+        desktopCapturerService: this.resolveOptionalService<DesktopCapturerService>(
+          'DesktopCapturerService',
+          DesktopCapturerService
+        ),
+        terminalService: this.resolveOptionalService<TerminalService>(
+          'TerminalService',
+          TerminalService
+        ),
+        storageManager,
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [SessionOrchestratorService] Failed to finalize live streams for session ${sessionId}:`,
+        error
+      );
+    }
   }
 
   private async safeFetchAgent(agentId: string): Promise<AgentConfig | null> {

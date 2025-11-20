@@ -777,6 +777,38 @@ function buildTimelineItems(
     timestamp: number;
   }> = [];
 
+  const insertSyntheticAssistantMessage = (timestampMs: number): number => {
+    const syntheticTimestamp = new Date(timestampMs);
+    const syntheticMessage: SessionTimelineItem = {
+      type: 'message',
+      timestamp: syntheticTimestamp,
+      data: {
+        role: 'assistant',
+        content: '',
+        timestamp: syntheticTimestamp,
+        metadata: {
+          synthetic: true,
+        },
+        tools: [],
+      },
+    };
+
+    if (timeline.length === 0 || timeline[timeline.length - 1].timestamp.getTime() <= timestampMs) {
+      timeline.push(syntheticMessage);
+      return timeline.length - 1;
+    }
+
+    for (let i = 0; i < timeline.length; i += 1) {
+      if (timeline[i].timestamp.getTime() > timestampMs) {
+        timeline.splice(i, 0, syntheticMessage);
+        return i;
+      }
+    }
+
+    timeline.push(syntheticMessage);
+    return timeline.length - 1;
+  };
+
   for (const item of items) {
     if (item.type === 'message') {
       const existingTools =
@@ -888,11 +920,13 @@ function buildTimelineItems(
         messageItem.data.tools.push(execution);
         addedToolKeys.add(toolKey); // Mark this tool as added
       } else {
-        pendingTools.push({
-          key: toolKey,
-          execution,
-          timestamp: toolTimestamp,
-        });
+        const syntheticIndex = insertSyntheticAssistantMessage(toolTimestamp);
+        const messageItem = timeline[syntheticIndex];
+        if (!messageItem.data.tools) {
+          messageItem.data.tools = [];
+        }
+        messageItem.data.tools.push(execution);
+        addedToolKeys.add(toolKey);
       }
     }
   }
@@ -915,6 +949,13 @@ function buildTimelineItems(
 
       if (candidateIndex >= 0) {
         const messageItem = timeline[candidateIndex];
+        const targetTools = messageItem.data.tools ?? [];
+        targetTools.push(pending.execution);
+        messageItem.data.tools = targetTools;
+        addedToolKeys.add(pending.key);
+      } else {
+        const syntheticIndex = insertSyntheticAssistantMessage(pending.timestamp);
+        const messageItem = timeline[syntheticIndex];
         const targetTools = messageItem.data.tools ?? [];
         targetTools.push(pending.execution);
         messageItem.data.tools = targetTools;
