@@ -411,22 +411,14 @@ export function SetupStepperDialog({
     <InteractiveTerminal
       key="dependency-installer"
       title="Dependency Installer Terminal"
-      autoLaunch={false}
+      autoLaunch={currentStep === 'dependencies' && isOpen}
       launchTerminal={launchDependencyTerminal}
       metadata={{ privacyMode: 'private' }}
       inline
-      instructions={
-        <div className="space-y-2">
-          <p>
-            Click <span className="font-semibold">Run installer</span> to execute the setup script.
-            When it finishes, type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>{' '}
-            to close the session.
-          </p>
-        </div>
-      }
-      restartLabel="Run installer"
       onStatusChange={handleDependencyTerminalStatus}
       onLaunchError={error => setDependencyStepError(error.message)}
+      showControls={false}
+      showWrapper={false}
     />
   );
 
@@ -631,7 +623,7 @@ function ProviderStep({
   }, [activeProvider, allProviderCards, currentPage, providersPerPage]);
 
   return (
-    <div className="flex flex-col w-full h-full min-h-[80vh]">
+    <div className="flex flex-col w-full h-full">
       <header className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-semibold text-blue-100">Choose your AI provider</h3>
@@ -656,56 +648,53 @@ function ProviderStep({
       <div className="grid grid-cols-[minmax(260px,1fr)_minmax(360px,2fr)] gap-6 flex-grow pt-2">
         {/* Left column: Provider selection and model */}
         <div className="flex flex-col space-y-4">
-          <div className="space-y-3 flex-grow max-h-[40vh] overflow-y-auto pr-2">
-            {allProviderCards.map(card => {
-              // Show all providers without pagination
-              const isSelected = activeProvider === card.id;
-              return (
-                <button
-                  key={card.id}
-                  type="button"
-                  onClick={() => onSelectProvider(card.id)}
-                  className={`flex items-center gap-3 rounded-lg border-2 p-3 text-left transition w-full relative ${
-                    isSelected
-                      ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_15px_rgba(34,211,238,0.25)]'
-                      : 'border-blue-400/30 bg-slate-900/40 hover:border-blue-300/60'
-                  }`}
-                >
-                  <img
-                    src={card.image}
-                    alt={card.name}
-                    className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
-                  />
-                  <div className="flex-1">
-                    <div className="text-sm font-semibold text-blue-100">{card.name}</div>
-                    <div className="text-xs text-blue-200/70">{card.description}</div>
-                  </div>
-                  {isSelected && (
-                    <div className="absolute top-2 right-2 flex items-center justify-center w-5 h-5 rounded-full border border-cyan-400 bg-cyan-400/10 text-cyan-100">
-                      <Check className="h-3 w-3" />
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-2">
+              {allProviderCards.map(card => {
+                const isSelected = activeProvider === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => onSelectProvider(card.id)}
+                    className={`flex items-center gap-3 rounded-lg border-2 p-3 text-left transition w-full relative ${
+                      isSelected
+                        ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_15px_rgba(34,211,238,0.25)]'
+                        : 'border-blue-400/30 bg-slate-900/40 hover:border-blue-300/60'
+                    }`}
+                  >
+                    <img
+                      src={card.image}
+                      alt={card.name}
+                      className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
+                    />
+                    <div className="flex-1">
+                      <div className="text-sm font-semibold text-blue-100">{card.name}</div>
+                      <div className="text-xs text-blue-200/70">{card.description}</div>
                     </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Model Selection - always visible */}
-          {activeProvider && (
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-blue-100 block">Model (Optional)</label>
-              <input
-                type="text"
-                value={selectedModel}
-                onChange={e => setSelectedModel(e.target.value)}
-                placeholder={`Enter model name (e.g., ${activeProvider ? getAvailableModels(activeProvider)[1] || 'default' : 'default'})`}
-                className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 placeholder-blue-200/50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
-              />
-              <p className="text-xs text-blue-200/60">
-                Leave blank to use the default model for this provider
-              </p>
+                    {isSelected && (
+                      <div className="absolute top-2 right-2 flex items-center justify-center w-5 h-5 rounded-full border border-cyan-400 bg-cyan-400/10 text-cyan-100">
+                        <Check className="h-3 w-3" />
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          )}
+            {activeProvider && (
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-blue-100 block">Model name</label>
+                <input
+                  type="text"
+                  value={selectedModel}
+                  onChange={e => setSelectedModel(e.target.value)}
+                  placeholder={`e.g., ${getAvailableModels(activeProvider)[1] || 'default'}`}
+                  className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 placeholder-blue-200/50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+                />
+                <p className="text-xs text-blue-200/60">Leave blank to use the default model.</p>
+              </div>
+            )}
+          </div>
 
           {errorMessage && (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
@@ -737,60 +726,52 @@ function DependencyStep({ status, terminal, onRefresh, errorMessage }: Dependenc
 
   return (
     <div className="space-y-4">
-      <header className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-blue-100">Install supporting tools</h3>
+      <header className="flex items-center justify-between gap-3">
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-blue-100">Install dependencies</h3>
           <p className="text-xs text-blue-200/70">
-            These tools enable streaming, browser control, and network tunneling. We install
-            what&apos;s missing.
+            These binaries power captures, browser automation, and trusted tunnels. Install them
+            once and we&apos;ll keep using the same toolchain for every agent.
           </p>
         </div>
         <DependencySummary summary={status?.summary} />
       </header>
 
-      <div className="rounded-lg border border-blue-400/20 bg-slate-900/50">
-        <DependencyTable title="Required" items={requiredDependencies} highlightRequired />
-        {optionalDependencies.length > 0 && (
-          <DependencyTable title="Recommended" items={optionalDependencies} />
-        )}
-        {allDependencies.length === 0 && (
-          <div className="flex items-center gap-2 px-4 py-3 text-xs text-blue-200/70">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-200/60" />
-            <span>Collecting dependency status...</span>
+      <div className="grid grid-cols-[minmax(240px,1fr)_minmax(360px,2fr)] gap-6">
+        <div className="space-y-3">
+          <div className="space-y-3 rounded-lg border border-blue-400/20 bg-slate-900/50 max-h-[360px] overflow-y-auto pr-2">
+            <DependencyTable title="Required" items={requiredDependencies} highlightRequired />
+            {optionalDependencies.length > 0 && (
+              <DependencyTable title="Recommended" items={optionalDependencies} />
+            )}
+            {allDependencies.length === 0 && (
+              <div className="flex items-center gap-2 px-4 py-3 text-xs text-blue-200/70">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-200/60" />
+                <span>Checking status…</span>
+              </div>
+            )}
           </div>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={() => void onRefresh()}
-          className="flex items-center gap-2 rounded-md border border-blue-500/30 px-3 py-2 text-xs text-blue-200/70 transition hover:border-blue-300/60 hover:text-blue-100"
-        >
-          <RefreshCcw className="h-3.5 w-3.5" />
-          Re-check
-        </button>
-      </div>
-
-      {errorMessage && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
-          {errorMessage}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              className="flex items-center gap-2 rounded-md border border-blue-500/30 px-3 py-2 text-xs text-blue-200/70 transition hover:border-blue-300/60 hover:text-blue-100"
+            >
+              <RefreshCcw className="h-3.5 w-3.5" />
+              Re-check
+            </button>
+            {errorMessage && (
+              <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs text-amber-100/90">
+                {errorMessage}
+              </span>
+            )}
+          </div>
         </div>
-      )}
-
-      <div className="space-y-3">
-        <p className="rounded-md border border-blue-500/20 bg-slate-900/40 p-3 text-xs text-blue-200/70">
-          Use the terminal below to run the installer. Click{' '}
-          <span className="font-semibold">Run installer</span> in the terminal header and type{' '}
-          <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code> when it completes.
-        </p>
-        {terminal}
+        <div className="flex flex-col">{terminal}</div>
       </div>
     </div>
   );
 }
-
-const DEPENDENCY_PAGE_SIZE = 4;
 
 function DependencyTable({
   title,
@@ -801,29 +782,11 @@ function DependencyTable({
   items: DependencyItemStatus[];
   highlightRequired?: boolean;
 }) {
-  const [page, setPage] = useState(0);
   const hasItems = items.length > 0;
-
-  useEffect(() => {
-    setPage(0);
-  }, [items]);
 
   if (!hasItems) {
     return null;
   }
-
-  const totalPages = Math.ceil(items.length / DEPENDENCY_PAGE_SIZE);
-  const currentPage = Math.min(page, Math.max(totalPages - 1, 0));
-  const startIndex = currentPage * DEPENDENCY_PAGE_SIZE;
-  const visibleItems = items.slice(startIndex, startIndex + DEPENDENCY_PAGE_SIZE);
-
-  const handlePrev = () => {
-    setPage(prev => Math.max(prev - 1, 0));
-  };
-
-  const handleNext = () => {
-    setPage(prev => Math.min(prev + 1, totalPages - 1));
-  };
 
   return (
     <div className="border-b border-blue-400/10 last:border-0">
@@ -834,11 +797,11 @@ function DependencyTable({
         </span>
       </div>
       <div className="px-4 pb-3">
-        <div className="grid gap-2 md:grid-cols-2">
-          {visibleItems.map(item => (
+        <div className="grid gap-2">
+          {items.map(item => (
             <div
               key={item.id}
-              className={`flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-xs transition ${
+              className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-xs transition ${
                 item.isInstalled
                   ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-100/90'
                   : highlightRequired
@@ -846,39 +809,13 @@ function DependencyTable({
                     : 'border-blue-500/30 bg-slate-900/40 text-blue-200/80'
               }`}
             >
-              <div>
-                <div className="font-medium">{item.name}</div>
-                <div className="text-[11px] text-blue-100/70">{item.description}</div>
-              </div>
+              <div className="font-medium">{item.name}</div>
               <div className="whitespace-nowrap text-[11px]">
                 {item.isInstalled ? 'Installed' : 'Missing'}
               </div>
             </div>
           ))}
         </div>
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between gap-3 pt-1 text-[11px] text-blue-100/70">
-            <button
-              type="button"
-              onClick={handlePrev}
-              disabled={currentPage === 0}
-              className="rounded-md border border-blue-400/30 px-2 py-1 transition hover:border-blue-200/60 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Previous
-            </button>
-            <span>
-              Page {currentPage + 1} of {totalPages}
-            </span>
-            <button
-              type="button"
-              onClick={handleNext}
-              disabled={currentPage === totalPages - 1}
-              className="rounded-md border border-blue-400/30 px-2 py-1 transition hover:border-blue-200/60 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

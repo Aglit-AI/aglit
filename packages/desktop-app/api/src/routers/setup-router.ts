@@ -246,6 +246,14 @@ function ensure_path() {
 
 ensure_path "$HOME/.aglit-ai/logs"
 
+echo
+read -r -p "Install dependencies? (Y/n) " INSTALL_CONFIRM
+INSTALL_CONFIRM="\${INSTALL_CONFIRM:-Y}"
+if [[ ! "$INSTALL_CONFIRM" =~ ^[Yy]$ ]]; then
+  warn "Dependency bootstrap canceled by user."
+  exit 0
+fi
+
 function select_node() {
   if [[ -n "$NODE_BIN" && -x "$NODE_BIN" ]]; then
     return

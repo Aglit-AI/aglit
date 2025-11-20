@@ -1,6 +1,8 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
@@ -93,6 +95,40 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     lastChunkRevisionRef.current = 0;
   }, [resolvedStreamId]);
 
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    if (!terminal) {
+      return;
+    }
+
+    const oldContent = previousContentRef.current;
+    if (memoizedContent === oldContent) {
+      return;
+    }
+
+    // To prevent intermittent timeout errors, we process data synchronously.
+    if (memoizedContent.length < oldContent.length || !memoizedContent.startsWith(oldContent)) {
+      terminal.write('\x1bc'); // Full reset
+      terminal.write(memoizedContent);
+    } else {
+      const diff = memoizedContent.slice(oldContent.length);
+      if (diff.length > 0) {
+        terminal.write(diff);
+      }
+    }
+
+    previousContentRef.current = memoizedContent;
+
+    // After content update, try to fit the terminal again
+    setTimeout(() => {
+      try {
+        fitAddonRef.current?.fit();
+      } catch {
+        // Ignore fit errors
+      }
+    }, 0);
+  }, [memoizedContent, resolvedStreamId]);
+
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
     if (isCompact) {
@@ -134,7 +170,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       convertEol: true,
       disableStdin: !interactiveRef.current,
       cursorBlink: Boolean(interactiveRef.current),
-      scrollback: 100000,
+      scrollback: 2000, // Reduced from 100k to save memory
       fontSize: isCompact ? 11 : 13,
       fontFamily:
         '"Cascadia Code", "Fira Code", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
@@ -142,15 +178,28 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       theme: TERMINAL_THEME,
       lineHeight: isCompact ? 1.1 : 1.2,
       // Performance optimizations
-      fastScrollSensitivity: 2,
-      scrollSensitivity: 1,
+      fastScrollSensitivity: 5, // Increased sensitivity
+      scrollSensitivity: 2, // Increased sensitivity
       allowProposedApi: true,
-      // Optimize for performance rather than visual effects
+      // Let the new WebGL renderer handle bold text
       drawBoldTextInBrightColors: false,
-      minimumContrastRatio: 4.5,
+      minimumContrastRatio: 1, // Trust the theme's contrast
+      // Enable WebGL-based rendering
+      overviewRuler: {
+        width: 15,
+      },
       // Ensure terminal fills container
       rows: 30, // Start with reasonable default, FitAddon will adjust
     });
+
+    // GPU-accelerated renderer
+    const webglAddon = new WebglAddon();
+    terminal.loadAddon(webglAddon);
+
+    // Load Unicode 11 addon for better support of box-drawing chars
+    const unicode11Addon = new Unicode11Addon();
+    terminal.loadAddon(unicode11Addon);
+    terminal.unicode.activeVersion = '11';
 
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
@@ -360,64 +409,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
   };
 
-  useEffect(() => {
-    const terminal = terminalRef.current;
-    if (!terminal) {
-      return;
-    }
-    if (chunk && chunk.length > 0) {
-      if (lastChunkRevisionRef.current === chunkRevision) {
-        return;
-      }
-      lastChunkRevisionRef.current = chunkRevision;
-      enqueueWrite(chunk);
-      previousContentRef.current = memoizedContent;
-      // After writing chunk, try to fit the terminal again
-      setTimeout(() => {
-        try {
-          fitAddonRef.current?.fit();
-        } catch {
-          // Ignore fit errors
-        }
-      }, 0);
-      return;
-    }
-
-    if (previousContentRef.current === memoizedContent) {
-      return;
-    }
-
-    const previous = previousContentRef.current;
-
-    // Optimized content update - only reset if content has completely changed
-    if (
-      !previous ||
-      memoizedContent.length < previous.length ||
-      !memoizedContent.startsWith(previous)
-    ) {
-      // For major changes or shrinkage, reset efficiently
-      terminal.write('\x1bc'); // Send terminal reset escape sequence instead of full reset
-      enqueueWrite(memoizedContent);
-    } else {
-      // For append-only updates, just write the diff
-      const diff = memoizedContent.slice(previous.length);
-      if (diff.length > 0) {
-        enqueueWrite(diff);
-      }
-    }
-
-    previousContentRef.current = memoizedContent;
-
-    // After content update, try to fit the terminal again
-    setTimeout(() => {
-      try {
-        fitAddonRef.current?.fit();
-      } catch {
-        // Ignore fit errors
-      }
-    }, 0);
-  }, [memoizedContent, resolvedStreamId, variant, chunk, chunkRevision, fitAddonRef.current]);
-
   useEffect(
     () => () => {
       if (rafHandleRef.current) {
@@ -453,7 +444,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         </div>
       ) : null}
       <div className={BODY_BASE_CLASSES}>
-        <div ref={containerRef} className="h-full w-full text-left flex flex-col overflow-auto" />
+        <div ref={containerRef} className="h-full w-full text-left flex flex-col" />
       </div>
       {memoizedContent.length === 0 ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">

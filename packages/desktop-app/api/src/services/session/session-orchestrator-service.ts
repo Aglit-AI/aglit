@@ -1161,6 +1161,11 @@ export class SessionOrchestratorService {
       stdinContentLength: stdinContent?.length,
     });
 
+    const normalizedProvider = provider.toLowerCase();
+    const keepStdinOpenForProvider =
+      normalizedProvider.includes('gemini') || normalizedProvider.includes('google');
+    const closeStdinImmediately = keepStdinOpenForProvider ? false : !sanitized.isInteractive;
+
     const handle = this.providerInvocationService.spawnInvocation({
       provider,
       command: commandExecutable,
@@ -1169,7 +1174,7 @@ export class SessionOrchestratorService {
       cwd,
       displayCommand,
       stdinContent,
-      closeStdinImmediately: !sanitized.isInteractive,
+      closeStdinImmediately,
       cleanupFn: async () => {
         for (const cleanupCallback of cleanupCallbacks) {
           await cleanupCallback();
