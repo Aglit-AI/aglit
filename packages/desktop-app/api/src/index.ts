@@ -14,6 +14,7 @@ export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './router
 export { killProviderInvocation } from './services/provider/provider-invocation-service';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
+export { createRemoteChatServer, startRemoteChatServer } from './remote-chat-server';
 export { createRemoteAccessManagementRouter } from './routers/remote-access-management-router';
 export {
   createRemoteAccessMcpRouter,

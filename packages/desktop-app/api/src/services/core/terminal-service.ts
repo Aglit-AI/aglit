@@ -8,7 +8,7 @@ import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
-import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
 import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
@@ -20,7 +20,7 @@ import {
   sanitizeTerminalOutput,
   stripBackspaces,
   stripControlSequences,
-} from '../tool/first-party-providers/terminal/terminal-output-utils';
+} from '../tool/first-party-providers/terminal/terminal-output-service';
 import {
   TerminalEvent,
   TerminalStreamParser,
@@ -250,6 +250,7 @@ export class TerminalService {
   private activeTerminalStreams = new Set<string>();
   private streamChunkBuffers = new Map<string, string>(); // terminalId -> accumulated chunks
   private streamFlushTimers = new Map<string, NodeJS.Timeout>(); // terminalId -> flush timer
+  private nodePtyPrewarmStarted = false;
 
   private async resolveAgentName(agentId: string): Promise<string> {
     try {
@@ -300,6 +301,8 @@ export class TerminalService {
         err
       );
     });
+
+    this.prewarmNodePtyModule();
   }
 
   private runtimeEmoji(runtime: ContainerRuntime | undefined): string {
@@ -417,6 +420,22 @@ export class TerminalService {
     const combined = Array.from(new Set([...read, ...write]));
 
     return { read, write, combined };
+  }
+
+  private prewarmNodePtyModule(): void {
+    if (this.nodePtyPrewarmStarted) {
+      return;
+    }
+    this.nodePtyPrewarmStarted = true;
+
+    setTimeout(() => {
+      try {
+        loadNodePty();
+        console.log('🔥 [TerminalService] Preloaded node-pty module for faster terminal startup');
+      } catch (error) {
+        console.warn('⚠️ [TerminalService] Failed to preload node-pty module:', error);
+      }
+    }, 0);
   }
 
   private async applyAgentStartDirectoryIfNeeded(
@@ -2484,7 +2503,7 @@ This README is generated once per session and provides guidance for analyzing te
   }): { terminalId: string; streamId: string } {
     const terminalId = this.generateTerminalId();
     const sessionId = terminalId; // Use same ID for simplicity
-    const streamId = sanitizeStreamId(terminalId);
+    const streamId = StreamSnapshotService.sanitizeStreamId(terminalId);
 
     const workingDirectory = options?.workingDirectory || os.homedir();
     const environmentVariables = options?.environment || {};
@@ -3576,7 +3595,7 @@ This README is generated once per session and provides guidance for analyzing te
       (session.terminalId && session.terminalId.trim().length > 0
         ? session.terminalId.trim()
         : sessionId) ?? sessionId;
-    const streamId = sanitizeStreamId(terminalKey);
+    const streamId = StreamSnapshotService.sanitizeStreamId(terminalKey);
     const streamName = this.ensureTerminalDisplayName(session);
 
     return { agentId, sessionId, streamId, streamName };
@@ -3723,23 +3742,9 @@ This README is generated once per session and provides guidance for analyzing te
       return '';
     }
 
-    // Replace CRLF with LF
-    let normalized = chunk.replace(/\r\n/g, '\n');
-
-    // Filter out zsh PROMPT_EOL_MARK artifacts (% followed by excessive whitespace)
-    // The PROMPT_EOL_MARK is padded to terminal width (~120 chars), so match % with 20+ spaces
-    // This won't match legitimate output like "echo '%'" which would just be "%\n"
-    normalized = normalized.replace(/^%[ \t]{20,}$/gm, '');
-
-    // Provider login prompts leak terminal private-mode toggles like ESC[?2026l.
-    // Strip any DEC private mode enable/disable sequences (they shouldn't render).
-    normalized = normalized.replace(/\u001b\[\?\d{1,4}[hl]/g, '');
-    normalized = normalized.replace(/\[\?\d{1,4}[hl]/g, '');
-
-    // Clean up excessive consecutive empty lines (more than 2 in a row)
-    normalized = normalized.replace(/\n{4,}/g, '\n\n\n');
-
-    return normalized;
+    // Replace CRLF with LF, otherwise leave the chunk untouched so TUIs can manage
+    // their own escape sequences without interference.
+    return chunk.replace(/\r\n/g, '\n');
   }
 
   private async handleTerminalStop(session: TerminalSession, frame: string): Promise<void> {

@@ -7,7 +7,7 @@ import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live
 import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
 import { buildReplaySnapshot } from '../../streams/replay-snapshot';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
-import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import { StreamSnapshotService } from './stream-snapshot-service';
 import type { BrowserService } from '../core/browser-service';
 import type { DesktopCapturerService } from '../core/desktop-capturer-service';
 import { DesktopService } from '../core/desktop-service';
@@ -434,7 +434,7 @@ export class LiveStreamControllerService {
         return;
       }
 
-      const sanitizedStreamId = sanitizeStreamId(streamId);
+      const sanitizedStreamId = StreamSnapshotService.sanitizeStreamId(streamId);
 
       // Find source frames directory based on stream type
       const sourcePathParts =
@@ -1440,7 +1440,7 @@ export class LiveStreamControllerService {
     entry: any
   ): Promise<{ frameCount: number; framePaths: string[]; localPaths: string[] } | null> {
     try {
-      const sanitizedStreamId = sanitizeStreamId(streamId);
+      const sanitizedStreamId = StreamSnapshotService.sanitizeStreamId(streamId);
       const browserId = streamId.split(':').pop();
       if (!browserId) {
         console.warn(
@@ -1938,7 +1938,7 @@ export class LiveStreamControllerService {
     const metadata = (entry.media as any)?.metadata ?? {};
     const terminalId =
       metadata.terminalSessionId || metadata.terminalStreamId || streamId.split(':').pop();
-    const sanitizedTerminalId = terminalId ? sanitizeStreamId(terminalId) : null;
+    const sanitizedTerminalId = terminalId ? StreamSnapshotService.sanitizeStreamId(terminalId) : null;
 
     const terminalMetadata: Record<string, unknown> = {
       ...baseMetadata,
@@ -2029,7 +2029,7 @@ export class LiveStreamControllerService {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     const trimmedTerminalId =
       terminalId && terminalId.trim().length > 0 ? terminalId.trim() : undefined;
-    const sanitizedTerminalId = trimmedTerminalId ? sanitizeStreamId(trimmedTerminalId) : null;
+    const sanitizedTerminalId = trimmedTerminalId ? StreamSnapshotService.sanitizeStreamId(trimmedTerminalId) : null;
     const entries = Object.entries(state).filter(([streamKey, entry]) => {
       if (entry.streamType !== 'terminal') {
         return false;
@@ -2216,7 +2216,7 @@ export class LiveStreamControllerService {
     }
 
     try {
-      const sanitizedStream = sanitizeStreamId(streamId) || 'terminal';
+      const sanitizedStream = StreamSnapshotService.sanitizeStreamId(streamId) || 'terminal';
       const relativeDir = path.join('terminal-assets');
       const directory = this.storageManager.getFullFilePath(
         ['agents', agentId, 'sessions', sessionId, relativeDir],

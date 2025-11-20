@@ -5,8 +5,8 @@ import { SessionManager } from '../../../../core/session-manager';
 import { SessionOrchestratorService } from '../../../../session/session-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
-import { formatConversationHistory, loadConversationHistory } from './chat-history-utils';
-import { inferMimeTypeFromPath } from '../../file/tools/file-tool-utils';
+import { formatConversationHistory, loadConversationHistory } from './chat-history-service';
+import { inferMimeTypeFromPath } from '../../file/file-tool-service';
 
 interface SendFollowUpArgs {
   follow_up_text: string;

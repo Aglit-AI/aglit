@@ -7,7 +7,7 @@ import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import type { LiveStreamType } from '@aglit-ai/types';
 import { inferVideoMimeTypeFromPath } from '../../streams/replay-snapshot';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
-import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import { StreamSnapshotService } from './stream-snapshot-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type {
   PersistedStreamSnapshot,
@@ -134,7 +134,7 @@ const normalizeTerminalStreamKey = (value: string): string => {
   if (!value || typeof value !== 'string') {
     return 'terminal';
   }
-  const sanitized = sanitizeStreamId(value.trim());
+  const sanitized = StreamSnapshotService.sanitizeStreamId(value.trim());
   return sanitized || 'terminal';
 };
 
@@ -943,7 +943,7 @@ export class StreamStateRepository {
         next.recording = null;
       }
 
-      const sanitizedStreamIdValue = sanitizeStreamId(normalizedStreamId);
+      const sanitizedStreamIdValue = StreamSnapshotService.sanitizeStreamId(normalizedStreamId);
 
       if (normalizedRecordingInfo?.current?.src) {
         mediaMetadataRecord.recordingPath = normalizedRecordingInfo.current.src;
@@ -1217,7 +1217,7 @@ export class StreamStateRepository {
       }
       const extension = this.formatToExtension(format);
       const mimeType = this.formatToMimeType(format);
-      const sanitized = sanitizeStreamId(streamId);
+      const sanitized = StreamSnapshotService.sanitizeStreamId(streamId);
       const { baseDir } = this.getStatePaths(agent, session);
       const streamDir = path.join(baseDir, sanitized);
       const framesDir = path.join(streamDir, 'frames');
@@ -1346,7 +1346,7 @@ export class StreamStateRepository {
    * Wait for all pending frame writes for a specific stream to complete
    */
   async waitForPendingFrameWrites(agent: string, session: string, streamId: string): Promise<void> {
-    const sanitized = sanitizeStreamId(streamId);
+    const sanitized = StreamSnapshotService.sanitizeStreamId(streamId);
     const { baseDir } = this.getStatePaths(agent, session);
     const framesDir = path.join(baseDir, sanitized, 'frames');
 
@@ -1380,7 +1380,7 @@ export class StreamStateRepository {
     streamId: string
   ): Array<{ path: string; localPath: string; index: number; timestamp: number }> {
     try {
-      const sanitized = sanitizeStreamId(streamId);
+      const sanitized = StreamSnapshotService.sanitizeStreamId(streamId);
       const { baseDir } = this.getStatePaths(agent, session);
       const framesDir = path.join(baseDir, sanitized, 'frames');
 

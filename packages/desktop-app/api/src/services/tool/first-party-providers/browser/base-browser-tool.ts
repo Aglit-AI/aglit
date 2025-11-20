@@ -6,7 +6,7 @@ import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
 import type { BrowserToolMetadata } from '../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { deriveBrowserStreamId } from '../../../provider/utils/tool-event-utils';
+import { deriveBrowserStreamId } from '../../../provider/utils/tool-event-service';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;

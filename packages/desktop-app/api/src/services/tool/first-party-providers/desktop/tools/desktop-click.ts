@@ -243,7 +243,7 @@ export class DesktopClickTool extends BaseDesktopTool {
     if (context?.agentId && context?.sessionId && captureDisplay) {
       try {
         const { deriveDesktopStreamId } = await import(
-          '../../../../provider/utils/tool-event-utils'
+          '../../../../provider/utils/tool-event-service'
         );
         const streamId = deriveDesktopStreamId(context.sessionId, {
           displayId: captureDisplay.id,

@@ -233,3 +233,9 @@ export const extractTerminalText = (payloadData: any): string | null => {
 
   return null;
 };
+
+export const StreamSnapshotService = {
+  sanitizeStreamId,
+  resolveTerminalStreamContext,
+  extractTerminalText,
+};

@@ -9,10 +9,10 @@ export {
   type RSAVerificationResult
 } from './rsa-operations';
 
-// Crypto Utilities
-import { CryptoUtils } from './crypto-utils';
-export { CryptoUtils };
+// Crypto Key helpers
+import { CryptoKeyService } from './crypto-key-service';
+export { CryptoKeyService };
 
 // Export specific functions for convenience
-export const deriveSubdomainHash = CryptoUtils.deriveSubdomainHash;
-export const derivePublicKeyFingerprint = CryptoUtils.derivePublicKeyFingerprint;
+export const deriveSubdomainHash = CryptoKeyService.deriveSubdomainHash;
+export const derivePublicKeyFingerprint = CryptoKeyService.derivePublicKeyFingerprint;

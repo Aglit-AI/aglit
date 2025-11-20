@@ -4,7 +4,7 @@ import type { ExecException } from 'child_process';
 import type { CommandHistoryEntry, TerminalSession } from '../../../../core/terminal-service';
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import { DesktopService } from '../../../../core/desktop-service';
 import { pathToFileURL } from 'url';
 import * as path from 'path';

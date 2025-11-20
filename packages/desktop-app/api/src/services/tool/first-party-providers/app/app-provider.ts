@@ -3,7 +3,7 @@ import { container, delay, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { DesktopService } from '../../../core/desktop-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
+import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-service';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import {
   ProviderTool,

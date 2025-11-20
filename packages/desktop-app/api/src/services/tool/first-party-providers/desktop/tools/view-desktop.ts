@@ -149,7 +149,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       if (context?.agentId && context?.sessionId && displayIds.length > 0) {
         try {
           const { deriveDesktopStreamId } = await import(
-            '../../../../provider/utils/tool-event-utils'
+            '../../../../provider/utils/tool-event-service'
           );
           const { LiveStreamControllerService } = await import(
             '../../../../live-stream/live-stream-controller-service'
@@ -323,7 +323,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     if (context?.agentId && context?.sessionId && displayIds.length > 0) {
       try {
         const { deriveDesktopStreamId } = await import(
-          '../../../../provider/utils/tool-event-utils'
+          '../../../../provider/utils/tool-event-service'
         );
         const { LiveStreamControllerService } = await import(
           '../../../../live-stream/live-stream-controller-service'

@@ -192,6 +192,26 @@ export class PathManager {
     return segments && segments.length > 0 ? path.join(base, ...segments) : base;
   }
 
+  private static appendProviderModuleCandidates(
+    candidates: string[],
+    packageSegments: string[],
+    entrypoints: string[]
+  ): void {
+    const baseRoots = new Set<string>();
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      baseRoots.add(workspaceRoot);
+    }
+    baseRoots.add(this.getAppInstallationPath());
+
+    for (const root of baseRoots) {
+      const moduleBase = path.join(root, 'node_modules', ...packageSegments);
+      for (const entry of entrypoints) {
+        candidates.push(path.join(moduleBase, entry));
+      }
+    }
+  }
+
   static getMCPStandalonePath(): string {
     const userDataRuntimeDir = path.join(this.getUserDataPath(), 'runtime');
     const shimPath = path.join(userDataRuntimeDir, 'mcp-stdio-server.js');
@@ -313,11 +333,19 @@ export class PathManager {
   }
 
   static getGeminiCliPath(): string {
+    const candidatePaths: string[] = [];
+
+    this.appendProviderModuleCandidates(candidatePaths, ['@google', 'gemini-cli'], [
+      'cli.js',
+      path.join('dist', 'index.js'),
+      path.join('bin', 'gemini'),
+    ]);
+
     const userDataPath = this.getUserDataPath();
-    const candidatePaths = [
+    candidatePaths.push(
       path.join(userDataPath, 'provider-modules', 'gemini', 'cli.js'),
-      path.join(userDataPath, 'provider-modules', 'gemini', 'bin', 'gemini'),
-    ];
+      path.join(userDataPath, 'provider-modules', 'gemini', 'bin', 'gemini')
+    );
 
     for (const candidatePath of candidatePaths) {
       if (fs.existsSync(candidatePath)) {
@@ -332,13 +360,21 @@ export class PathManager {
   }
 
   static getQwenCliPath(): string {
+    const candidatePaths: string[] = [];
+
+    this.appendProviderModuleCandidates(candidatePaths, ['@qwen-code', 'qwen-code'], [
+      'cli.js',
+      path.join('dist', 'cli.js'),
+      'index.js',
+    ]);
+
     const userDataPath = this.getUserDataPath();
-    const candidatePaths = [
+    candidatePaths.push(
       path.join(userDataPath, 'provider-modules', 'qwen', 'cli.js'),
       path.join(userDataPath, 'provider-modules', 'qwen', 'bin', 'qwen'),
       path.join(userDataPath, 'provider-modules', 'qwen', 'index.js'),
-      path.join(userDataPath, 'provider-modules', 'qwen', 'dist', 'cli.js'),
-    ];
+      path.join(userDataPath, 'provider-modules', 'qwen', 'dist', 'cli.js')
+    );
 
     for (const candidatePath of candidatePaths) {
       if (fs.existsSync(candidatePath)) {

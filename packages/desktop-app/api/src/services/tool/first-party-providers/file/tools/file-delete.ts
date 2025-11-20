@@ -3,13 +3,13 @@ import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-utils';
+import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   ensureTerminalSessionForFileOps,
   normalizeInputPath,
   resolveAbsoluteFilePath,
   formatFileSize,
-} from './file-tool-utils';
+} from '../file-tool-service';
 
 interface FileDeleteArgs {
   file_path: string;

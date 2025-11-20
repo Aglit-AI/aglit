@@ -415,3 +415,14 @@ export function clearRemoteSessionCookie(res: Response, host?: string): void {
   const cookieOptions = buildRemoteSessionCookieOptions(host);
   res.clearCookie(REMOTE_SESSION_COOKIE, cookieOptions);
 }
+
+export const RemoteAccessChatPageService = {
+  sanitizeChatConfigForClient,
+  loadChatResources,
+  renderChatPage,
+  buildPublicChatCookieOptions,
+  setPublicChatSessionCookie,
+  clearPublicChatSessionCookie,
+  setRemoteSessionCookie,
+  clearRemoteSessionCookie,
+};

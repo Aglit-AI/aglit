@@ -3,7 +3,7 @@ import {
   cleanForComparison,
   stripBackspaces,
   stripControlSequences,
-} from './terminal-output-utils';
+} from './terminal-output-service';
 
 export type TerminalEventType =
   | 'command_input'

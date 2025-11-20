@@ -1,0 +1,315 @@
+import cookieParser from 'cookie-parser';
+import express, { NextFunction, Response } from 'express';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { container } from 'tsyringe';
+import {
+  RemoteAccessRequest,
+  remoteChatSecurity,
+  userChatSecurity,
+} from './middleware/remote-api-access-security-middleware.js';
+import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
+import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
+import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
+import { AgentManagementService } from './services/agent/agent-management-service.js';
+import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
+
+export interface RemoteChatServerConfig {
+  port?: number;
+  host?: string;
+}
+
+const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
+  const base = agent ?? {};
+  const resolveText = (input: unknown): string | null => {
+    if (typeof input !== 'string') {
+      return null;
+    }
+    const trimmed = input.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  const exampleSource = Array.isArray(base.examplePhrases)
+    ? base.examplePhrases
+    : Array.isArray(base.example_phrases)
+      ? base.example_phrases
+      : [];
+
+  const examplePhrases = exampleSource
+    .map((entry: any) => {
+      if (!entry) {
+        return null;
+      }
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        return trimmed ? { phrase: trimmed } : null;
+      }
+      if (typeof entry === 'object' && typeof entry.phrase === 'string') {
+        const trimmed = entry.phrase.trim();
+        if (!trimmed) {
+          return null;
+        }
+
+        const rawTags = entry.tags;
+        if (Array.isArray(rawTags)) {
+          const sanitizedTags = rawTags
+            .map(tag => (typeof tag === 'string' ? tag.trim() : ''))
+            .filter(Boolean);
+          return { phrase: trimmed, tags: sanitizedTags };
+        }
+
+        return { phrase: trimmed };
+      }
+      return null;
+    })
+    .filter(Boolean);
+
+  const allowDownloads = Boolean(base.allowDownloads ?? base.allow_downloads);
+
+  return {
+    id: base.id || fallbackId,
+    name: resolveText(base.name) ?? fallbackId,
+    description: resolveText(base.description),
+    avatarPath: resolveText(base.avatarPath ?? base.avatar_path) ?? null,
+    examplePhrases,
+    allowDownloads,
+  };
+};
+
+const buildChatStaticRouter = (
+  mountRouter: (routerPath: string, router: express.Router) => void,
+  router: express.Router
+) => {
+  mountRouter('/', router);
+};
+
+export function createRemoteChatServer(config: RemoteChatServerConfig = {}) {
+  const app = express();
+
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+  app.use(cookieParser());
+
+  app.use((req, res, next) => {
+    res.set({
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers':
+        'Content-Type, Authorization, x-api-key, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
+      'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
+      'Access-Control-Allow-Credentials': 'false',
+    });
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(200);
+    }
+    next();
+  });
+
+  const subdomainResolver = createSubdomainResolver({ allowLocalhost: true });
+  app.use(subdomainResolver);
+
+  const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
+  app.use(
+    '/screenshots',
+    express.static(screenshotDir, {
+      maxAge: '1h',
+      setHeaders: res => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.set('Access-Control-Allow-Methods', 'GET');
+        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+      },
+    })
+  );
+
+  const distDir = resolveDesktopDistDir();
+  const assetsDir = path.join(distDir, 'assets');
+  if (fs.existsSync(assetsDir)) {
+    const assetStaticOptions = {
+      index: false,
+      maxAge: 0,
+      setHeaders: (res: Response) => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.set('Access-Control-Allow-Methods', 'GET');
+        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.set('Pragma', 'no-cache');
+      },
+    } satisfies Parameters<typeof express.static>[1];
+
+    ['/remote-access/public/assets', '/remote-access/user/assets'].forEach(mountPoint => {
+      app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
+    });
+  }
+
+  const {
+    staticRouter: publicChatStaticRouter,
+    apiRouter: publicChatApiRouter,
+  } = createRemoteAccessPublicChatRouters();
+  const {
+    staticRouter: userChatStaticRouter,
+    apiRouter: userChatApiRouter,
+  } = createRemoteAccessUserChatRouters();
+
+  const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
+    const originalUrl = req.url;
+    req.url = '/';
+    (publicChatStaticRouter as any).handle(req, res, (err?: unknown) => {
+      req.url = originalUrl;
+      if (err) {
+        next(err as any);
+      }
+    });
+  };
+
+  const serveUserChatPage = (req: any, res: any, next: NextFunction) => {
+    const originalUrl = req.url;
+    req.url = '/';
+    (userChatStaticRouter as any).handle(req, res, (err?: unknown) => {
+      req.url = originalUrl;
+      if (err) {
+        next(err as any);
+      }
+    });
+  };
+
+  app.use('/remote-access/public/api', publicChatApiRouter);
+  app.use('/remote-access/public', publicChatStaticRouter);
+  app.get('/chats', remoteChatSecurity, servePublicChatPage);
+
+  app.use('/remote-access/user/api', userChatApiRouter);
+  app.use('/remote-access/user', userChatStaticRouter);
+
+  const attachAgentContextFromParams = (req: any, _res: any, next: NextFunction) => {
+    const { agentId, sessionId } = req.params ?? {};
+    if (agentId && typeof req.query.agentId !== 'string') {
+      req.query.agentId = String(agentId);
+    }
+    if (sessionId && typeof req.query.sessionId !== 'string') {
+      req.query.sessionId = String(sessionId);
+    }
+    next();
+  };
+
+  app.get(
+    '/agents/:agentId/chats/:sessionId',
+    attachAgentContextFromParams,
+    userChatSecurity,
+    (req: RemoteAccessRequest, res: any, next: NextFunction) => {
+      if (req.params?.sessionId && typeof req.query.sessionId !== 'string') {
+        req.query.sessionId = String(req.params.sessionId);
+      }
+      serveUserChatPage(req, res, next);
+    }
+  );
+
+  app.get('/agents/:agentId/chats', attachAgentContextFromParams, userChatSecurity, serveUserChatPage);
+
+  const getAgentManagementService = () =>
+    container.resolve<AgentManagementService>('AgentManagementService');
+
+  app.get(
+    '/remote-access/public/api/agents/:agentId',
+    remoteChatSecurity,
+    async (req, res) => {
+      try {
+        const { agentId } = req.params;
+        const agentRecord = await getAgentManagementService().getAgent(agentId).catch(() => null);
+        if (!agentRecord) {
+          return res.status(404).json({
+            success: false,
+            error: 'Agent not found',
+          });
+        }
+
+        res.json({
+          success: true,
+          agent: sanitizeAgentForRemote(agentRecord, agentId),
+        });
+      } catch (error) {
+        console.error('❌ [RemoteChat] Failed to load agent metadata:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'failed_to_load_agent_metadata',
+        });
+      }
+    }
+  );
+
+  app.get(
+    '/remote-access/public/api/agents/:agentId/chat-config',
+    remoteChatSecurity,
+    async (req, res, next) => {
+      req.url = `/agents/${req.params.agentId}/chat-config`;
+      publicChatApiRouter(req, res, next);
+    }
+  );
+
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok', server: 'remote-chat', timestamp: new Date().toISOString() });
+  });
+
+  app.get('/', (req: RemoteAccessRequest, res) => {
+    if (req.resolvedAgent?.agentId) {
+      return res.status(404).json({
+        error: 'Not Found',
+        message: 'Root path not available for agent subdomains. Use /remote-access/public for published chats.',
+      });
+    }
+
+    res.json({
+      success: true,
+      server: 'remote-chat',
+      endpoints: {
+        publicChat: '/remote-access/public',
+        userChat: '/remote-access/user',
+      },
+    });
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    const host = req.get('Host') || '';
+    const hostWithoutPort = host.split(':')[0];
+    if (!hostWithoutPort.endsWith('.aglit.ai') && hostWithoutPort !== 'aglit.ai') {
+      res.type('text/plain').send('User-agent: *\nDisallow: /');
+      return;
+    }
+    res.type('text/plain').send('User-agent: *\nAllow: /');
+  });
+
+  app.use((req, res) => {
+    res.status(404).json({
+      error: 'Not Found',
+      message: 'This endpoint is not available on the remote chat server',
+      path: req.path,
+    });
+  });
+
+  return app;
+}
+
+export async function startRemoteChatServer(config: RemoteChatServerConfig = {}) {
+  const port = config.port || parseInt(process.env.REMOTE_CHAT_PORT || '49119', 10);
+  const host = config.host || process.env.SERVER_HOST || '127.0.0.1';
+
+  const app = createRemoteChatServer(config);
+
+  return new Promise<any>((resolve, reject) => {
+    const server = app.listen(port, host, () => {
+      console.log(`💬 Remote Chat Server running on http://${host}:${port}`);
+      resolve(server);
+    });
+
+    server.on('error', error => {
+      console.error('❌ Remote Chat Server failed to start:', error);
+      reject(error);
+    });
+  });
+}
+
+if (require.main === module) {
+  startRemoteChatServer().catch(error => {
+    console.error('❌ Failed to start Remote Chat Server:', error);
+    process.exit(1);
+  });
+}

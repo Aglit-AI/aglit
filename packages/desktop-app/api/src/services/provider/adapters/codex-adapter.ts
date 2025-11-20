@@ -9,8 +9,8 @@ import {
   isBrowserToolEvent,
   isDesktopToolEvent,
   resolveToolIdentifier,
-} from '../utils/tool-event-utils';
-import { stripAnsi } from '../utils/ansi-utils';
+} from '../utils/tool-event-service';
+import { stripAnsi } from '../utils/ansi-service';
 import type {
   AdapterInvocationContext,
   CommandSpec,

@@ -1,5 +1,6 @@
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
 import { ChildProcess } from 'child_process';
+import type { Server } from 'http';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
 import type { Application } from 'express';
@@ -7,6 +8,7 @@ import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import { inject, singleton } from 'tsyringe';
 import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
+import { startRemoteChatServer } from '../../remote-chat-server';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import { getFetch } from '../../utils/fetch';
@@ -182,6 +184,8 @@ export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
+const AGENT_HEARTBEAT_INTERVAL_MS = 30 * 1000;
+const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000;
 
 const shallowObjectEqual = (
   a: Record<string, unknown> | null | undefined,
@@ -330,8 +334,14 @@ export class RemoteAccessService extends EventEmitter {
 
   // Agent-based heartbeat storage (independent of tunnel entries)
   private agentHeartbeats: Map<string, NodeJS.Timeout> = new Map();
+  private agentHeartbeatInFlight: Set<string> = new Set();
+  private agentStatusRefreshInFlight: Set<string> = new Set();
+  private agentStatusRefreshLastRun: Map<string, number> = new Map();
   private agentTunnelCooldowns: Map<string, number> = new Map();
   private agentTunnelProvisioningAllowed = false;
+  private remoteChatServer: { server: Server; port: number } | null = null;
+  private remoteChatServerPromise: Promise<void> | null = null;
+  private remoteChatBaseUrl: string | null = null;
 
   // Debounced mapping persistence to reduce repeated disk writes during live streams
   private pendingMappingSaves = new Map<
@@ -362,6 +372,7 @@ export class RemoteAccessService extends EventEmitter {
   // When the app runs inside a VM, the host switches to "thin proxy" mode and turns
   // worker mode off so only the VM advertises remote access endpoints.
   private workerModeEnabled = true;
+  private remoteGatewayReady = true;
 
   private async getPrimaryUserId(): Promise<string | null> {
     // Prefer the actively authenticated OAuth user so Cloudflare registrations line up
@@ -477,6 +488,7 @@ export class RemoteAccessService extends EventEmitter {
       await this.shutdownAllAgentTunnels();
       await this.disableUserRemoteAccessForOwner(true);
       this.agentTunnelProvisioningAllowed = false;
+      this.stopAllAgentHeartbeats();
       return;
     }
 
@@ -497,6 +509,8 @@ export class RemoteAccessService extends EventEmitter {
           );
         }
       }
+
+      await this.startEnabledAgentHeartbeats();
     } catch (error) {
       this.log(
         `⚠️ [RemoteAccess] Error while reconciling tunnels after worker mode update: ${
@@ -527,6 +541,53 @@ export class RemoteAccessService extends EventEmitter {
       return false;
     }
     return true;
+  }
+
+  private async ensureRemoteChatServer(): Promise<void> {
+    if (
+      !this.remoteInfraConfig.features.publicChatEnabled &&
+      !this.remoteInfraConfig.features.userChatEnabled
+    ) {
+      return;
+    }
+
+    if (this.remoteChatServer) {
+      return;
+    }
+
+    if (this.remoteChatServerPromise) {
+      await this.remoteChatServerPromise;
+      return;
+    }
+
+    const port = parseInt(process.env.REMOTE_CHAT_PORT || '49119', 10);
+    this.remoteChatServerPromise = (async () => {
+      try {
+        const server = await startRemoteChatServer({ port, host: '127.0.0.1' });
+        this.remoteChatServer = { server, port };
+        this.remoteChatBaseUrl = `http://127.0.0.1:${port}`;
+        this.log(`✅ [RemoteAccess] Remote chat server listening on ${this.remoteChatBaseUrl}`);
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to start remote chat server:', error);
+      } finally {
+        this.remoteChatServerPromise = null;
+      }
+    })();
+
+    await this.remoteChatServerPromise;
+  }
+
+  private shutdownRemoteChatServer(): void {
+    if (this.remoteChatServer?.server) {
+      try {
+        this.remoteChatServer.server.close();
+        this.log('🛑 [RemoteAccess] Remote chat server stopped');
+      } catch (error) {
+        console.warn('⚠️ [RemoteAccess] Failed to stop remote chat server:', error);
+      }
+    }
+    this.remoteChatServer = null;
+    this.remoteChatBaseUrl = null;
   }
 
   private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
@@ -699,6 +760,33 @@ export class RemoteAccessService extends EventEmitter {
       );
       return { enabled: false, tunnelUrl: null };
     }
+  }
+
+  public markRemoteGatewayReady(state: 'initializing' | 'ready'): void {
+    const isReady = state === 'ready';
+    if (this.remoteGatewayReady !== isReady) {
+      this.remoteGatewayReady = isReady;
+      this.log(
+        `ℹ️ [RemoteAccess] Remote MCP gateway state updated: ${
+          isReady ? 'ready' : 'initializing'
+        }`
+      );
+    }
+  }
+
+  public isRemoteGatewayReady(): boolean {
+    return this.remoteGatewayReady;
+  }
+
+  public getRemoteChatWorkerBaseUrl(): string | null {
+    if (!this.remoteChatServer && !this.remoteChatServerPromise) {
+      void this.ensureRemoteChatServer();
+    }
+    return this.remoteChatBaseUrl;
+  }
+
+  public isRemoteChatWorkerReady(): boolean {
+    return Boolean(this.remoteChatServer);
   }
 
   // Agent remote status tracking
@@ -1515,19 +1603,26 @@ export class RemoteAccessService extends EventEmitter {
     return new Map(this.agentStatus);
   }
 
-  public async ensureAgentStatus(agentId: string): Promise<AgentRemoteStatus | null> {
+  public async ensureAgentStatus(
+    agentId: string,
+    options?: { mapping?: RemoteAccessMapping | null; skipVerification?: boolean }
+  ): Promise<AgentRemoteStatus | null> {
     const existing = this.agentStatus.get(agentId);
     if (existing) {
       return { ...existing };
     }
 
-    const mapping = await this.getRemoteAccessMapping(agentId);
+    const mapping = options?.mapping ?? (await this.getRemoteAccessMapping(agentId));
     if (mapping && mapping.enabled) {
       const status = this.registerAgentStatus(agentId, {
         subdomainHash: mapping.subdomainHash,
         allowedPlatforms: ['desktop', 'web'],
       });
-      await this.refreshAgentStatus(agentId);
+      if (!options?.skipVerification) {
+        await this.refreshAgentStatus(agentId);
+      } else {
+        this.evaluateAgentTimeout(agentId);
+      }
       return { ...status };
     }
 
@@ -1547,6 +1642,28 @@ export class RemoteAccessService extends EventEmitter {
       offlineAgents: statuses.filter(status => !status.isOnline).length,
       lastUpdate: new Date(),
     };
+  }
+
+  public requestAgentStatusRefresh(agentId: string, minIntervalMs = 15000): void {
+    if (this.agentStatusRefreshInFlight.has(agentId)) {
+      return;
+    }
+
+    const now = Date.now();
+    const lastRun = this.agentStatusRefreshLastRun.get(agentId) ?? 0;
+    if (now - lastRun < minIntervalMs) {
+      return;
+    }
+
+    this.agentStatusRefreshInFlight.add(agentId);
+    void this.refreshAgentStatus(agentId)
+      .catch(error => {
+        console.warn(`⚠️ [RemoteAccess] Failed to refresh status for ${agentId}:`, error);
+      })
+      .finally(() => {
+        this.agentStatusRefreshInFlight.delete(agentId);
+        this.agentStatusRefreshLastRun.set(agentId, Date.now());
+      });
   }
 
   private markAgentOnline(agentId: string, metadata?: any): void {
@@ -1682,6 +1799,7 @@ export class RemoteAccessService extends EventEmitter {
           console.log(`🔄 [RemoteAccess] Existing mapping requires dedicated tunnel, ensuring tunnel exists...`);
 
           // Start heartbeat and create tunnel if needed
+          this.enabledAgents.add(agentId);
           this.startAgentHeartbeat(agentId);
 
           try {
@@ -1700,6 +1818,7 @@ export class RemoteAccessService extends EventEmitter {
         const sharedTunnelUrl = this.userRemoteAccessTunnel?.info?.url;
         console.log(`🔍 [RemoteAccess] Using shared tunnel: ${sharedTunnelUrl || 'NOT AVAILABLE'}`);
 
+        this.enabledAgents.delete(agentId);
         if (sharedTunnelUrl) {
           console.log(`🌐 [RemoteAccess] Re-registering subdomain ${existingMapping.subdomainHash} with shared tunnel`);
           const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
@@ -1805,6 +1924,7 @@ export class RemoteAccessService extends EventEmitter {
 
       if (requiresDedicatedTunnel || this.requiresDedicatedAgentTunnel(mapping)) {
         // Start heartbeat to handle tunnel creation and domain registration
+        this.enabledAgents.add(agentId);
         this.startAgentHeartbeat(agentId);
 
         // Immediately trigger tunnel creation instead of waiting for heartbeat
@@ -1827,6 +1947,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       } else {
         this.stopAgentHeartbeat(agentId);
+        this.enabledAgents.delete(agentId);
         mapping.tunnelUrl = undefined;
         mapping.tunnelPid = undefined;
         mapping.tunnelStatus = 'stopped';
@@ -1928,6 +2049,7 @@ export class RemoteAccessService extends EventEmitter {
     if (!this.remoteInfraConfig.features.publicChatEnabled) {
       throw new Error('Remote public chat is disabled by configuration');
     }
+    await this.ensureRemoteChatServer();
 
     try {
       verboseLog(`💬 [RemoteAccess] Enabling remote chat for agent: ${agentId}`);
@@ -1974,6 +2096,12 @@ export class RemoteAccessService extends EventEmitter {
         mapping.publicChatUrl = null;
         mapping.updatedAt = new Date().toISOString();
         await this.saveMapping(mapping);
+
+        if (!this.requiresDedicatedAgentTunnel(mapping)) {
+          this.enabledAgents.delete(agentId);
+          this.stopAgentHeartbeat(agentId);
+          void this.cleanupAgentTunnel(agentId);
+        }
       }
 
       const { container } = await import('tsyringe');
@@ -3287,6 +3415,8 @@ export class RemoteAccessService extends EventEmitter {
           `📖 [RemoteAccess] ${cleanMappings.length} remote access mappings available in storage`
         );
 
+        this.enabledAgents.clear();
+
         // Load enabled agents into memory and register with status tracker
         const enabledMappings = cleanMappings.filter(mapping => mapping.enabled);
         if (enabledMappings.length > 0) {
@@ -3305,6 +3435,7 @@ export class RemoteAccessService extends EventEmitter {
             );
 
             if (!this.requiresDedicatedAgentTunnel(mapping)) {
+              this.enabledAgents.delete(mapping.agentId);
               this.stopAgentHeartbeat(mapping.agentId);
               this.agentTunnels.delete(mapping.agentId);
               if (mapping.tunnelUrl || mapping.tunnelPid || mapping.tunnelStatus !== 'stopped') {
@@ -3381,12 +3512,11 @@ export class RemoteAccessService extends EventEmitter {
             }
 
             this.startAgentHeartbeat(mapping.agentId);
+            this.enabledAgents.add(mapping.agentId);
             verboseLog(
               `🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`
             );
           }
-
-          this.enabledAgents.clear();
         }
       } else {
         verboseLog('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
@@ -4049,12 +4179,38 @@ export class RemoteAccessService extends EventEmitter {
    * Heartbeat continues running for enabled agents even when tunnels die
    */
   private startAgentHeartbeat(agentId: string): void {
-    // Dedicated agent heartbeats are disabled; ensure any existing interval is cleared.
     const existingHeartbeat = this.agentHeartbeats.get(agentId);
     if (existingHeartbeat) {
       clearInterval(existingHeartbeat);
-      this.agentHeartbeats.delete(agentId);
     }
+
+    const runMonitor = () => {
+      if (this.agentHeartbeatInFlight.has(agentId)) {
+        return;
+      }
+
+      this.agentHeartbeatInFlight.add(agentId);
+      void this.monitorAgentTunnel(agentId)
+        .catch(error => {
+          console.error(`❌ [Heartbeat] Agent monitor failed for ${agentId}:`, error);
+        })
+        .finally(() => {
+          this.agentHeartbeatInFlight.delete(agentId);
+        });
+    };
+
+    const intervalDelay =
+      AGENT_HEARTBEAT_INTERVAL_MS + Math.floor(Math.random() * AGENT_HEARTBEAT_JITTER_MS);
+    const heartbeatInterval = setInterval(runMonitor, intervalDelay);
+    heartbeatInterval.unref?.();
+
+    this.agentHeartbeats.set(agentId, heartbeatInterval);
+    verboseLog(
+      `🔄 [Heartbeat] Started dedicated heartbeat for ${agentId} (every ${intervalDelay}ms)`
+    );
+
+    // Immediately trigger a monitor run so we don't wait for the first interval tick
+    runMonitor();
   }
 
   /**
@@ -4930,8 +5086,13 @@ export class RemoteAccessService extends EventEmitter {
    * This handles cases where tunnels are running but not being monitored
    */
   private async startEnabledAgentHeartbeats(): Promise<void> {
-    verboseLog('🔄 [Heartbeat] Dedicated agent heartbeats disabled; skipping startup');
-    this.enabledAgents.clear();
+    if (!this.workerModeEnabled || this.enabledAgents.size === 0) {
+      return;
+    }
+
+    for (const agentId of this.enabledAgents) {
+      this.startAgentHeartbeat(agentId);
+    }
   }
 
   /**
@@ -5045,7 +5206,14 @@ export class RemoteAccessService extends EventEmitter {
 
     clearInterval(heartbeatInterval);
     this.agentHeartbeats.delete(agentId);
+    this.agentHeartbeatInFlight.delete(agentId);
     verboseLog(`🛑 [Heartbeat] Stopped agent-based heartbeat for ${agentId}`);
+  }
+
+  private stopAllAgentHeartbeats(): void {
+    for (const agentId of Array.from(this.agentHeartbeats.keys())) {
+      this.stopAgentHeartbeat(agentId);
+    }
   }
 
   /**
@@ -5216,6 +5384,8 @@ export class RemoteAccessService extends EventEmitter {
 
     this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
 
+    await this.ensureRemoteChatServer();
+
     this.userRemoteAccessUserId = userId;
 
     const anywhereEnabled = await this.getUserRemoteAccessSetting(userId);
@@ -5378,6 +5548,7 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessRegistrationAt = null;
     this.userRemoteAccessMonitorRunning = false;
     void this.cleanupUserRemoteAccessTunnel();
+    this.shutdownRemoteChatServer();
 
     // Clean up all agent tunnels
     for (const agentId of this.agentTunnels.keys()) {

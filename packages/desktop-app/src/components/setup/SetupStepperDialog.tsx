@@ -589,25 +589,25 @@ function ProviderStep({
     {
       id: 'claude',
       name: 'Claude (Anthropic)',
-      description: 'Fast and capable assistant with tool support.',
+      description: 'Requires a subscription.',
       image: getAssetPath('anthropic.png'),
     },
     {
       id: 'codex',
       name: 'GPT (OpenAI)',
-      description: 'Versatile reasoning and coding assistant.',
+      description: 'Requires a subscription.',
       image: getAssetPath('chat-gpt.png'),
     },
     {
       id: 'gemini',
       name: 'Gemini (Google)',
-      description: 'Powerful and scalable multimodal model.',
+      description: 'Free to use with quotas.',
       image: getAssetPath('google.png'),
     },
     {
       id: 'qwen',
       name: 'Qwen (Alibaba)',
-      description: 'Advanced reasoning and coding assistant from Alibaba Cloud.',
+      description: 'Free to use.',
       image: getAssetPath('qwen.png'),
     },
   ];

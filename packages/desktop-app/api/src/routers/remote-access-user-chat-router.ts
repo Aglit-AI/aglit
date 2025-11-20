@@ -11,7 +11,7 @@ import {
   REMOTE_SESSION_COOKIE,
   RemoteSessionService,
 } from '../services/remote/remote-session-service.js';
-import { loadChatResources, renderChatPage, setRemoteSessionCookie } from './remote-access-chat-utils.js';
+import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 
 const AUTH_ROUTE = '/sessions/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
@@ -228,7 +228,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
 
       if (source === 'header' && token) {
         const host = remoteReq.get('Host') ?? undefined;
-        setRemoteSessionCookie(response, token, host);
+        RemoteAccessChatPageService.setRemoteSessionCookie(response, token, host);
       }
 
       return next();
@@ -337,7 +337,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         if (verification.success && verification.sessionToken && verification.session) {
           const host = req.get('Host') ?? undefined;
-          setRemoteSessionCookie(response, verification.sessionToken, host);
+          RemoteAccessChatPageService.setRemoteSessionCookie(response, verification.sessionToken, host);
 
           return response.json({
             authenticated: true,
@@ -441,7 +441,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
           if (source === 'header' && token) {
             const host = req.get('Host') ?? undefined;
-            setRemoteSessionCookie(response, token, host);
+            RemoteAccessChatPageService.setRemoteSessionCookie(response, token, host);
           }
 
           return response.json({
@@ -497,7 +497,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     try {
       const agentId = req.agentId!;
       const agent = req.agent!;
-      const { chatConfig, fullAgentConfig } = await loadChatResources(agentId);
+      const { chatConfig, fullAgentConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
 
       const hydratedConfig = chatConfig ? { ...chatConfig, requireApiKey: false } : { requireApiKey: false };
       if (hydratedConfig) {
@@ -505,7 +505,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       }
 
       const renderAgent = fullAgentConfig ?? agent;
-      await renderChatPage({
+      await RemoteAccessChatPageService.renderChatPage({
         agentId,
         agent: renderAgent,
         chatConfig: hydratedConfig,

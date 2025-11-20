@@ -3,7 +3,7 @@ import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-utils';
+import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   createTextAssetEventMetadata,
   ensureParentDirectoryExists,
@@ -11,7 +11,7 @@ import {
   inferTextFormatFromPath,
   normalizeInputPath,
   resolveAbsoluteFilePath,
-} from './file-tool-utils';
+} from '../file-tool-service';
 
 interface FileWriteArgs {
   file_path: string;

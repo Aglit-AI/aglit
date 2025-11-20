@@ -3,7 +3,7 @@ import { TerminalService } from '../../../../core/terminal-service';
 import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
-} from '../terminal-history-utils';
+} from '../terminal-history-service';
 
 export class CloseTerminalTool {
   get name(): string {

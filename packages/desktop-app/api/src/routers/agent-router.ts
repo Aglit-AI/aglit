@@ -12,7 +12,7 @@ import {
   CompareVersionsResponse,
   Provider,
 } from '@aglit-ai/types';
-import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
+import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
@@ -148,42 +148,37 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       const mappingByAgentId = new Map(remoteMappings.map(mapping => [mapping.agentId, mapping]));
 
-      // Get all agent statuses in parallel (but limit concurrency to avoid overwhelming the system)
-      const BATCH_SIZE = 10; // Process 10 agents at a time
-      const agentIds = agents.map(a => a.id);
-      const agentStatusMap = new Map<string, any>();
+      const statusSeedPromises: Promise<unknown>[] = [];
+      agents.forEach(agent => {
+        const mapping = mappingByAgentId.get(agent.id);
+        if (mapping?.enabled && !remoteAccessService.getAgentStatus(agent.id)) {
+          statusSeedPromises.push(
+            remoteAccessService.ensureAgentStatus(agent.id, {
+              mapping,
+              skipVerification: true,
+            })
+          );
+        }
+      });
 
-      for (let i = 0; i < agentIds.length; i += BATCH_SIZE) {
-        const batch = agentIds.slice(i, i + BATCH_SIZE);
-        const batchResults = await Promise.allSettled(
-          batch.map(async agentId => {
-            try {
-              const agentStatus = await remoteAccessService.ensureAgentStatus(agentId);
-              return { agentId, agentStatus };
-            } catch (error) {
-              console.warn(`⚠️ Failed to get status for agent ${agentId}:`, error);
-              return { agentId, agentStatus: null };
-            }
-          })
-        );
-
-        batchResults.forEach(result => {
-          if (result.status === 'fulfilled' && result.value) {
-            agentStatusMap.set(result.value.agentId, result.value.agentStatus);
-          }
-        });
+      if (statusSeedPromises.length > 0) {
+        await Promise.allSettled(statusSeedPromises);
       }
 
       // Build status object for each agent (matching individual endpoint format)
       const statuses: Record<string, any> = {};
       agents.forEach(agent => {
         const remoteMapping = mappingByAgentId.get(agent.id);
-        const agentStatus = agentStatusMap.get(agent.id);
+        const agentStatus = remoteAccessService.getAgentStatus(agent.id);
 
         const hasRemoteAccess =
           remoteMapping?.enabled === true &&
           ((remoteMapping.domain && remoteMapping.domain.length > 0) ||
             (remoteMapping.tunnelUrl && remoteMapping.tunnelUrl.length > 0));
+
+        if (hasRemoteAccess) {
+          remoteAccessService.requestAgentStatusRefresh(agent.id);
+        }
 
         statuses[agent.id] = {
           // Lightweight version for HomePage
@@ -1411,7 +1406,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
 
       // Get remote access status from RemoteAccessService
       const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
-      const agentStatus = await remoteAccessService.ensureAgentStatus(agentId);
+      const agentStatus = await remoteAccessService.ensureAgentStatus(agentId, {
+        mapping: remoteAccessMapping,
+      });
 
       // Determine if agent has a domain/tunnel (needed for both MCP and chat)
       const hasRemoteAccess =

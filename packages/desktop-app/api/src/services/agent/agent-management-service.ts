@@ -17,7 +17,7 @@ import {
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
-import { updateSessionProfiles } from '../../utils/session-config-utils';
+import { updateSessionProfiles } from '../sessions-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
@@ -32,33 +32,19 @@ import {
   toSessionPausedAction,
 } from './tool-approval-service';
 
-import {
-  extractTerminalText,
-  resolveTerminalStreamContext,
-} from '../../utils/stream-snapshot-utils';
+import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
-import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
-import { BLENDER_AUTOMATION_AGENT } from './defaults/blender-automation-agent';
-import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
-import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
-import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
+import { DefaultAgentService, DEFAULT_AGENTS } from './default-agent-service';
+import { ROOT_AGENT_ID } from './system/root-agent';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
   : () => undefined;
-
-const DEFAULT_AGENTS: AgentConfig[] = [
-  SOFTWARE_ENGINEER_AGENT,
-  EXECUTIVE_ASSISTANT,
-  CRYPTO_ACCOUNTANT_AGENT,
-  BLENDER_AUTOMATION_AGENT,
-  ROOT_AGENT,
-];
 
 const MIN_TOOL_TIMEOUT_SECONDS = 1;
 const MAX_TOOL_TIMEOUT_SECONDS = Number.POSITIVE_INFINITY;
@@ -644,7 +630,7 @@ export class AgentManagementService {
   }
 
   private getDefaultAgent(agentId: string) {
-    return DEFAULT_AGENTS.find(agent => agent.id === agentId);
+    return DefaultAgentService.getAgentById(agentId);
   }
 
   private isSystemAgent(agent: AgentConfig | null | undefined): boolean {
@@ -655,14 +641,14 @@ export class AgentManagementService {
    * Get a default agent by ID - centralized lookup function
    */
   static getDefaultAgentById(agentId: string): AgentConfig | null {
-    return DEFAULT_AGENTS.find(agent => agent.id === agentId) || null;
+    return DefaultAgentService.getAgentById(agentId);
   }
 
   /**
    * Get all default agents - centralized access
    */
   static getDefaultAgents(): AgentConfig[] {
-    return DEFAULT_AGENTS;
+    return DefaultAgentService.getAllAgents();
   }
 
   getAllAgentIds(): string[] {
@@ -2233,12 +2219,12 @@ export class AgentManagementService {
         metadata: (result as any)?.metadata,
       };
 
-      const context = resolveTerminalStreamContext(sessionId, payloadData);
+      const context = StreamSnapshotService.resolveTerminalStreamContext(sessionId, payloadData);
       if (!context) {
         return;
       }
 
-      const textOutput = extractTerminalText(payloadData);
+      const textOutput = StreamSnapshotService.extractTerminalText(payloadData);
       const deriveTerminalMessage = (raw: string | null | undefined): string => {
         if (!raw || typeof raw !== 'string') {
           return 'Terminal stream active';

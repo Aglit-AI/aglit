@@ -1,4 +1,4 @@
-import { sanitizeStreamId } from '../../../utils/stream-snapshot-utils';
+import { StreamSnapshotService } from '../../live-stream/stream-snapshot-service';
 
 export const resolveToolIdentifier = (
   toolName: string | undefined,
@@ -114,7 +114,7 @@ export const deriveDesktopStreamId = (
     displayCandidate !== null &&
     String(displayCandidate).trim().length > 0
   ) {
-    const sanitizedDisplay = sanitizeStreamId(String(displayCandidate));
+    const sanitizedDisplay = StreamSnapshotService.sanitizeStreamId(String(displayCandidate));
     return `${sessionId}:desktop:display${sanitizedDisplay}`;
   }
 
@@ -125,7 +125,7 @@ export const deriveDesktopStreamId = (
     (typeof payload?.appBundleId === 'string' ? (payload.appBundleId as string) : undefined) ||
     (typeof payload?.bundleId === 'string' ? (payload.bundleId as string) : undefined) ||
     'app';
-  const sanitizedBundle = sanitizeStreamId(rawBundleId);
+  const sanitizedBundle = StreamSnapshotService.sanitizeStreamId(rawBundleId);
   const windowIdValue =
     metadata && typeof metadata.windowId !== 'undefined'
       ? metadata.windowId
@@ -143,7 +143,7 @@ export const deriveDesktopStreamId = (
 
   const windowSuffix =
     normalizedWindowId !== undefined
-      ? `_window_${sanitizeStreamId(normalizedWindowId)}`
+      ? `_window_${StreamSnapshotService.sanitizeStreamId(normalizedWindowId)}`
       : '';
   const suffix = `app_${sanitizedBundle}${windowSuffix}`;
   return `${sessionId}:${suffix}`;
@@ -166,6 +166,6 @@ export const deriveBrowserStreamId = (
 
   const normalized =
     typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : 'default';
-  const sanitized = sanitizeStreamId(normalized);
+  const sanitized = StreamSnapshotService.sanitizeStreamId(normalized);
   return `${sessionId}:browser:${sanitized}`;
 };

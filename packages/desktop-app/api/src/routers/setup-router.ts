@@ -10,7 +10,6 @@ import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { PathManager } from '../utils/path-manager';
 import { RouteRegistry } from '../utils/route-registry';
-import { sanitizeStreamId } from '../utils/stream-snapshot-utils';
 
 export interface SetupRouterConfig {
   enableSetupAPI?: boolean;

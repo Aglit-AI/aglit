@@ -3,7 +3,7 @@ import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
-import { deriveDesktopStreamId } from '../../../../provider/utils/tool-event-utils';
+import { deriveDesktopStreamId } from '../../../../provider/utils/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';

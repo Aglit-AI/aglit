@@ -21,7 +21,7 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
 } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { renderChatPage } from './remote-access-chat-utils';
+import { RemoteAccessChatPageService } from './remote-access-chat-page-service';
 
 export interface RemoteAccessRouterDependencies {
   // Future remote access dependencies can be added here
@@ -490,7 +490,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       const fullAgentConfig = await agentService.getAgent(agentId);
       const renderAgent = fullAgentConfig ?? agent;
 
-      await renderChatPage({
+      await RemoteAccessChatPageService.renderChatPage({
         agentId,
         agent: renderAgent,
         chatConfig,

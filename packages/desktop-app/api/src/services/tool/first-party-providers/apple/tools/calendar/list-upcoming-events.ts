@@ -8,7 +8,7 @@ import {
   discoverCalendarDirectories,
   parseEventFromIcs,
   resolveCalendars
-} from './calendar-utils';
+} from './calendar-service';
 import { runEventKitListEvents } from './eventkit-bridge';
 
 interface CalendarEventRecord {
