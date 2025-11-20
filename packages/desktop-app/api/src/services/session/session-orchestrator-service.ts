@@ -1158,6 +1158,7 @@ export class SessionOrchestratorService {
       cwd,
       displayCommand,
       stdinContent,
+      closeStdinImmediately: !sanitized.isInteractive,
       cleanupFn: async () => {
         for (const cleanupCallback of cleanupCallbacks) {
           await cleanupCallback();

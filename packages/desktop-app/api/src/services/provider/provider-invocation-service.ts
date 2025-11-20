@@ -27,6 +27,11 @@ interface SpawnInvocationOptions {
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   stdinContent?: string | null;
+  /**
+   * When true, stdin should be closed immediately after optional payload writes.
+   * This is used for non-interactive invocations even if the CLI doesn't have a --print flag.
+   */
+  closeStdinImmediately?: boolean;
 }
 
 @singleton()
@@ -156,7 +161,8 @@ export class ProviderInvocationService {
 
     const hasStdinPayload =
       typeof options.stdinContent === 'string' && options.stdinContent.length > 0;
-    const isNonInteractive = args.includes('--print') || hasStdinPayload;
+    const isNonInteractive =
+      options.closeStdinImmediately || args.includes('--print') || hasStdinPayload;
     if (child.stdin && hasStdinPayload) {
       console.log(
         `🖼️  [ProviderInvocationService] Writing stdin content (${options.stdinContent!.length} bytes) to provider=${provider}, pid=${pid}`

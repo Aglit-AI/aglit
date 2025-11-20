@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
@@ -497,20 +498,40 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
       console.log(`📨 [MCP Protocol] Full request body:`, JSON.stringify(mcpRequest, null, 2));
 
       // Normalize session header
+      const metaSubjectRaw = req.body?.params?._meta?.['openai/subject'];
+      const normalizedSubject =
+        typeof metaSubjectRaw === 'string' && metaSubjectRaw.trim().length > 0
+          ? metaSubjectRaw.trim()
+          : null;
+
       const rawHeaderSessionId =
         (req.headers['mcp-session-id'] as string | undefined) ??
         (req.headers['Mcp-Session-Id'] as string | undefined);
+      const normalizedHeaderSessionId =
+        typeof rawHeaderSessionId === 'string' && rawHeaderSessionId.trim().length > 0
+          ? rawHeaderSessionId.trim()
+          : null;
 
-      console.log(`🔍 [MCP Session] Incoming header session ID: ${rawHeaderSessionId || 'none'}`);
+      const hashedSubjectId =
+        normalizedSubject !== null
+          ? crypto.createHash('sha256').update(`${agentId}:${normalizedSubject}`).digest('hex')
+          : null;
+
+      const clientSessionId = normalizedSubject ?? normalizedHeaderSessionId;
+      const sessionKey = hashedSubjectId ?? normalizedHeaderSessionId ?? null;
+
+      console.log(
+        `🔍 [MCP Session] Incoming session identifiers → subject: ${normalizedSubject || 'none'}, header: ${normalizedHeaderSessionId || 'none'}`
+      );
       console.log(
         `🔍 [MCP Session] Current sessions: ${Array.from(sessionTransports.keys()).join(', ')}`
       );
 
-      let sessionTransport: MCPSessionTransport | undefined = rawHeaderSessionId
-        ? sessionTransports.get(rawHeaderSessionId)
+      let sessionTransport: MCPSessionTransport | undefined = sessionKey
+        ? sessionTransports.get(sessionKey)
         : undefined;
 
-      if (!sessionTransport && !rawHeaderSessionId) {
+      if (!sessionTransport && !sessionKey) {
         const fallback = getLatestSessionForAgent(agentId);
         if (fallback) {
           sessionTransport = fallback;
@@ -536,13 +557,18 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         req.headers['mcp-session-id'] = sessionTransport.sessionId;
       } else {
         // 🔄 No existing session (new conversation OR server restarted with stale ID)
-        const crypto = require('crypto');
-        const newSessionId: string =
-          rawHeaderSessionId || `${agentId}-${crypto.randomBytes(16).toString('hex')}`;
+        const newClientSessionId: string =
+          hashedSubjectId ||
+          normalizedHeaderSessionId ||
+          `${agentId}-${crypto.randomBytes(16).toString('hex')}`;
+        const newSessionKey = newClientSessionId;
 
-        console.log(`🆕 [MCP Session] Creating new MCP session: ${newSessionId}`);
+        console.log(`🆕 [MCP Session] Creating new MCP session: ${newClientSessionId}`);
+        if (normalizedSubject) {
+          console.log(`🧠 [MCP Session] Using OpenAI subject for session: ${normalizedSubject}`);
+        }
 
-        req.headers['mcp-session-id'] = newSessionId;
+        req.headers['mcp-session-id'] = newClientSessionId;
 
         const mcpServer = new Server(
           {
@@ -736,19 +762,19 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         sessionTransport = {
           transport,
           server: mcpServer,
-          sessionId: newSessionId,
+          sessionId: newClientSessionId,
           agentId,
           createdAt: new Date(),
           lastUsed: new Date(),
         };
 
-        sessionTransports.set(newSessionId, sessionTransport);
-        console.log(`✅ [MCP Session] Created session: ${newSessionId}`);
+        sessionTransports.set(newSessionKey, sessionTransport);
+        console.log(`✅ [MCP Session] Created session store entry: ${newSessionKey}`);
 
         try {
           await remoteMcpSessionService.ensureActiveSession({
             agentId,
-            sessionId: newSessionId,
+            sessionId: newClientSessionId,
             agentName: agent?.name,
             agentDescription: agent?.description,
             toolIds: agentTools,
@@ -759,7 +785,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         }
 
         // Set session ID header for the response (critical for MCP spec + UI Recent Conversations)
-        res.setHeader('Mcp-Session-Id', newSessionId);
+        res.setHeader('Mcp-Session-Id', newClientSessionId);
         res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
       }
 
