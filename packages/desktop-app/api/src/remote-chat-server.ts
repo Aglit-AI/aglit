@@ -84,6 +84,27 @@ const buildChatStaticRouter = (
   mountRouter('/', router);
 };
 
+const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || '49117', 10);
+const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
+
+async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
+  try {
+    const url = `${MAIN_SERVER_URL}/api/agents/${encodeURIComponent(agentId)}`;
+    const response = await fetch(url);
+    if (!response.ok) {
+      console.warn(
+        `⚠️ [RemoteChat] Fallback agent fetch failed for ${agentId}: ${response.status}`
+      );
+      return null;
+    }
+    const payload = await response.json();
+    return (payload as any)?.agent ?? payload ?? null;
+  } catch (error) {
+    console.error(`❌ [RemoteChat] Error fetching agent ${agentId} from main API:`, error);
+    return null;
+  }
+}
+
 export function createRemoteChatServer(config: RemoteChatServerConfig = {}) {
   const app = express();
 
@@ -142,14 +163,10 @@ export function createRemoteChatServer(config: RemoteChatServerConfig = {}) {
     });
   }
 
-  const {
-    staticRouter: publicChatStaticRouter,
-    apiRouter: publicChatApiRouter,
-  } = createRemoteAccessPublicChatRouters();
-  const {
-    staticRouter: userChatStaticRouter,
-    apiRouter: userChatApiRouter,
-  } = createRemoteAccessUserChatRouters();
+  const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
+    createRemoteAccessPublicChatRouters();
+  const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
+    createRemoteAccessUserChatRouters();
 
   const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
     const originalUrl = req.url;
@@ -203,19 +220,31 @@ export function createRemoteChatServer(config: RemoteChatServerConfig = {}) {
     }
   );
 
-  app.get('/agents/:agentId/chats', attachAgentContextFromParams, userChatSecurity, serveUserChatPage);
+  app.get(
+    '/agents/:agentId/chats',
+    attachAgentContextFromParams,
+    userChatSecurity,
+    serveUserChatPage
+  );
 
   const getAgentManagementService = () =>
     container.resolve<AgentManagementService>('AgentManagementService');
 
-  app.get(
-    '/remote-access/public/api/agents/:agentId',
-    remoteChatSecurity,
-    async (req, res) => {
+  const registerAgentMetadataRoute = (
+    path: string,
+    securityMiddleware: (req: any, res: any, next: NextFunction) => void
+  ) => {
+    app.get(path, attachAgentContextFromParams, securityMiddleware, async (req, res) => {
       try {
         const { agentId } = req.params;
-        const agentRecord = await getAgentManagementService().getAgent(agentId).catch(() => null);
+        let agentRecord = await getAgentManagementService()
+          .getAgent(agentId)
+          .catch(() => null);
         if (!agentRecord) {
+          agentRecord = await fetchAgentFromMainServer(agentId);
+        }
+        if (!agentRecord) {
+          console.warn(`⚠️ [RemoteChat] Agent metadata not found for ${agentId}`);
           return res.status(404).json({
             success: false,
             error: 'Agent not found',
@@ -233,8 +262,11 @@ export function createRemoteChatServer(config: RemoteChatServerConfig = {}) {
           error: error instanceof Error ? error.message : 'failed_to_load_agent_metadata',
         });
       }
-    }
-  );
+    });
+  };
+
+  registerAgentMetadataRoute('/remote-access/public/api/agents/:agentId', remoteChatSecurity);
+  registerAgentMetadataRoute('/remote-access/user/api/agents/:agentId', userChatSecurity);
 
   app.get(
     '/remote-access/public/api/agents/:agentId/chat-config',
@@ -253,7 +285,8 @@ export function createRemoteChatServer(config: RemoteChatServerConfig = {}) {
     if (req.resolvedAgent?.agentId) {
       return res.status(404).json({
         error: 'Not Found',
-        message: 'Root path not available for agent subdomains. Use /remote-access/public for published chats.',
+        message:
+          'Root path not available for agent subdomains. Use /remote-access/public for published chats.',
       });
     }
 
