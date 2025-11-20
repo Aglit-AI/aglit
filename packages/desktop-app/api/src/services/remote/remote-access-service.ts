@@ -20,6 +20,7 @@ import {
 } from '../core/oauth-storage-schema';
 import { SystemSettingsService } from '../system-settings-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
+import { RemoteTunnelService } from './remote-tunnel-service';
 import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -595,6 +596,17 @@ export class RemoteAccessService extends EventEmitter {
     return mapping.remoteMcpEnabled === true || mapping.publicChatEnabled === true;
   }
 
+  private async shouldProvisionUserTunnel(
+    enabledMappings: RemoteAccessMapping[]
+  ): Promise<boolean> {
+    const anywhereEnabled = await this.anyUserHasAnywhereAccessEnabled();
+    if (anywhereEnabled) {
+      return true;
+    }
+
+    return enabledMappings.some(mapping => this.requiresDedicatedAgentTunnel(mapping));
+  }
+
   private async ensureUserRemoteAccessForOwner(): Promise<void> {
     if (!this.ensureWorkerModeEnabled('user remote access ensure')) {
       this.agentTunnelProvisioningAllowed = false;
@@ -689,6 +701,14 @@ export class RemoteAccessService extends EventEmitter {
 
   private async anyUserHasAnywhereAccessEnabled(): Promise<boolean> {
     try {
+      const systemSettingsService = await this.resolveSystemSettingsService();
+      if (systemSettingsService) {
+        const systemFlag = await systemSettingsService.isAnywhereAccessEnabled();
+        if (systemFlag === false) {
+          return false;
+        }
+      }
+
       const { container } = await import('tsyringe');
       if (!container.isRegistered('UserInformationService')) {
         const fallbackUserId = await this.getPrimaryUserId();
@@ -767,9 +787,7 @@ export class RemoteAccessService extends EventEmitter {
     if (this.remoteGatewayReady !== isReady) {
       this.remoteGatewayReady = isReady;
       this.log(
-        `ℹ️ [RemoteAccess] Remote MCP gateway state updated: ${
-          isReady ? 'ready' : 'initializing'
-        }`
+        `ℹ️ [RemoteAccess] Remote MCP gateway state updated: ${isReady ? 'ready' : 'initializing'}`
       );
     }
   }
@@ -803,11 +821,23 @@ export class RemoteAccessService extends EventEmitter {
 
   private publicChatSessions = new Map<string, Map<string, PublicChatSession>>();
 
-  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject(RemoteTunnelService) private readonly remoteTunnelService?: RemoteTunnelService
+  ) {
     super();
     // Use storage manager for remote access configs
 
     this.remoteInfraConfig = getRemoteInfraConfig();
+
+    if (this.remoteTunnelService) {
+      void this.remoteTunnelService.ensureGatewayProxyRunning().catch(error => {
+        console.warn(
+          '⚠️ [RemoteAccess] Failed to ensure gateway proxy:',
+          error instanceof Error ? error.message : error
+        );
+      });
+    }
 
     // Initialize tunnel configuration
     // Use REMOTE_ACCESS_PORT for tunnel (separate server for published agents)
@@ -1770,7 +1800,11 @@ export class RemoteAccessService extends EventEmitter {
    * Enable remote access for an agent
    * Simplified: just get/generate app RSA key, calculate subdomain, add to enabled agents
    */
-  async enableRemoteAccess(agentId: string, accessToken?: string, requiresDedicatedTunnel = false): Promise<RemoteAccessMapping> {
+  async enableRemoteAccess(
+    agentId: string,
+    accessToken?: string,
+    requiresDedicatedTunnel = false
+  ): Promise<RemoteAccessMapping> {
     if (!this.remoteInfraConfig.features.remoteAccessEnabled) {
       throw new Error('Remote access features are disabled by configuration');
     }
@@ -1792,11 +1826,15 @@ export class RemoteAccessService extends EventEmitter {
       // Check if remote access mapping exists (enabled or disabled)
       const existingMapping = await this.getRemoteAccessMapping(agentId);
       if (existingMapping && existingMapping.enabled) {
-        console.log(`♻️ [RemoteAccess] Remote access already enabled for ${agentId}, checking if tunnel needed...`);
+        console.log(
+          `♻️ [RemoteAccess] Remote access already enabled for ${agentId}, checking if tunnel needed...`
+        );
 
         // Check if this existing mapping now requires a dedicated tunnel
         if (requiresDedicatedTunnel || this.requiresDedicatedAgentTunnel(existingMapping)) {
-          console.log(`🔄 [RemoteAccess] Existing mapping requires dedicated tunnel, ensuring tunnel exists...`);
+          console.log(
+            `🔄 [RemoteAccess] Existing mapping requires dedicated tunnel, ensuring tunnel exists...`
+          );
 
           // Start heartbeat and create tunnel if needed
           this.enabledAgents.add(agentId);
@@ -1820,7 +1858,9 @@ export class RemoteAccessService extends EventEmitter {
 
         this.enabledAgents.delete(agentId);
         if (sharedTunnelUrl) {
-          console.log(`🌐 [RemoteAccess] Re-registering subdomain ${existingMapping.subdomainHash} with shared tunnel`);
+          console.log(
+            `🌐 [RemoteAccess] Re-registering subdomain ${existingMapping.subdomainHash} with shared tunnel`
+          );
           const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
           const registrationResult = await this.registerAgentWithCloudflare(
             agentId,
@@ -1961,7 +2001,9 @@ export class RemoteAccessService extends EventEmitter {
         // Register agent subdomain with shared user tunnel URL
         const sharedTunnelUrl = this.userRemoteAccessTunnel?.info?.url;
         if (sharedTunnelUrl) {
-          console.log(`🌐 [RemoteAccess] Registering subdomain ${subdomainHash} with shared tunnel ${sharedTunnelUrl}`);
+          console.log(
+            `🌐 [RemoteAccess] Registering subdomain ${subdomainHash} with shared tunnel ${sharedTunnelUrl}`
+          );
           const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
           const registrationResult = await this.registerAgentWithCloudflare(
             agentId,
@@ -1970,15 +2012,21 @@ export class RemoteAccessService extends EventEmitter {
           );
 
           if (registrationResult.success) {
-            console.log(`✅ [RemoteAccess] Registered agent ${agentId} with Cloudflare using shared tunnel`);
+            console.log(
+              `✅ [RemoteAccess] Registered agent ${agentId} with Cloudflare using shared tunnel`
+            );
             mapping.isActive = true;
             mapping.updatedAt = new Date().toISOString();
             await this.saveMapping(mapping);
           } else {
-            console.error(`❌ [RemoteAccess] Failed to register agent ${agentId}: ${registrationResult.error}`);
+            console.error(
+              `❌ [RemoteAccess] Failed to register agent ${agentId}: ${registrationResult.error}`
+            );
           }
         } else {
-          console.warn(`⚠️ [RemoteAccess] No shared user tunnel available for agent ${agentId}; subdomain registration skipped`);
+          console.warn(
+            `⚠️ [RemoteAccess] No shared user tunnel available for agent ${agentId}; subdomain registration skipped`
+          );
         }
       }
 
@@ -2728,7 +2776,6 @@ export class RemoteAccessService extends EventEmitter {
         container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
         verboseLog('✅ [Agent Router] Registered DynamicClientRegistry singleton on demand');
       }
-
 
       let oauthProvider: any;
       if (container.isRegistered('ApiKeyOAuthProvider')) {
@@ -3518,11 +3565,20 @@ export class RemoteAccessService extends EventEmitter {
             );
           }
         }
+
+        const shouldProvisionUserTunnel = await this.shouldProvisionUserTunnel(enabledMappings);
+        if (shouldProvisionUserTunnel) {
+          await this.ensureUserRemoteAccessForOwner();
+        } else {
+          this.log(
+            'ℹ️ [RemoteAccess] No published agents or anywhere access enabled; skipping user tunnel provisioning'
+          );
+          await this.disableUserRemoteAccessForOwner(true);
+        }
       } else {
         verboseLog('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
+        await this.disableUserRemoteAccessForOwner(true);
       }
-
-      await this.ensureUserRemoteAccessForOwner();
     } catch (error) {
       console.error('⚠️ [RemoteAccess] Failed to check mappings:', error);
     }
@@ -3906,7 +3962,9 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     if (isDedicatedTunnel) {
-      console.log(`✅ [Tunnel] Allowing dedicated tunnel creation for ${agentId} (bypassing global provisioning check)`);
+      console.log(
+        `✅ [Tunnel] Allowing dedicated tunnel creation for ${agentId} (bypassing global provisioning check)`
+      );
     }
     if (!this.ensureWorkerModeEnabled(`agent tunnel initialization for ${agentId}`)) {
       throw new Error('Remote access worker mode disabled on this instance');
@@ -3975,7 +4033,9 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     if (isDedicatedTunnel) {
-      console.log(`✅ [Tunnel] Starting dedicated tunnel for ${agentId} (bypassing global provisioning check)`);
+      console.log(
+        `✅ [Tunnel] Starting dedicated tunnel for ${agentId} (bypassing global provisioning check)`
+      );
     }
     if (!this.ensureWorkerModeEnabled(`starting agent tunnel for ${agentId}`)) {
       throw new Error('Remote access worker mode disabled on this instance');
@@ -4257,8 +4317,12 @@ export class RemoteAccessService extends EventEmitter {
         return;
       }
 
-      console.log(`🔍 [Monitor] Mapping loaded - remoteMcpEnabled: ${mapping.remoteMcpEnabled}, publicChatEnabled: ${mapping.publicChatEnabled}`);
-      console.log(`🔍 [Monitor] requiresDedicatedAgentTunnel: ${this.requiresDedicatedAgentTunnel(mapping)}`);
+      console.log(
+        `🔍 [Monitor] Mapping loaded - remoteMcpEnabled: ${mapping.remoteMcpEnabled}, publicChatEnabled: ${mapping.publicChatEnabled}`
+      );
+      console.log(
+        `🔍 [Monitor] requiresDedicatedAgentTunnel: ${this.requiresDedicatedAgentTunnel(mapping)}`
+      );
 
       if (!this.requiresDedicatedAgentTunnel(mapping)) {
         console.log(`❌ [Monitor] Dedicated tunnel not required, returning early`);
@@ -4284,7 +4348,9 @@ export class RemoteAccessService extends EventEmitter {
       let needsNewTunnel = false;
       const tunnelEntry = this.agentTunnels.get(agentId);
 
-      console.log(`🔍 [Monitor] Tunnel entry exists: ${!!tunnelEntry}, PID: ${tunnelEntry?.process?.pid || 'none'}`);
+      console.log(
+        `🔍 [Monitor] Tunnel entry exists: ${!!tunnelEntry}, PID: ${tunnelEntry?.process?.pid || 'none'}`
+      );
 
       if (!tunnelEntry) {
         console.log(`🆕 [Monitor] No tunnel entry for agent ${agentId}, creating new one`);
@@ -5514,6 +5580,14 @@ export class RemoteAccessService extends EventEmitter {
    */
   async getUserRemoteAccessSetting(userId: string): Promise<boolean> {
     try {
+      const systemSettingsService = await this.resolveSystemSettingsService();
+      if (systemSettingsService) {
+        const systemEnabled = await systemSettingsService.isAnywhereAccessEnabled();
+        if (systemEnabled === false) {
+          return false;
+        }
+      }
+
       if (typeof this.storageManager.get !== 'function') {
         return false;
       }

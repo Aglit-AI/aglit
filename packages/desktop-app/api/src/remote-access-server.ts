@@ -30,7 +30,7 @@ import { ApiKeyService } from './services/auth/api-key-service.js';
 import { TerminalService } from './services/core/terminal-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
-  RemoteAccessService
+  RemoteAccessService,
 } from './services/remote/remote-access-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
@@ -149,8 +149,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const terminalService = container.resolve<TerminalService>(TerminalService);
-  const agentManagementSvc =
-    container.resolve<AgentManagementService>('AgentManagementService');
+  const agentManagementSvc = container.resolve<AgentManagementService>('AgentManagementService');
 
   const getRemoteUserEmail = (req: any): string | null => {
     const headers = req.headers || {};
@@ -685,131 +684,131 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
           });
         }
 
-      const segments = normalizedPath.split('/').filter(Boolean);
-      if (!agentId || segments.length < 2 || segments[0] !== agentId) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session asset request',
-        });
-      }
-
-      let requestedSessionId: string | null = null;
-      try {
-        requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
-      } catch {
-        requestedSessionId = (segments[1] ?? '').trim() || null;
-      }
-
-      if (!requestedSessionId) {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'Session ID is required for session asset requests',
-        });
-      }
-
-      const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
-      const allowedSessionIds = new Set<string>();
-
-      const addAllowedSessionId = (value: string | null) => {
-        if (typeof value === 'string' && value.trim().length > 0) {
-          allowedSessionIds.add(value.trim());
-        }
-      };
-
-      const collectSnapshotSessionIds = (snapshot: any) => {
-        if (!snapshot) {
-          return;
-        }
-
-        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.sessionId));
-        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.src));
-
-        const metadata = snapshot.metadata;
-        if (metadata && typeof metadata === 'object') {
-          addAllowedSessionId(
-            extractSessionIdFromCandidate(
-              metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
-            )
-          );
-
-          const metadataCandidates: Array<unknown> = [
-            metadata.sessionAssetUri,
-            metadata.sessionAssetURL,
-            metadata.screenshotPath,
-            metadata.hostScreenshotPath,
-            metadata.fileUri,
-            metadata.capturePath,
-          ];
-
-          metadataCandidates.forEach(candidate => {
-            const sessionId = extractSessionIdFromCandidate(candidate);
-            if (sessionId) {
-              addAllowedSessionId(sessionId);
-            }
+        const segments = normalizedPath.split('/').filter(Boolean);
+        if (!agentId || segments.length < 2 || segments[0] !== agentId) {
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Agent ID mismatch for session asset request',
           });
         }
-      };
 
-      const collectFromCollection = (collection: unknown) => {
-        if (!collection) {
-          return;
+        let requestedSessionId: string | null = null;
+        try {
+          requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
+        } catch {
+          requestedSessionId = (segments[1] ?? '').trim() || null;
         }
-        if (Array.isArray(collection)) {
-          collection.forEach(collectSnapshotSessionIds);
-          return;
-        }
-        if (typeof collection === 'object') {
-          Object.values(collection as Record<string, unknown>).forEach(entry => {
-            collectFromCollection(entry);
+
+        if (!requestedSessionId) {
+          return res.status(400).json({
+            error: 'Bad Request',
+            message: 'Session ID is required for session asset requests',
           });
         }
-      };
 
-      collectFromCollection(mapping?.browserSnapshotsBySession);
-      collectFromCollection(mapping?.terminalSnapshotsBySession);
+        const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+        const allowedSessionIds = new Set<string>();
 
-      if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Requested session asset is not available for this remote chat session',
-        });
-      }
+        const addAllowedSessionId = (value: string | null) => {
+          if (typeof value === 'string' && value.trim().length > 0) {
+            allowedSessionIds.add(value.trim());
+          }
+        };
 
-      const queryParams = new URLSearchParams();
-      for (const [key, value] of Object.entries(req.query || {})) {
-        if (Array.isArray(value)) {
-          value.forEach(entry => queryParams.append(key, String(entry)));
-        } else if (value !== undefined && value !== null) {
-          queryParams.append(key, String(value));
+        const collectSnapshotSessionIds = (snapshot: any) => {
+          if (!snapshot) {
+            return;
+          }
+
+          addAllowedSessionId(extractSessionIdFromCandidate(snapshot.sessionId));
+          addAllowedSessionId(extractSessionIdFromCandidate(snapshot.src));
+
+          const metadata = snapshot.metadata;
+          if (metadata && typeof metadata === 'object') {
+            addAllowedSessionId(
+              extractSessionIdFromCandidate(
+                metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
+              )
+            );
+
+            const metadataCandidates: Array<unknown> = [
+              metadata.sessionAssetUri,
+              metadata.sessionAssetURL,
+              metadata.screenshotPath,
+              metadata.hostScreenshotPath,
+              metadata.fileUri,
+              metadata.capturePath,
+            ];
+
+            metadataCandidates.forEach(candidate => {
+              const sessionId = extractSessionIdFromCandidate(candidate);
+              if (sessionId) {
+                addAllowedSessionId(sessionId);
+              }
+            });
+          }
+        };
+
+        const collectFromCollection = (collection: unknown) => {
+          if (!collection) {
+            return;
+          }
+          if (Array.isArray(collection)) {
+            collection.forEach(collectSnapshotSessionIds);
+            return;
+          }
+          if (typeof collection === 'object') {
+            Object.values(collection as Record<string, unknown>).forEach(entry => {
+              collectFromCollection(entry);
+            });
+          }
+        };
+
+        collectFromCollection(mapping?.browserSnapshotsBySession);
+        collectFromCollection(mapping?.terminalSnapshotsBySession);
+
+        if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'Requested session asset is not available for this remote chat session',
+          });
         }
-      }
 
-      const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}${
-        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-      }`;
-      const response = await fetch(targetUrl, {
-        method: 'GET',
-      });
+        const queryParams = new URLSearchParams();
+        for (const [key, value] of Object.entries(req.query || {})) {
+          if (Array.isArray(value)) {
+            value.forEach(entry => queryParams.append(key, String(entry)));
+          } else if (value !== undefined && value !== null) {
+            queryParams.append(key, String(value));
+          }
+        }
 
-      res.status(response.status);
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
+        const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}${
+          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+        }`;
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+        });
 
-      if (!response.ok) {
-        const errorBody = await response.text();
-        res.send(errorBody);
-        return;
-      }
+        res.status(response.status);
+        response.headers.forEach((value, key) => {
+          res.setHeader(key, value);
+        });
 
-      const arrayBuffer = await response.arrayBuffer();
-      res.end(Buffer.from(arrayBuffer));
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
-      });
+        if (!response.ok) {
+          const errorBody = await response.text();
+          res.send(errorBody);
+          return;
+        }
+
+        const arrayBuffer = await response.arrayBuffer();
+        res.end(Buffer.from(arrayBuffer));
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
+        res.status(500).json({
+          error: 'Proxy Error',
+          message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
+        });
       }
     })
   );
@@ -894,7 +893,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         console.error('❌ [RemoteAccess] Failed to proxy session live stream request:', error);
         res.status(500).json({
           error: 'Proxy Error',
-          message: error instanceof Error ? error.message : 'Failed to proxy session live stream request',
+          message:
+            error instanceof Error ? error.message : 'Failed to proxy session live stream request',
         });
       }
     })
@@ -986,134 +986,134 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         return res.status(400).json({
           error: 'Bad Request',
           message: 'Agent ID could not be determined from subdomain',
-      });
-    }
-
-    const path = req.path || '/';
-    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-    let fullPath: string;
-    if (normalizedPath.startsWith('/current')) {
-      fullPath = `/provider-invocations/${agentId}${normalizedPath.replace('/current', '')}`;
-    } else if (
-      normalizedPath.startsWith('/streams') ||
-      normalizedPath.startsWith('/sessions') ||
-      normalizedPath.startsWith('/active') ||
-      normalizedPath === '/' ||
-      normalizedPath === ''
-    ) {
-      fullPath = `/provider-invocations${normalizedPath}`;
-    } else {
-      fullPath = `/provider-invocations/${agentId}${normalizedPath}`;
-    }
-
-    console.log(
-      `🔄 [RemoteAccess] Proxying provider invocation for ${agentId}: ${req.method} ${fullPath}`
-    );
-
-    try {
-      const url = `${MAIN_SERVER_URL}${fullPath}`;
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-      };
-
-      const acceptHeader = req.headers['accept'];
-      if (typeof acceptHeader === 'string' && acceptHeader.trim()) {
-        headers.Accept = acceptHeader;
+        });
       }
 
-      const queryParams = new URLSearchParams();
-      for (const [key, value] of Object.entries(req.query || {})) {
-        if (Array.isArray(value)) {
-          value.forEach(entry => queryParams.append(key, String(entry)));
-        } else if (value !== undefined && value !== null) {
-          queryParams.append(key, String(value));
+      const path = req.path || '/';
+      const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+      let fullPath: string;
+      if (normalizedPath.startsWith('/current')) {
+        fullPath = `/provider-invocations/${agentId}${normalizedPath.replace('/current', '')}`;
+      } else if (
+        normalizedPath.startsWith('/streams') ||
+        normalizedPath.startsWith('/sessions') ||
+        normalizedPath.startsWith('/active') ||
+        normalizedPath === '/' ||
+        normalizedPath === ''
+      ) {
+        fullPath = `/provider-invocations${normalizedPath}`;
+      } else {
+        fullPath = `/provider-invocations/${agentId}${normalizedPath}`;
+      }
+
+      console.log(
+        `🔄 [RemoteAccess] Proxying provider invocation for ${agentId}: ${req.method} ${fullPath}`
+      );
+
+      try {
+        const url = `${MAIN_SERVER_URL}${fullPath}`;
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+        };
+
+        const acceptHeader = req.headers['accept'];
+        if (typeof acceptHeader === 'string' && acceptHeader.trim()) {
+          headers.Accept = acceptHeader;
         }
-      }
 
-      const fetchStream = async () => {
-        try {
-          const response = await fetch(
-            `${url}${queryParams.size > 0 ? `?${queryParams.toString()}` : ''}`,
-            {
-              method: req.method,
-              headers,
-              body:
-                req.method !== 'GET' && req.method !== 'HEAD'
-                  ? JSON.stringify(req.body)
-                  : undefined,
-            }
-          );
+        const queryParams = new URLSearchParams();
+        for (const [key, value] of Object.entries(req.query || {})) {
+          if (Array.isArray(value)) {
+            value.forEach(entry => queryParams.append(key, String(entry)));
+          } else if (value !== undefined && value !== null) {
+            queryParams.append(key, String(value));
+          }
+        }
 
-          const contentType = response.headers.get('content-type');
-          response.headers.forEach((value, key) => {
-            res.setHeader(key, value);
-          });
+        const fetchStream = async () => {
+          try {
+            const response = await fetch(
+              `${url}${queryParams.size > 0 ? `?${queryParams.toString()}` : ''}`,
+              {
+                method: req.method,
+                headers,
+                body:
+                  req.method !== 'GET' && req.method !== 'HEAD'
+                    ? JSON.stringify(req.body)
+                    : undefined,
+              }
+            );
 
-          res.status(response.status);
+            const contentType = response.headers.get('content-type');
+            response.headers.forEach((value, key) => {
+              res.setHeader(key, value);
+            });
 
-          if (contentType?.includes('text/event-stream')) {
-            res.setHeader('Content-Type', 'text/event-stream');
-            res.setHeader('Cache-Control', 'no-cache');
-            res.setHeader('Connection', 'keep-alive');
+            res.status(response.status);
 
-            const reader = response.body?.getReader();
-            if (!reader) {
-              res.end();
+            if (contentType?.includes('text/event-stream')) {
+              res.setHeader('Content-Type', 'text/event-stream');
+              res.setHeader('Cache-Control', 'no-cache');
+              res.setHeader('Connection', 'keep-alive');
+
+              const reader = response.body?.getReader();
+              if (!reader) {
+                res.end();
+                return;
+              }
+
+              const decoder = new TextDecoder();
+              try {
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) {
+                    break;
+                  }
+                  if (value) {
+                    res.write(decoder.decode(value));
+                  }
+                }
+              } catch (streamError) {
+                console.error('Stream error (provider-invocations):', streamError);
+                throw streamError;
+              } finally {
+                res.end();
+              }
               return;
             }
 
-            const decoder = new TextDecoder();
-            try {
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) {
-                  break;
-                }
-                if (value) {
-                  res.write(decoder.decode(value));
-                }
-              }
-            } catch (streamError) {
-              console.error('Stream error (provider-invocations):', streamError);
-              throw streamError;
-            } finally {
-              res.end();
+            if (contentType?.includes('application/json')) {
+              const data = await response.json();
+              res.json(data);
+              return;
             }
-            return;
-          }
 
-          if (contentType?.includes('application/json')) {
-            const data = await response.json();
-            res.json(data);
-            return;
-          }
+            if (contentType?.startsWith('text/')) {
+              const text = await response.text();
+              res.send(text);
+              return;
+            }
 
-          if (contentType?.startsWith('text/')) {
-            const text = await response.text();
-            res.send(text);
-            return;
+            const buffer = await response.arrayBuffer();
+            res.end(Buffer.from(buffer));
+          } catch (error) {
+            if (!res.writableEnded) {
+              console.error(`Stream error (provider-invocations):`, error);
+              res.status(502).json({ error: 'Proxy Error', message: 'Stream terminated' });
+            }
           }
+        };
 
-          const buffer = await response.arrayBuffer();
-          res.end(Buffer.from(buffer));
-        } catch (error) {
-          if (!res.writableEnded) {
-            console.error(`Stream error (provider-invocations):`, error);
-            res.status(502).json({ error: 'Proxy Error', message: 'Stream terminated' });
-          }
-        }
-      };
-
-      await fetchStream();
-    } catch (error) {
-      console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      });
-    }
+        await fetchStream();
+      } catch (error) {
+        console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
+        res.status(500).json({
+          error: 'Proxy Error',
+          message: error instanceof Error ? error.message : 'Failed to proxy request',
+        });
+      }
     })
   );
 
@@ -1615,7 +1615,17 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
  * Start the remote access server
  */
 export async function startRemoteAccessServer(config: RemoteAccessServerConfig = {}): Promise<any> {
-  const port = config.port || parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+  const gatewayPort = parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+  const backendPort =
+    config.port ||
+    parseInt(
+      process.env.REMOTE_ACCESS_BACKEND_PORT ||
+        process.env.REMOTE_ACCESS_TARGET_PORT ||
+        process.env.REMOTE_ACCESS_INTERNAL_PORT ||
+        String(gatewayPort),
+      10
+    );
+  const port = backendPort;
   const host = config.host || process.env.SERVER_HOST || '0.0.0.0';
 
   let remoteAccessSvc: RemoteAccessService | null = null;
@@ -1638,6 +1648,11 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       server.keepAliveTimeout = 0; // Disable keep-alive timeout
 
       console.log(`🌐 Remote Access Server running on http://${host}:${port}`);
+      if (port !== gatewayPort) {
+        console.log(
+          `🌉 Remote gateway proxy listening on ${gatewayPort} and forwarding to this server`
+        );
+      }
       console.log(`📊 Health check: http://${host}:${port}/health`);
       console.log(`💬 Chat endpoint: http://${host}:${port}/chat`);
       console.log(`🌍 Public Agents: http://${host}:${port}/public-agents`);

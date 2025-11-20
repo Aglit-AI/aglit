@@ -37,6 +37,34 @@ type PendingUserInputBuffer = {
   timerId: number | null;
 };
 
+const historyDecoder: TextDecoder | null =
+  typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
+
+const decodeBase64TerminalHistory = (value: string): string | null => {
+  if (typeof value !== 'string' || value.length === 0) {
+    return null;
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.atob === 'function' && historyDecoder) {
+      const binary = window.atob(value);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      return historyDecoder.decode(bytes);
+    }
+    const globalBuffer = typeof globalThis !== 'undefined' ? (globalThis as any).Buffer : undefined;
+    if (globalBuffer && typeof globalBuffer.from === 'function') {
+      return globalBuffer.from(value, 'base64').toString('utf8');
+    }
+  } catch (error) {
+    console.warn('[TerminalStream] Failed to decode base64 terminal history chunk:', error);
+  }
+  return null;
+};
+
+export const __decodeBase64TerminalHistoryForTests = decodeBase64TerminalHistory;
+
 const getGlobalAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -166,33 +194,17 @@ export function useTerminalStream({
         if (!sessionId) {
           return null;
         }
-        const sessionStreams = state.liveStreams[sessionId];
+        const sessionStreams = state.liveStreams?.[sessionId];
         if (!sessionStreams) {
           return null;
         }
-        if (normalizedStreamId && sessionStreams[normalizedStreamId]) {
-          return sessionStreams[normalizedStreamId];
+        if (normalizedStreamId) {
+          const normalizedMatch = sessionStreams[normalizedStreamId];
+          if (normalizedMatch) {
+            return normalizedMatch;
+          }
         }
-        return sessionStreams[streamId] ?? null;
-      },
-      [sessionId, normalizedStreamId, streamId]
-    )
-  );
-
-  const chunkSnapshot = useSessionStreamingStore(
-    useCallback(
-      state => {
-        if (!sessionId) {
-          return null;
-        }
-        const sessionChunks = state.terminalChunks[sessionId];
-        if (!sessionChunks) {
-          return null;
-        }
-        if (normalizedStreamId && sessionChunks[normalizedStreamId]) {
-          return sessionChunks[normalizedStreamId];
-        }
-        return sessionChunks[streamId] ?? null;
+        return sessionStreams?.[streamId] ?? null;
       },
       [sessionId, normalizedStreamId, streamId]
     )
@@ -240,10 +252,13 @@ export function useTerminalStream({
 
   const [content, setContent] = useState<string>(initialContent ?? '');
   const [status, setStatus] = useState<TerminalStreamStatus>('running');
+  const [lastChunk, setLastChunk] = useState<string | null>(null);
+  const [lastChunkRevision, setLastChunkRevision] = useState(0);
   const lastSequenceRef = useRef<number>(0);
   const historyHydratedRef = useRef(false);
   const hasRealtimeUpdatesRef = useRef(false);
   const latestInitialContentRef = useRef(initialContent ?? '');
+  const lastAppliedContentRef = useRef(initialContent ?? '');
 
   useEffect(() => {
     latestInitialContentRef.current = initialContent ?? '';
@@ -252,7 +267,11 @@ export function useTerminalStream({
     }
     setContent(prev => {
       const next = latestInitialContentRef.current;
-      return prev === next ? prev : next;
+      if (prev === next) {
+        return prev;
+      }
+      lastAppliedContentRef.current = next;
+      return next;
     });
   }, [initialContent]);
 
@@ -262,12 +281,67 @@ export function useTerminalStream({
     historyHydratedRef.current = false;
     lastSequenceRef.current = 0;
     setContent(seedContent);
+    lastAppliedContentRef.current = seedContent;
     setStatus('running');
+    setLastChunk(null);
+    setLastChunkRevision(0);
   }, []);
 
   useEffect(() => {
     resetStreamState();
   }, [sessionId, streamId, resetStreamState]);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const nextText =
+      liveStreamEntry && liveStreamEntry.media?.kind === 'text'
+        ? (liveStreamEntry.media.text ?? '')
+        : null;
+
+    if (typeof nextText !== 'string') {
+      return;
+    }
+
+    const previousText = lastAppliedContentRef.current ?? '';
+    if (nextText === previousText) {
+      return;
+    }
+
+    hasRealtimeUpdatesRef.current = true;
+
+    const metadataSequence = (() => {
+      const metadata = liveStreamEntry?.media?.metadata;
+      if (metadata && typeof metadata === 'object') {
+        const candidate = (metadata as Record<string, unknown>).terminalSequence;
+        if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+          return candidate;
+        }
+      }
+      return undefined;
+    })();
+
+    if (metadataSequence !== undefined) {
+      lastSequenceRef.current = metadataSequence;
+    } else {
+      lastSequenceRef.current += 1;
+    }
+
+    if (previousText && nextText.startsWith(previousText)) {
+      const diff = nextText.slice(previousText.length);
+      if (diff.length > 0) {
+        setLastChunk(diff);
+        setLastChunkRevision(prev => prev + 1);
+      }
+    } else {
+      setLastChunk(null);
+      setLastChunkRevision(prev => prev + 1);
+    }
+
+    lastAppliedContentRef.current = nextText;
+    setContent(nextText);
+  }, [enabled, liveStreamEntry]);
 
   useEffect(() => {
     if (!enabled) {
@@ -284,39 +358,6 @@ export function useTerminalStream({
       setStatus(prev => (prev === nextStatus ? prev : nextStatus));
     }
   }, [enabled, liveStreamEntry]);
-
-  useEffect(() => {
-    if (!enabled || historyHydratedRef.current || hasRealtimeUpdatesRef.current) {
-      return;
-    }
-
-    const nextText =
-      liveStreamEntry && liveStreamEntry.media?.kind === 'text'
-        ? (liveStreamEntry.media.text ?? '')
-        : null;
-
-    if (typeof nextText === 'string' && nextText.length > 0) {
-      setContent(prev => (prev === nextText ? prev : nextText));
-
-      const metadataSequence = (() => {
-        const metadata = liveStreamEntry?.media?.metadata;
-        if (metadata && typeof metadata === 'object') {
-          const candidate = (metadata as Record<string, unknown>).terminalSequence;
-          if (typeof candidate === 'number' && Number.isFinite(candidate)) {
-            return candidate;
-          }
-        }
-        return undefined;
-      })();
-
-      if (metadataSequence !== undefined) {
-        lastSequenceRef.current = metadataSequence;
-      }
-    }
-  }, [enabled, liveStreamEntry]);
-
-  const lastChunk = chunkSnapshot?.chunk ?? null;
-  const lastChunkRevision = chunkSnapshot?.revision ?? 0;
 
   const pendingUserInputRef = useRef<PendingUserInputBuffer>({ buffer: '', timerId: null });
   useEffect(
@@ -427,11 +468,31 @@ export function useTerminalStream({
         if (cancelled) {
           return;
         }
-        const record = (response as { data?: { content?: string; sequence?: number } })?.data;
-        if (record && typeof record.content === 'string') {
+        const record = (
+          response as {
+            data?: {
+              content?: string;
+              sequence?: number;
+              rawContent?: string;
+              rawContentEncoding?: string;
+            };
+          }
+        )?.data;
+        if (
+          record &&
+          (typeof record.content === 'string' ||
+            (record.rawContentEncoding === 'base64' && typeof record.rawContent === 'string'))
+        ) {
           historyHydratedRef.current = true;
           hasRealtimeUpdatesRef.current = true;
-          setContent(record.content);
+          let hydratedContent = typeof record.content === 'string' ? record.content : '';
+          if (record.rawContentEncoding === 'base64' && typeof record.rawContent === 'string') {
+            hydratedContent = decodeBase64TerminalHistory(record.rawContent) ?? hydratedContent;
+          }
+          setContent(hydratedContent);
+          lastAppliedContentRef.current = hydratedContent;
+          setLastChunk(null);
+          setLastChunkRevision(prev => prev + 1);
           if (typeof record.sequence === 'number' && Number.isFinite(record.sequence)) {
             lastSequenceRef.current = record.sequence;
           }
@@ -518,32 +579,6 @@ export function useTerminalStream({
     },
     [resolvedTerminalSessionId]
   );
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    if (!chunkSnapshot?.chunk || chunkSnapshot.chunk.length === 0) {
-      return;
-    }
-
-    const chunkSequence =
-      typeof chunkSnapshot.sequence === 'number' && Number.isFinite(chunkSnapshot.sequence)
-        ? chunkSnapshot.sequence
-        : undefined;
-
-    if (chunkSequence !== undefined) {
-      if (chunkSequence <= lastSequenceRef.current) {
-        return;
-      }
-      lastSequenceRef.current = chunkSequence;
-    } else {
-      lastSequenceRef.current += 1;
-    }
-
-    hasRealtimeUpdatesRef.current = true;
-    setContent(prev => prev + chunkSnapshot.chunk);
-  }, [chunkSnapshot?.chunk, chunkSnapshot?.revision, enabled]);
 
   return {
     content,

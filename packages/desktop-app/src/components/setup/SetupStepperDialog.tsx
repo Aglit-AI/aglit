@@ -183,6 +183,28 @@ export function SetupStepperDialog({
   const handleProviderSelection = (provider: Provider) => {
     setProviderSelection(provider);
     setProviderStepError(null);
+    void (async () => {
+      try {
+        if (provider === 'mock' && mockSessionId.trim().length > 0) {
+          await api.call({
+            method: 'PUT',
+            path: '/system/mock-settings',
+            body: { sessionId: mockSessionId.trim() },
+          });
+        }
+
+        await api.call({
+          method: 'PUT',
+          path: '/system/user-settings',
+          body: { llmProvider: provider },
+        });
+
+        await refreshProviderStatus();
+      } catch (error) {
+        console.error('[Setup] Failed to persist provider selection:', error);
+        setProviderStepError('Failed to save provider selection. Please try again.');
+      }
+    })();
   };
 
   const refreshProviderStatus = useCallback(async () => {
@@ -657,10 +679,10 @@ function ProviderStep({
         )}
       </header>
 
-      {/* Two-column layout: providers and model on left (1/3), terminal on right (2/3) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-grow pt-2">
-        {/* Left column: Provider selection and model (1/3 width) */}
-        <div className="lg:col-span-1 flex flex-col space-y-4">
+      {/* Two-column layout stays side-by-side even at narrow widths */}
+      <div className="grid grid-cols-[minmax(260px,1fr)_minmax(360px,2fr)] gap-6 flex-grow pt-2">
+        {/* Left column: Provider selection and model */}
+        <div className="flex flex-col space-y-4">
           <div className="space-y-3 flex-grow max-h-[40vh] overflow-y-auto pr-2">
             {allProviderCards.map(card => {
               // Show all providers without pagination
@@ -756,8 +778,8 @@ function ProviderStep({
           )}
         </div>
 
-        {/* Right column: Terminal (2/3 width) */}
-        <div className="lg:col-span-2 flex flex-col">
+        {/* Right column: Terminal */}
+        <div className="flex flex-col">
           {providerSelection && <div className="flex-grow">{terminal}</div>}
         </div>
       </div>

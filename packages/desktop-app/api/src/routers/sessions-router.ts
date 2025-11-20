@@ -1,4 +1,4 @@
-import { SessionHistoryQuery } from '@aglit-ai/types';
+import { ConversationSummary, SessionHistoryQuery } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import multer from 'multer';
@@ -311,7 +311,8 @@ export function createSessionHistoryRouter(
           (fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false
         );
         const pausedAction = fullConv?.pausedAction ?? null;
-        return {
+        const metadata = fullConv?.metadata ?? undefined;
+        const summary = {
           id: conv.id,
           agentId: conv.agentId,
           agentName: conv.agentName,
@@ -323,7 +324,12 @@ export function createSessionHistoryRouter(
           hasPendingApproval,
           pausedAction,
           preview: undefined, // Not included in summary mode
-        };
+        } as ConversationSummary & { metadata?: Record<string, any> };
+
+        if (metadata && typeof metadata === 'object') {
+          summary.metadata = metadata;
+        }
+        return summary;
       });
 
       res.json({
@@ -495,7 +501,6 @@ export function createSessionHistoryRouter(
     }
   };
 
-
   /**
    * POST /sessions/:sessionId/user-message
    * Log a user interaction as a user message (right-aligned, no LLM response)
@@ -524,7 +529,6 @@ export function createSessionHistoryRouter(
       res.status(500).json({ error: 'Failed to log user message' });
     }
   };
-
 
   // Register routes
   baseRouter.registerRoutes([

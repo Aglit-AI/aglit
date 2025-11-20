@@ -18,6 +18,7 @@ import {
   SessionOrchestratorService,
   emitEventToSession,
 } from '../../../session/session-orchestrator-service';
+import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -68,7 +69,8 @@ export class SystemToolsProvider {
     @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService,
     @inject('AgentMemoryService') private memoryService: AgentMemoryService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject(SessionOrchestratorService) private sessionOrchestrator: SessionOrchestratorService
+    @inject(SessionOrchestratorService) private sessionOrchestrator: SessionOrchestratorService,
+    @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService
   ) {
     this.speakTool = new SpeakTool();
     this.listMemoriesTool = new ListMemoriesTool(this.memoryService);
@@ -233,7 +235,7 @@ export class SystemToolsProvider {
         return this.mcpCopyMessage('assistant', args, context);
 
       case '1p_system_stop_session':
-        return this.mcpStopSession(context);
+        return this.mcpStopSession(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
@@ -477,7 +479,10 @@ export class SystemToolsProvider {
   //   • Best-effort emit events via emitEventToSession (if applicable)
   // ─────────────────────────────────────────────────────────────
 
-  private ensureSessionPaths(agentId: string, sessionId: string): {
+  private ensureSessionPaths(
+    agentId: string,
+    sessionId: string
+  ): {
     sessionPath: string;
     conversationLogPath: string;
   } {
@@ -493,10 +498,7 @@ export class SystemToolsProvider {
         fs.mkdirSync(sessionPath, { recursive: true });
       }
     } catch (error) {
-      console.warn(
-        '⚠️ [SystemToolsProvider] Failed to ensure session directory for MCP:',
-        error
-      );
+      console.warn('⚠️ [SystemToolsProvider] Failed to ensure session directory for MCP:', error);
     }
 
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
@@ -577,7 +579,10 @@ export class SystemToolsProvider {
     };
   }
 
-  private async mcpStopSession(context?: ToolExecutionContext): Promise<CallToolResult> {
+  private async mcpStopSession(
+    args: Record<string, any> | undefined,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const sessionId = context?.sessionId;
     const agentId = context?.agentId;
 
@@ -591,6 +596,25 @@ export class SystemToolsProvider {
         ],
         isError: true,
       };
+    }
+
+    const lastMessageCandidates = [
+      args?.last_message,
+      args?.final_message,
+      args?.assistant_response,
+    ];
+    const lastMessage = lastMessageCandidates
+      .find(value => typeof value === 'string' && value.trim().length > 0)
+      ?.trim();
+
+    if (lastMessage) {
+      await this.mcpCopyMessage(
+        'assistant',
+        {
+          message: lastMessage,
+        },
+        context
+      );
     }
 
     const { conversationLogPath } = this.ensureSessionPaths(agentId, sessionId);
@@ -612,6 +636,12 @@ export class SystemToolsProvider {
         '⚠️ [SystemToolsProvider] Failed to log MCP session end to conversation.jsonl:',
         error
       );
+    }
+
+    try {
+      await this.remoteMcpSessionService.finalizeSession(agentId, sessionId);
+    } catch (error) {
+      console.warn('⚠️ [SystemToolsProvider] Failed to finalize remote MCP session:', error);
     }
 
     // Best-effort stop event (mirrors executeInvocationHandler)

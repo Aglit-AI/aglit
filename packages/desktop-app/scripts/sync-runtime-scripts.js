@@ -51,6 +51,19 @@ const filesToCopy = [
   },
 ];
 
+const runtimeHelperFiles = [
+  {
+    source: path.join(packageDir, 'api', 'dist', 'runtime', 'remote-tunnel-proxy.js'),
+    target: path.join(
+      packageDir,
+      'dist-electron',
+      'desktop-app',
+      'runtime',
+      'remote-tunnel-proxy.js'
+    ),
+  },
+];
+
 const directoriesToCopy = [
   {
     source: path.join(projectRoot, 'node_modules', '@ffmpeg-installer'),
@@ -78,6 +91,16 @@ function main() {
   for (const { source, target } of filesToCopy) {
     if (!fs.existsSync(source)) {
       console.warn(`[sync-runtime-scripts] Skipping missing source: ${source}`);
+      continue;
+    }
+
+    ensureDir(path.dirname(target));
+    copyFile(source, target);
+  }
+
+  for (const { source, target } of runtimeHelperFiles) {
+    if (!fs.existsSync(source)) {
+      console.warn(`[sync-runtime-scripts] Skipping missing runtime helper: ${source}`);
       continue;
     }
 

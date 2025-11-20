@@ -29,6 +29,11 @@ function ensureFileWithContent(target: string, content: string) {
   fs.writeFileSync(target, content, 'utf8');
 }
 
+interface QwenInvocationRuntime {
+  stdoutBuffer: string;
+  deliveredResponse: boolean;
+}
+
 export class QwenAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'qwen';
   readonly displayName = 'Qwen';
@@ -47,6 +52,27 @@ export class QwenAdapter implements ProviderAdapter {
 
   generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
+  private normalizePrompt(prompt: string): string {
+    const escapedPrompt = prompt.replace(/\r?\n/g, '\\n');
+    return escapedPrompt.endsWith('\\n') ? escapedPrompt : `${escapedPrompt}\\n`;
+  }
+
+  private hasFlag(args: string[], shortFlag: string, longFlag: string): boolean {
+    return args.some(
+      arg => arg === shortFlag || arg === longFlag || arg.startsWith(`${longFlag}=`)
+    );
+  }
+
+  private getRuntime(context: AdapterInvocationContext): QwenInvocationRuntime {
+    const key = 'qwenRuntime';
+    let runtime = context.runtimeState[key] as QwenInvocationRuntime | undefined;
+    if (!runtime) {
+      runtime = { stdoutBuffer: '', deliveredResponse: false };
+      context.runtimeState[key] = runtime;
+    }
+    return runtime;
   }
 
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
@@ -76,24 +102,32 @@ export class QwenAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
+    const cliArgs = [...sanitizedProviderArgs];
     const isInteractive = typeof prompt === 'undefined';
-    const cliArgs = isInteractive
-      ? [...sanitizedProviderArgs]
-      : ['--yes', '--non-interactive', ...sanitizedProviderArgs];
 
     if (!isInteractive && prompt !== undefined) {
-      // Replace literal newlines with \n escape sequences for cleaner CLI argument passing
-      const escapedPrompt = prompt.replace(/\n/g, '\\n');
-      const normalizedPrompt = escapedPrompt.endsWith('\\n')
-        ? escapedPrompt
-        : `${escapedPrompt}\\n`;
-      cliArgs.push(normalizedPrompt);
+      const normalizedPrompt = this.normalizePrompt(prompt);
+      const hasPromptFlag = this.hasFlag(cliArgs, '-p', '--prompt');
+      if (!hasPromptFlag) {
+        cliArgs.push('-p', normalizedPrompt);
+      }
+
+      const hasOutputFormat = this.hasFlag(cliArgs, '-o', '--output-format');
+      if (!hasOutputFormat) {
+        cliArgs.push('--output-format', 'json');
+      }
+
+      const hasApprovalMode = this.hasFlag(cliArgs, '--approval-mode', '--approval-mode');
+      if (!hasApprovalMode) {
+        cliArgs.push('--approval-mode', 'yolo');
+      }
     }
 
     return {
       cliArgs,
       isInteractive,
-      interactivePreferred: false,
+      interactivePreferred: true,
+      promptText: prompt,
     };
   }
 
@@ -262,7 +296,7 @@ export class QwenAdapter implements ProviderAdapter {
       imageAttachment: {
         path: imagePath,
         mimeType,
-        prompt: sanitizedArgs.cliArgs.join(' '), // Capture any existing prompt
+        prompt: sanitizedArgs.promptText,
       },
     };
   }
@@ -302,14 +336,16 @@ export class QwenAdapter implements ProviderAdapter {
     }
   }
 
-  handleInvocationStart(payload: InvocationStartPayload, context: AdapterInvocationContext): void {
-    // Handle invocation start for Qwen
-    verboseLog('[QwenAdapter] Invocation started:', payload);
+  handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
+    const runtime = this.getRuntime(context);
+    runtime.stdoutBuffer = '';
+    runtime.deliveredResponse = false;
   }
 
   handleStdoutChunk(payload: StdoutChunkPayload, context: AdapterInvocationContext): void {
-    // Handle stdout chunks specific to Qwen
-    verboseLog('[QwenAdapter] Stdout chunk:', payload.stripped);
+    const runtime = this.getRuntime(context);
+    runtime.stdoutBuffer += payload.stripped;
+    this.tryEmitResponse(context);
   }
 
   handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
@@ -347,8 +383,113 @@ export class QwenAdapter implements ProviderAdapter {
     return null;
   }
 
+  private extractLastJsonObject(raw: string): string | null {
+    if (!raw) {
+      return null;
+    }
+    let depth = 0;
+    let inString = false;
+    let escapeNext = false;
+    let currentStart = -1;
+    let lastCandidate: string | null = null;
+
+    for (let i = 0; i < raw.length; i++) {
+      const char = raw[i];
+      if (escapeNext) {
+        escapeNext = false;
+        continue;
+      }
+      if (char === '\\') {
+        if (inString) {
+          escapeNext = true;
+        }
+        continue;
+      }
+      if (char === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) {
+        continue;
+      }
+      if (char === '{') {
+        if (depth === 0) {
+          currentStart = i;
+        }
+        depth += 1;
+      } else if (char === '}') {
+        if (depth > 0) {
+          depth -= 1;
+          if (depth === 0 && currentStart !== -1) {
+            lastCandidate = raw.slice(currentStart, i + 1);
+            currentStart = -1;
+          }
+        }
+      }
+    }
+
+    return lastCandidate;
+  }
+
+  private parseJsonResponse(raw: string): { response?: string } | null {
+    const candidate = this.extractLastJsonObject(raw);
+    if (!candidate) {
+      return null;
+    }
+    try {
+      return JSON.parse(candidate);
+    } catch (error) {
+      console.warn('[QwenAdapter] Failed to parse JSON response:', error);
+      return null;
+    }
+  }
+
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
-    verboseLog('[QwenAdapter] Process exited');
-    // Handle any cleanup needed when Qwen process exits
+    const runtime = this.getRuntime(context);
+    if (runtime.deliveredResponse) {
+      return undefined;
+    }
+
+    const parsed = this.parseJsonResponse(runtime.stdoutBuffer);
+    if (parsed?.response && typeof parsed.response === 'string') {
+      const trimmed = parsed.response.trim();
+      if (trimmed.length > 0) {
+        return {
+          assistantResponse: trimmed,
+        };
+      }
+    }
+    return undefined;
+  }
+
+  private tryEmitResponse(context: AdapterInvocationContext): boolean {
+    const runtime = this.getRuntime(context);
+    if (runtime.deliveredResponse) {
+      return true;
+    }
+    const parsed = this.parseJsonResponse(runtime.stdoutBuffer);
+    if (parsed?.response && typeof parsed.response === 'string') {
+      const trimmed = parsed.response.trim();
+      if (trimmed.length === 0) {
+        return false;
+      }
+      runtime.deliveredResponse = true;
+      this.emitAssistantResponse(trimmed, context);
+      return true;
+    }
+    return false;
+  }
+
+  private emitAssistantResponse(text: string, context: AdapterInvocationContext): void {
+    context.logAssistantMessage(text);
+    context.appendAssistantOutput(text);
+    context.safeWrite({
+      type: 'message_added',
+      message: {
+        role: 'assistant',
+        content: text,
+        timestamp: new Date(),
+      },
+    });
   }
 }

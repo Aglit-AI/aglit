@@ -5,6 +5,11 @@ export interface SanitizedArgs {
   isInteractive: boolean;
   interactivePreferred: boolean;
   sandboxBehavior?: 'bypass' | 'sandbox';
+  /**
+   * The prompt text that triggered the invocation (non-interactive mode).
+   * Providers can optionally use this for attachments or custom stdin payloads.
+   */
+  promptText?: string;
   imageAttachment?: {
     path: string;
     mimeType: string;

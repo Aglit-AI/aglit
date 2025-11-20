@@ -299,6 +299,17 @@ export class GeminiAdapter implements ProviderAdapter {
     return content.slice(0, maxLength) + '\n[... truncated ...]';
   }
 
+  private normalizePrompt(prompt: string): string {
+    const escapedPrompt = prompt.replace(/\r?\n/g, '\\n');
+    return escapedPrompt.endsWith('\\n') ? escapedPrompt : `${escapedPrompt}\\n`;
+  }
+
+  private hasFlag(args: string[], shortFlag: string, longFlag: string): boolean {
+    return args.some(
+      arg => arg === shortFlag || arg === longFlag || arg.startsWith(`${longFlag}=`)
+    );
+  }
+
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
     const sessionArgumentPrefixes = ['--session', '--session-id'];
@@ -328,44 +339,30 @@ export class GeminiAdapter implements ProviderAdapter {
 
     const cliArgs = [...sanitizedProviderArgs];
     if (prompt !== undefined) {
-      // Truncate prompt if too long to prevent "Prompt is too long" errors
       const truncatedPrompt = this.truncatePrompt(prompt);
+      const normalizedPrompt = this.normalizePrompt(truncatedPrompt);
 
-      // Replace literal newlines with \n escape sequences for cleaner CLI argument passing
-      const escapedPrompt = truncatedPrompt.replace(/\n/g, '\\n');
-      const normalizedPrompt = escapedPrompt.endsWith('\\n')
-        ? escapedPrompt
-        : `${escapedPrompt}\\n`;
-
-      if (!cliArgs.includes('--print')) {
-        cliArgs.push('--print');
+      const hasPromptFlag = this.hasFlag(cliArgs, '-p', '--prompt');
+      if (!hasPromptFlag) {
+        cliArgs.push('-p', normalizedPrompt);
       }
 
-      if (!cliArgs.some(arg => arg.startsWith('--output-format'))) {
+      const hasOutputFormat = this.hasFlag(cliArgs, '-o', '--output-format');
+      if (!hasOutputFormat) {
         cliArgs.push('--output-format', 'stream-json');
       }
 
-      // if (!cliArgs.includes('--include-partial-messages')) {
-      //   cliArgs.push('--include-partial-messages');
-      // }
-
-      if (!cliArgs.includes('--verbose')) {
-        cliArgs.push('--verbose');
+      const hasApprovalMode = this.hasFlag(cliArgs, '--approval-mode', '--approval-mode');
+      if (!hasApprovalMode) {
+        cliArgs.push('--approval-mode', 'yolo');
       }
-
-      if (
-        !cliArgs.some(arg => arg === '--permission-mode' || arg.startsWith('--permission-mode='))
-      ) {
-        cliArgs.push('--permission-mode', 'bypassPermissions');
-      }
-
-      cliArgs.push(normalizedPrompt);
     }
 
     return {
       cliArgs,
       isInteractive: typeof prompt === 'undefined',
       interactivePreferred: true,
+      promptText: prompt,
     };
   }
 
@@ -687,48 +684,42 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
-    // For Gemini, we need to use stream-json input format
     const cliArgs = [...sanitizedArgs.cliArgs];
-    let promptText: string | undefined;
+    let promptText = sanitizedArgs.promptText;
 
-    // If in print mode, remove the prompt argument (last argument) and extract it
-    if (cliArgs.includes('--print')) {
-      // The prompt is the last argument after all flags
-      // Find the last argument that doesn't start with --
-      let promptIndex = -1;
-      for (let i = cliArgs.length - 1; i >= 0; i--) {
-        if (!cliArgs[i].startsWith('-')) {
-          promptIndex = i;
-          break;
+    const promptFlagIndex = cliArgs.findIndex(arg => arg === '-p' || arg === '--prompt');
+    if (promptFlagIndex !== -1) {
+      const valueIndex = promptFlagIndex + 1;
+      if (valueIndex < cliArgs.length) {
+        promptText = cliArgs[valueIndex];
+      }
+      cliArgs.splice(promptFlagIndex, 2);
+    } else {
+      const inlinePromptIndex = cliArgs.findIndex(arg => arg.startsWith('--prompt='));
+      if (inlinePromptIndex !== -1) {
+        const [, value] = cliArgs[inlinePromptIndex].split('=');
+        if (value) {
+          promptText = value;
         }
-      }
-
-      if (promptIndex !== -1) {
-        promptText = cliArgs[promptIndex];
-        cliArgs.splice(promptIndex, 1);
-      }
-
-      // Ensure stream-json input format
-      const inputFormatIndex = cliArgs.findIndex(arg => arg === '--input-format');
-      if (inputFormatIndex !== -1) {
-        cliArgs[inputFormatIndex + 1] = 'stream-json';
-      } else {
-        cliArgs.push('--input-format', 'stream-json');
-      }
-
-      // Ensure stream-json output format
-      const outputFormatIndex = cliArgs.findIndex(arg => arg === '--output-format');
-      if (outputFormatIndex !== -1) {
-        cliArgs[outputFormatIndex + 1] = 'stream-json';
-      } else {
-        cliArgs.push('--output-format', 'stream-json');
-      }
-
-      // Ensure --verbose is present (required for stream-json output in print mode)
-      if (!cliArgs.includes('--verbose')) {
-        cliArgs.push('--verbose');
+        cliArgs.splice(inlinePromptIndex, 1);
       }
     }
+
+    const ensureArgPair = (flag: string, value: string) => {
+      const index = cliArgs.findIndex(arg => arg === flag);
+      if (index !== -1) {
+        if (index + 1 < cliArgs.length) {
+          cliArgs[index + 1] = value;
+        } else {
+          cliArgs.push(value);
+        }
+      } else {
+        cliArgs.push(flag, value);
+      }
+    };
+
+    ensureArgPair('--input-format', 'stream-json');
+    ensureArgPair('--output-format', 'stream-json');
 
     return {
       ...sanitizedArgs,

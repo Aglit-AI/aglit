@@ -40,15 +40,17 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 /**
- * Normalize provider names from UI/user settings to backend provider identifiers
- * Maps: 'anthropic' -> 'claude', 'openai' -> 'codex'
+ * Normalize provider names from UI/user settings to backend provider identifiers.
+ * Handles legacy aliases (anthropic/openai/google/qwen) and falls back to undefined for unknowns.
  */
-const normalizeProvider = (provider: string | undefined): 'claude' | 'codex' | undefined => {
+const normalizeProvider = (provider: string | undefined): Provider | undefined => {
   if (!provider) return undefined;
   const normalized = provider.toLowerCase();
-  if (normalized === 'anthropic') return 'claude';
-  if (normalized === 'openai') return 'codex';
-  if (normalized === 'claude' || normalized === 'codex') return normalized as 'claude' | 'codex';
+  if (normalized === 'anthropic' || normalized === 'claude') return 'claude';
+  if (normalized === 'openai' || normalized === 'codex') return 'codex';
+  if (normalized === 'google' || normalized === 'gemini') return 'gemini';
+  if (normalized === 'qwen' || normalized === 'alibaba') return 'qwen';
+  if (normalized === 'mock') return 'mock';
   return undefined; // Unknown provider
 };
 
@@ -356,7 +358,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       }
 
       // Provider/Model Precedence:
-      const agentProvider = agentConfig?.provider as 'claude' | 'codex' | undefined;
+      const agentProvider = agentConfig?.provider as Provider | undefined;
       const agentModel = agentConfig?.model;
 
       const effectiveProviderForAgent =

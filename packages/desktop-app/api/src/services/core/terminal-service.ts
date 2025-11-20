@@ -137,6 +137,7 @@ export interface TerminalSession {
   allowedCommands?: string[];
   sandboxProfilePath?: string;
   ptyBacklog: string;
+  rawPtyBacklog?: string;
   streamSubscribers?: Map<string, (data: TerminalStreamChunkPayload) => void>;
   pendingOperations: number; // Number of operations currently in progress
   activeCommandEntryId?: string;
@@ -157,6 +158,8 @@ export interface TerminalHistoryRecord {
   content: string;
   sequence: number;
   updatedAt?: string;
+  rawContent?: string;
+  rawContentEncoding?: 'base64';
 }
 
 export interface CommandHistoryEntry {
@@ -198,6 +201,7 @@ export class TerminalService {
   // Command history constants
   private static readonly MAX_COMMAND_HISTORY = 1000;
   private static readonly MAX_EVENT_HISTORY = 4000;
+  private static readonly MAX_RAW_PTY_BACKLOG_CHARS = 200000;
 
   // Default safe commands for LLM sandboxing
   private static readonly DEFAULT_SAFE_COMMANDS = [
@@ -250,6 +254,8 @@ export class TerminalService {
   private activeTerminalStreams = new Set<string>();
   private streamChunkBuffers = new Map<string, string>(); // terminalId -> accumulated chunks
   private streamFlushTimers = new Map<string, NodeJS.Timeout>(); // terminalId -> flush timer
+  private rawStreamBuffers = new Map<string, string>();
+  private rawStreamSubscribers = new Map<string, Set<(chunk: string) => void>>();
   private nodePtyPrewarmStarted = false;
 
   private async resolveAgentName(agentId: string): Promise<string> {
@@ -1204,6 +1210,7 @@ export class TerminalService {
             ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
             : undefined,
         ptyBacklog: '',
+        rawPtyBacklog: '',
         pendingOperations: 0,
         backlogPersistTimer: null,
         backlogDirty: false,
@@ -1637,6 +1644,7 @@ export class TerminalService {
       allowedCommands,
       sandboxProfilePath: undefined,
       ptyBacklog: '',
+      rawPtyBacklog: '',
       pendingOperations: 0,
       backlogPersistTimer: null,
       backlogDirty: false,
@@ -2537,6 +2545,7 @@ This README is generated once per session and provides guidance for analyzing te
       allowedWriteDirectories: [workingDirectory, os.homedir()],
       allowedCommands: ['*'], // Allow all commands for standalone terminals
       ptyBacklog: '',
+      rawPtyBacklog: '',
       streamSubscribers: new Map(),
       pendingOperations: 0,
       streamParser: new TerminalStreamParser(sessionId, terminalId),
@@ -3135,6 +3144,7 @@ This README is generated once per session and provides guidance for analyzing te
     session.streamSubscribers = session.streamSubscribers || new Map();
 
     pty.onData(data => {
+      this.notifyRawStreamSubscribers(session.terminalId, data);
       // Normalize once and pass to both methods to avoid duplicate processing
       const normalized = this.normalizeTerminalChunk(data);
       if (!normalized) {
@@ -3142,7 +3152,7 @@ This README is generated once per session and provides guidance for analyzing te
       }
       const sequence = this.appendToBacklog(session, normalized, true);
       session.lastActivity = new Date();
-      this.broadcastToSubscribers(session, normalized, true, sequence);
+      this.broadcastToSubscribers(session, normalized, true, sequence, data);
     });
 
     pty.onExit(event => {
@@ -3182,6 +3192,7 @@ This README is generated once per session and provides guidance for analyzing te
     if (!normalized) {
       return;
     }
+    this.appendRawBacklog(session, chunk);
     const sequence = this.appendToBacklog(session, normalized, true);
     this.broadcastToSubscribers(session, normalized, true, sequence);
   }
@@ -3226,6 +3237,10 @@ This README is generated once per session and provides guidance for analyzing te
         length: session.ptyBacklog?.length ?? 0,
         content: session.ptyBacklog ?? '',
         sequence: session.terminalSequence ?? 0,
+        rawContentBase64:
+          session.rawPtyBacklog && session.rawPtyBacklog.length > 0
+            ? Buffer.from(session.rawPtyBacklog, 'utf8').toString('base64')
+            : undefined,
       });
     } catch (error) {
       console.warn(
@@ -3273,10 +3288,15 @@ This README is generated once per session and provides guidance for analyzing te
       }
 
       let backlog: string | undefined;
+      let rawBacklog: string | undefined;
       if (typeof stored === 'string') {
         backlog = stored;
       } else if (typeof stored === 'object') {
-        const record = stored as { content?: unknown; backlog?: unknown };
+        const record = stored as {
+          content?: unknown;
+          backlog?: unknown;
+          rawContentBase64?: unknown;
+        };
         if (typeof record.content === 'string') {
           backlog = record.content;
         } else if (typeof record.backlog === 'string') {
@@ -3288,6 +3308,16 @@ This README is generated once per session and provides guidance for analyzing te
         ) {
           session.terminalSequence = (record as { sequence?: number }).sequence ?? 0;
         }
+        if (typeof record.rawContentBase64 === 'string' && record.rawContentBase64.length > 0) {
+          try {
+            rawBacklog = Buffer.from(record.rawContentBase64, 'base64').toString('utf8');
+          } catch (error) {
+            console.warn(
+              `⚠️ [TerminalService] Failed to decode raw backlog for ${session.sessionId}:`,
+              error
+            );
+          }
+        }
       }
 
       if (backlog && backlog.length > 0) {
@@ -3295,6 +3325,11 @@ This README is generated once per session and provides guidance for analyzing te
         if (session.terminalSequence === undefined) {
           session.terminalSequence = 0;
         }
+      }
+      if (rawBacklog && rawBacklog.length > 0) {
+        session.rawPtyBacklog = rawBacklog.slice(-TerminalService.MAX_RAW_PTY_BACKLOG_CHARS);
+      } else if (!session.rawPtyBacklog || session.rawPtyBacklog.length === 0) {
+        session.rawPtyBacklog = session.ptyBacklog;
       }
       if (session.terminalSequence === undefined) {
         session.terminalSequence = 0;
@@ -3421,18 +3456,27 @@ This README is generated once per session and provides guidance for analyzing te
     return session.terminalSequence;
   }
 
+  private appendRawBacklog(session: TerminalSession, chunk: string): void {
+    if (!chunk) {
+      return;
+    }
+    const combined = `${session.rawPtyBacklog ?? ''}${chunk}`;
+    session.rawPtyBacklog = combined.slice(-TerminalService.MAX_RAW_PTY_BACKLOG_CHARS);
+  }
+
   private broadcastToSubscribers(
     session: TerminalSession,
     chunk: string,
     alreadyNormalized = false,
-    sequenceOverride?: number | null
+    sequenceOverride?: number | null,
+    rawChunk?: string
   ) {
     const normalized = alreadyNormalized ? chunk : this.normalizeTerminalChunk(chunk);
     if (!normalized) {
       return;
     }
     if (!session.streamSubscribers) {
-      void this.handleLiveStreamChunk(session, normalized);
+      void this.handleLiveStreamChunk(session, normalized, rawChunk);
       return;
     }
 
@@ -3451,7 +3495,29 @@ This README is generated once per session and provides guidance for analyzing te
         console.warn('⚠️ [TerminalService] Stream subscriber error:', error);
       }
     }
-    void this.handleLiveStreamChunk(session, normalized);
+    void this.handleLiveStreamChunk(session, normalized, rawChunk);
+  }
+
+  private notifyRawStreamSubscribers(terminalId: string, chunk: string): void {
+    if (!chunk) {
+      return;
+    }
+    const session = this.sessions.get(terminalId);
+    if (session) {
+      this.appendRawBacklog(session, chunk);
+    }
+
+    const subscribers = this.rawStreamSubscribers.get(terminalId);
+    if (!subscribers || subscribers.size === 0) {
+      return;
+    }
+    for (const handler of subscribers) {
+      try {
+        handler(chunk);
+      } catch (error) {
+        console.warn('⚠️ [TerminalService] Raw stream subscriber error:', error);
+      }
+    }
   }
 
   private async processTerminalChunk(
@@ -3645,7 +3711,11 @@ This README is generated once per session and provides guidance for analyzing te
     );
   }
 
-  private async handleLiveStreamChunk(session: TerminalSession, chunk: string): Promise<void> {
+  private async handleLiveStreamChunk(
+    session: TerminalSession,
+    chunk: string,
+    rawChunk?: string
+  ): Promise<void> {
     if (!chunk || chunk.length === 0) {
       return;
     }
@@ -3700,6 +3770,9 @@ This README is generated once per session and provides guidance for analyzing te
     const currentBuffer = this.streamChunkBuffers.get(terminalId) || '';
     this.streamChunkBuffers.set(terminalId, currentBuffer + chunk);
 
+    const currentRawBuffer = this.rawStreamBuffers.get(terminalId) || '';
+    this.rawStreamBuffers.set(terminalId, currentRawBuffer + (rawChunk ?? chunk));
+
     // Set up flush timer if not already scheduled
     if (!this.streamFlushTimers.has(terminalId)) {
       const flushTimer = setTimeout(() => {
@@ -3727,6 +3800,8 @@ This README is generated once per session and provides guidance for analyzing te
     // Clear buffer and timer
     this.streamChunkBuffers.delete(terminalId);
     this.streamFlushTimers.delete(terminalId);
+    const rawBuffer = this.rawStreamBuffers.get(terminalId) || '';
+    this.rawStreamBuffers.delete(terminalId);
 
     // Publish batched chunk
     await this.publishTerminalEvent(session, {
@@ -3734,6 +3809,13 @@ This README is generated once per session and provides guidance for analyzing te
       frame: bufferedChunk,
       streamName: context.streamName,
       timestamp: Date.now(),
+      metadata:
+        rawBuffer && rawBuffer.length > 0
+          ? {
+              rawFrameEncoding: 'base64',
+              rawFrame: Buffer.from(rawBuffer, 'utf8').toString('base64'),
+            }
+          : undefined,
     });
   }
 
@@ -3758,11 +3840,19 @@ This README is generated once per session and provides guidance for analyzing te
     // Flush any remaining buffered chunks before stopping
     const bufferedChunk = this.streamChunkBuffers.get(terminalId);
     if (bufferedChunk && bufferedChunk.length > 0) {
+      const rawBuffer = this.rawStreamBuffers.get(terminalId) || '';
       await this.publishTerminalEvent(session, {
         type: 'terminal',
         frame: bufferedChunk,
         streamName: context.streamName,
         timestamp: Date.now(),
+        metadata:
+          rawBuffer && rawBuffer.length > 0
+            ? {
+                rawFrameEncoding: 'base64',
+                rawFrame: Buffer.from(rawBuffer, 'utf8').toString('base64'),
+              }
+            : undefined,
       });
     }
 
@@ -3772,6 +3862,7 @@ This README is generated once per session and provides guidance for analyzing te
       clearTimeout(timer);
     }
     this.streamChunkBuffers.delete(terminalId);
+    this.rawStreamBuffers.delete(terminalId);
     this.streamFlushTimers.delete(terminalId);
     this.activeTerminalStreams.delete(context.streamId);
 
@@ -3937,13 +4028,14 @@ This README is generated once per session and provides guidance for analyzing te
     agentId: string,
     sessionId: string,
     terminalId: string
-  ): Promise<{ content: string; sequence: number; updatedAt?: string }> {
+  ): Promise<{ content: string; sequence: number; updatedAt?: string; rawContentBase64?: string }> {
     const baseKey = this.getSessionStorageBase(agentId, sessionId, terminalId);
     try {
       const storedBacklog = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');
       let content = '';
       let sequence = 0;
       let updatedAt: string | undefined;
+      let rawContentBase64: string | undefined;
 
       if (typeof storedBacklog === 'string' && storedBacklog.length > 0) {
         content = storedBacklog;
@@ -3953,6 +4045,7 @@ This README is generated once per session and provides guidance for analyzing te
           backlog?: unknown;
           sequence?: unknown;
           updatedAt?: unknown;
+          rawContentBase64?: unknown;
         };
         if (typeof backlogRecord.content === 'string' && backlogRecord.content.length > 0) {
           content = backlogRecord.content;
@@ -3965,6 +4058,12 @@ This README is generated once per session and provides guidance for analyzing te
         if (typeof backlogRecord.updatedAt === 'string') {
           updatedAt = backlogRecord.updatedAt;
         }
+        if (
+          typeof backlogRecord.rawContentBase64 === 'string' &&
+          backlogRecord.rawContentBase64.length > 0
+        ) {
+          rawContentBase64 = backlogRecord.rawContentBase64;
+        }
       }
 
       if (!content) {
@@ -3975,6 +4074,7 @@ This README is generated once per session and provides guidance for analyzing te
         content: this.stripExitMarkers(content),
         sequence,
         updatedAt,
+        rawContentBase64,
       };
     } catch (error) {
       console.warn(
@@ -3985,6 +4085,7 @@ This README is generated once per session and provides guidance for analyzing te
       return {
         content: this.stripExitMarkers(fallbackContent),
         sequence: 0,
+        rawContentBase64: undefined,
       };
     }
   }
@@ -3996,6 +4097,11 @@ This README is generated once per session and provides guidance for analyzing te
   ): Promise<TerminalHistoryRecord> {
     const activeSession = this.sessions.get(terminalId);
     if (activeSession) {
+      const rawValue = activeSession.rawPtyBacklog ?? activeSession.ptyBacklog ?? '';
+      const rawContentBase64 =
+        rawValue && rawValue.length > 0
+          ? Buffer.from(rawValue, 'utf8').toString('base64')
+          : undefined;
       return {
         terminalId,
         sessionId: activeSession.sessionId,
@@ -4003,6 +4109,8 @@ This README is generated once per session and provides guidance for analyzing te
         content: this.stripExitMarkers(activeSession.ptyBacklog ?? ''),
         sequence: activeSession.terminalSequence ?? 0,
         updatedAt: activeSession.lastActivity?.toISOString(),
+        rawContent: rawContentBase64,
+        rawContentEncoding: rawContentBase64 ? 'base64' : undefined,
       };
     }
 
@@ -4035,6 +4143,8 @@ This README is generated once per session and provides guidance for analyzing te
       content: persisted.content,
       sequence: persisted.sequence,
       updatedAt: persisted.updatedAt,
+      rawContent: persisted.rawContentBase64,
+      rawContentEncoding: persisted.rawContentBase64 ? 'base64' : undefined,
     };
   }
 
@@ -4053,12 +4163,27 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     const record = await this.getTerminalHistoryRecord(normalizedTerminalId, sessionId, agentId);
+    let resolvedContent = record.content;
+    if (
+      record.rawContent &&
+      record.rawContentEncoding === 'base64' &&
+      typeof record.rawContent === 'string'
+    ) {
+      try {
+        resolvedContent = Buffer.from(record.rawContent, 'base64').toString('utf8');
+      } catch (error) {
+        console.warn(
+          `⚠️ [TerminalService] Failed to decode raw backlog snapshot for ${normalizedTerminalId}:`,
+          error
+        );
+      }
+    }
     console.log(`🔍 [TerminalService] getTerminalBacklogSnapshot for ${normalizedTerminalId}:`, {
-      contentLength: record.content?.length ?? 0,
-      hasContent: Boolean(record.content && record.content.trim().length > 0),
+      contentLength: resolvedContent?.length ?? 0,
+      hasContent: Boolean(resolvedContent && resolvedContent.trim().length > 0),
       sequence: record.sequence,
     });
-    return record.content;
+    return resolvedContent;
   }
 
   addStreamSubscriber(
@@ -4116,6 +4241,44 @@ This README is generated once per session and provides guidance for analyzing te
 
     return () => {
       session.streamSubscribers?.delete(subscriberId);
+    };
+  }
+
+  addRawStreamSubscriber(
+    terminalId: string,
+    handler: (chunk: string) => void,
+    options: { replayBacklog?: boolean } = {}
+  ): () => void {
+    const shouldReplayBacklog = options.replayBacklog !== false;
+    const session = this.sessions.get(terminalId);
+
+    if (!session) {
+      return () => {};
+    }
+
+    let subscribers = this.rawStreamSubscribers.get(terminalId);
+    if (!subscribers) {
+      subscribers = new Set();
+      this.rawStreamSubscribers.set(terminalId, subscribers);
+    }
+    subscribers.add(handler);
+
+    if (shouldReplayBacklog) {
+      const backlog = session.rawPtyBacklog ?? session.ptyBacklog ?? '';
+      if (backlog.length > 0) {
+        handler(backlog);
+      }
+    }
+
+    return () => {
+      const existingSet = this.rawStreamSubscribers.get(terminalId);
+      if (!existingSet) {
+        return;
+      }
+      existingSet.delete(handler);
+      if (existingSet.size === 0) {
+        this.rawStreamSubscribers.delete(terminalId);
+      }
     };
   }
 
@@ -4453,6 +4616,7 @@ This README is generated once per session and provides guidance for analyzing te
                   ? metadata.allowedCommands
                   : undefined,
                 ptyBacklog: '',
+                rawPtyBacklog: '',
                 pendingOperations: 0,
                 backlogPersistTimer: null,
                 backlogDirty: false,
