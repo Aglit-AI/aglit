@@ -1,10 +1,11 @@
+import { getAssetPath } from '@/utils/assets';
 import {
   type DependencySetupStatus,
   type ProviderSetupStatus,
   type SetupStepKey,
 } from '@/utils/setupChecks';
 
-import { providerDisplayLabel } from '@aglit-ai/types';
+import { Provider, providerDisplayLabel } from '@aglit-ai/types';
 import { Cpu, Loader2, Wrench } from 'lucide-react';
 
 import { SettingsCard, settingsCardButtonClass } from './SettingsCard';
@@ -23,6 +24,14 @@ interface ProviderSetupCardProps extends BaseCardProps {
 interface DependencySetupCardProps extends BaseCardProps {
   dependencyStatus: DependencySetupStatus | null;
 }
+
+const PROVIDER_LOGOS: Record<Provider, string> = {
+  claude: getAssetPath('anthropic.png'),
+  codex: getAssetPath('chat-gpt.png'),
+  gemini: getAssetPath('google.png'),
+  qwen: getAssetPath('qwen.png'),
+  mock: getAssetPath('logo.png'),
+};
 
 const StatusBadge = ({ ready, label }: { ready: boolean; label: string }) => (
   <span
@@ -51,6 +60,10 @@ export function ProviderSetupCard({
     providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
   );
   const providerLabel = providerDisplayLabel(providerStatus?.provider ?? null);
+  const providerImage =
+    (providerStatus?.provider && PROVIDER_LOGOS[providerStatus.provider]) ||
+    getAssetPath('logo.png');
+  const displayModel = providerStatus?.model ?? savedModel ?? null;
 
   return (
     <SettingsCard
@@ -74,9 +87,16 @@ export function ProviderSetupCard({
         </button>
       }
     >
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <div>
-          <p className="text-sm font-medium text-blue-100">
+      <div className="flex items-center gap-3">
+        <div className="h-12 w-12 rounded-lg border border-white/10 bg-white/90 p-1 flex items-center justify-center">
+          <img
+            src={providerImage}
+            alt={providerLabel}
+            className="h-full w-full object-contain rounded-md"
+          />
+        </div>
+        <div className="flex-1">
+          <p className="text-sm font-semibold text-blue-100">
             {providerReady ? providerLabel : 'Provider not connected'}
           </p>
           <p className="text-xs text-blue-100/70">
@@ -84,9 +104,9 @@ export function ProviderSetupCard({
               ? `${providerLabel} CLI login complete.`
               : 'Select your provider and finish the CLI login to continue.'}
           </p>
-          {savedModel && (
-            <p className="mt-1 text-[11px] text-blue-100/50">Default model: {savedModel}</p>
-          )}
+          <p className="mt-1 text-[11px] text-blue-100/60">
+            Model: {displayModel || 'Default (CLI)'}
+          </p>
         </div>
       </div>
     </SettingsCard>

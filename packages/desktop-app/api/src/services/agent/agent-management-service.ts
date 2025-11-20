@@ -17,13 +17,13 @@ import {
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
-import { updateSessionProfiles } from '../sessions-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
   emitEventToSession,
   killProcessBySessionId,
 } from '../provider/provider-invocation-service';
+import { updateSessionProfiles } from '../sessions-service';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import {
@@ -38,7 +38,7 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
-import { DefaultAgentService, DEFAULT_AGENTS } from './default-agent-service';
+import { DEFAULT_AGENTS, DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -2131,6 +2131,43 @@ export class AgentManagementService {
         },
       };
       res.status(500).json(errorResponse);
+    }
+  }
+
+  async recordRemoteMcpToolExecution(params: {
+    agentId: string;
+    sessionId: string;
+    toolName: string;
+    args: Record<string, any>;
+    result: CallToolResult;
+  }): Promise<void> {
+    const { agentId, sessionId, toolName, args, result } = params;
+
+    if (!agentId || !sessionId) {
+      return;
+    }
+
+    try {
+      const sessionPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId],
+        { ensureDirectory: false }
+      );
+
+      if (!sessionPath || !fs.existsSync(sessionPath)) {
+        console.warn(
+          `⚠️ [AgentManagementService] Remote MCP session path missing; skipping log for ${toolName}`
+        );
+        return;
+      }
+
+      await this.logToolExecution(agentId, toolName, args, result, sessionPath, {
+        toolExecutionId: `remote-mcp-${crypto.randomUUID()}`,
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [AgentManagementService] Failed to log remote MCP tool execution for ${toolName}:`,
+        error
+      );
     }
   }
 

@@ -1,4 +1,4 @@
-import { CryptoUtils } from '@aglit-ai/crypto';
+import { deriveSubdomainHash } from '@aglit-ai/crypto';
 import { NextFunction, Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
@@ -485,7 +485,7 @@ export function createPublicChatRouteRestriction() {
  * Generate subdomain hash for an agent's public key
  */
 export function generateSubdomainForAgent(publicKey: string): string {
-  return CryptoUtils.deriveSubdomainHash(publicKey, 'remote-access-agent');
+  return deriveSubdomainHash(publicKey, 'remote-access-agent');
 }
 
 /**

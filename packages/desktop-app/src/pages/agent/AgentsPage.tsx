@@ -19,8 +19,8 @@ import { normalizeProviderInput } from '@aglit-ai/types';
 import {
   Clock,
   Copy,
-  Earth as Globe,
   MessageSquare,
+  Plug,
   Plus,
   Search,
   Settings,
@@ -2124,7 +2124,7 @@ export function AgentsPage() {
       {
         id: 'connectors',
         label: 'Connectors',
-        icon: <Globe size={16} />,
+        icon: <Plug size={16} />,
         component: ConnectorsTabContent,
         statusIndicator: connectorsOnline ? renderTabOnlineIndicator() : undefined,
         additionalProps: {

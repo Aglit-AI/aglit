@@ -17,6 +17,12 @@ This file is the quick-reference guide I keep up-to-date for local testing and v
 - **Every tool or service change** → run the first two commands. They are light-weight and catch most wiring mistakes immediately.
 - **Before larger refactors or release candidates** → also run the example phrase suite (third command) so we know the curated agent flows still wire together.
 
+## Runtime Script Sync Checklist
+
+- The remote access gateway depends on helper scripts (for example `remote-tunnel-proxy.js`) being mirrored into `packages/desktop-app/dist-electron/desktop-app/runtime`. Run `node packages/desktop-app/scripts/sync-runtime-scripts.js` whenever you pull fresh changes or touch anything under `packages/desktop-app/api/src/runtime/` to guarantee the bundle includes the latest helpers.
+- `npm run dev` calls this sync script automatically, but manual runs are required after selective builds or when the dev server isn’t restarted. The command is idempotent and finishes in <1s.
+- Quick verification: `ls packages/desktop-app/dist-electron/desktop-app/runtime/remote-tunnel-proxy.js` (bundle) and `ls ~/.aglit-ai/runtime/dist-electron/desktop-app/runtime/remote-tunnel-proxy.js` (runtime install). If either file is missing, re-run the sync script before publishing agents so Cloudflare always hits the friendly 503 proxy instead of seeing a dropped tunnel.
+
 ## Additional Resources
 
 - Need broader architectural context or service-specific notes? Open `CLAUDE.md`.
@@ -63,3 +69,34 @@ This file is the quick-reference guide I keep up-to-date for local testing and v
 - Browser and Container pages now show a banner when `runInVm` is on—remind reviewers to validate inside the VM window (all commands are proxied there).
 
 Keep this file short, actionable, and updated whenever we add a new “must run” test command.
+
+## Development Guardrails (Applies to All Providers)
+
+### Avoid `npm run build` During Regular Development
+
+- HMR already rebuilds the desktop app—running `npm run build` will nuke the dev server and slow everyone down. Only build when explicitly requested (e.g., validating a production artifact).
+- Normal workflow: edit code → let HMR reload → test in the running Electron window. If a build is required, the user will call it out.
+
+### E2E Suites Exercise Real Servers
+
+- Playwright/Jest suites under `tests/e2e` launch the full Electron + remote access stack. Never stub or mock those flows; they must hit `http://localhost:<REMOTE_ACCESS_PORT>` just like production.
+- When adding scenarios for remote chat or SSE streams, gate test-only tweaks behind env vars (e.g., `AGLIT_ALLOW_LOCAL_REMOTE_CHAT=1`) instead of branching code paths.
+- For terminal stream coverage use `npx playwright test tests/e2e/remote-chat-terminal-stream.spec.ts`. The harness already spoofs Cloudflare requirements; don’t add shortcuts in the app itself.
+
+### MCP Stdio Server Architecture
+
+- `packages/desktop-app/api/src/standalone/mcp-stdio-server.ts` is a thin HTTP bridge. It never initializes services locally; everything flows through the desktop app’s HTTP API (`http://localhost:49117`).
+- Removed “local service” modes—if you need new behavior, add an HTTP endpoint or tool and call it through the stdio bridge.
+- Data flow:
+
+```
+Claude/Qwen/Gemini client (stdio MCP protocol)
+      ↓
+Desktop MCP stdio server (HTTP client only)
+      ↓
+Desktop app HTTP API (agents, tools, remote access, etc.)
+      ↓
+Services + IPC Bridge (desktop capture, browser automation)
+```
+
+Keeping the server HTTP-only avoids double-initializing services and ensures stdio clients behave exactly like the desktop UI.

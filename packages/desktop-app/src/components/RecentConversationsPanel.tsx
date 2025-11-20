@@ -7,7 +7,9 @@ import {
   ClipboardCheck,
   FlaskConical,
   GitBranch,
+  Globe,
   MessageCircle,
+  Plug,
   Sparkles,
   StopCircle,
 } from 'lucide-react';
@@ -65,6 +67,52 @@ interface PendingApprovalRow {
   agentName: string;
   pausedAction: SessionPausedAction;
 }
+
+type ConversationChannel = 'remote-mcp' | 'public-chat' | 'local';
+
+const normalizeMetadataValue = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.toLowerCase() : undefined;
+};
+
+const resolveConversationChannel = (
+  metadata?: Record<string, any>,
+  activeEntry?: ActiveSessionEntry
+): ConversationChannel => {
+  const provider =
+    normalizeMetadataValue(metadata?.provider) ?? normalizeMetadataValue(activeEntry?.provider);
+  const mode = normalizeMetadataValue(metadata?.mode);
+  const source = normalizeMetadataValue(metadata?.source);
+
+  if (provider === 'remote-mcp' || mode === 'remote-mcp') {
+    return 'remote-mcp';
+  }
+
+  if (
+    provider === 'public-chat' ||
+    provider === 'remote-public-chat' ||
+    mode === 'public-chat' ||
+    source === 'public_chat'
+  ) {
+    return 'public-chat';
+  }
+
+  return 'local';
+};
+
+const renderChannelIcon = (channel: ConversationChannel, className: string): React.ReactElement => {
+  switch (channel) {
+    case 'remote-mcp':
+      return <Plug size={12} className={className} />;
+    case 'public-chat':
+      return <Globe size={12} className={className} />;
+    default:
+      return <MessageCircle size={12} className={className} />;
+  }
+};
 
 const RECENT_CONVERSATIONS_PAGE_SIZE = 20;
 const APPROVAL_PAGE_SIZE = 8;
@@ -289,11 +337,16 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             ? summary.lastActivity
             : new Date(summary.lastActivity),
       };
+      const historyMetadata =
+        summary && typeof summary === 'object'
+          ? ((summary as any).metadata as Record<string, any> | undefined)
+          : undefined;
       entries.set(summary.id, {
         summary: normalizedSummary,
         isActive: false,
         isSynthetic: false,
         source: 'history',
+        metadata: historyMetadata,
       });
     }
 
@@ -522,9 +575,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [pendingApprovals.length]);
 
   const handleStopAllSessions = React.useCallback(async () => {
-    const entries = streamingSessionEntries.filter(([, session]) =>
-      isSessionEntryActive(session)
-    );
+    const entries = streamingSessionEntries.filter(([, session]) => isSessionEntryActive(session));
     if (entries.length === 0) {
       setShowStopConfirm(false);
       return;
@@ -663,6 +714,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 metadata,
                 disabled,
               };
+              const channelType = resolveConversationChannel(metadata, activeEntry);
+              const defaultIcon = renderChannelIcon(
+                channelType,
+                'mt-0.5 flex-shrink-0 text-slate-400'
+              );
 
               return (
                 <button
@@ -700,7 +756,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           />
                         </div>
                       ) : (
-                        <MessageCircle size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
+                        defaultIcon
                       )}
                       <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
                         {summary.title || (isActive ? 'Active session' : 'Session')}

@@ -154,29 +154,30 @@ export class ProviderInvocationService {
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
 
-    const isNonInteractive = args.includes('--print');
-    if (child.stdin && isNonInteractive) {
-      // Write stdin content if provided (e.g., for Claude with stream-json images)
-      if (options.stdinContent) {
-        console.log(
-          `🖼️  [ProviderInvocationService] Writing stdin content (${options.stdinContent.length} bytes) to provider=${provider}, pid=${pid}`
-        );
-        console.log(
-          `[ProviderInvocationService] Stdin preview (first 500 chars):`,
-          options.stdinContent.substring(0, 500)
-        );
-        try {
-          child.stdin.write(options.stdinContent);
-          console.log(
-            `✅ [ProviderInvocationService] Stdin content written successfully to provider=${provider}`
-          );
-        } catch (error) {
-          console.error(`❌ [ProviderInvocationService] Failed to write stdin content:`, error);
-        }
-      }
-
+    const hasStdinPayload =
+      typeof options.stdinContent === 'string' && options.stdinContent.length > 0;
+    const isNonInteractive = args.includes('--print') || hasStdinPayload;
+    if (child.stdin && hasStdinPayload) {
       console.log(
-        `🔒 [ProviderInvocationService] Closing stdin for non-interactive --print mode (provider=${provider})`
+        `🖼️  [ProviderInvocationService] Writing stdin content (${options.stdinContent!.length} bytes) to provider=${provider}, pid=${pid}`
+      );
+      console.log(
+        `[ProviderInvocationService] Stdin preview (first 500 chars):`,
+        options.stdinContent!.substring(0, 500)
+      );
+      try {
+        child.stdin.write(options.stdinContent!);
+        console.log(
+          `✅ [ProviderInvocationService] Stdin content written successfully to provider=${provider}`
+        );
+      } catch (error) {
+        console.error(`❌ [ProviderInvocationService] Failed to write stdin content:`, error);
+      }
+    }
+
+    if (child.stdin && isNonInteractive) {
+      console.log(
+        `🔒 [ProviderInvocationService] Closing stdin for non-interactive provider=${provider} (isNonInteractive=${isNonInteractive})`
       );
       child.stdin.end();
     }

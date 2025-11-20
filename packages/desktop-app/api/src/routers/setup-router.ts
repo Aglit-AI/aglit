@@ -981,24 +981,28 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
     console.log(`📺 [Setup] Client connected to terminal stream: ${terminalId}`);
 
     // Subscribe to terminal output
-    const unsubscribe = activeTerminalService.addStreamSubscriber(
+    const encodeChunk = (value: string): string => Buffer.from(value, 'utf8').toString('base64');
+
+    let rawSequence = 0;
+    const unsubscribe = activeTerminalService.addRawStreamSubscriber(
       terminalId,
-      terminalId, // sessionId same as terminalId for standalone terminals
-      payload => {
-        // Send chunk as SSE event
+      chunk => {
         try {
+          const data = chunk && chunk.length > 0 ? encodeChunk(chunk) : '';
+          rawSequence += 1;
           res.write(
             `data: ${JSON.stringify({
               type: 'data',
-              data: payload.chunk,
-              sequence: payload.sequence,
+              data,
+              encoding: 'base64',
+              sequence: rawSequence,
             })}\n\n`
           );
         } catch (error) {
           console.warn(`⚠️ [Setup] Failed to write terminal chunk to SSE stream:`, error);
         }
       },
-      { replayBacklog: true } // Replay existing content to new connections
+      { replayBacklog: true }
     );
 
     // Handle client disconnect

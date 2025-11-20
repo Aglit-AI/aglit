@@ -3,11 +3,11 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
-import { PathManager } from '../../../../../utils/path-manager';
-import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { TerminalSecurityOptions, TerminalService } from '../../../../core/terminal-service';
-import { ToolExecutionContext } from '../../../tool-provider-types';
-import { resolveTerminalIdSelection } from '../../terminal/terminal-history-service';
+import { PathManager } from '../../../../utils/path-manager';
+import { FileStorageManager } from '../../../core/file-storage-manager';
+import { TerminalSecurityOptions, TerminalService } from '../../../core/terminal-service';
+import { ToolExecutionContext } from '../../tool-provider-types';
+import { resolveTerminalIdSelection } from '../terminal/terminal-history-service';
 
 export interface TerminalResolutionResult {
   sessionId: string;
@@ -55,6 +55,10 @@ export async function ensureTerminalSessionForFileOps(
     resolvedTerminalId = autoTerminalId;
   }
 
+  if (!resolvedTerminalId) {
+    throw new Error('Failed to resolve terminal session for file operations');
+  }
+
   const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
   sessionId = resolvedSessionId;
 
@@ -83,9 +87,9 @@ export function normalizeInputPath(filePath: string): string {
     return String(filePath ?? '');
   }
 
-  let candidate = filePath.trim();
+  const candidate = filePath.trim();
   if (!candidate) {
-    return candidate;
+    return '';
   }
 
   if (candidate.startsWith('aglit-session://')) {
@@ -325,7 +329,9 @@ export async function persistFilePreviewAsset(params: {
 }> {
   const { sourcePath, agentId, sessionId, subdirectory } = params;
   const targetSegments = ['agents', agentId, 'sessions', sessionId];
-  const relativeSegments = (subdirectory ? subdirectory.split('/') : ['terminal', 'shared-files']).filter(Boolean);
+  const relativeSegments = (
+    subdirectory ? subdirectory.split('/') : ['terminal', 'shared-files']
+  ).filter(Boolean);
   const fullSegments = [...targetSegments, ...relativeSegments];
   const targetDir = storageManager.getFullFilePath(fullSegments, { ensureDirectory: true });
   await fs.promises.mkdir(targetDir, { recursive: true });

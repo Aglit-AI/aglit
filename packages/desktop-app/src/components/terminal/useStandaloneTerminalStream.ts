@@ -60,6 +60,41 @@ export function useStandaloneTerminalStream({
   const [lastChunk, setLastChunk] = useState<string | null>(null);
   const [lastChunkRevision, setLastChunkRevision] = useState(0);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const textDecoderRef = useRef<TextDecoder | null>(null);
+
+  const decodeChunk = useCallback((value: unknown, encoding?: string | null): string | null => {
+    if (typeof value !== 'string' || value.length === 0) {
+      return typeof value === 'string' ? value : null;
+    }
+
+    if (encoding !== 'base64') {
+      return value;
+    }
+
+    try {
+      const decoder =
+        textDecoderRef.current ??
+        new TextDecoder('utf-8', {
+          fatal: false,
+          ignoreBOM: true,
+        });
+      textDecoderRef.current = decoder;
+
+      if (typeof window !== 'undefined' && typeof window.atob === 'function') {
+        const binary = window.atob(value);
+        const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+        return decoder.decode(bytes);
+      }
+
+      // Fallback for environments without atob (tests)
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const buffer = typeof Buffer !== 'undefined' ? Buffer.from(value, 'base64') : null;
+      return buffer ? buffer.toString('utf-8') : value;
+    } catch (error) {
+      console.warn('[useStandaloneTerminalStream] Failed to decode terminal chunk:', error);
+      return null;
+    }
+  }, []);
 
   // Connect to SSE stream
   useEffect(() => {
@@ -90,7 +125,7 @@ export function useStandaloneTerminalStream({
         if (message.type === 'connected') {
           console.log(`[useStandaloneTerminalStream] Terminal connected: ${message.terminalId}`);
         } else if (message.type === 'data') {
-          const chunk = message.data;
+          const chunk = decodeChunk(message.data, message.encoding);
           if (chunk && typeof chunk === 'string') {
             setLastChunk(chunk);
             setLastChunkRevision(prev => prev + 1);
