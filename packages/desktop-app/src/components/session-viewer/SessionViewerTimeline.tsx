@@ -40,6 +40,35 @@ import {
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
 
+const hasRenderableContent = (content: unknown): boolean => {
+  if (typeof content === 'string') {
+    return content.trim().length > 0;
+  }
+  if (Array.isArray(content)) {
+    return content.some(entry => hasRenderableContent(entry));
+  }
+  if (content && typeof content === 'object') {
+    const record = content as Record<string, unknown>;
+    if (typeof record.text === 'string' && record.text.trim().length > 0) {
+      return true;
+    }
+    if (typeof record.content === 'string' && record.content.trim().length > 0) {
+      return true;
+    }
+    if (Array.isArray(record.content)) {
+      return hasRenderableContent(record.content);
+    }
+    if (Array.isArray(record.delta)) {
+      return hasRenderableContent(record.delta);
+    }
+    if (record.message) {
+      return hasRenderableContent(record.message);
+    }
+    return false;
+  }
+  return false;
+};
+
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   const lines: string[] = [];
 
@@ -652,8 +681,9 @@ const MessageItem = memo(
         : String(message.timestamp);
     const messageKey = `${timestamp}-${index}`;
     const messageText = typeof message.content === 'string' ? message.content : '';
-    const messageHasContent = messageText.trim().length > 0;
-    const assistantToolPlaceholder = isAssistantMessage && tools.length > 0 && !messageHasContent;
+    const messageHasRenderableContent = hasRenderableContent((message as any)?.content);
+    const assistantToolPlaceholder =
+      isAssistantMessage && tools.length > 0 && !messageHasRenderableContent;
     const userLines =
       isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
     const totalUserLines = userLines.length;
@@ -936,6 +966,26 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
         .filter((phrase): phrase is string => Boolean(phrase)),
     [examplePhrases]
   );
+
+  const hasAssistantToolPlaceholder = useMemo(() => {
+    return items.some(item => {
+      if (item.type !== 'message') {
+        return false;
+      }
+      const data = item.data as SessionConversation['messages'][number];
+      if (!data || data.role !== 'assistant') {
+        return false;
+      }
+      const tools = Array.isArray((data as any)?.tools) ? ((data as any).tools as unknown[]) : [];
+      if (tools.length === 0) {
+        return false;
+      }
+      return !hasRenderableContent((data as any)?.content);
+    });
+  }, [items]);
+
+  const showStreamingBanner =
+    items.length > 0 && isStreaming && !pendingToolApproval && !hasAssistantToolPlaceholder;
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const examplePhraseCount = trimmedExamplePhrases.length;
@@ -2674,34 +2724,33 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       return null;
     })();
 
-    const thinkingBanner =
-      isStreaming && !pendingToolApproval ? (
-        <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
-          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-            <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
-              <Bot size={14} className="text-emerald-400" />
-              <span className="text-xs font-semibold uppercase text-emerald-300">
-                {derivedAgentName}
-              </span>
-              <span className="text-xs text-emerald-200/80">thinking…</span>
-              <span className="ml-auto flex gap-1">
-                <span
-                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                  style={{ animationDelay: '0ms' }}
-                />
-                <span
-                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                  style={{ animationDelay: '150ms' }}
-                />
-                <span
-                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                  style={{ animationDelay: '300ms' }}
-                />
-              </span>
-            </div>
+    const thinkingBanner = showStreamingBanner ? (
+      <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
+        <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+          <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+            <Bot size={14} className="text-emerald-400" />
+            <span className="text-xs font-semibold uppercase text-emerald-300">
+              {derivedAgentName}
+            </span>
+            <span className="text-xs text-emerald-200/80">thinking…</span>
+            <span className="ml-auto flex gap-1">
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '0ms' }}
+              />
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '150ms' }}
+              />
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '300ms' }}
+              />
+            </span>
           </div>
         </div>
-      ) : null;
+      </div>
+    ) : null;
 
     return (
       <div className="flex flex-1 min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain px-4 py-6 text-center text-slate-300 sm:px-6">
@@ -2837,7 +2886,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
               </div>
             );
           })}
-          {isStreaming && !pendingToolApproval ? (
+          {showStreamingBanner ? (
             <div className="px-1 pb-6 sm:px-3">
               <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/80 px-4 py-4 shadow-[0_10px_28px_rgba(15,23,42,0.35)]">
                 <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
