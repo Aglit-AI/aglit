@@ -17,7 +17,7 @@ import {
   inferMimeTypeFromPath,
   isBinaryFilePath,
   normalizeInputPath,
-} from '../../file/tools/file-tool-utils';
+} from '../../file/file-tool-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 

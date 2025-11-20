@@ -63,16 +63,7 @@ import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
 import { VersionsTab } from './tabs/VersionsTab';
 import { CustomToolType, ToolFormErrors, ToolFormState, ToolListItem, ToolMetaInfo } from './types';
-import {
-  CustomToolApiModel,
-  createDraftTool,
-  extractTestPayload,
-  mapBuiltinTool,
-  mapCustomTool,
-  sortTools,
-  toolToFormState,
-  validateFormState,
-} from './utils';
+import { CustomToolApiModel, ToolBuilderService } from './tool-builder-service';
 
 type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -1627,7 +1618,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
       const builtinTools: ExtendedToolListItem[] = (data.tools || []).map((tool: any) =>
         createExtendedTool(
-          mapBuiltinTool(tool),
+          ToolBuilderService.mapBuiltinTool(tool),
           {
             createdAt: tool.createdAt || new Date().toISOString(),
             isActive: false,
@@ -1641,7 +1632,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const customTools: ExtendedToolListItem[] = (data.customTools || []).map(
         (entry: CustomToolApiModel) =>
           createExtendedTool(
-            mapCustomTool(entry),
+            ToolBuilderService.mapCustomTool(entry),
             {
               createdAt: entry.createdAt || new Date().toISOString(),
               isActive: false,
@@ -1653,7 +1644,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           )
       );
 
-      const combined = [...customTools, ...builtinTools].sort(sortTools);
+      const combined = [...customTools, ...builtinTools].sort(ToolBuilderService.sortTools);
 
       setTools(combined);
       setLoading(false);
@@ -1728,7 +1719,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setDetailsSaveStatus('idle');
 
     if (selectedTool.isCustom) {
-      const { form, meta } = toolToFormState(selectedTool);
+      const { form, meta } = ToolBuilderService.toolToFormState(selectedTool);
       let activeForm: ToolFormState = form;
 
       if (typeof window !== 'undefined') {
@@ -2142,7 +2133,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     // Create a new tool immediately with default values - no more drafts!
     const defaultCategory = resolveDefaultCategoryForPage(category);
     const draftType: CustomToolType = category === 'browser' ? 'browser' : 'code';
-    const { form } = createDraftTool(draftType, defaultCategory);
+    const { form } = ToolBuilderService.createDraftTool(draftType, defaultCategory);
     const defaultName = buildDefaultToolName();
     form.name = defaultName;
     form.category = defaultCategory;
@@ -2185,7 +2176,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       });
       console.log('[handleCreateTool] Received response:', data);
 
-      const savedTool = mapCustomTool(data as CustomToolApiModel);
+      const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
       console.log('[handleCreateTool] Mapped tool:', savedTool);
 
       const metadataSessionId =
@@ -2215,13 +2206,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       console.log('[handleCreateTool] Adding tool to state:', extendedSavedTool);
       setTools(prev => {
         console.log('[handleCreateTool] Previous tools:', prev.length);
-        const newTools = [extendedSavedTool, ...prev].sort(sortTools);
+        const newTools = [extendedSavedTool, ...prev].sort(ToolBuilderService.sortTools);
         console.log('[handleCreateTool] New tools:', newTools.length);
         return newTools;
       });
       setSelectedToolId(extendedSavedTool.id);
 
-      const { form: savedForm, meta } = toolToFormState(savedTool);
+      const { form: savedForm, meta } = ToolBuilderService.toolToFormState(savedTool);
       setFormState(savedForm);
       setInitialFormState(savedForm);
       setCurrentMeta(meta);
@@ -2296,7 +2287,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     };
 
     // Validate and get schemas
-    const { inputSchema, outputSchema, testCases, maxTimeout } = validateFormState(clonedForm);
+    const { inputSchema, outputSchema, testCases, maxTimeout } = ToolBuilderService.validateFormState(clonedForm);
 
     const payload = buildSavePayload(
       clonedForm,
@@ -2316,7 +2307,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         body: payload,
       });
 
-      const savedTool = mapCustomTool(data as CustomToolApiModel);
+      const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
       const clonedTimestamp = data.createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
@@ -2330,10 +2321,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         clonedTimestamp
       );
 
-      setTools(prev => [extendedSavedTool, ...prev].sort(sortTools));
+      setTools(prev => [extendedSavedTool, ...prev].sort(ToolBuilderService.sortTools));
       setSelectedToolId(extendedSavedTool.id);
 
-      const { form: savedForm, meta } = toolToFormState(savedTool);
+      const { form: savedForm, meta } = ToolBuilderService.toolToFormState(savedTool);
       setFormState(savedForm);
       setInitialFormState(savedForm);
       setCurrentMeta(meta);
@@ -2364,7 +2355,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     const { errors, inputSchema, outputSchema, testCases, maxTimeout } =
-      validateFormState(formState);
+      ToolBuilderService.validateFormState(formState);
 
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
@@ -2420,7 +2411,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         },
       });
 
-      const savedTool = mapCustomTool(data as CustomToolApiModel);
+      const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
       const savedTimestamp = data.createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
@@ -2435,11 +2426,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       );
 
       setTools(prev =>
-        prev.map(tool => (tool.id === selectedTool.id ? extendedSavedTool : tool)).sort(sortTools)
+        prev.map(tool => (tool.id === selectedTool.id ? extendedSavedTool : tool)).sort(ToolBuilderService.sortTools)
       );
       setSelectedToolId(extendedSavedTool.id);
 
-      const { form, meta } = toolToFormState(savedTool);
+      const { form, meta } = ToolBuilderService.toolToFormState(savedTool);
       const updatedForm: ToolFormState = {
         ...form,
         type: formState.type,
@@ -2509,7 +2500,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setTestResult(null);
 
     try {
-      const payload = extractTestPayload(formState);
+      const payload = ToolBuilderService.extractTestPayload(formState);
       // Use root agent to execute the tool instead of separate test endpoint
       // Root Agent ID: root-agent
       const data = await api.call({

@@ -359,7 +359,7 @@ export class AppClickTool extends BaseDesktopTool {
       if (context?.agentId && context?.sessionId && bundleId && windowId !== undefined) {
         try {
           const { deriveDesktopStreamId } = await import(
-            '../../../../provider/utils/tool-event-utils'
+            '../../../../provider/utils/tool-event-service'
           );
           const streamId = deriveDesktopStreamId(context.sessionId, {
             bundleId,

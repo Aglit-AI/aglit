@@ -68,6 +68,28 @@ class MCPRouterManager {
 
 const mcpRouterManager = new MCPRouterManager();
 
+const getRemoteAccessService = (): RemoteAccessService | null => {
+  try {
+    return container.resolve<RemoteAccessService>('RemoteAccessService');
+  } catch {
+    return null;
+  }
+};
+
+const respondGatewayInitializing = (res: any): boolean => {
+  const remoteAccessService = getRemoteAccessService();
+  if (remoteAccessService && !remoteAccessService.isRemoteGatewayReady()) {
+    res.set('Retry-After', '5');
+    res.status(503).json({
+      error: 'remote_gateway_initializing',
+      message: 'Remote MCP gateway is restarting. Please retry in a few seconds.',
+    });
+    return true;
+  }
+
+  return false;
+};
+
 export function getMCPRouterManager(): MCPRouterManager {
   return mcpRouterManager;
 }
@@ -102,12 +124,19 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
         return next();
       }
 
+      if (respondGatewayInitializing(res)) {
+        return;
+      }
+
       const agentId = req.resolvedAgent?.agentId;
       if (!agentId) {
         return next();
       }
 
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const remoteAccessService = getRemoteAccessService();
+      if (!remoteAccessService) {
+        return next();
+      }
       const handled = await remoteAccessService.handleOAuthRequest(agentId, req, res, next);
       if (!handled) {
         next();
@@ -180,6 +209,10 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
         return next(securityError);
       }
 
+      if (respondGatewayInitializing(res)) {
+        return;
+      }
+
       const agentId = req.agentId;
       if (!agentId) {
         return res.status(400).json({ error: 'Agent ID not resolved' });
@@ -188,7 +221,13 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
       // For the actual OAuth endpoints (/authorize, /token, /register, /revoke)
       // we still allow RemoteAccessService to handle browser/flow details.
       if (oauthPathMatchers.some(matcher => matcher(normalizedPath))) {
-        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const remoteAccessService = getRemoteAccessService();
+        if (!remoteAccessService) {
+          return res.status(503).json({
+            error: 'remote_gateway_unavailable',
+            message: 'Remote MCP gateway is not available on this host.',
+          });
+        }
         const handled = await remoteAccessService.handleOAuthRequest(agentId, req, res, next);
         if (handled) {
           return;

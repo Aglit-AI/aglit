@@ -1,9 +1,11 @@
 import * as crypto from 'crypto';
 
 /**
- * Cryptographic utility functions
+ * Centralized helper for crypto key derivation + validation logic.
+ * We keep this as a service instead of a generic util module so that
+ * future key management behaviours are all routed through the same API.
  */
-export class CryptoUtils {
+export class CryptoKeyService {
   /**
    * Generate subdomain hash from public key + agent ID for unique per-agent subdomains
    */

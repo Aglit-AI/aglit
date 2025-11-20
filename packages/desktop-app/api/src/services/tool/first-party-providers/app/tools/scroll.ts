@@ -174,7 +174,7 @@ export class AppScrollTool extends BaseDesktopTool {
 
           if (frontmostWindow) {
             const { deriveDesktopStreamId } = await import(
-              '../../../../provider/utils/tool-event-utils'
+              '../../../../provider/utils/tool-event-service'
             );
             const streamId = deriveDesktopStreamId(context.sessionId, {
               bundleId,

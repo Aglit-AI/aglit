@@ -7,7 +7,6 @@ import { Server, Sparkles, Terminal } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
-import { TerminalStreamView } from '../../../../components/session-viewer/live-stream/TerminalStreamView';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
@@ -44,6 +43,7 @@ interface InstallationInfoResponse {
     nodeExecutablePath?: string | null;
     claudeCliPath?: string | null;
     codexCliPath?: string | null;
+    geminiCliPath?: string | null;
     qwenCliPath?: string | null;
     environment?: Record<string, string | null>;
   };
@@ -60,7 +60,7 @@ const TerminalPreview = ({ commands, loading, emptyMessage }: TerminalPreviewPro
     if (!commands.length) {
       return '';
     }
-    return commands.map(cmd => `$ ${cmd}`).join('\n') + '\n';
+    return commands.map(cmd => `$ ${cmd}`).join('\n');
   }, [commands]);
 
   if (!commands.length) {
@@ -72,14 +72,9 @@ const TerminalPreview = ({ commands, loading, emptyMessage }: TerminalPreviewPro
   }
 
   return (
-    <TerminalStreamView
-      content={content}
-      showHeader
-      title="Terminal"
-      interactive={false}
-      autoScroll={false}
-      variant="full"
-    />
+    <div className="rounded-xl border border-slate-700/70 bg-slate-950/80 px-3 py-3 font-mono text-xs text-slate-100 whitespace-pre-wrap break-words">
+      {content}
+    </div>
   );
 };
 
@@ -91,13 +86,14 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   type ConfigStatus = 'idle' | 'configuring' | 'success' | 'error';
 
   // Types for providers that support terminal launching
-  type CLILaunchProvider = 'claude-code' | 'codex' | 'qwen-code';
+  type CLILaunchProvider = 'claude-code' | 'codex' | 'gemini-code' | 'qwen-code';
 
   const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<ConfigStatus>('idle');
   const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<ConfigStatus>('idle');
   const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<ConfigStatus>('idle');
   const [chatgptConfigStatus, setChatgptConfigStatus] = useState<ConfigStatus>('idle');
   const [codexConfigStatus, setCodexConfigStatus] = useState<ConfigStatus>('idle');
+  const [geminiCodeConfigStatus, setGeminiCodeConfigStatus] = useState<ConfigStatus>('idle');
   const [qwenCodeConfigStatus, setQwenCodeConfigStatus] = useState<ConfigStatus>('idle');
   const [localInstructions, setLocalInstructions] = useState<string>('');
 
@@ -106,6 +102,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const [nodeExecutablePath, setNodeExecutablePath] = useState<string | null>(null);
   const [claudeCliPath, setClaudeCliPath] = useState<string | null>(null);
   const [codexCliPath, setCodexCliPath] = useState<string | null>(null);
+  const [geminiCliPath, setGeminiCliPath] = useState<string | null>(null);
   const [qwenCliPath, setQwenCliPath] = useState<string | null>(null);
   const [installationInfoLoading, setInstallationInfoLoading] = useState(true);
 
@@ -189,7 +186,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   }, [agent.id]);
 
   const launchConnectorTerminal = useCallback(
-    async (provider: 'claude-code' | 'codex' | 'qwen-code') => {
+    async (provider: 'claude-code' | 'codex' | 'gemini-code' | 'qwen-code') => {
       let setStatus;
       switch (provider) {
         case 'claude-code':
@@ -197,6 +194,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
           break;
         case 'codex':
           setStatus = setCodexConfigStatus;
+          break;
+        case 'gemini-code':
+          setStatus = setGeminiCodeConfigStatus;
           break;
         case 'qwen-code':
           setStatus = setQwenCodeConfigStatus;
@@ -256,6 +256,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     void launchConnectorTerminal('codex');
   }, [launchConnectorTerminal]);
 
+  const handleEnableForGeminiCode = useCallback(() => {
+    void launchConnectorTerminal('gemini-code');
+  }, [launchConnectorTerminal]);
+
   const handleEnableForQwenCode = useCallback(() => {
     void launchConnectorTerminal('qwen-code');
   }, [launchConnectorTerminal]);
@@ -281,6 +285,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
           setNodeExecutablePath(response.installation.nodeExecutablePath ?? null);
           setClaudeCliPath(response.installation.claudeCliPath ?? null);
           setCodexCliPath(response.installation.codexCliPath ?? null);
+          setGeminiCliPath(response.installation.geminiCliPath ?? null);
           setQwenCliPath(response.installation.qwenCliPath ?? null);
         } else {
           setMcpStandalonePath(null);
@@ -288,6 +293,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
           setNodeExecutablePath(null);
           setClaudeCliPath(null);
           setCodexCliPath(null);
+          setGeminiCliPath(null);
+          setQwenCliPath(null);
         }
       } catch (error) {
         if (!cancelled) {
@@ -300,6 +307,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
           setNodeExecutablePath(null);
           setClaudeCliPath(null);
           setCodexCliPath(null);
+          setGeminiCliPath(null);
+          setQwenCliPath(null);
         }
       } finally {
         if (!cancelled) {
@@ -480,6 +489,15 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
             className="w-5 h-5 rounded"
           />
         );
+      case 'gemini-code':
+      case 'gemini-web':
+        return (
+          <img
+            src={getAssetPath('google.png')}
+            alt={getProviderLabel(provider)}
+            className="w-5 h-5 rounded"
+          />
+        );
       case 'qwen-code':
         return (
           <img
@@ -511,6 +529,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return 'ChatGPT';
       case 'codex':
         return 'Codex';
+      case 'gemini-code':
+        return 'Gemini Code';
+      case 'gemini-web':
+        return 'Gemini Web';
       case 'qwen-code':
         return 'Qwen Code';
       case 'mcp':
@@ -532,6 +554,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return chatgptConfigStatus;
       case 'codex':
         return codexConfigStatus;
+      case 'gemini-code':
+        return geminiCodeConfigStatus;
       case 'qwen-code':
         return qwenCodeConfigStatus;
       case 'mcp':
@@ -552,6 +576,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return handleEnableForChatGPT;
       case 'codex':
         return handleEnableForCodex;
+      case 'gemini-code':
+        return handleEnableForGeminiCode;
       case 'qwen-code':
         return handleEnableForQwenCode;
       case 'mcp':
@@ -568,6 +594,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     'claude-web',
     'codex',
     'chatgpt',
+    'gemini-code',
     'qwen-code',
   ];
 
@@ -678,18 +705,20 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
       cliFallback: string
     ): string[] => {
       const resolvedNode = quoteForShell(nodePath, 'node');
-      const resolvedCli = quoteForShell(cliPath, cliFallback);
+      const resolvedCli = cliPath ? quoteForShell(cliPath) : null;
+      const fallbackCommand = quoteForShell(cliFallback, cliFallback);
+      const cliInvocation = resolvedCli ? `${resolvedNode} ${resolvedCli}` : fallbackCommand;
       const resolvedServer = quoteForShell(serverName);
       const resolvedMcp = quoteForShell(mcpStandalonePath, '<path-to-standalone>');
       const resolvedAgent = quoteForShell(agentIdentifier);
 
-      if (!resolvedServer || !resolvedMcp || !resolvedAgent) {
+      if (!resolvedServer || !resolvedMcp || !resolvedAgent || !cliInvocation) {
         return [];
       }
 
-      const removeCmd = `${resolvedNode} ${resolvedCli} mcp remove ${resolvedServer}`;
-      const addCmd = `${resolvedNode} ${resolvedCli} mcp add ${resolvedServer} ${resolvedNode} -- ${resolvedMcp} --agent-id ${resolvedAgent}`;
-      const launchCmd = `${resolvedNode} ${resolvedCli}`;
+      const removeCmd = `${cliInvocation} mcp remove ${resolvedServer}`;
+      const addCmd = `${cliInvocation} mcp add ${resolvedServer} ${resolvedNode} -- ${resolvedMcp} --agent-id ${resolvedAgent}`;
+      const launchCmd = cliInvocation;
       return [removeCmd, addCmd, launchCmd];
     },
     [mcpStandalonePath, quoteForShell]
@@ -702,6 +731,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const codexCliCommands = useMemo(() => {
     return buildCliCommands(codexCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'codex');
   }, [agent.id, buildCliCommands, codexCliPath, nodeExecutablePath, stdioServerKey]);
+
+  const geminiCliCommands = useMemo(() => {
+    return buildCliCommands(geminiCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'gemini');
+  }, [agent.id, buildCliCommands, geminiCliPath, nodeExecutablePath, stdioServerKey]);
 
   const qwenCliCommands = useMemo(() => {
     return buildCliCommands(qwenCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'qwen');
@@ -730,10 +763,24 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         [mcpStandalonePath, formatPathForDisplay(mcpStandalonePath)],
       ];
 
-      if (provider === 'claude') {
-        replacements.push([claudeCliPath, 'claude']);
-      } else {
-        replacements.push([codexCliPath, 'codex']);
+      const providerMap: Partial<
+        Record<
+          Provider,
+          {
+            path: string | null;
+            label: string;
+          }
+        >
+      > = {
+        claude: { path: claudeCliPath, label: 'claude' },
+        codex: { path: codexCliPath, label: 'codex' },
+        gemini: { path: geminiCliPath, label: 'gemini' },
+        qwen: { path: qwenCliPath, label: 'qwen' },
+      };
+
+      const providerInfo = providerMap[provider];
+      if (providerInfo) {
+        replacements.push([providerInfo.path, providerInfo.label]);
       }
 
       const applyReplacements = (input: string): string => {
@@ -746,11 +793,26 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         }, input);
       };
 
+      const cliNames = Object.values(providerMap)
+        .map(info => info?.label)
+        .filter((label): label is string => Boolean(label));
+      const cliRegex = cliNames.length
+        ? new RegExp(`^node\\s+(${cliNames.join('|')})(\\b|\\s)`)
+        : null;
+
       return commands
         .map(command => applyReplacements(command).replace(/\\"/g, '"'))
-        .map(cmd => cmd.replace(/^node\s+(claude|codex|qwen)(\b|\s)/, '$1$2'));
+        .map(cmd => (cliRegex ? cmd.replace(cliRegex, '$1$2') : cmd));
     },
-    [claudeCliPath, codexCliPath, formatPathForDisplay, mcpStandalonePath, nodeExecutablePath]
+    [
+      claudeCliPath,
+      codexCliPath,
+      formatPathForDisplay,
+      geminiCliPath,
+      mcpStandalonePath,
+      nodeExecutablePath,
+      qwenCliPath,
+    ]
   );
 
   const claudeDisplayCommands = useMemo(() => {
@@ -760,6 +822,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const codexDisplayCommands = useMemo(() => {
     return sanitizeCommands(codexCliCommands, 'codex');
   }, [codexCliCommands, sanitizeCommands]);
+
+  const geminiDisplayCommands = useMemo(() => {
+    return sanitizeCommands(geminiCliCommands, 'gemini');
+  }, [geminiCliCommands, sanitizeCommands]);
 
   const qwenDisplayCommands = useMemo(() => {
     return sanitizeCommands(qwenCliCommands, 'qwen');
@@ -1318,6 +1384,83 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                     disabled={
                       getProviderStatus(activeProvider) === 'configuring' ||
                       codexCliCommands.length === 0
+                    }
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>
+                      {getProviderStatus(activeProvider) === 'configuring' && 'Enabling…'}
+                      {getProviderStatus(activeProvider) === 'success' && '✅ MCP Enabled'}
+                      {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                      {getProviderStatus(activeProvider) === 'idle' && 'Enable MCP Server'}
+                    </span>
+                  </GradientButton>
+                </div>
+              </div>
+            )}
+
+            {activeProvider === 'gemini-code' && (
+              <div>
+                <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
+                  <p className="font-medium">Setup Instructions:</p>
+                  <ol className="list-decimal list-inside space-y-1 ml-2">
+                    <li>
+                      Review the commands below. They remove any existing server and add this agent.
+                    </li>
+                    <li>
+                      Click Launch to open a terminal that executes them and then starts the Gemini
+                      CLI.
+                    </li>
+                    <li>Copy them if you want to perform the steps manually.</li>
+                  </ol>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                      Commands we run
+                    </span>
+                    <button
+                      onClick={() =>
+                        geminiDisplayCommands.length &&
+                        copyToClipboard(geminiDisplayCommands.join('\n'))
+                      }
+                      className={`ml-2 p-2 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${geminiDisplayCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
+                      title="Copy commands"
+                      disabled={!geminiDisplayCommands.length}
+                    >
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                  <TerminalPreview
+                    commands={geminiDisplayCommands}
+                    loading={installationInfoLoading}
+                    emptyMessage={
+                      'Unable to locate the packaged Gemini CLI. We will fall back to the global `gemini` binary if available.'
+                    }
+                  />
+                </div>
+
+                <br />
+
+                <div className="flex justify-end">
+                  <GradientButton
+                    variant="primary"
+                    onClick={getProviderHandler(activeProvider)}
+                    disabled={
+                      getProviderStatus(activeProvider) === 'configuring' ||
+                      geminiCliCommands.length === 0
                     }
                   >
                     <Sparkles className="h-4 w-4" />

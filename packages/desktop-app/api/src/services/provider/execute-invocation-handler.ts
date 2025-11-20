@@ -10,11 +10,11 @@ import type { StreamStateRepository } from '../live-stream/stream-state-reposito
 import { ChatContextBuilder } from '../session/chat-context-builder';
 import type { AdapterInvocationContext } from './adapters/base-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
-import { stripAnsi } from './utils/ansi-utils';
+import { stripAnsi } from './utils/ansi-service';
 
 import { PathManager } from '../../utils/path-manager';
-import { appendSessionContext, readSessionConfig } from '../../utils/session-config-utils';
-import { buildSystemPromptWithAssets } from '../agent/agent-asset-utils';
+import { appendSessionContext, readSessionConfig } from '../sessions-service';
+import { buildSystemPromptWithAssets } from '../agent/agent-asset-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';

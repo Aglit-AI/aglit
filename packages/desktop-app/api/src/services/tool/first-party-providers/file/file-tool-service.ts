@@ -7,7 +7,7 @@ import { PathManager } from '../../../../../utils/path-manager';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TerminalSecurityOptions, TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { resolveTerminalIdSelection } from '../../terminal/terminal-history-utils';
+import { resolveTerminalIdSelection } from '../../terminal/terminal-history-service';
 
 export interface TerminalResolutionResult {
   sessionId: string;

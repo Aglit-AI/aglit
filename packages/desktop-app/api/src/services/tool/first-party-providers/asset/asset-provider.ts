@@ -13,7 +13,7 @@ import {
   findAssetInAgent,
   getAssetCacheDirectory,
   resolveAssetUri,
-} from '../../../agent/agent-asset-utils';
+} from '../../../agent/agent-asset-service';
 import { PdfConversionService } from '../../../asset/pdf-conversion-service';
 import { ImageAnnotator, BoundingBox } from '../../../../utils/image-annotator';
 import { FileStorageManager } from '../../../core/file-storage-manager';

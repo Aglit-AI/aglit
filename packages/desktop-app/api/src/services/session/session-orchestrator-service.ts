@@ -11,9 +11,9 @@ import {
   TerminalSecuritySettings,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
-import { appendSessionContext, readSessionConfig } from '../../utils/session-config-utils';
+import { appendSessionContext, readSessionConfig } from '../sessions-service';
 
-import { buildSystemPromptWithAssets } from '../agent/agent-asset-utils';
+import { buildSystemPromptWithAssets } from '../agent/agent-asset-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentMemoryService } from '../agent/agent-memory-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';

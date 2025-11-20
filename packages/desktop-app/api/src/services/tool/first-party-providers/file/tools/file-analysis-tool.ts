@@ -14,7 +14,7 @@ import {
   SessionOrchestratorService,
 } from '../../../../session/session-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-utils';
+import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   ensureTerminalSessionForFileOps,
   formatFileSize,
@@ -23,7 +23,7 @@ import {
   isBinaryFilePath,
   normalizeInputPath,
   resolveAbsoluteFilePath,
-} from './file-tool-utils';
+} from '../file-tool-service';
 
 const MAX_EMBED_BYTES = 100 * 1024; // 100 KB hard cap per earlier guidance
 

@@ -5,7 +5,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
-} from '../terminal-history-utils';
+} from '../terminal-history-service';
 import {
   PTYTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,

@@ -9,7 +9,7 @@ import { ContainerRuntime } from '../services/core/container-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { sanitizeStreamId } from '../utils/stream-snapshot-utils';
+import { StreamSnapshotService } from '../services/live-stream/stream-snapshot-service';
 
 export interface TerminalProfileRouterDependencies {
   terminalProfileService: TerminalProfileService;
@@ -537,7 +537,7 @@ export function createTerminalProfileRouter(
       const sessionStats = deps.terminalService.getSessionStats(sessionId);
       logCheckpoint('session-stats-ready');
 
-      const streamId = sanitizeStreamId(session.terminalId);
+      const streamId = StreamSnapshotService.sanitizeStreamId(session.terminalId);
 
       res.json({
         success: true,

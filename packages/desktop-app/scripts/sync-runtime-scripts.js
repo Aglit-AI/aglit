@@ -51,6 +51,13 @@ const filesToCopy = [
   },
 ];
 
+const directoriesToCopy = [
+  {
+    source: path.join(projectRoot, 'node_modules', '@ffmpeg-installer'),
+    target: path.join(runtimeScriptsDir, 'node_modules', '@ffmpeg-installer'),
+  },
+];
+
 function ensureDir(dirPath) {
   if (!fs.existsSync(dirPath)) {
     fs.mkdirSync(dirPath, { recursive: true });
@@ -59,6 +66,10 @@ function ensureDir(dirPath) {
 
 function copyFile(source, target) {
   fs.copyFileSync(source, target);
+}
+
+function copyDirectory(source, target) {
+  fs.cpSync(source, target, { recursive: true });
 }
 
 function main() {
@@ -72,6 +83,16 @@ function main() {
 
     ensureDir(path.dirname(target));
     copyFile(source, target);
+  }
+
+  for (const { source, target } of directoriesToCopy) {
+    if (!fs.existsSync(source)) {
+      console.warn(`[sync-runtime-scripts] Skipping missing directory: ${source}`);
+      continue;
+    }
+
+    ensureDir(path.dirname(target));
+    copyDirectory(source, target);
   }
 }
 

@@ -4,7 +4,7 @@ import { SessionManager } from '../../../../core/session-manager';
 import { TerminalService } from '../../../../core/terminal-service';
 import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 
 @singleton()
 export class OpenTerminalTool {

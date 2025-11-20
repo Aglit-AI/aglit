@@ -22,12 +22,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
-import { remoteChatSecurity, userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
-import { buildPublicChatCookieOptions, sanitizeChatConfigForClient } from './routers/remote-access-chat-utils.js';
+import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
-import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
-import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { TerminalService } from './services/core/terminal-service.js';
@@ -245,7 +242,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         } else {
           res.clearCookie(
             PUBLIC_CHAT_SESSION_COOKIE,
-            buildPublicChatCookieOptions(req.get('Host') ?? undefined)
+            RemoteAccessChatPageService.buildPublicChatCookieOptions(req.get('Host') ?? undefined)
           );
         }
       }
@@ -290,7 +287,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
           remoteAccessSvc.revokePublicChatSession(agentId, sessionIdFromCookie);
           res.clearCookie(
             PUBLIC_CHAT_SESSION_COOKIE,
-            buildPublicChatCookieOptions(req.get('Host') ?? undefined)
+            RemoteAccessChatPageService.buildPublicChatCookieOptions(req.get('Host') ?? undefined)
           );
         }
 
@@ -308,6 +305,90 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       return res.status(500).json({
         error: 'Internal Server Error',
         message: 'Failed to validate API key',
+      });
+    }
+  };
+
+  const proxyRequestToChatWorker = async (req: any, res: any) => {
+    try {
+      const baseUrl = remoteAccessSvc.getRemoteChatWorkerBaseUrl();
+      const isReady = remoteAccessSvc.isRemoteChatWorkerReady();
+
+      if (!baseUrl || !isReady) {
+        res.set('Retry-After', '5');
+        res.status(503).json({
+          error: 'remote_chat_initializing',
+          message: 'Remote chat worker is restarting. Please retry shortly.',
+        });
+        return;
+      }
+
+      const targetUrl = new URL(req.originalUrl || req.url || '/', baseUrl);
+      const headers: Record<string, string> = {};
+
+      const forwardHeader = (key: string) => {
+        const value = req.headers[key];
+        if (typeof value === 'string') {
+          headers[key] = value;
+        }
+      };
+
+      forwardHeader('authorization');
+      forwardHeader('x-api-key');
+      forwardHeader('cookie');
+      forwardHeader('cf-access-authenticated-user-email');
+      forwardHeader('x-cloudflare-oauth-email');
+      forwardHeader('x-aglit-user-email');
+
+      if (typeof req.headers['content-type'] === 'string') {
+        headers['Content-Type'] = req.headers['content-type'];
+      }
+
+      const bodyAllowed = !['GET', 'HEAD'].includes(req.method);
+      const body = bodyAllowed
+        ? typeof req.body === 'string' || req.body instanceof Buffer
+          ? req.body
+          : req.body && Object.keys(req.body).length > 0
+            ? JSON.stringify(req.body)
+            : undefined
+        : undefined;
+
+      const response = await fetch(targetUrl.toString(), {
+        method: req.method,
+        headers,
+        body,
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        if (key.toLowerCase() === 'set-cookie') {
+          res.append('set-cookie', value);
+        } else {
+          res.setHeader(key, value);
+        }
+      });
+
+      if (response.status === 204 || req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      const contentType = response.headers.get('content-type');
+      if (contentType?.includes('application/json')) {
+        const payload = await response.json();
+        res.json(payload);
+      } else if (contentType?.startsWith('text/')) {
+        const text = await response.text();
+        res.send(text);
+      } else {
+        const buffer = await response.arrayBuffer();
+        res.end(Buffer.from(buffer));
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Remote chat proxy error:', error);
+      res.status(502).json({
+        error: 'remote_chat_proxy_error',
+        message: error instanceof Error ? error.message : 'Failed to proxy remote chat request',
       });
     }
   };
@@ -1391,240 +1472,12 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     })
   );
 
-  console.log('🔧 [RemoteAccess] Preparing remote chat routers...');
-  const {
-    staticRouter: publicChatStaticRouter,
-    apiRouter: publicChatApiRouter,
-  } = createRemoteAccessPublicChatRouters();
-  const {
-    staticRouter: userChatStaticRouter,
-    apiRouter: userChatApiRouter,
-  } = createRemoteAccessUserChatRouters();
+  const chatProxyPrefixes = ['/remote-access/public', '/remote-access/user', '/chats'];
+  chatProxyPrefixes.forEach(prefix => {
+    app.use(prefix, proxyRequestToChatWorker);
+  });
 
-  const attachAgentContextFromParams = (req: any, _res: any, next: NextFunction) => {
-    const { agentId, sessionId } = req.params ?? {};
-    if (agentId && typeof req.query.agentId !== 'string') {
-      req.query.agentId = String(agentId);
-    }
-    if (sessionId && typeof req.query.sessionId !== 'string') {
-      req.query.sessionId = String(sessionId);
-    }
-    next();
-  };
-
-  const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
-    const originalUrl = req.url;
-    req.url = '/';
-    ((publicChatStaticRouter as unknown) as {
-      handle: (request: any, response: any, callback: (error?: unknown) => void) => void;
-    }).handle(req, res, (err?: unknown) => {
-      req.url = originalUrl;
-      if (err) {
-        next(err as any);
-      }
-    });
-  };
-
-  console.log('🔧 [RemoteAccess] Mounting public remote chat endpoints...');
-  app.use('/remote-access/public/api', publicChatApiRouter);
-  app.use('/remote-access/public', publicChatStaticRouter);
-  console.log('✅ [RemoteAccess] Public chat routers mounted at /remote-access/public');
-  app.get('/chats', remoteChatSecurity, servePublicChatPage);
-
-  console.log('🔧 [RemoteAccess] Mounting user remote chat endpoints...');
-  app.use('/remote-access/user/api', userChatApiRouter);
-  app.use('/remote-access/user', userChatStaticRouter);
-  console.log('✅ [RemoteAccess] User chat routers mounted at /remote-access/user');
-
-  const serveUserChatPage = (req: any, res: any, next: NextFunction) => {
-    const originalUrl = req.url;
-    req.url = '/';
-    ((userChatStaticRouter as unknown) as {
-      handle: (request: any, response: any, callback: (error?: unknown) => void) => void;
-    }).handle(req, res, (err?: unknown) => {
-      req.url = originalUrl;
-      if (err) {
-        next(err as any);
-      }
-    });
-  };
-
-  app.get(
-    '/agents/:agentId/chats/:sessionId',
-    attachAgentContextFromParams,
-    userChatSecurity,
-    (req: any, res: any, next: NextFunction) => {
-      if (req.params?.sessionId && typeof req.query.sessionId !== 'string') {
-        req.query.sessionId = String(req.params.sessionId);
-      }
-      serveUserChatPage(req, res, next);
-    }
-  );
-
-  app.get(
-    '/agents/:agentId/chats',
-    attachAgentContextFromParams,
-    userChatSecurity,
-    serveUserChatPage
-  );
-
-  const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
-    const base = agent ?? {};
-    const resolveText = (input: unknown): string | null => {
-      if (typeof input !== 'string') {
-        return null;
-      }
-      const trimmed = input.trim();
-      return trimmed.length > 0 ? trimmed : null;
-    };
-
-    const exampleSource = Array.isArray(base.examplePhrases)
-      ? base.examplePhrases
-      : Array.isArray(base.example_phrases)
-        ? base.example_phrases
-        : [];
-
-    const examplePhrases = exampleSource
-      .map((entry: any) => {
-        if (!entry) {
-          return null;
-        }
-        if (typeof entry === 'string') {
-          const trimmed = entry.trim();
-          return trimmed ? { phrase: trimmed } : null;
-        }
-        if (typeof entry === 'object' && typeof entry.phrase === 'string') {
-          const trimmed = entry.phrase.trim();
-          if (!trimmed) {
-            return null;
-          }
-
-          // Preserve tags if they exist
-          const rawTags = entry.tags;
-          if (Array.isArray(rawTags)) {
-            const sanitizedTags = rawTags
-              .filter((tag: any): tag is string => typeof tag === 'string')
-              .map((tag: string) => tag.trim())
-              .filter(Boolean);
-
-            return sanitizedTags.length > 0 ? { phrase: trimmed, tags: sanitizedTags } : { phrase: trimmed };
-          }
-
-          return { phrase: trimmed };
-        }
-        return null;
-      })
-      .filter((value: any): value is { phrase: string; tags?: string[] } => Boolean(value?.phrase));
-
-    console.log('[RemoteAccessServer] sanitizeAgentForRemote example phrases:', {
-      agentId: fallbackId,
-      inputCount: exampleSource.length,
-      outputCount: examplePhrases.length,
-      phrases: examplePhrases,
-    });
-
-    const model =
-      typeof base.model === 'string' && base.model.trim().length > 0 ? base.model.trim() : null;
-    const provider =
-      typeof base.provider === 'string' && base.provider.trim().length > 0
-        ? base.provider.trim()
-        : null;
-
-    return {
-      id: typeof base.id === 'string' && base.id.trim().length > 0 ? base.id.trim() : fallbackId,
-      name: resolveText(base.name) ?? fallbackId,
-      shortDescription: resolveText(base.shortDescription),
-      description: resolveText(base.description),
-      examplePhrases,
-      toolIds: Array.isArray(base.toolIds) ? base.toolIds : [],
-      remotePublicChatEnabled:
-        typeof base.remotePublicChatEnabled === 'boolean'
-          ? base.remotePublicChatEnabled
-          : true,
-      ...(model ? { model } : {}),
-      ...(provider ? { provider } : {}),
-    };
-  };
-
-  const handleChatConfigRequest = async (req: any, res: any) => {
-    const { agentId } = req.params ?? {};
-    if (typeof agentId !== 'string' || agentId.trim().length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: 'agent_id_missing',
-        message: 'Agent ID is required',
-      });
-    }
-
-    try {
-      const config = await remoteAccessSvc.getChatConfig(agentId);
-      res.json({ success: true, config: sanitizeChatConfigForClient(config) });
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to load remote chat config:', error);
-      res.json({
-        success: false,
-        config: null,
-        error: error instanceof Error ? error.message : 'failed_to_load_chat_config',
-      });
-    }
-  };
-
-  app.get(
-    '/remote-access/public/api/agents/:agentId/chat-config',
-    remoteChatSecurity,
-    handleChatConfigRequest
-  );
-
-  app.get(
-    '/remote-access/user/api/agents/:agentId/chat-config',
-    userChatSecurity,
-    handleChatConfigRequest
-  );
-
-  const handleAgentMetadataRequest = async (req: any, res: any) => {
-    const { agentId } = req.params ?? {};
-    if (typeof agentId !== 'string' || agentId.trim().length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: 'agent_id_missing',
-        message: 'Agent ID is required',
-      });
-    }
-
-    try {
-      const agentRecord = await agentManagementSvc.getAgent(agentId);
-      if (!agentRecord) {
-        return res.status(404).json({
-          success: false,
-          error: 'agent_not_found',
-        });
-      }
-
-      res.json({
-        success: true,
-        agent: sanitizeAgentForRemote(agentRecord, agentId),
-      });
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to load agent metadata:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'failed_to_load_agent_metadata',
-      });
-    }
-  };
-
-  app.get(
-    '/remote-access/public/api/agents/:agentId',
-    remoteChatSecurity,
-    handleAgentMetadataRequest
-  );
-
-  app.get(
-    '/remote-access/user/api/agents/:agentId',
-    userChatSecurity,
-    handleAgentMetadataRequest
-  );
-
+  app.use('/agents/:agentId/chats', proxyRequestToChatWorker);
   console.log('🔧 [RemoteAccess] Mounting MCP router...');
   const mcpRouter = createRemoteAccessMcpRouter();
   app.use('/', mcpRouter);
@@ -1765,6 +1618,15 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
   const port = config.port || parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
   const host = config.host || process.env.SERVER_HOST || '0.0.0.0';
 
+  let remoteAccessSvc: RemoteAccessService | null = null;
+  try {
+    remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
+  } catch {
+    remoteAccessSvc = null;
+  }
+
+  remoteAccessSvc?.markRemoteGatewayReady('initializing');
+
   const app = createRemoteAccessServer(config);
 
   return new Promise<any>((resolve, reject) => {
@@ -1783,6 +1645,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       console.log(`🔒 MCP endpoints: http://${host}:${port}/ (via subdomain routing)`);
       console.log('⚠️  This server is exposed to the internet via Cloudflare tunnel');
       console.log('⏱️  Server timeouts disabled for SSE streaming support');
+      remoteAccessSvc?.markRemoteGatewayReady('ready');
       resolve(server);
     });
 

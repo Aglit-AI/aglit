@@ -11,7 +11,7 @@ import { BaseDesktopTool } from './base-desktop-tool';
 import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from './types';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
-import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
+import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 
 // Import desktop-level tools (not app-specific)

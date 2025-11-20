@@ -19,7 +19,7 @@ import {
 import { DEFAULT_PATHS } from './constants';
 import { DesktopWindow, DisplayInfo } from './types';
 import { ScreenVisionService, ScreenVisionPayload } from '../../../vision/screen-vision-service';
-import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-utils';
+import { deriveDesktopStreamId } from '../../../provider/utils/tool-event-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS

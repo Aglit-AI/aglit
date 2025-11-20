@@ -18,7 +18,7 @@ export interface CustomToolApiModel {
   };
 }
 
-export const sortTools = (a: ToolListItem, b: ToolListItem) => {
+const sortTools = (a: ToolListItem, b: ToolListItem) => {
   if ((a.isCustom ? 1 : 0) !== (b.isCustom ? 1 : 0)) {
     return b.isCustom ? 1 : -1;
   }
@@ -37,7 +37,7 @@ const normalizeCategory = (value: string): string => {
   return value;
 };
 
-export const defaultFormState = (
+const defaultFormState = (
   type: CustomToolType = 'code',
   category: string = 'App'
 ): ToolFormState => ({
@@ -74,7 +74,7 @@ const generateLocalToolId = () => {
   return `local_${random}`;
 };
 
-export const createDraftTool = (
+const createDraftTool = (
   type: CustomToolType = 'code',
   category: string = 'App'
 ): DraftToolBundle => {
@@ -124,7 +124,7 @@ const normalizeToolType = (type?: string | null): CustomToolType => {
   return type === 'browser' ? 'browser' : 'code';
 };
 
-export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
+const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
   const { tool, createdAt, updatedAt, testCases } = entry;
   const type = normalizeToolType(tool.type);
   const body = tool.body || {};
@@ -266,7 +266,7 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
   return listItem;
 };
 
-export const mapBuiltinTool = (tool: any): ToolListItem => {
+const mapBuiltinTool = (tool: any): ToolListItem => {
   const providerType = (() => {
     if (typeof tool.providerType === 'string' && tool.providerType.length > 0) {
       return tool.providerType;
@@ -317,7 +317,7 @@ export const mapBuiltinTool = (tool: any): ToolListItem => {
   };
 };
 
-export const toolToFormState = (
+const toolToFormState = (
   tool: ToolListItem
 ): { form: ToolFormState; meta: ToolMetaInfo } => {
   const body: any = tool.body || {};
@@ -372,7 +372,7 @@ export interface ValidationResult {
   maxTimeout?: number;
 }
 
-export const validateFormState = (form: ToolFormState): ValidationResult => {
+const validateFormState = (form: ToolFormState): ValidationResult => {
   const errors: ToolFormErrors = {};
 
   if (!form.name.trim()) errors.name = 'Name is required';
@@ -439,7 +439,7 @@ export const validateFormState = (form: ToolFormState): ValidationResult => {
   return { errors, inputSchema, outputSchema, testCases, maxTimeout };
 };
 
-export const extractTestPayload = (form: ToolFormState) => {
+const extractTestPayload = (form: ToolFormState) => {
   if (!form.testCasesText.trim()) return {};
   try {
     const parsed = JSON.parse(form.testCasesText);
@@ -453,4 +453,15 @@ export const extractTestPayload = (form: ToolFormState) => {
     // ignore; validation handles this case
   }
   return {};
+};
+
+export const ToolBuilderService = {
+  sortTools,
+  defaultFormState,
+  createDraftTool,
+  mapCustomTool,
+  mapBuiltinTool,
+  toolToFormState,
+  validateFormState,
+  extractTestPayload,
 };

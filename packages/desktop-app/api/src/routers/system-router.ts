@@ -11,6 +11,7 @@ import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import stripJsonComments from 'strip-json-comments';
 import { container } from 'tsyringe';
 import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { PathManager } from '../utils/path-manager';
@@ -769,6 +770,40 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: setupCodexCliHandler,
   });
 
+  async function ensureGeminiAlternateBufferDisabled() {
+    try {
+      const geminiDir = path.join(os.homedir(), '.gemini');
+      const settingsPath = path.join(geminiDir, 'settings.json');
+      await fs.promises.mkdir(geminiDir, { recursive: true });
+
+      let settings: Record<string, any> = {};
+      if (fs.existsSync(settingsPath)) {
+        try {
+          const raw = await fs.promises.readFile(settingsPath, 'utf8');
+          settings = JSON.parse(stripJsonComments(raw)) ?? {};
+        } catch (error) {
+          console.warn('⚠️ [System] Unable to parse Gemini CLI settings, recreating file:', error);
+          settings = {};
+        }
+      }
+
+      const previous = settings?.ui?.useAlternateBuffer;
+      if (previous === false) {
+        return;
+      }
+
+      settings.ui = {
+        ...(settings.ui ?? {}),
+        useAlternateBuffer: false,
+      };
+
+      await fs.promises.writeFile(settingsPath, JSON.stringify(settings, null, 2));
+      console.log('✅ [System] Disabled Gemini alternate buffer rendering for CLI compatibility');
+    } catch (error) {
+      console.warn('⚠️ [System] Failed to disable Gemini alternate buffer:', error);
+    }
+  }
+
   const launchConnectorTerminalHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
@@ -782,10 +817,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       const normalizedProvider = providerId?.toLowerCase();
-      if (!['claude-code', 'codex', 'gemini-code'].includes(normalizedProvider)) {
+      if (!['claude-code', 'codex', 'gemini-code', 'qwen-code'].includes(normalizedProvider)) {
         return res.status(400).json({
           success: false,
-          error: 'providerId must be "claude-code", "codex", or "gemini-code"',
+          error: 'providerId must be "claude-code", "codex", "gemini-code", or "qwen-code"',
         });
       }
 
@@ -809,6 +844,22 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         }
       })();
 
+      const geminiCliPath = (() => {
+        try {
+          return PathManager.getGeminiCliPath();
+        } catch {
+          return null;
+        }
+      })();
+
+      const qwenCliPath = (() => {
+        try {
+          return PathManager.getQwenCliPath();
+        } catch {
+          return null;
+        }
+      })();
+
       const mcpStandalonePath = PathManager.getMCPStandalonePath();
       const appInstallationPath = PathManager.getAppInstallationPath();
 
@@ -819,6 +870,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         const escaped = value.replace(/"/g, '\\"');
         return `"${escaped}"`;
       };
+
+      if (normalizedProvider === 'gemini-code') {
+        await ensureGeminiAlternateBufferDisabled();
+      }
 
       const buildScript = (): string | null => {
         const lines: string[] = ['set -e'];
@@ -832,44 +887,44 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         lines.push(`AGENT_ID=${quote(agentId)}`);
         lines.push('');
 
+        const buildCliScript = (
+          providerLabel: string,
+          cliPath: string | null,
+          fallbackBinary: string
+        ) => {
+          const removeLines = [
+            `echo "Removing existing ${providerLabel} MCP server (if present)..."`,
+            'run_cli mcp remove $SERVER_NAME || true',
+            `echo "Registering ${providerLabel} MCP server..."`,
+            'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"',
+            'echo',
+            `echo "Launching ${providerLabel} CLI..."`,
+            'run_cli',
+          ];
+
+          if (cliPath) {
+            lines.push(`CLI_PATH=${quote(cliPath)}`);
+            lines.push('run_cli() {');
+            lines.push('  "$NODE_PATH" "$CLI_PATH" "$@"');
+            lines.push('}');
+          } else {
+            lines.push(`CLI_PATH=${quote(fallbackBinary)}`);
+            lines.push('run_cli() {');
+            lines.push('  "$CLI_PATH" "$@"');
+            lines.push('}');
+          }
+
+          lines.push(...removeLines);
+        };
+
         if (normalizedProvider === 'claude-code') {
-          const resolvedCli = claudeCliPath ? quote(claudeCliPath) : 'claude';
-          lines.push(`CLI_PATH=${resolvedCli}`);
-          lines.push('echo "Removing existing Claude MCP server (if present)..."');
-          lines.push('$NODE_PATH $CLI_PATH mcp remove $SERVER_NAME || true');
-          lines.push('echo "Registering Claude MCP server..."');
-          lines.push(
-            '$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"'
-          );
-          lines.push('echo');
-          lines.push('echo "Launching Claude CLI..."');
-          lines.push('$NODE_PATH $CLI_PATH');
+          buildCliScript('Claude', claudeCliPath, 'claude');
         } else if (normalizedProvider === 'codex') {
-          const resolvedCli = codexCliPath ? quote(codexCliPath) : 'codex';
-          lines.push(`CLI_PATH=${resolvedCli}`);
-          lines.push('echo "Removing existing Codex MCP server (if present)..."');
-          lines.push('$NODE_PATH $CLI_PATH mcp remove $SERVER_NAME || true');
-          lines.push('echo "Registering Codex MCP server..."');
-          lines.push(
-            '$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"'
-          );
-          lines.push('echo');
-          lines.push('echo "Launching Codex CLI..."');
-          lines.push('$NODE_PATH $CLI_PATH');
+          buildCliScript('Codex', codexCliPath, 'codex');
         } else if (normalizedProvider === 'gemini-code') {
-          const resolvedCli = PathManager.getGeminiCliPath()
-            ? quote(PathManager.getGeminiCliPath())
-            : 'gemini';
-          lines.push(`CLI_PATH=${resolvedCli}`);
-          lines.push('echo "Removing existing Gemini MCP server (if present)..."');
-          lines.push('$NODE_PATH $CLI_PATH mcp remove $SERVER_NAME || true');
-          lines.push('echo "Registering Gemini MCP server..."');
-          lines.push(
-            '$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"'
-          );
-          lines.push('echo');
-          lines.push('echo "Launching Gemini CLI..."');
-          lines.push('$NODE_PATH $CLI_PATH');
+          buildCliScript('Gemini', geminiCliPath, 'gemini');
+        } else if (normalizedProvider === 'qwen-code') {
+          buildCliScript('Qwen', qwenCliPath, 'qwen');
         } else {
           return null;
         }
@@ -2502,6 +2557,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         nodeExecutablePath?: string | null;
         claudeCliPath?: string | null;
         codexCliPath?: string | null;
+        geminiCliPath?: string | null;
+        qwenCliPath?: string | null;
         environment?: Record<string, string | null>;
       } = {
         appInstallationPath: PathManager.getAppInstallationPath(),
@@ -2533,6 +2590,18 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         installationInfo.codexCliPath = PathManager.getCodexCliPath();
       } catch (codexCliError) {
         installationInfo.codexCliPath = null;
+      }
+
+      try {
+        installationInfo.geminiCliPath = PathManager.getGeminiCliPath();
+      } catch (geminiCliError) {
+        installationInfo.geminiCliPath = null;
+      }
+
+      try {
+        installationInfo.qwenCliPath = PathManager.getQwenCliPath();
+      } catch (qwenCliError) {
+        installationInfo.qwenCliPath = null;
       }
 
       console.log('📍 [System] Installation info requested:', installationInfo);

@@ -6,7 +6,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
-import { loadConversationHistory, formatConversationHistory } from './chat-history-utils';
+import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
 
 interface ViewChatArgs {
   agent_id?: string;

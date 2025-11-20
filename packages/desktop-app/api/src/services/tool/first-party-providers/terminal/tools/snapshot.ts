@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
-import { augmentResultWithTerminalHistory, buildTerminalHistoryPaths } from '../terminal-history-utils';
+import { augmentResultWithTerminalHistory, buildTerminalHistoryPaths } from '../terminal-history-service';
 import type { DesktopService } from '../../../../core/desktop-service';
 
 /**

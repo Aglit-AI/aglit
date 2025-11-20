@@ -24,7 +24,7 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
-import { deriveBrowserStreamId } from '../provider/utils/tool-event-utils';
+import { deriveBrowserStreamId } from '../provider/utils/tool-event-service';
 import { DesktopService } from './desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';

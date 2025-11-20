@@ -9,7 +9,7 @@ import * as path from 'path';
 import { AgentMemorySummary, CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
-import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
+import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
