@@ -48,6 +48,7 @@ export function SetupStepperDialog({
   const [currentStep, setCurrentStep] = useState<SetupStepKey>(initialStepKey);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [providerSelection, setProviderSelection] = useState<Provider | null>(null);
+  const [providerModelInput, setProviderModelInput] = useState<string>('');
   const [providerStepError, setProviderStepError] = useState<string | null>(null);
   const [dependencyStepError, setDependencyStepError] = useState<string | null>(null);
 
@@ -100,6 +101,11 @@ export function SetupStepperDialog({
       if (!providerSelection && provider.providerConfigured && provider.provider) {
         setProviderSelection(provider.provider);
       }
+      const nextModel =
+        typeof provider.model === 'string' && provider.model.trim().length > 0
+          ? provider.model.trim()
+          : '';
+      setProviderModelInput(nextModel);
       setProviderStepError(null);
       emitSetupStatusUpdate({ providerStatus: provider, dependencyStatus: dependencies });
     } catch (error) {
@@ -184,10 +190,14 @@ export function SetupStepperDialog({
     setProviderStepError(null);
     void (async () => {
       try {
+        const trimmedModel = providerModelInput.trim();
         await api.call({
           method: 'PUT',
           path: '/system/user-settings',
-          body: { llmProvider: provider },
+          body: {
+            llmProvider: provider,
+            model: trimmedModel.length > 0 ? trimmedModel : null,
+          },
         });
 
         await refreshProviderStatus();
@@ -196,6 +206,11 @@ export function SetupStepperDialog({
         setProviderStepError('Failed to save provider selection. Please try again.');
       }
     })();
+  };
+
+  const handleProviderModelChange = (model: string) => {
+    setProviderModelInput(model);
+    setProviderStepError(null);
   };
 
   const refreshProviderStatus = useCallback(async () => {
@@ -207,6 +222,9 @@ export function SetupStepperDialog({
       if (detected && detected !== providerSelection) {
         setProviderSelection(detected);
       }
+      const nextModel =
+        typeof next.model === 'string' && next.model.trim().length > 0 ? next.model.trim() : '';
+      setProviderModelInput(nextModel);
       emitSetupStatusUpdate({ providerStatus: next });
       return next;
     } catch (error) {
@@ -312,10 +330,14 @@ export function SetupStepperDialog({
       // Save provider selection first before checking completion status
       if (providerSelection) {
         try {
+          const trimmedModel = providerModelInput.trim();
           await api.call({
             method: 'PUT',
             path: '/system/user-settings',
-            body: { llmProvider: providerSelection },
+            body: {
+              llmProvider: providerSelection,
+              model: trimmedModel.length > 0 ? trimmedModel : null,
+            },
           });
         } catch (error) {
           console.error('[Setup] Failed to persist provider selection:', error);
@@ -439,7 +461,9 @@ export function SetupStepperDialog({
               <ProviderStep
                 status={providerStatus}
                 providerSelection={providerSelection}
+                selectedModel={providerModelInput}
                 onSelectProvider={handleProviderSelection}
+                onModelChange={handleProviderModelChange}
                 terminal={providerTerminalElement}
                 errorMessage={providerStepError}
               />
@@ -497,7 +521,9 @@ export function SetupStepperDialog({
 interface ProviderStepProps {
   status: ProviderSetupStatus | null;
   providerSelection: Provider | null;
+  selectedModel: string;
   onSelectProvider: (provider: Provider) => void;
+  onModelChange: (model: string) => void;
   terminal: ReactNode;
   errorMessage: string | null;
 }
@@ -505,15 +531,16 @@ interface ProviderStepProps {
 function ProviderStep({
   status,
   providerSelection,
+  selectedModel,
   onSelectProvider,
+  onModelChange,
   terminal,
   errorMessage,
 }: ProviderStepProps) {
   const providerComplete = status?.providerConfigured && status.providerAuthenticated;
 
-  // Add pagination state and model state
+  // Track pagination state for the provider grid
   const [currentPage, setCurrentPage] = useState(0);
-  const [selectedModel, setSelectedModel] = useState<string>('');
 
   // Get available models for a provider
   const getAvailableModels = (provider: Provider): string[] => {
@@ -687,7 +714,7 @@ function ProviderStep({
                 <input
                   type="text"
                   value={selectedModel}
-                  onChange={e => setSelectedModel(e.target.value)}
+                  onChange={e => onModelChange(e.target.value)}
                   placeholder={`e.g., ${getAvailableModels(activeProvider)[1] || 'default'}`}
                   className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 placeholder-blue-200/50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
                 />

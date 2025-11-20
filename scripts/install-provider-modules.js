@@ -280,16 +280,31 @@ class ProviderModuleInstaller {
     }
 
     const version = this.getProviderVersion(sourcePath);
+    const forceReinstall = process.env.AGLIT_FORCE_PROVIDER_REINSTALL === '1';
+    const legacyInstallDetected = fs.existsSync(destPath) && this.hasLegacyGeminiDependencies(destPath);
 
-    if (await this.isProviderInstalled('gemini', version)) {
+    if (legacyInstallDetected) {
+      this.warn(
+        'Detected legacy Gemini dependency tree (minizlib < 3). Removing the old install and reinstalling...'
+      );
+    }
+
+    if (!forceReinstall && !legacyInstallDetected && (await this.isProviderInstalled('gemini', version))) {
       this.log(`Gemini ${version} already installed`);
+      await this.ensureGeminiDependencies(destPath);
       return true;
     }
 
+    if (forceReinstall) {
+      this.warn('AGLIT_FORCE_PROVIDER_REINSTALL=1 set — performing a clean Gemini reinstall');
+    }
+
+    this.removeDirectory(destPath);
     this.log(`Installing Gemini ${version}...`);
 
     try {
       await this.copyDirectory(sourcePath, destPath);
+      await this.ensureGeminiDependencies(destPath);
       await this.writeVersionFile('gemini', version);
       this.log(`✅ Gemini ${version} installed successfully`);
       return true;
@@ -343,13 +358,47 @@ class ProviderModuleInstaller {
     }
   }
 
-  async installPackageDependency(targetNodeModulesDir, packageName) {
-    if (!this.appRoot) {
-      this.warn(`Cannot install dependency ${packageName}: app root not found`);
+  async ensureGeminiDependencies(destPath) {
+    try {
+      if (!this.appRoot) {
+        this.warn('Cannot install Gemini dependencies: app root not found');
+        return;
+      }
+
+      const nodeModulesDir = path.join(destPath, 'node_modules');
+      await mkdir(nodeModulesDir, { recursive: true });
+
+      const geminiSourcePath = path.join(this.appRoot, '@google', 'gemini-cli');
+      const geminiPkgPath = path.join(geminiSourcePath, 'package.json');
+      if (!fs.existsSync(geminiPkgPath)) {
+        this.warn(`Gemini package manifest not found at ${geminiPkgPath}`);
+        return;
+      }
+
+      const pkg = JSON.parse(fs.readFileSync(geminiPkgPath, 'utf8'));
+      const dependencies = Object.keys({
+        ...(pkg.dependencies || {}),
+        ...(pkg.optionalDependencies || {}),
+      });
+
+      const visited = new Set();
+      for (const depName of dependencies) {
+        await this.installPackageTree(nodeModulesDir, depName, visited, geminiSourcePath);
+      }
+    } catch (error) {
+      this.warn(
+        `Failed to install Gemini dependency: ${error instanceof Error ? error.message : error}`
+      );
+    }
+  }
+
+  async installPackageDependency(targetNodeModulesDir, packageName, customSourcePath) {
+    const sourcePath = customSourcePath ?? (this.appRoot ? path.join(this.appRoot, packageName) : null);
+    if (!sourcePath) {
+      this.warn(`Cannot install dependency ${packageName}: source path unresolved`);
       return;
     }
 
-    const sourcePath = path.join(this.appRoot, packageName);
     if (!fs.existsSync(sourcePath)) {
       this.warn(`Dependency ${packageName} not found in app bundle at ${sourcePath}`);
       return;
@@ -373,7 +422,7 @@ class ProviderModuleInstaller {
       try {
         const pkg = JSON.parse(fs.readFileSync(destPkgPath, 'utf8'));
         if (pkg.version === sourceVersion) {
-          this.log(`${packageName}@${sourceVersion} already installed for Qwen`);
+          this.log(`${packageName}@${sourceVersion} already installed for provider modules`);
           return;
         }
       } catch {
@@ -381,8 +430,122 @@ class ProviderModuleInstaller {
       }
     }
 
-    this.log(`Installing dependency ${packageName}${sourceVersion ? `@${sourceVersion}` : ''} for Qwen`);
+    this.log(
+      `Installing dependency ${packageName}${
+        sourceVersion ? `@${sourceVersion}` : ''
+      } for provider modules`
+    );
     await this.copyDirectory(sourcePath, destPath);
+  }
+
+  removeDirectory(targetPath) {
+    try {
+      fs.rmSync(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    } catch (error) {
+      this.warn(
+        `Failed to remove ${targetPath}: ${error instanceof Error ? error.message : error}`
+      );
+    }
+  }
+
+  resolvePackageSource(packageName, parentModulePath) {
+    let currentPath = parentModulePath;
+    while (currentPath) {
+      const candidate = path.join(currentPath, 'node_modules', packageName);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+
+      const lastNodeModulesIndex = currentPath.lastIndexOf(`${path.sep}node_modules${path.sep}`);
+      if (lastNodeModulesIndex === -1) {
+        break;
+      }
+      currentPath = currentPath.slice(0, lastNodeModulesIndex);
+    }
+
+    if (this.appRoot) {
+      const globalCandidate = path.join(this.appRoot, packageName);
+      if (fs.existsSync(globalCandidate)) {
+        return globalCandidate;
+      }
+    }
+
+    return null;
+  }
+
+  async installPackageTree(targetNodeModulesDir, packageName, visited, parentModulePath = null) {
+    if (!packageName) {
+      return;
+    }
+
+    const sourcePath = this.resolvePackageSource(packageName, parentModulePath);
+    if (!sourcePath) {
+      this.warn(`Dependency ${packageName} is missing from provider bundle`);
+      return;
+    }
+
+    const visitedKey = `${packageName}::${sourcePath}`;
+    if (visited.has(visitedKey)) {
+      return;
+    }
+    visited.add(visitedKey);
+
+    await this.installPackageDependency(targetNodeModulesDir, packageName, sourcePath);
+
+    const pkgPath = path.join(sourcePath, 'package.json');
+    if (!fs.existsSync(pkgPath)) {
+      return;
+    }
+
+    let pkg;
+    try {
+      pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    } catch (error) {
+      this.warn(
+        `Failed to parse package.json for ${packageName}: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+      return;
+    }
+
+    const dependencies = Object.keys({
+      ...(pkg.dependencies || {}),
+      ...(pkg.optionalDependencies || {}),
+    });
+
+    for (const depName of dependencies) {
+      await this.installPackageTree(targetNodeModulesDir, depName, visited, sourcePath);
+    }
+  }
+
+  hasLegacyGeminiDependencies(destPath) {
+    const minizlibPaths = [
+      path.join(destPath, 'node_modules', 'tar', 'node_modules', 'minizlib', 'package.json'),
+      path.join(destPath, 'node_modules', 'minizlib', 'package.json'),
+    ];
+
+    for (const pkgPath of minizlibPaths) {
+      if (!fs.existsSync(pkgPath)) {
+        continue;
+      }
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+        const [major] = (pkg.version || '0').split('.').map(v => parseInt(v, 10));
+        if (!Number.isFinite(major) || major < 3) {
+          return true;
+        }
+        if (pkg.type && pkg.type !== 'module') {
+          return true;
+        }
+        return false;
+      } catch {
+        return true;
+      }
+    }
+
+    // If we couldn't find any minizlib package metadata, treat it as legacy so we reinstall.
+    return true;
   }
 
   /**

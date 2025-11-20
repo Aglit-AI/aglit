@@ -2430,6 +2430,7 @@ async function initializeServices() {
 
       // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
+      validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter(
         '/provider-invocations',
         providerInvocationRouter,

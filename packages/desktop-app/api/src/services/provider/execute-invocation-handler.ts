@@ -618,6 +618,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             sessionId: actualSessionId,
             sessionPath,
             prompt: effectivePrompt,
+            model: effectiveModelForAgent ?? null,
             agentConfig,
             workingDirectory: sessionPath,
             toolCatalogSection,

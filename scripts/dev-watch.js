@@ -190,6 +190,7 @@ async function main() {
   log('🚀 Starting Development Watch with Dependency Management', colors.bright);
 
   try {
+    await runCommand('node', ['scripts/install-provider-modules.js'], ROOT_DIR, 'PROVIDER-MODULES');
     await runCommand('node', ['scripts/sync-agent-interface.js'], ROOT_DIR, 'AGENT-INTERFACE-SYNC');
     await runCommand('node', ['scripts/sync-tool-interface.js'], ROOT_DIR, 'TOOL-INTERFACE-SYNC');
     await runCommand('node', ['scripts/sync-task-interface.js'], ROOT_DIR, 'TASK-INTERFACE-SYNC');
