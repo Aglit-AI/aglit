@@ -23,6 +23,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
+import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
+import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
@@ -308,39 +310,44 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   };
 
-  const proxyRequestToChatWorker = async (req: any, res: any) => {
-    try {
-      const baseUrl = remoteAccessSvc.getRemoteChatWorkerBaseUrl();
-      const isReady = remoteAccessSvc.isRemoteChatWorkerReady();
+  const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
+    createRemoteAccessPublicChatRouters();
+  const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
+    createRemoteAccessUserChatRouters();
 
-      if (!baseUrl || !isReady) {
-        res.set('Retry-After', '5');
-        res.status(503).json({
-          error: 'remote_chat_initializing',
-          message: 'Remote chat worker is restarting. Please retry shortly.',
-        });
-        return;
+  const proxyAgentRoutesToMainServer = async (req: any, res: any) => {
+    try {
+      const agentId = req.params.agentId;
+      if (!agentId) {
+        return res.status(400).json({ error: 'agentId is required' });
       }
 
-      const targetUrl = new URL(req.originalUrl || req.url || '/', baseUrl);
-      const headers: Record<string, string> = {};
+      const isChatConfig = req.originalUrl.endsWith('/chat-config');
+      const targetPath = isChatConfig ? `/agents/${agentId}/chat-config` : `/agents/${agentId}`;
 
-      const forwardHeader = (key: string) => {
-        const value = req.headers[key];
-        if (typeof value === 'string') {
-          headers[key] = value;
-        }
+      const targetUrl = `${MAIN_SERVER_URL}${targetPath}`;
+
+      const headers: Record<string, string> = {
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-aglit-authorization']
+          ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
+          : {}),
+        ...(req.headers['x-aglit-user-token']
+          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
+          : {}),
+        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
-
-      forwardHeader('authorization');
-      forwardHeader('x-api-key');
-      forwardHeader('cookie');
-      forwardHeader('cf-access-authenticated-user-email');
-      forwardHeader('x-cloudflare-oauth-email');
-      forwardHeader('x-aglit-user-email');
-
+      const cloudflareEmailHeader =
+        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+      if (cloudflareEmailHeader) {
+        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
+      }
+      if (typeof req.headers['x-aglit-user-email'] === 'string') {
+        headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
+      }
       if (typeof req.headers['content-type'] === 'string') {
-        headers['Content-Type'] = req.headers['content-type'];
+        headers['Content-Type'] = req.headers['content-type'] as string;
       }
 
       const bodyAllowed = !['GET', 'HEAD'].includes(req.method);
@@ -352,7 +359,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
             : undefined
         : undefined;
 
-      const response = await fetch(targetUrl.toString(), {
+      const response = await fetch(targetUrl, {
         method: req.method,
         headers,
         body,
@@ -360,11 +367,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
       res.status(response.status);
       response.headers.forEach((value, key) => {
-        if (key.toLowerCase() === 'set-cookie') {
-          res.append('set-cookie', value);
-        } else {
-          res.setHeader(key, value);
-        }
+        res.setHeader(key, value);
       });
 
       if (response.status === 204 || req.method === 'HEAD') {
@@ -384,13 +387,57 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         res.end(Buffer.from(buffer));
       }
     } catch (error) {
-      console.error('❌ [RemoteAccess] Remote chat proxy error:', error);
+      console.error('❌ [RemoteAccess] Failed to proxy agent route to main server:', error);
       res.status(502).json({
-        error: 'remote_chat_proxy_error',
-        message: error instanceof Error ? error.message : 'Failed to proxy remote chat request',
+        error: 'proxy_error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
       });
     }
   };
+
+  app.all('/remote-access/user/api/agents/:agentId/chat-config', proxyAgentRoutesToMainServer);
+  app.all('/remote-access/user/api/agents/:agentId', proxyAgentRoutesToMainServer);
+  app.all(
+    '/remote-access/public/api/agents/:agentId/chat-config',
+    requireApiKey,
+    proxyAgentRoutesToMainServer
+  );
+  app.all('/remote-access/public/api/agents/:agentId', requireApiKey, proxyAgentRoutesToMainServer);
+
+  app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
+  app.use('/remote-access/public', requireApiKey, publicChatStaticRouter);
+  app.use('/remote-access/user/api', userChatApiRouter);
+  app.use('/remote-access/user', userChatStaticRouter);
+
+  const handleLegacyChatRoutes = (req: any, res: any) => {
+    const agentId = req.params.agentId || req.query.agentId;
+    const sessionId = req.params.sessionId || req.query.sessionId;
+
+    const query = new URLSearchParams(req.query);
+    if (agentId && !query.has('agentId')) {
+      query.set('agentId', agentId);
+    }
+    if (sessionId && !query.has('sessionId')) {
+      query.set('sessionId', sessionId);
+    }
+
+    if (req.path.includes('/chats')) {
+      // For /chats or /agents/:agentId/chats, decide whether it's a user or public chat
+      // This is a simplification; a more robust solution might inspect authentication
+      const userEmail = getRemoteUserEmail(req);
+      if (userEmail) {
+        res.redirect(301, `/remote-access/user?${query.toString()}`);
+      } else {
+        res.redirect(301, `/remote-access/public?${query.toString()}`);
+      }
+    } else {
+      res.redirect(301, `/remote-access/public?${query.toString()}`);
+    }
+  };
+
+  app.use('/chats', handleLegacyChatRoutes);
+  app.use('/agents/:agentId/chats', handleLegacyChatRoutes);
+  app.use('/agents/:agentId/sessions/:sessionId/chat', handleLegacyChatRoutes);
 
   // Serve static assets BEFORE mounting application routers so hashed bundles never hit API routes
   const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
@@ -459,17 +506,17 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     CHAT_API_PREFIXES.forEach(register);
   };
 
-  // Proxy /public/* endpoints to the main server (used by web dashboards)
-  app.use('/public', async (req: any, res: any) => {
-    if (req.method === 'OPTIONS') {
-      res.status(200).end();
-      return;
-    }
-
+  const proxyRequestToMainServer = async (req: any, res: any) => {
     try {
       const targetUrl = `${MAIN_SERVER_URL}${req.originalUrl}`;
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-aglit-authorization']
+          ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
+          : {}),
+        ...(req.headers['x-aglit-user-token']
+          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
+          : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
       const cloudflareEmailHeader =
@@ -478,21 +525,26 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       if (cloudflareEmailHeader) {
         headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
       }
+      if (typeof req.headers['x-aglit-user-email'] === 'string') {
+        headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
+      }
       if (typeof req.headers['content-type'] === 'string') {
         headers['Content-Type'] = req.headers['content-type'] as string;
       }
 
+      const bodyAllowed = !['GET', 'HEAD'].includes(req.method);
+      const body = bodyAllowed
+        ? typeof req.body === 'string' || req.body instanceof Buffer
+          ? req.body
+          : req.body && Object.keys(req.body).length > 0
+            ? JSON.stringify(req.body)
+            : undefined
+        : undefined;
+
       const response = await fetch(targetUrl, {
         method: req.method,
         headers,
-        body:
-          req.method === 'GET' || req.method === 'HEAD'
-            ? undefined
-            : typeof req.body === 'string' || req.body instanceof Buffer
-              ? req.body
-              : req.body
-                ? JSON.stringify(req.body)
-                : undefined,
+        body,
       });
 
       res.status(response.status);
@@ -510,19 +562,39 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         const payload = await response.json();
         res.json(payload);
       } else if (contentType?.startsWith('text/')) {
-        const body = await response.text();
-        res.send(body);
+        const text = await response.text();
+        res.send(text);
       } else {
         const buffer = await response.arrayBuffer();
         res.end(Buffer.from(buffer));
       }
     } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to proxy /public request:', error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy public endpoint request',
+      console.error('❌ [RemoteAccess] Failed to proxy request to main server:', error);
+      res.status(502).json({
+        error: 'proxy_error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
       });
     }
+  };
+
+  // Proxy /public/* endpoints to the main server (used by web dashboards)
+  app.use('/public', async (req: any, res: any) => {
+    if (req.method === 'OPTIONS') {
+      res.status(200).end();
+      return;
+    }
+
+    await proxyRequestToMainServer(req, res);
+  });
+
+  // Proxy API requests needed by remote chat UI back to the main desktop API
+  app.use('/api', async (req: any, res: any) => {
+    if (req.method === 'OPTIONS') {
+      res.status(200).end();
+      return;
+    }
+
+    await proxyRequestToMainServer(req, res);
   });
 
   // Proxy root-level /session-assets requests (requires API key)
@@ -1472,12 +1544,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     })
   );
 
-  const chatProxyPrefixes = ['/remote-access/public', '/remote-access/user', '/chats'];
-  chatProxyPrefixes.forEach(prefix => {
-    app.use(prefix, proxyRequestToChatWorker);
-  });
-
-  app.use('/agents/:agentId/chats', proxyRequestToChatWorker);
+  // Mount the MCP router at the root
   console.log('🔧 [RemoteAccess] Mounting MCP router...');
   const mcpRouter = createRemoteAccessMcpRouter();
   app.use('/', mcpRouter);

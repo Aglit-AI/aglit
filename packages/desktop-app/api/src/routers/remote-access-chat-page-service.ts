@@ -10,8 +10,31 @@ import {
   REMOTE_SESSION_COOKIE,
   REMOTE_SESSION_COOKIE_MAX_AGE_MS,
 } from '../services/remote/remote-session-service.js';
-import type { ChatStreamPreferences, RemoteAccessChatConfig } from '../services/remote/remote-access-service.js';
+import type {
+  ChatStreamPreferences,
+  RemoteAccessChatConfig,
+} from '../services/remote/remote-access-service.js';
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
+
+const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || '49117', 10);
+const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
+
+async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
+  try {
+    const response = await fetch(`${MAIN_SERVER_URL}/api/agents/${encodeURIComponent(agentId)}`);
+    if (!response.ok) {
+      console.warn(
+        `⚠️ [RemoteChatPage] Fallback agent fetch failed for ${agentId}: ${response.status}`
+      );
+      return null;
+    }
+    const payload = await response.json();
+    return (payload as any)?.agent ?? payload ?? null;
+  } catch (error) {
+    console.error(`❌ [RemoteChatPage] Error fetching agent ${agentId} from main API:`, error);
+    return null;
+  }
+}
 
 export interface ChatResources {
   chatConfig: any;
@@ -54,7 +77,9 @@ const sanitizeExamplePhrases = (input: unknown): Array<{ phrase: string; tags?: 
             .map(tag => tag.trim())
             .filter(Boolean);
 
-          return sanitizedTags.length > 0 ? { phrase: trimmed, tags: sanitizedTags } : { phrase: trimmed };
+          return sanitizedTags.length > 0
+            ? { phrase: trimmed, tags: sanitizedTags }
+            : { phrase: trimmed };
         }
 
         return { phrase: trimmed };
@@ -65,7 +90,8 @@ const sanitizeExamplePhrases = (input: unknown): Array<{ phrase: string; tags?: 
 };
 
 const buildSafeAgentBootstrapPayload = (agent: any, fallbackId: string) => {
-  const safeId = typeof fallbackId === 'string' && fallbackId.trim().length > 0 ? fallbackId.trim() : 'agent';
+  const safeId =
+    typeof fallbackId === 'string' && fallbackId.trim().length > 0 ? fallbackId.trim() : 'agent';
   const base = agent ?? {};
   const description = sanitizeAgentText(base.description);
   const exampleSource = Array.isArray(base.examplePhrases)
@@ -178,7 +204,9 @@ export const sanitizeChatConfigForClient = (
     customThemeCss,
     updatedAt,
     remotePublicChatEnabled:
-      typeof config.remotePublicChatEnabled === 'boolean' ? config.remotePublicChatEnabled : undefined,
+      typeof config.remotePublicChatEnabled === 'boolean'
+        ? config.remotePublicChatEnabled
+        : undefined,
     remotePublicChatUrl:
       typeof config.remotePublicChatUrl === 'string' && config.remotePublicChatUrl.trim().length > 0
         ? config.remotePublicChatUrl.trim()
@@ -192,7 +220,13 @@ export async function loadChatResources(agentId: string): Promise<ChatResources>
 
   const [chatConfigRaw, fullAgentConfig] = await Promise.all([
     remoteAccessService.getChatConfig(agentId),
-    agentService.getAgent(agentId),
+    (async () => {
+      const agent = await agentService.getAgent(agentId);
+      if (agent) {
+        return agent;
+      }
+      return fetchAgentFromMainServer(agentId);
+    })(),
   ]);
 
   const chatConfig = chatConfigRaw ? { ...chatConfigRaw } : null;
@@ -252,7 +286,10 @@ export async function renderChatPage({
   }
 
   const serializedAgentPayload = JSON.stringify(safeAgentPayload).replace(/</g, '\\u003c');
-  const serializedChatConfig = 'null';
+  const serializedChatConfig = JSON.stringify(sanitizeChatConfigForClient(_chatConfig)).replace(
+    /</g,
+    '\\u003c'
+  );
   const serializedAgentId = JSON.stringify(agentId).replace(/</g, '\\u003c');
   const serializedScope = JSON.stringify(scope).replace(/</g, '\\u003c');
   const serializedBasePath = JSON.stringify(basePath).replace(/</g, '\\u003c');
