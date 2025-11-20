@@ -495,6 +495,9 @@ export class QwenAdapter implements ProviderAdapter {
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     const runtime = this.getRuntime(context);
+    console.log(
+      `[QwenAdapter] Process exit for session ${context.sessionId}. Stdout buffer length: ${runtime.stdoutBuffer.length}`
+    );
     if (runtime.deliveredResponse) {
       return undefined;
     }

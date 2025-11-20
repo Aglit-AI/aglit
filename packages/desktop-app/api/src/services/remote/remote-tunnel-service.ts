@@ -1,9 +1,9 @@
 import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { PathManager } from '../../utils/path-manager';
 
 @singleton()
 export class RemoteTunnelService {
@@ -185,36 +185,15 @@ export class RemoteTunnelService {
   }
 
   private resolveProxyEntryPath(): string | null {
-    const runtimePath = path.join(
-      os.homedir(),
-      '.aglit-ai',
-      'runtime',
-      'dist-electron',
-      'desktop-app',
-      'runtime',
-      'remote-tunnel-proxy.js'
-    );
-    if (fs.existsSync(runtimePath)) {
-      return runtimePath;
+    try {
+      return PathManager.getRemoteTunnelProxyPath();
+    } catch (error) {
+      console.warn(
+        `⚠️ [RemoteTunnelService] ${
+          error instanceof Error ? error.message : 'Remote tunnel proxy helper missing'
+        }`
+      );
+      return null;
     }
-
-    const directPath = path.join(__dirname, '..', '..', 'runtime', 'remote-tunnel-proxy.js');
-    if (fs.existsSync(directPath)) {
-      return directPath;
-    }
-
-    const distPath = path.join(
-      process.cwd(),
-      'packages',
-      'desktop-app',
-      'dist-electron',
-      'runtime',
-      'remote-tunnel-proxy.js'
-    );
-    if (fs.existsSync(distPath)) {
-      return distPath;
-    }
-
-    return null;
   }
 }
