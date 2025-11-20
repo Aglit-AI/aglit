@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
-import { resolveEntryPoint, resolveToolDirectory } from '../../../../../utils/tool-filesystem';
+import { resolveEntryPoint, resolveToolDirectory } from '../../../shared/tool-filesystem';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 

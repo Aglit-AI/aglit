@@ -1,7 +1,8 @@
 import { getAssetPath } from '@/utils/assets';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AgentConfig } from '@aglit-ai/types';
+import { AgentConfig, Provider } from '@aglit-ai/types';
 import { Server, Sparkles, Terminal } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
@@ -14,10 +15,20 @@ import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 import { useAgentStore } from '../../../../stores/agentStore';
 import { useThemeStore } from '../../../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
-import { McpConfigManager } from '../shared/McpConfigManager';
 import { MCPEndpointSection } from '../shared/MCPEndpointSection';
+import { McpConfigManager } from '../shared/McpConfigManager';
 
-type Provider = 'claude-code' | 'claude-desktop' | 'claude-web' | 'mcp' | 'stdio' | 'chatgpt' | 'codex';
+type ConnectorProvider =
+  | 'claude-code'
+  | 'claude-desktop'
+  | 'claude-web'
+  | 'mcp'
+  | 'stdio'
+  | 'chatgpt'
+  | 'codex'
+  | 'gemini-code'
+  | 'gemini-web'
+  | 'qwen-code';
 
 interface ConnectorsTabProps {
   item: AgentConfig;
@@ -33,6 +44,7 @@ interface InstallationInfoResponse {
     nodeExecutablePath?: string | null;
     claudeCliPath?: string | null;
     codexCliPath?: string | null;
+    qwenCliPath?: string | null;
     environment?: Record<string, string | null>;
   };
 }
@@ -73,24 +85,20 @@ const TerminalPreview = ({ commands, loading, emptyMessage }: TerminalPreviewPro
 
 export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps) {
   // Provider state
-  const [activeProvider, setActiveProvider] = useState<Provider>('mcp');
+  const [activeProvider, setActiveProvider] = useState<ConnectorProvider>('mcp');
 
   // Provider config states
-  const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<
-    'idle' | 'configuring' | 'success' | 'error'
-  >('idle');
-  const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<
-    'idle' | 'configuring' | 'success' | 'error'
-  >('idle');
-  const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<
-    'idle' | 'configuring' | 'success' | 'error'
-  >('idle');
-  const [chatgptConfigStatus, setChatgptConfigStatus] = useState<
-    'idle' | 'configuring' | 'success' | 'error'
-  >('idle');
-  const [codexConfigStatus, setCodexConfigStatus] = useState<
-    'idle' | 'configuring' | 'success' | 'error'
-  >('idle');
+  type ConfigStatus = 'idle' | 'configuring' | 'success' | 'error';
+
+  // Types for providers that support terminal launching
+  type CLILaunchProvider = 'claude-code' | 'codex' | 'qwen-code';
+
+  const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<ConfigStatus>('idle');
+  const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<ConfigStatus>('idle');
+  const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<ConfigStatus>('idle');
+  const [chatgptConfigStatus, setChatgptConfigStatus] = useState<ConfigStatus>('idle');
+  const [codexConfigStatus, setCodexConfigStatus] = useState<ConfigStatus>('idle');
+  const [qwenCodeConfigStatus, setQwenCodeConfigStatus] = useState<ConfigStatus>('idle');
   const [localInstructions, setLocalInstructions] = useState<string>('');
 
   const [mcpStandalonePath, setMcpStandalonePath] = useState<string | null>(null);
@@ -98,6 +106,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const [nodeExecutablePath, setNodeExecutablePath] = useState<string | null>(null);
   const [claudeCliPath, setClaudeCliPath] = useState<string | null>(null);
   const [codexCliPath, setCodexCliPath] = useState<string | null>(null);
+  const [qwenCliPath, setQwenCliPath] = useState<string | null>(null);
   const [installationInfoLoading, setInstallationInfoLoading] = useState(true);
 
   // Remote access state
@@ -180,8 +189,22 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   }, [agent.id]);
 
   const launchConnectorTerminal = useCallback(
-    async (provider: 'claude-code' | 'codex') => {
-      const setStatus = provider === 'claude-code' ? setClaudeCodeConfigStatus : setCodexConfigStatus;
+    async (provider: 'claude-code' | 'codex' | 'qwen-code') => {
+      let setStatus;
+      switch (provider) {
+        case 'claude-code':
+          setStatus = setClaudeCodeConfigStatus;
+          break;
+        case 'codex':
+          setStatus = setCodexConfigStatus;
+          break;
+        case 'qwen-code':
+          setStatus = setQwenCodeConfigStatus;
+          break;
+        default:
+          setStatus = setClaudeCodeConfigStatus; // fallback
+          break;
+      }
       setStatus('configuring');
       try {
         const response = await api.call<{ success: boolean; error?: string }>({
@@ -233,6 +256,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     void launchConnectorTerminal('codex');
   }, [launchConnectorTerminal]);
 
+  const handleEnableForQwenCode = useCallback(() => {
+    void launchConnectorTerminal('qwen-code');
+  }, [launchConnectorTerminal]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -254,6 +281,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
           setNodeExecutablePath(response.installation.nodeExecutablePath ?? null);
           setClaudeCliPath(response.installation.claudeCliPath ?? null);
           setCodexCliPath(response.installation.codexCliPath ?? null);
+          setQwenCliPath(response.installation.qwenCliPath ?? null);
         } else {
           setMcpStandalonePath(null);
           setAppInstallationPath(null);
@@ -263,7 +291,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         }
       } catch (error) {
         if (!cancelled) {
-          console.error('❌ [ConnectorsTab] Failed to fetch installation info for stdio configuration:', error);
+          console.error(
+            '❌ [ConnectorsTab] Failed to fetch installation info for stdio configuration:',
+            error
+          );
           setMcpStandalonePath(null);
           setAppInstallationPath(null);
           setNodeExecutablePath(null);
@@ -428,7 +459,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     }
   }, [agent?.id, refreshAgents]);
 
-  const getProviderIcon = (provider: Provider) => {
+  const getProviderIcon = (provider: ConnectorProvider) => {
     switch (provider) {
       case 'claude-web':
       case 'claude-desktop':
@@ -449,24 +480,26 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
             className="w-5 h-5 rounded"
           />
         );
+      case 'qwen-code':
+        return (
+          <img
+            src={getAssetPath('qwen.png')}
+            alt={getProviderLabel(provider)}
+            className="w-5 h-5 rounded"
+          />
+        );
       case 'mcp':
         return (
-          <Server
-            className="w-5 h-5 text-neutral-500 dark:text-neutral-300"
-            aria-hidden="true"
-          />
+          <Server className="w-5 h-5 text-neutral-500 dark:text-neutral-300" aria-hidden="true" />
         );
       case 'stdio':
         return (
-          <Terminal
-            className="w-5 h-5 text-neutral-500 dark:text-neutral-300"
-            aria-hidden="true"
-          />
+          <Terminal className="w-5 h-5 text-neutral-500 dark:text-neutral-300" aria-hidden="true" />
         );
     }
   };
 
-  const getProviderLabel = (provider: Provider) => {
+  const getProviderLabel = (provider: ConnectorProvider) => {
     switch (provider) {
       case 'claude-web':
         return 'Claude Web';
@@ -478,6 +511,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return 'ChatGPT';
       case 'codex':
         return 'Codex';
+      case 'qwen-code':
+        return 'Qwen Code';
       case 'mcp':
         return 'MCP URL';
       case 'stdio':
@@ -485,7 +520,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     }
   };
 
-  const getProviderStatus = (provider: Provider) => {
+  const getProviderStatus = (provider: ConnectorProvider) => {
     switch (provider) {
       case 'claude-web':
         return claudeWebConfigStatus;
@@ -497,13 +532,15 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return chatgptConfigStatus;
       case 'codex':
         return codexConfigStatus;
+      case 'qwen-code':
+        return qwenCodeConfigStatus;
       case 'mcp':
       case 'stdio':
         return 'idle';
     }
   };
 
-  const getProviderHandler = (provider: Provider) => {
+  const getProviderHandler = (provider: ConnectorProvider) => {
     switch (provider) {
       case 'claude-web':
         return handleEnableForClaudeWeb;
@@ -515,13 +552,15 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return handleEnableForChatGPT;
       case 'codex':
         return handleEnableForCodex;
+      case 'qwen-code':
+        return handleEnableForQwenCode;
       case 'mcp':
       case 'stdio':
         return undefined;
     }
   };
 
-  const allProviders: Provider[] = [
+  const allProviders: ConnectorProvider[] = [
     'mcp',
     'stdio',
     'claude-code',
@@ -529,7 +568,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     'claude-web',
     'codex',
     'chatgpt',
-
+    'qwen-code',
   ];
 
   const remoteEndpointUrl = useMemo(() => {
@@ -606,7 +645,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   }, [remotePublicChatDomain, remoteAccessResult]);
 
   const stdioCommand = useMemo(() => {
-    const executable = mcpStandalonePath ? JSON.stringify(mcpStandalonePath) : '<path-to-standalone>'; // JSON stringify safely quotes paths with spaces
+    const executable = mcpStandalonePath
+      ? JSON.stringify(mcpStandalonePath)
+      : '<path-to-standalone>'; // JSON stringify safely quotes paths with spaces
     return `node ${executable} --agent-id ${agent.id}`;
   }, [agent.id, mcpStandalonePath]);
 
@@ -662,6 +703,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     return buildCliCommands(codexCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'codex');
   }, [agent.id, buildCliCommands, codexCliPath, nodeExecutablePath, stdioServerKey]);
 
+  const qwenCliCommands = useMemo(() => {
+    return buildCliCommands(qwenCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'qwen');
+  }, [agent.id, buildCliCommands, qwenCliPath, nodeExecutablePath, stdioServerKey]);
+
   const formatPathForDisplay = useCallback((value: string | null | undefined) => {
     if (!value || value.trim().length === 0) {
       return '<path-to-mcp-stdio-server.js>';
@@ -675,7 +720,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   }, []);
 
   const sanitizeCommands = useCallback(
-    (commands: string[], provider: 'claude' | 'codex'): string[] => {
+    (commands: string[], provider: Provider): string[] => {
       if (!commands.length) {
         return [];
       }
@@ -703,7 +748,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
 
       return commands
         .map(command => applyReplacements(command).replace(/\\"/g, '"'))
-        .map(cmd => cmd.replace(/^node\s+(claude|codex)(\b|\s)/, '$1$2'));
+        .map(cmd => cmd.replace(/^node\s+(claude|codex|qwen)(\b|\s)/, '$1$2'));
     },
     [claudeCliPath, codexCliPath, formatPathForDisplay, mcpStandalonePath, nodeExecutablePath]
   );
@@ -715,6 +760,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const codexDisplayCommands = useMemo(() => {
     return sanitizeCommands(codexCliCommands, 'codex');
   }, [codexCliCommands, sanitizeCommands]);
+
+  const qwenDisplayCommands = useMemo(() => {
+    return sanitizeCommands(qwenCliCommands, 'qwen');
+  }, [qwenCliCommands, sanitizeCommands]);
 
   const stdioConfigSnippet = useMemo(() => {
     if (!mcpStandalonePath) {
@@ -793,7 +842,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                 <ol className="list-decimal list-inside space-y-1 ml-2">
                   <li>Open ChatGPT and create or edit a Custom GPT.</li>
                   <li>
-                    In the Configure tab, open the Actions section and choose &quot;Add action&quot;.
+                    In the Configure tab, open the Actions section and choose &quot;Add
+                    action&quot;.
                   </li>
                   <li>
                     Use the MCP endpoint above with a generated API key to connect your agent.
@@ -823,13 +873,17 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                   <p className="mb-2 font-medium">Setup Instructions:</p>
                   <ol className="list-decimal list-inside space-y-1 ml-2">
                     <li>Copy the MCP endpoint above and generate an API key.</li>
-                    <li>Add a new MCP server in clients like Cursor, Windsurf, or Claude Desktop.</li>
+                    <li>
+                      Add a new MCP server in clients like Cursor, Windsurf, or Claude Desktop.
+                    </li>
                     <li>
                       Use the copied endpoint URL and API key when the client prompts for connection
                       details.
                     </li>
                     <br />
-                    <i>Most clients accept HTTPS MCP servers with optional bearer authentication.</i>
+                    <i>
+                      Most clients accept HTTPS MCP servers with optional bearer authentication.
+                    </i>
                   </ol>
                 </div>
               </div>
@@ -912,329 +966,450 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
             {activeProvider === 'claude-web' && renderRemoteSection('claude-web')}
             {activeProvider === 'mcp' && renderRemoteSection('mcp')}
 
-        {activeProvider === 'claude-desktop' && (
-          <div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-              <p className="mb-2 font-medium">Setup Instructions:</p>
-              <ol className="list-decimal list-inside space-y-1 ml-2">
-                <li>Press the Configure button below</li>
-                <li>This will automatically configure Claude Desktop with this agent</li>
-                <li>Launch Claude Desktop to start using this agent</li>
-                <br />
-                <i>
-                  Note: We recommend disabling your other connectors to avoid confusing the LLM.
-                </i>
-              </ol>
-            </div>
-            {getProviderStatus(activeProvider) === 'success' && (
-              <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg mb-3">
-                <div className="flex items-center space-x-2">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span className="text-sm font-medium text-green-800 dark:text-green-300">
-                    ✅ Successfully configured for Claude Desktop
-                  </span>
+            {activeProvider === 'claude-desktop' && (
+              <div>
+                <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+                  <p className="mb-2 font-medium">Setup Instructions:</p>
+                  <ol className="list-decimal list-inside space-y-1 ml-2">
+                    <li>Press the Configure button below</li>
+                    <li>This will automatically configure Claude Desktop with this agent</li>
+                    <li>Launch Claude Desktop to start using this agent</li>
+                    <br />
+                    <i>
+                      Note: We recommend disabling your other connectors to avoid confusing the LLM.
+                    </i>
+                  </ol>
                 </div>
-              </div>
-            )}
-            {getProviderStatus(activeProvider) === 'error' && (
-              <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg mb-3">
-                <span className="text-sm text-red-800 dark:text-red-300">
-                  ❌ Configuration failed. Use the Configure button below to try again.
-                </span>
-              </div>
-            )}
-            <div className="mb-4">
-              <McpConfigManager provider="claude-desktop" />
-            </div>
-            <div className="mb-4">
-              <img
-                src={`/anthropic-local-guide-${theme}.png`}
-                alt="Claude Desktop Guide - How to configure agents in Claude Desktop"
-                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
-              />
-            </div>
+                {getProviderStatus(activeProvider) === 'success' && (
+                  <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg mb-3">
+                    <div className="flex items-center space-x-2">
+                      <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                      <span className="text-sm font-medium text-green-800 dark:text-green-300">
+                        ✅ Successfully configured for Claude Desktop
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {getProviderStatus(activeProvider) === 'error' && (
+                  <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg mb-3">
+                    <span className="text-sm text-red-800 dark:text-red-300">
+                      ❌ Configuration failed. Use the Configure button below to try again.
+                    </span>
+                  </div>
+                )}
+                <div className="mb-4">
+                  <McpConfigManager provider="claude-desktop" />
+                </div>
+                <div className="mb-4">
+                  <img
+                    src={`/anthropic-local-guide-${theme}.png`}
+                    alt="Claude Desktop Guide - How to configure agents in Claude Desktop"
+                    className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+                  />
+                </div>
 
-            {/* Configure button */}
-            <div className="flex justify-end">
-              <GradientButton
-                variant="primary"
-                onClick={getProviderHandler(activeProvider)}
-                disabled={getProviderStatus(activeProvider) === 'configuring'}
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>
-                  {getProviderStatus(activeProvider) === 'configuring' && 'Configuring...'}
-                  {getProviderStatus(activeProvider) === 'success' && '✅ Configured'}
-                  {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                  {getProviderStatus(activeProvider) === 'idle' && 'Configure'}
-                </span>
-              </GradientButton>
-            </div>
-          </div>
-        )}
-
-        {activeProvider === 'claude-code' && (
-          <div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
-              <p className="font-medium">Setup Instructions:</p>
-              <ol className="list-decimal list-inside space-y-1 ml-2">
-                <li>Review the commands below. They remove any existing server and add this agent.</li>
-                <li>Click Launch to open a terminal that runs them for you and then starts the Claude CLI.</li>
-                <li>If you prefer manual setup, copy and paste the commands into your own terminal.</li>
-              </ol>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                  Commands we run
-                </span>
-                <button
-                  onClick={() => claudeDisplayCommands.length && copyToClipboard(claudeDisplayCommands.join('\n'))}
-                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${claudeDisplayCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
-                  title="Copy commands"
-                  disabled={!claudeDisplayCommands.length}
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                    />
-                  </svg>
-                </button>
-              </div>
-              <TerminalPreview
-                commands={claudeDisplayCommands}
-                loading={installationInfoLoading}
-                emptyMessage={'Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available.'}
-              />
-            </div>
-
-            <br/>
-
-            <div className="flex justify-end">
-              <GradientButton
-                variant="primary"
-                onClick={getProviderHandler(activeProvider)}
-                disabled={
-                  getProviderStatus(activeProvider) === 'configuring' ||
-                  claudeCliCommands.length === 0
-                }
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>
-                  {getProviderStatus(activeProvider) === 'configuring' && 'Enabling…'}
-                  {getProviderStatus(activeProvider) === 'success' && '✅ MCP Enabled'}
-                  {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                  {getProviderStatus(activeProvider) === 'idle' && 'Enable MCP Server'}
-                </span>
-              </GradientButton>
-            </div>
-          </div>
-        )}
-
-        {activeProvider === 'stdio' && (
-          <div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-1">
-              <p className="font-medium">Add the standalone MCP server over stdio:</p>
-              <ol className="list-decimal list-inside space-y-1 ml-2">
-                <li>
-                  Open your MCP config (Claude Desktop/CLI: <code>~/.claude.json</code>, Codex CLI:{' '}
-                  <code>~/.config/codex/config.json</code>).
-                </li>
-                <li>
-                  Insert the JSON entry below under the <code>"mcpServers"</code> section.
-                </li>
-                <li>
-                  Restart your MCP client so it picks up the <code>{stdioServerKey}</code> server.
-                </li>
-              </ol>
-              <p className="pt-2">
-                The snippet includes the fully resolved path to the packaged stdio bridge bundled
-                with the desktop app.
-              </p>
-            </div>
-
-            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                  mcpServers entry
-                </span>
-                <button
-                  onClick={() => stdioConfigSnippet && copyToClipboard(stdioConfigSnippet)}
-                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${!stdioConfigSnippet ? 'opacity-50 cursor-not-allowed' : ''}`}
-                  title="Copy JSON"
-                  disabled={!stdioConfigSnippet}
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                    />
-                  </svg>
-                </button>
-              </div>
-              <pre className="text-xs font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap break-words">
-                {stdioConfigSnippet || stdioConfigStatusMessage}
-              </pre>
-            </div>
-
-            {!stdioConfigSnippet && !installationInfoLoading && (
-              <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
-                <div className="flex items-center justify-between">
-                  <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">
-                    {stdioCommand}
-                  </code>
-                  <button
-                    onClick={() => copyToClipboard(stdioCommand)}
-                    className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
-                    title="Copy command"
+                {/* Configure button */}
+                <div className="flex justify-end">
+                  <GradientButton
+                    variant="primary"
+                    onClick={getProviderHandler(activeProvider)}
+                    disabled={getProviderStatus(activeProvider) === 'configuring'}
                   >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                      />
-                    </svg>
-                  </button>
+                    <Sparkles className="h-4 w-4" />
+                    <span>
+                      {getProviderStatus(activeProvider) === 'configuring' && 'Configuring...'}
+                      {getProviderStatus(activeProvider) === 'success' && '✅ Configured'}
+                      {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                      {getProviderStatus(activeProvider) === 'idle' && 'Configure'}
+                    </span>
+                  </GradientButton>
                 </div>
-                <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Run this helper once to print the packaged path, then update the command argument
-                  in your config entry.
+              </div>
+            )}
+
+            {activeProvider === 'claude-code' && (
+              <div>
+                <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
+                  <p className="font-medium">Setup Instructions:</p>
+                  <ol className="list-decimal list-inside space-y-1 ml-2">
+                    <li>
+                      Review the commands below. They remove any existing server and add this agent.
+                    </li>
+                    <li>
+                      Click Launch to open a terminal that runs them for you and then starts the
+                      Claude CLI.
+                    </li>
+                    <li>
+                      If you prefer manual setup, copy and paste the commands into your own
+                      terminal.
+                    </li>
+                  </ol>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                      Commands we run
+                    </span>
+                    <button
+                      onClick={() =>
+                        claudeDisplayCommands.length &&
+                        copyToClipboard(claudeDisplayCommands.join('\n'))
+                      }
+                      className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${claudeDisplayCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
+                      title="Copy commands"
+                      disabled={!claudeDisplayCommands.length}
+                    >
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                  <TerminalPreview
+                    commands={claudeDisplayCommands}
+                    loading={installationInfoLoading}
+                    emptyMessage={
+                      'Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available.'
+                    }
+                  />
+                </div>
+
+                <br />
+
+                <div className="flex justify-end">
+                  <GradientButton
+                    variant="primary"
+                    onClick={getProviderHandler(activeProvider)}
+                    disabled={
+                      getProviderStatus(activeProvider) === 'configuring' ||
+                      claudeCliCommands.length === 0
+                    }
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>
+                      {getProviderStatus(activeProvider) === 'configuring' && 'Enabling…'}
+                      {getProviderStatus(activeProvider) === 'success' && '✅ MCP Enabled'}
+                      {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                      {getProviderStatus(activeProvider) === 'idle' && 'Enable MCP Server'}
+                    </span>
+                  </GradientButton>
+                </div>
+              </div>
+            )}
+
+            {activeProvider === 'stdio' && (
+              <div>
+                <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-1">
+                  <p className="font-medium">Add the standalone MCP server over stdio:</p>
+                  <ol className="list-decimal list-inside space-y-1 ml-2">
+                    <li>
+                      Open your MCP config (Claude Desktop/CLI: <code>~/.claude.json</code>, Codex
+                      CLI: <code>~/.config/codex/config.json</code>).
+                    </li>
+                    <li>
+                      Insert the JSON entry below under the <code>"mcpServers"</code> section.
+                    </li>
+                    <li>
+                      Restart your MCP client so it picks up the <code>{stdioServerKey}</code>{' '}
+                      server.
+                    </li>
+                  </ol>
+                  <p className="pt-2">
+                    The snippet includes the fully resolved path to the packaged stdio bridge
+                    bundled with the desktop app.
+                  </p>
+                </div>
+
+                <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                      mcpServers entry
+                    </span>
+                    <button
+                      onClick={() => stdioConfigSnippet && copyToClipboard(stdioConfigSnippet)}
+                      className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${!stdioConfigSnippet ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      title="Copy JSON"
+                      disabled={!stdioConfigSnippet}
+                    >
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                  <pre className="text-xs font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap break-words">
+                    {stdioConfigSnippet || stdioConfigStatusMessage}
+                  </pre>
+                </div>
+
+                {!stdioConfigSnippet && !installationInfoLoading && (
+                  <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+                    <div className="flex items-center justify-between">
+                      <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">
+                        {stdioCommand}
+                      </code>
+                      <button
+                        onClick={() => copyToClipboard(stdioCommand)}
+                        className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                        title="Copy command"
+                      >
+                        <svg
+                          className="w-4 h-4"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+                    <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Run this helper once to print the packaged path, then update the command
+                      argument in your config entry.
+                    </p>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Keep the desktop app running so the stdio bridge can connect to the local MCP HTTP
+                  server on <code>http://localhost:49117</code>.
                 </p>
               </div>
             )}
 
-            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              Keep the desktop app running so the stdio bridge can connect to the local MCP HTTP
-              server on <code>http://localhost:49117</code>.
-            </p>
-          </div>
-        )}
+            {activeProvider === 'chatgpt' && (
+              <div className="space-y-4">
+                {renderRemoteSection('chatgpt')}
+                <div>
+                  <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                    ChatGPT (Custom Instructions)
+                  </h3>
+                  <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                    Generate custom GPT instructions that you can copy and paste into ChatGPT to
+                    create a custom GPT with this agent&apos;s capabilities.
+                  </p>
 
-        {activeProvider === 'chatgpt' && (
-          <div className="space-y-4">
-            {renderRemoteSection('chatgpt')}
-            <div>
-              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                ChatGPT (Custom Instructions)
-              </h3>
-              <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                Generate custom GPT instructions that you can copy and paste into ChatGPT to create a
-                custom GPT with this agent&apos;s capabilities.
-              </p>
+                  {getProviderStatus(activeProvider) === 'success' && localInstructions && (
+                    <div className="mb-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                          Custom GPT Instructions
+                        </h4>
+                        <button
+                          onClick={() => navigator.clipboard.writeText(localInstructions)}
+                          className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+                        >
+                          Copy
+                        </button>
+                      </div>
+                      <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
+                        {localInstructions}
+                      </pre>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                        Copy these instructions and paste them into a new Custom GPT in ChatGPT.
+                      </p>
+                    </div>
+                  )}
 
-              {getProviderStatus(activeProvider) === 'success' && localInstructions && (
-                <div className="mb-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
-                  <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                      Custom GPT Instructions
-                    </h4>
-                    <button
-                      onClick={() => navigator.clipboard.writeText(localInstructions)}
-                      className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+                  {/* Generate button */}
+                  <div className="flex justify-end">
+                    <GradientButton
+                      variant="primary"
+                      onClick={getProviderHandler(activeProvider)}
+                      disabled={getProviderStatus(activeProvider) === 'configuring'}
                     >
-                      Copy
+                      <Sparkles className="h-4 w-4" />
+                      <span>
+                        {getProviderStatus(activeProvider) === 'configuring' && 'Generating...'}
+                        {getProviderStatus(activeProvider) === 'success' && '✅ Generated'}
+                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                        {getProviderStatus(activeProvider) === 'idle' && 'Generate Instructions'}
+                      </span>
+                    </GradientButton>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeProvider === 'codex' && (
+              <div>
+                <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
+                  <p className="font-medium">Setup Instructions:</p>
+                  <ol className="list-decimal list-inside space-y-1 ml-2">
+                    <li>
+                      Review the commands below. They remove any existing server and add this agent.
+                    </li>
+                    <li>
+                      Click Launch to open a terminal that executes them and then starts the Codex
+                      CLI.
+                    </li>
+                    <li>Copy them if you want to perform the steps manually.</li>
+                  </ol>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                      Commands we run
+                    </span>
+                    <button
+                      onClick={() =>
+                        codexDisplayCommands.length &&
+                        copyToClipboard(codexDisplayCommands.join('\n'))
+                      }
+                      className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${codexDisplayCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
+                      title="Copy commands"
+                      disabled={!codexDisplayCommands.length}
+                    >
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                        />
+                      </svg>
                     </button>
                   </div>
-                  <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
-                    {localInstructions}
-                  </pre>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-                    Copy these instructions and paste them into a new Custom GPT in ChatGPT.
-                  </p>
+                  <TerminalPreview
+                    commands={codexDisplayCommands}
+                    loading={installationInfoLoading}
+                    emptyMessage={
+                      'Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available.'
+                    }
+                  />
                 </div>
-              )}
 
-              {/* Generate button */}
-              <div className="flex justify-end">
-                <GradientButton
-                  variant="primary"
-                  onClick={getProviderHandler(activeProvider)}
-                  disabled={getProviderStatus(activeProvider) === 'configuring'}
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span>
-                    {getProviderStatus(activeProvider) === 'configuring' && 'Generating...'}
-                    {getProviderStatus(activeProvider) === 'success' && '✅ Generated'}
-                    {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                    {getProviderStatus(activeProvider) === 'idle' && 'Generate Instructions'}
-                  </span>
-                </GradientButton>
+                <br />
+
+                <div className="flex justify-end">
+                  <GradientButton
+                    variant="primary"
+                    onClick={getProviderHandler(activeProvider)}
+                    disabled={
+                      getProviderStatus(activeProvider) === 'configuring' ||
+                      codexCliCommands.length === 0
+                    }
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>
+                      {getProviderStatus(activeProvider) === 'configuring' && 'Enabling…'}
+                      {getProviderStatus(activeProvider) === 'success' && '✅ MCP Enabled'}
+                      {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                      {getProviderStatus(activeProvider) === 'idle' && 'Enable MCP Server'}
+                    </span>
+                  </GradientButton>
+                </div>
               </div>
-            </div>
-          </div>
-        )}
+            )}
 
-        {activeProvider === 'codex' && (
-          <div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
-              <p className="font-medium">Setup Instructions:</p>
-              <ol className="list-decimal list-inside space-y-1 ml-2">
-                <li>Review the commands below. They remove any existing server and add this agent.</li>
-                <li>Click Launch to open a terminal that executes them and then starts the Codex CLI.</li>
-                <li>Copy them if you want to perform the steps manually.</li>
-              </ol>
-            </div>
+            {activeProvider === 'qwen-code' && (
+              <div>
+                <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
+                  <p className="font-medium">Setup Instructions:</p>
+                  <ol className="list-decimal list-inside space-y-1 ml-2">
+                    <li>
+                      Review the commands below. They remove any existing server and add this agent.
+                    </li>
+                    <li>
+                      Click Launch to open a terminal that executes them and then starts the Qwen
+                      CLI.
+                    </li>
+                    <li>Copy them if you want to perform the steps manually.</li>
+                  </ol>
+                </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                  Commands we run
-                </span>
-                <button
-                  onClick={() => codexDisplayCommands.length && copyToClipboard(codexDisplayCommands.join('\n'))}
-                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${codexDisplayCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
-                  title="Copy commands"
-                  disabled={!codexDisplayCommands.length}
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                    />
-                  </svg>
-                </button>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                      Commands we run
+                    </span>
+                    <button
+                      onClick={() =>
+                        qwenDisplayCommands.length &&
+                        copyToClipboard(qwenDisplayCommands.join('\n'))
+                      }
+                      className={`ml-2 p-2 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${qwenDisplayCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
+                      title="Copy commands"
+                      disabled={!qwenDisplayCommands.length}
+                    >
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                  <TerminalPreview
+                    commands={qwenDisplayCommands}
+                    loading={installationInfoLoading}
+                    emptyMessage={
+                      'Unable to locate the packaged Qwen CLI. We will fall back to the global `qwen` binary if available.'
+                    }
+                  />
+                </div>
+
+                <br />
+
+                <div className="flex justify-end">
+                  <GradientButton
+                    variant="primary"
+                    onClick={getProviderHandler(activeProvider)}
+                    disabled={
+                      getProviderStatus(activeProvider) === 'configuring' ||
+                      qwenCliCommands.length === 0
+                    }
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>
+                      {getProviderStatus(activeProvider) === 'configuring' && 'Enabling…'}
+                      {getProviderStatus(activeProvider) === 'success' && '✅ MCP Enabled'}
+                      {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                      {getProviderStatus(activeProvider) === 'idle' && 'Enable MCP Server'}
+                    </span>
+                  </GradientButton>
+                </div>
               </div>
-              <TerminalPreview
-                commands={codexDisplayCommands}
-                loading={installationInfoLoading}
-                emptyMessage={'Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available.'}
-              />
-            </div>
-
-            <br/>
-
-            <div className="flex justify-end">
-              <GradientButton
-                variant="primary"
-                onClick={getProviderHandler(activeProvider)}
-                disabled={
-                  getProviderStatus(activeProvider) === 'configuring' ||
-                  codexCliCommands.length === 0
-                }
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>
-                  {getProviderStatus(activeProvider) === 'configuring' && 'Enabling…'}
-                  {getProviderStatus(activeProvider) === 'success' && '✅ MCP Enabled'}
-                  {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                  {getProviderStatus(activeProvider) === 'idle' && 'Enable MCP Server'}
-                </span>
-              </GradientButton>
-            </div>
+            )}
           </div>
-        )}
-      </div>
-    </div>
+        </div>
       </DetailSectionCard>
     </div>
   );

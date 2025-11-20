@@ -21,6 +21,7 @@ export interface SystemSettings {
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
+  mockSessionId?: string;
   [key: string]: any;
 }
 

@@ -181,7 +181,7 @@ Disabling a feature removes the associated routes/endpoints (for example, settin
 
 - **Browser Explorer** – Web automation and data extraction
 - **Executive Assistant** – Email/calendar/document tooling
-- **Web Development (Claude/Codex)** – Full-stack coding assistants
+- **Web Development (Claude/Codex/Gemini)** – Full-stack coding assistants
 
 ### Anywhere Access (Remote User Chat)
 

@@ -1461,7 +1461,10 @@ async function initializeServices() {
 
       // Also register as StorageInterface for services that expect the interface
       container.registerInstance('StorageInterface', storageManager);
-      console.log('✅ StorageManager and StorageInterface registered');
+
+      // Register same instance as FileStorageManager for services that specifically need it
+      container.registerInstance('FileStorageManager', storageManager);
+      console.log('✅ StorageManager, StorageInterface, and FileStorageManager registered');
 
       const agentMemoryService = new AgentMemoryService(storageManager);
       container.registerInstance('AgentMemoryService', agentMemoryService);

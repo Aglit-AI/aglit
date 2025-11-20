@@ -64,7 +64,12 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (context && typeof context.browserId === 'string' && context.browserId.trim().length > 0) {
       return context.browserId.trim();
     }
-    return 'default';
+    // Generate a deterministic browser ID based on the session ID
+    // This ensures the same session always uses the same browser instance for continuity
+    // but different sessions use different browser instances
+    const sessionId = context?.sessionId || `session-${Date.now()}`;
+    // Create a consistent identifier based on session ID
+    return `browser-${sessionId.replace(/[^a-zA-Z0-9]/g, '')}`;
   }
 
   protected getSessionForAgent(

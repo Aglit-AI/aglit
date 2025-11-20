@@ -2,7 +2,7 @@ import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types'
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
+import type { AgentExamplePhrase, Provider, SessionConversation } from '@aglit-ai/types';
 import {
   Copy,
   Earth as Globe,
@@ -80,8 +80,6 @@ interface BrowserCreationDraft {
 }
 
 const isDefaultProfile = (profile: BrowserProfile) => profile.isDefault === true;
-
-type SessionProvider = 'claude' | 'codex';
 
 const deriveCategories = (profile: BrowserProfile): string[] => {
   const explicitCategories = Array.isArray(profile.categories)
@@ -274,7 +272,7 @@ export function BrowserPage() {
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
-  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
@@ -284,7 +282,7 @@ export function BrowserPage() {
   const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
     null
   );
-  const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredProviderRef = useRef<Provider>('claude');
   const preferredModelRef = useRef<string | null>(null);
   const { runInVm, activeVm } = useVmExecutionTarget();
 
@@ -338,7 +336,7 @@ export function BrowserPage() {
   }, []);
 
   const fetchPreferredProvider = useCallback(async (): Promise<{
-    provider: SessionProvider;
+    provider: Provider;
     model: string | null;
   }> => {
     try {
@@ -346,7 +344,7 @@ export function BrowserPage() {
 
       if (preferredProviderRef.current !== provider) {
         preferredProviderRef.current = provider;
-        setEnhanceSessionProvider(provider);
+        setEnhanceProvider(provider);
       }
 
       if (preferredModelRef.current !== model) {
@@ -1180,11 +1178,11 @@ export function BrowserPage() {
 
       try {
         const { provider, model } = await fetchPreferredProvider();
-        setEnhanceSessionProvider(provider);
+        setEnhanceProvider(provider);
         setEnhanceSessionModel(model);
       } catch (error) {
         console.error('Failed to prepare browser profile builder session:', error);
-        setEnhanceSessionProvider(preferredProviderRef.current);
+        setEnhanceProvider(preferredProviderRef.current);
         setEnhanceSessionModel(preferredModelRef.current);
         toast.error('Unable to resolve preferred provider. Using fallback settings.');
       }
@@ -1480,7 +1478,7 @@ export function BrowserPage() {
           isOpen={showEnhanceSessionDialog}
           onClose={handleEnhanceSessionClose}
           agentId={ROOT_AGENT_ID}
-          provider={enhanceSessionProvider}
+          provider={enhanceProvider}
           defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
           initialSession={enhanceSessionInitialSession}

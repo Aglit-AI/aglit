@@ -1,12 +1,12 @@
 import React from 'react';
 
-import type { AgentAsset, AgentExamplePhrase } from '@aglit-ai/types';
+import type { AgentAsset, AgentExamplePhrase, Provider } from '@aglit-ai/types';
+import { providerDisplayLabel } from '@aglit-ai/types';
 import { ChevronDown, Plus, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
 import { getAssetPath } from '../../../../utils/assets';
-import { providerDisplayLabel } from '../../../../utils/provider';
 
 interface AgentDetailsFormData {
   name: string;
@@ -17,7 +17,7 @@ interface AgentDetailsFormData {
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
   assets: AgentAsset[];
-  provider: 'system' | 'claude' | 'codex';
+  provider: 'system' | Provider;
   model: string;
 }
 
@@ -32,7 +32,7 @@ interface DetailsTabProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   onSystemPromptChange: (systemPrompt: string) => void;
-  systemProvider: 'claude' | 'codex';
+  systemProvider: Provider;
 }
 
 export function DetailsTab({
@@ -201,10 +201,18 @@ export function DetailsTab({
                       src={
                         formData.provider === 'system'
                           ? getAssetPath(
-                              systemProvider === 'claude' ? 'anthropic.png' : 'chat-gpt.png'
+                              systemProvider === 'claude'
+                                ? 'anthropic.png'
+                                : systemProvider === 'gemini'
+                                  ? 'google.png'
+                                  : 'chat-gpt.png'
                             )
                           : getAssetPath(
-                              formData.provider === 'claude' ? 'anthropic.png' : 'chat-gpt.png'
+                              formData.provider === 'claude'
+                                ? 'anthropic.png'
+                                : formData.provider === 'gemini'
+                                  ? 'google.png'
+                                  : 'chat-gpt.png'
                             )
                       }
                       alt="Provider"
@@ -214,7 +222,11 @@ export function DetailsTab({
                       ? `System Default (${providerDisplayLabel(systemProvider)})`
                       : formData.provider === 'claude'
                         ? 'Anthropic'
-                        : 'OpenAI'}
+                        : formData.provider === 'gemini'
+                          ? 'Google'
+                          : formData.provider === 'mock'
+                            ? 'Mock (Dev)'
+                            : 'OpenAI'}
                   </span>
                   <ChevronDown size={14} className="text-neutral-400 dark:text-neutral-500" />
                 </button>
@@ -225,7 +237,11 @@ export function DetailsTab({
                         value: 'system',
                         label: `System Default (${providerDisplayLabel(systemProvider)})`,
                         image: getAssetPath(
-                          systemProvider === 'claude' ? 'anthropic.png' : 'chat-gpt.png'
+                          systemProvider === 'claude'
+                            ? 'anthropic.png'
+                            : systemProvider === 'gemini'
+                              ? 'google.png'
+                              : 'chat-gpt.png'
                         ),
                       },
                       {
@@ -237,6 +253,21 @@ export function DetailsTab({
                         value: 'codex',
                         label: 'OpenAI',
                         image: getAssetPath('chat-gpt.png'),
+                      },
+                      {
+                        value: 'gemini',
+                        label: 'Google',
+                        image: getAssetPath('google.png'),
+                      },
+                      {
+                        value: 'qwen',
+                        label: 'Qwen',
+                        image: getAssetPath('qwen.png'),
+                      },
+                      {
+                        value: 'mock',
+                        label: 'Mock (Dev)',
+                        image: getAssetPath('logo.png'),
                       },
                     ].map(option => (
                       <button
@@ -275,7 +306,7 @@ export function DetailsTab({
                 className="mt-1 w-full rounded-xl border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                 value={formData.model}
                 onChange={e => onFormChange('model', e.target.value)}
-                placeholder="e.g. claude-3.5-sonnet"
+                placeholder="e.g. gemini-pro"
                 disabled={isSystemAgent}
               />
               <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">

@@ -1,3 +1,4 @@
+import { Provider } from '@aglit-ai/types';
 import crypto from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -25,7 +26,7 @@ interface WarmSessionRecord {
   agentId: string;
   agentVersion: string | number | null;
   agentVersionKey: string;
-  lastProvider: 'claude' | 'codex' | null;
+  lastProvider: Provider | null;
   lastModel: string | null;
   container: ContainerSession;
   workingDirectory: string;
@@ -199,7 +200,7 @@ export class WarmSessionManager {
 
   async reserveWarmSession(
     agentId: string,
-    provider: 'claude' | 'codex',
+    provider: Provider,
     model: string | null,
     agentVersion?: string | number | null,
     context?: string | null
@@ -1066,14 +1067,7 @@ export class WarmSessionManager {
   }
 
   private async finalizeWarmSession(record: WarmSessionRecord): Promise<void> {
-    const {
-      agentId,
-      sessionId,
-      workingDirectory,
-      lastProvider,
-      lastModel,
-      createdAt,
-    } = record;
+    const { agentId, sessionId, workingDirectory, lastProvider, lastModel, createdAt } = record;
     try {
       await this.sessionManager.initializeSession({
         agentId,

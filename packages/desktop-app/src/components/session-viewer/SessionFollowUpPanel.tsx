@@ -1,12 +1,12 @@
-import { memo, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react';
+import { type ChangeEvent, type KeyboardEvent, type RefObject, memo, useState } from 'react';
 
-import type { SessionQueuedMessage } from '@aglit-ai/types';
+import type { Provider, SessionQueuedMessage } from '@aglit-ai/types';
 import { ListChecks, Loader2, Mic, Paperclip, Send, Square, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 
 interface ProviderOption {
-  value: 'claude' | 'codex';
+  value: Provider;
   label: string;
 }
 
@@ -14,8 +14,8 @@ type RecordingState = 'idle' | 'recording' | 'processing' | 'error';
 
 interface SessionFollowUpPanelProps {
   providerOptions: ProviderOption[];
-  currentProvider?: 'claude' | 'codex';
-  onProviderChange?: (provider: 'claude' | 'codex') => void;
+  currentProvider?: Provider;
+  onProviderChange?: (provider: Provider) => void;
   isSending: boolean;
   isStreaming: boolean;
   showUnsafeWarning: boolean;
@@ -89,8 +89,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
   const trimmedMessage = followUpMessage.trim();
   const hasSuggestedFollowUps = Array.isArray(suggestedFollowUps) && suggestedFollowUps.length > 0;
   const hasQueuedMessages = Array.isArray(queuedMessages) && queuedMessages.length > 0;
-  const canQueueCurrentMessage =
-    !queueing && queueDisabled !== true && trimmedMessage.length > 0;
+  const canQueueCurrentMessage = !queueing && queueDisabled !== true && trimmedMessage.length > 0;
 
   const queueCurrentMessage = () => {
     if (!onQueueClick || !canQueueCurrentMessage) {
@@ -198,7 +197,12 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
             <p className="text-xs text-amber-200/90">
               Please confirm that you are okay with sending this data to{' '}
-              {currentProvider === 'claude' ? 'Anthropic' : 'OpenAI'} before sending.
+              {currentProvider === 'claude'
+                ? 'Anthropic'
+                : currentProvider === 'gemini'
+                  ? 'Google'
+                  : 'OpenAI'}{' '}
+              before sending.
             </p>
           </div>
         )}
@@ -248,11 +252,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
                 aria-label="Add to checklist"
                 title="Add to checklist"
               >
-                {queueing ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <ListChecks size={16} />
-                )}
+                {queueing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListChecks size={16} />}
                 {queuedPendingCount > 0 ? (
                   <span className="absolute -right-1 -top-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sky-400 px-1 text-[11px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
                     {queuedPendingCount}
@@ -283,7 +283,9 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
                       : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
                   }`}
                   type="button"
-                  aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+                  aria-label={
+                    recordingState === 'recording' ? 'Stop recording' : 'Start voice input'
+                  }
                   title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
                 >
                   {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
@@ -362,7 +364,8 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
           </div>
         ) : (
           <div className="mt-6 rounded-xl border border-slate-700/60 bg-slate-900/80 px-4 py-6 text-center text-sm text-slate-300/80">
-            No pending messages yet. Type a follow-up and press Enter while the agent is working to stage it here.
+            No pending messages yet. Type a follow-up and press Enter while the agent is working to
+            stage it here.
           </div>
         )}
       </Dialog>

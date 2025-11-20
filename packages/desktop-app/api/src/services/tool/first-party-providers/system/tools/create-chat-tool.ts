@@ -1,4 +1,4 @@
-import { CallToolResult, AgentConfig } from '@aglit-ai/types';
+import { CallToolResult, AgentConfig, Provider } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
@@ -121,8 +121,8 @@ export class CreateChatTool extends ChatInvocationTool {
     }
 
     const provider =
-      (normalizedArgs.provider as 'claude' | 'codex' | undefined) ||
-      ((agentConfig.provider as 'claude' | 'codex' | undefined) ?? 'claude');
+      (normalizedArgs.provider as Provider | undefined) ||
+      ((agentConfig.provider as Provider | undefined) ?? 'claude');
 
     const existingSessionId = this.resolveSessionId(args.session_id, context);
     const { sessionId, sessionPath } = existingSessionId

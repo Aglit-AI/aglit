@@ -43,12 +43,7 @@ function resolveBundledNodeExecutable(): string | null {
   const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
   const appPath = PathManager.getAppInstallationPath();
   const unpackedPath = path.join(appPath, 'app.asar.unpacked');
-  const roots = [
-    appPath,
-    unpackedPath,
-    process.cwd(),
-    path.join(process.cwd(), '..'),
-  ];
+  const roots = [appPath, unpackedPath, process.cwd(), path.join(process.cwd(), '..')];
 
   const candidatePaths = Array.from(
     new Set(
@@ -114,7 +109,10 @@ async function checkSystemDependency(
     const nodeRuntimeDir = path.dirname(PathManager.getNodeExecutablePath());
     appendPath(nodeRuntimeDir);
   } catch (error) {
-    console.warn(`⚠️ [Setup] Failed to resolve Node runtime path for dependency check (${id}):`, error);
+    console.warn(
+      `⚠️ [Setup] Failed to resolve Node runtime path for dependency check (${id}):`,
+      error
+    );
   }
 
   const mergedPathEntries = Array.from(
@@ -455,10 +453,10 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       checkCommand: 'node --version',
       installerScript: null,
       required: true,
-      fallbackPaths: buildExecutableCandidates(
-        process.platform === 'win32' ? 'node.exe' : 'node',
-        [PathManager.getNodeExecutablePath(), process.execPath]
-      ),
+      fallbackPaths: buildExecutableCandidates(process.platform === 'win32' ? 'node.exe' : 'node', [
+        PathManager.getNodeExecutablePath(),
+        process.execPath,
+      ]),
     },
     {
       id: 'npx',
@@ -493,14 +491,15 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       checkCommand: 'ffmpeg -version',
       installerScript: 'install-ffmpeg.js',
       required: true,
-      fallbackPaths: buildExecutableCandidates(process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'),
+      fallbackPaths: buildExecutableCandidates(
+        process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+      ),
     },
     {
       id: 'utm',
       name: 'UTM',
       description: 'Virtualization environment required for managed macOS virtual machines',
-      checkCommand:
-        '[ -d "/Applications/UTM.app" ] || [ -d "$HOME/Applications/UTM.app" ]',
+      checkCommand: '[ -d "/Applications/UTM.app" ] || [ -d "$HOME/Applications/UTM.app" ]',
       installerScript: null,
       required: true,
     },
@@ -513,12 +512,7 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       required: true,
       fallbackPaths: buildExecutableCandidates(
         process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared',
-        [
-          path.join(
-            USER_BIN_DIR,
-            process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared'
-          ),
-        ]
+        [path.join(USER_BIN_DIR, process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared')]
       ),
     },
     {
@@ -962,7 +956,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
 
   // SSE stream endpoint for standalone terminals
   const terminalStreamHandler = async (req: Request, res: Response) => {
-    console.log(`🔍 [Setup] terminalStreamHandler called for path: ${req.path}, params:`, req.params);
+    console.log(
+      `🔍 [Setup] terminalStreamHandler called for path: ${req.path}, params:`,
+      req.params
+    );
     const { terminalId } = req.params;
 
     if (!terminalId) {
@@ -1131,6 +1128,26 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         } catch (error) {
           console.warn('⚠️ [Setup] Falling back to global codex CLI:', error);
           command = 'codex';
+        }
+      } else if (providerId === 'google' || providerId === 'gemini') {
+        providerLabel = 'Gemini';
+        try {
+          const nodeExecutable = PathManager.getNodeExecutablePath();
+          const cliPath = PathManager.getGeminiCliPath();
+          command = `"${nodeExecutable}" "${cliPath}"`;
+        } catch (error) {
+          console.warn('⚠️ [Setup] Falling back to global gemini CLI:', error);
+          command = 'gemini';
+        }
+      } else if (providerId === 'qwen') {
+        providerLabel = 'Qwen';
+        try {
+          const nodeExecutable = PathManager.getNodeExecutablePath();
+          const cliPath = PathManager.getQwenCliPath();
+          command = `"${nodeExecutable}" "${cliPath}"`;
+        } catch (error) {
+          console.warn('⚠️ [Setup] Falling back to global qwen CLI:', error);
+          command = 'qwen';
         }
       } else {
         res.status(400).json({

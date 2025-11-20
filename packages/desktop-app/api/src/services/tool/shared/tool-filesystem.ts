@@ -28,11 +28,18 @@ export interface EntryPointInfo {
 }
 
 function normalizeRelativePath(...segments: string[]): string {
-  return path.join(...segments).split(path.sep).join('/');
+  return path
+    .join(...segments)
+    .split(path.sep)
+    .join('/');
 }
 
 function sanitizeToolFolderName(toolId: string): string {
-  const sanitized = toolId.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^-/, '').replace(/-$/, '');
+  const sanitized = toolId
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-/, '')
+    .replace(/-$/, '');
   return sanitized.length > 0 ? sanitized : 'tool';
 }
 
@@ -94,7 +101,10 @@ function writeToolIndex(index: ToolIndex): void {
   fs.writeFileSync(indexPath, `${serialized}\n`, 'utf-8');
 }
 
-export function ensureToolDirectory(toolId: string, rawSessionId?: string | null): ToolDirectoryInfo {
+export function ensureToolDirectory(
+  toolId: string,
+  rawSessionId?: string | null
+): ToolDirectoryInfo {
   const sessionId = sanitizeSessionId(rawSessionId);
   const toolsRoot = getToolsRoot();
   const sessionDir = path.join(toolsRoot, sessionId);
@@ -127,7 +137,10 @@ export function getToolIndexEntry(toolId: string): ToolIndexEntry | null {
   return index[toolId] || null;
 }
 
-export function resolveToolDirectory(toolId: string, fallbackSessionId?: string | null): string | null {
+export function resolveToolDirectory(
+  toolId: string,
+  fallbackSessionId?: string | null
+): string | null {
   const toolsRoot = getToolsRoot();
   const index = readToolIndex();
   const indexEntry = index[toolId];
@@ -153,8 +166,13 @@ export function resolveToolDirectory(toolId: string, fallbackSessionId?: string 
   }
 
   for (const candidate of candidates) {
-    if (fs.existsSync(candidate.absolutePath) && fs.statSync(candidate.absolutePath).isDirectory()) {
-      const relativePath = candidate.relativePath || normalizeRelativePath(path.relative(toolsRoot, candidate.absolutePath));
+    if (
+      fs.existsSync(candidate.absolutePath) &&
+      fs.statSync(candidate.absolutePath).isDirectory()
+    ) {
+      const relativePath =
+        candidate.relativePath ||
+        normalizeRelativePath(path.relative(toolsRoot, candidate.absolutePath));
       const sessionId = candidate.sessionId || deriveSessionId(relativePath);
       const existing = index[toolId];
       const timestamp = new Date().toISOString();
@@ -187,16 +205,20 @@ export function resolveEntryPoint(toolDir: string): EntryPointInfo | null {
   if (fs.existsSync(metadataPath)) {
     try {
       const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
-      if (metadata && typeof metadata.entryPoint === 'string' && metadata.entryPoint.trim().length > 0) {
+      if (
+        metadata &&
+        typeof metadata.entryPoint === 'string' &&
+        metadata.entryPoint.trim().length > 0
+      ) {
         const relative = metadata.entryPoint.trim();
         const absolute = path.join(toolDir, relative);
         const type: EntryPointType = relative.endsWith('.sh')
           ? 'main-sh'
           : relative.endsWith('.js')
-          ? 'main-js'
-          : relative.endsWith('.actions')
-          ? 'main-actions'
-          : 'unknown';
+            ? 'main-js'
+            : relative.endsWith('.actions')
+              ? 'main-actions'
+              : 'unknown';
         if (fs.existsSync(absolute)) {
           return {
             absolutePath: absolute,

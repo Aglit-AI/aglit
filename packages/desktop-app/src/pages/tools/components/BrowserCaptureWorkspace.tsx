@@ -1,19 +1,16 @@
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { RootAgentContextId, SessionMessage } from '@aglit-ai/types';
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+import type { Provider, RootAgentContextId, SessionMessage } from '@aglit-ai/types';
 
 import type { SessionScreenCard } from '../../../components/ToolActivityPanel';
 import { LiveStreamDock } from '../../../components/session-viewer/live-stream/LiveStreamDock';
 import { SessionViewerLiveStreamWindow } from '../../../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
-import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { useSessionDialogController } from '../../../components/session-viewer/session-dialog/useSessionDialogController';
-import {
-  ROOT_AGENT_CONTEXT_IDS,
-  resolveRootAgentContext,
-} from '../../../utils/rootAgentContext';
+import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../../utils/rootAgentContext';
 
-type Provider = 'claude' | 'codex';
 type CaptureMode = 'browser' | 'terminal' | 'desktop';
 
 const DEFAULT_CONTEXT_BY_MODE: Record<CaptureMode, RootAgentContextId> = {
@@ -172,28 +169,22 @@ export function InteractiveCaptureWorkspace({
     return resolveRootAgentContext(DEFAULT_CONTEXT_BY_MODE[mode], initialMessage);
   }, [mode, initialMessage]);
 
-  const {
-    liveStreams,
-    currentSession,
-    loading,
-    errorBanner,
-    reconnectSession,
-    abortStreaming,
-  } = useSessionDialogController({
-    isOpen: isActive,
-    onClose: () => undefined,
-    agentId: agentId ?? ROOT_AGENT_ID,
-    provider,
-    defaultModel: null,
-    initialMessage,
-    autoLaunch: true,
-    streamPreferencesOverride: STREAM_PREFERENCES[mode],
-    allowAgentNavigation: false,
-    hideToolEvents: true,
-    showInlineLiveStreamDock: false,
-    sessionContext: contextPayload.sessionContext,
-    examplePhraseTagFilter: contextPayload.examplePhraseTagFilter || undefined,
-  });
+  const { liveStreams, currentSession, loading, errorBanner, reconnectSession, abortStreaming } =
+    useSessionDialogController({
+      isOpen: isActive,
+      onClose: () => undefined,
+      agentId: agentId ?? ROOT_AGENT_ID,
+      provider,
+      defaultModel: null,
+      initialMessage,
+      autoLaunch: true,
+      streamPreferencesOverride: STREAM_PREFERENCES[mode],
+      allowAgentNavigation: false,
+      hideToolEvents: true,
+      showInlineLiveStreamDock: false,
+      sessionContext: contextPayload.sessionContext,
+      examplePhraseTagFilter: contextPayload.examplePhraseTagFilter || undefined,
+    });
 
   const streamCards = useMemo(() => {
     return liveStreams
@@ -391,11 +382,11 @@ export function InteractiveCaptureWorkspace({
           {activeStreamCard ? (
             <SessionViewerLiveStreamWindow
               stream={activeStreamCard}
-          onDismiss={handleCloseStream}
-          onMinimize={() => handleCloseStream()}
-          onClose={() => handleCloseStream()}
-          formatRelativeTime={formatRelativeTime}
-        />
+              onDismiss={handleCloseStream}
+              onMinimize={() => handleCloseStream()}
+              onClose={() => handleCloseStream()}
+              formatRelativeTime={formatRelativeTime}
+            />
           ) : (
             <div className="flex flex-1 items-center justify-center px-4 py-6 text-center text-sm text-neutral-400">
               {loading

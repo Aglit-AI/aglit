@@ -11,9 +11,11 @@ import {
   AgentExamplePhrase,
   AgentSecurityConfig,
   AgentToolContext,
+  Provider,
   SessionConversation,
   ToolName,
 } from '@aglit-ai/types';
+import { normalizeProviderInput } from '@aglit-ai/types';
 import {
   Clock,
   Copy,
@@ -61,13 +63,11 @@ import { useAgentStore } from '../../stores/agentStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
-import { createBuildAction } from '../../utils/buildAction';
 import {
   filterExamplePhrasesByTags,
   normalizeExamplePhrase,
   normalizeExamplePhraseList,
 } from '../../utils/examplePhraseUtils';
-import { normalizeProviderInput } from '../../utils/provider';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
@@ -87,7 +87,6 @@ type AgentCategoryTab =
   | 'System'
   | 'Uncategorized';
 
-type SessionProvider = 'claude' | 'codex';
 const ROOT_AGENT_ID = 'root-agent';
 
 const normalizeToolNames = (toolIds?: readonly string[]): ToolName[] =>
@@ -214,7 +213,7 @@ type AgentDetailsFormData = {
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
   assets: AgentAsset[];
-  provider: 'system' | 'claude' | 'codex';
+  provider: Provider | 'system';
   model: string;
 };
 
@@ -233,7 +232,7 @@ interface DetailsTabContentProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   onSystemPromptChange: (systemPrompt: string) => void;
-  systemProvider: 'claude' | 'codex';
+  systemProvider: Provider;
 }
 
 const DetailsTabContent = ({
@@ -813,7 +812,7 @@ export function AgentsPage() {
 
   // Enhance session state
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
-  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
   const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
@@ -821,21 +820,22 @@ export function AgentsPage() {
   );
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
-  const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredProviderRef = useRef<Provider>('claude');
   const preferredModelRef = useRef<string | null>(null);
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
 
   const [showLaunchSessionDialog, setShowLaunchSessionDialog] = useState(false);
   const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
-  const [launchSessionProvider, setLaunchSessionProvider] = useState<SessionProvider>('claude');
+  const [launchProvider, setLaunchProvider] = useState<Provider>('claude');
   const [launchSessionModel, setLaunchSessionModel] = useState<string | null>(null);
   const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
   const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
   const [launchSessionDialogKey, setLaunchSessionDialogKey] = useState(0);
+  const [launchSessionProviderArgs, setLaunchSessionProviderArgs] = useState<string[]>([]);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
-  const [systemDefaultProvider, setSystemDefaultProvider] = useState<'claude' | 'codex'>('claude');
+  const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
 
   // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
   const handleEnhanceSessionClose = useCallback(() => {
@@ -863,7 +863,7 @@ export function AgentsPage() {
   }, []);
 
   const fetchPreferredProvider = useCallback(async (): Promise<{
-    provider: SessionProvider;
+    provider: Provider;
     model: string | null;
   }> => {
     try {
@@ -871,7 +871,7 @@ export function AgentsPage() {
 
       if (preferredProviderRef.current !== provider) {
         preferredProviderRef.current = provider;
-        setEnhanceSessionProvider(provider);
+        setEnhanceProvider(provider);
       }
 
       if (preferredModelRef.current !== model) {
@@ -898,7 +898,7 @@ export function AgentsPage() {
     }
 
     const defaultMessage = applyAgentBuilderSessionContext();
-    setEnhanceSessionProvider(pendingNavigation.provider);
+    setEnhanceProvider(pendingNavigation.provider);
     preferredProviderRef.current = pendingNavigation.provider;
     setEnhanceSessionModel(preferredModelRef.current);
     setEnhanceSessionInitialSession(pendingNavigation.session);
@@ -939,7 +939,7 @@ export function AgentsPage() {
         const normalized = normalizeProviderInput(selection) ?? prev.provider;
         return {
           ...prev,
-          provider: normalized as 'claude' | 'codex',
+          provider: normalized,
         };
       }
       return {
@@ -1064,7 +1064,7 @@ export function AgentsPage() {
       const normalized = normalizeProviderInput(
         typeof source.provider === 'string' ? source.provider : undefined
       );
-      const providerSelection: 'system' | 'claude' | 'codex' = normalized ?? 'system';
+      const providerSelection: Provider | 'system' = normalized ?? 'system';
 
       setDetailsFormData({
         name: source.name || '',
@@ -1849,14 +1849,14 @@ export function AgentsPage() {
         const resolvedProvider = agentProvider ?? preferredProvider;
         const resolvedModel = agentModel ?? model;
 
-        setLaunchSessionProvider(resolvedProvider);
+        setLaunchProvider(resolvedProvider);
         setLaunchSessionModel(resolvedModel);
       } catch (error) {
         console.error('❌ [AgentsPage] Failed to open session dialog:', error);
         const fallbackProvider = agentProvider ?? preferredProviderRef.current;
         const fallbackModel = agentModel ?? preferredModelRef.current;
 
-        setLaunchSessionProvider(fallbackProvider);
+        setLaunchProvider(fallbackProvider);
         setLaunchSessionModel(fallbackModel);
       }
 
@@ -1884,12 +1884,12 @@ export function AgentsPage() {
 
         setEnhanceSessionInitialSession(null);
         setEnhanceSessionInitialMessage(defaultMessage);
-        setEnhanceSessionProvider(provider);
+        setEnhanceProvider(provider);
         setEnhanceSessionModel(model);
         setShowEnhanceSessionDialog(true);
       } catch (error) {
         console.error('Failed to prepare agent enhancement session:', error);
-        setEnhanceSessionProvider(preferredProviderRef.current);
+        setEnhanceProvider(preferredProviderRef.current);
         setEnhanceSessionModel(preferredModelRef.current);
         applyAgentBuilderSessionContext();
         toast.error('Unable to start enhancement session. Please try again.');
@@ -1997,26 +1997,36 @@ export function AgentsPage() {
         variant: 'primary',
         size: 'md',
         icon: <Sparkles size={16} />,
-        onClick: () => {
-          void handleLaunchAgent(current.id);
-        },
-        onPhraseClick: phrase => {
-          void handleLaunchAgent(current.id, phrase);
-        },
-        examplePhrases: launchPhrases,
-        disabled: current.disabled === true,
-        tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
+        onClick: () => handleLaunchAgent(current.id, launchPhrases[0]),
+        disabled: isSystemAgent,
+        tooltip: isSystemAgent
+          ? 'System agents cannot be launched directly'
+          : 'Start a new session with this agent',
+        dropdownActions: launchPhrases.map(phrase => ({
+          id: `launch-${phrase}`,
+          label: phrase,
+          onClick: () => handleLaunchAgent(current.id, phrase),
+          variant: 'outline',
+          size: 'sm',
+        })),
       },
-      createBuildAction({
-        disabled: isSystemAgent || current.disabled,
-        onClick: () => {
-          void handleEnhanceAgent();
-        },
-        onPhraseClick: phrase => {
-          void handleEnhanceAgent(phrase.phrase);
-        },
-        examplePhrases: enhancePhrases,
-      }),
+      {
+        id: 'enhance',
+        label: 'Enhance',
+        variant: 'secondary',
+        size: 'md',
+        icon: <Sparkles size={16} />,
+        onClick: () => handleEnhanceAgent(),
+        disabled: isSystemAgent,
+        tooltip: 'Use an AI agent to help you improve this agent',
+        dropdownActions: enhancePhrases.map(phrase => ({
+          id: `enhance-${phrase.phrase}`,
+          label: phrase.phrase,
+          onClick: () => handleEnhanceAgent(phrase.phrase),
+          variant: 'outline',
+          size: 'sm',
+        })),
+      },
     ];
   }, [
     current,
@@ -2450,11 +2460,12 @@ export function AgentsPage() {
           isOpen={showLaunchSessionDialog}
           onClose={handleLaunchSessionClose}
           agentId={launchSessionAgentId}
-          provider={launchSessionProvider}
+          provider={launchProvider}
           defaultModel={launchSessionModel}
           initialMessage={launchSessionInitialMessage}
           autoLaunch={launchSessionAutoLaunch}
           onAutoLaunchComplete={handleLaunchAutoLaunchComplete}
+          providerArgs={launchSessionProviderArgs}
         />
       )}
 
@@ -2463,7 +2474,7 @@ export function AgentsPage() {
           isOpen={showEnhanceSessionDialog}
           onClose={handleEnhanceSessionClose}
           agentId={ROOT_AGENT_ID}
-          provider={enhanceSessionProvider}
+          provider={enhanceProvider}
           defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
           autoLaunch={enhanceSessionAutoLaunch}

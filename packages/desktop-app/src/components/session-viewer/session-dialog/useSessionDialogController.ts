@@ -214,7 +214,8 @@ const resolveSnapshotUrl = (
   );
 };
 
-import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
+import type { Provider } from '@aglit-ai/types';
+import type { SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
 type StreamMedia =
   | {

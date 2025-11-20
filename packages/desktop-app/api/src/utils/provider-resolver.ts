@@ -1,6 +1,6 @@
 import { LLMProvider } from '../services/profile/terminal-profile-service';
 import { UserInformationService } from '../services/user/user-information-service';
-import { User } from '@aglit-ai/types';
+import { Provider, User } from '@aglit-ai/types';
 
 /**
  * Resolve an LLM provider to a concrete implementation
@@ -19,11 +19,11 @@ export async function resolveProvider(
   requestedProvider: LLMProvider,
   userInformationService: UserInformationService,
   userId: string = 'default-user'
-): Promise<'claude' | 'codex'> {
+): Promise<Provider> {
   // If not 'default', pass through the explicit provider
   if (requestedProvider !== 'default') {
     console.log(`✅ [ProviderResolver] Using explicit provider: ${requestedProvider}`);
-    return requestedProvider as 'claude' | 'codex';
+    return requestedProvider as Provider;
   }
 
   // Resolve 'default' using user settings
@@ -33,7 +33,6 @@ export async function resolveProvider(
     return defaultProvider;
   } catch (error) {
     console.error('❌ [ProviderResolver] Failed to resolve default provider:', error);
-    console.log('ℹ️ [ProviderResolver] Falling back to claude');
     return 'claude';
   }
 }
@@ -46,13 +45,10 @@ export async function resolveProvider(
  * @param user - Pre-fetched user object (or null)
  * @returns Resolved provider
  */
-export function resolveProviderSync(
-  requestedProvider: LLMProvider,
-  user: User | null
-): 'claude' | 'codex' {
+export function resolveProviderSync(requestedProvider: LLMProvider, user: User | null): Provider {
   // If not 'default', pass through
   if (requestedProvider !== 'default') {
-    return requestedProvider as 'claude' | 'codex';
+    return requestedProvider as Provider;
   }
 
   // Resolve 'default' using user settings
@@ -61,12 +57,15 @@ export function resolveProviderSync(
     return 'claude';
   }
 
-  const providerMap: Record<'anthropic' | 'openai', 'claude' | 'codex'> = {
-    'anthropic': 'claude',
-    'openai': 'codex'
+  const providerMap: Record<'anthropic' | 'openai' | 'google', Provider> = {
+    anthropic: 'claude',
+    openai: 'codex',
+    google: 'gemini',
   };
 
   const resolved = providerMap[user.llmProvider];
-  console.log(`✅ [ProviderResolver] Resolved 'default' to: ${resolved} (from ${user.llmProvider})`);
+  console.log(
+    `✅ [ProviderResolver] Resolved 'default' to: ${resolved} (from ${user.llmProvider})`
+  );
   return resolved;
 }

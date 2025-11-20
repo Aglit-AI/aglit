@@ -144,9 +144,15 @@ export function useAuth(): UseAuthResult {
     }
   }, [clearSubscriptionData, resolveElectronInvoke]);
 
-  // Check authentication status on mount
+  // Check authentication status on mount (deferred to not block initial render)
   useEffect(() => {
-    checkAuth();
+    const authCheckTimer = setTimeout(() => {
+      checkAuth();
+    }, 0);
+
+    return () => {
+      clearTimeout(authCheckTimer);
+    };
   }, [checkAuth]);
 
   return {

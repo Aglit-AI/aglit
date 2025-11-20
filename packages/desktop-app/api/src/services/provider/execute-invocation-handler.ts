@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import type { AgentConfig } from '@aglit-ai/types';
+import type { AgentConfig, Provider } from '@aglit-ai/types';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -359,7 +359,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       const agentProvider = agentConfig?.provider as 'claude' | 'codex' | undefined;
       const agentModel = agentConfig?.model;
 
-      const effectiveProviderForAgent = provider || agentProvider || 'claude';
+      const effectiveProviderForAgent =
+        provider || (agentConfig?.provider as Provider | undefined) || 'claude';
       const effectiveModelForAgent = model || agentModel;
 
       if (agentProvider && agentProvider !== provider) {

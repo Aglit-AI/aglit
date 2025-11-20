@@ -107,7 +107,10 @@ export interface ProviderAdapter {
   /**
    * Get the command specification (executable + args) for running the provider
    */
-  getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec;
+  getCommandSpec(
+    nodeExecutable: string,
+    sanitized: SanitizedArgs
+  ): Promise<CommandSpec> | CommandSpec;
 
   /**
    * Build configuration content for the provider

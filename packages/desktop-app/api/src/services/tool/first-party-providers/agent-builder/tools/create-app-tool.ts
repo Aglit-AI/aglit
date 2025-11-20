@@ -7,8 +7,8 @@ import {
   ensureToolDirectory,
   sanitizeSessionId,
   ToolDirectoryInfo,
-} from '../../../../../utils/tool-filesystem';
-import { commitToolVersion } from '../../../../../utils/tool-git';
+} from '../../../shared/tool-filesystem';
+import { commitToolVersion } from '../../../shared/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 

@@ -1,4 +1,4 @@
-import { AgentConfig, CallToolResult } from '@aglit-ai/types';
+import { AgentConfig, CallToolResult, Provider } from '@aglit-ai/types';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -27,35 +27,35 @@ import {
 
 const MAX_EMBED_BYTES = 100 * 1024; // 100 KB hard cap per earlier guidance
 
-interface ReadArgs {
+interface ImageAnalysisArgs {
   file_path: string;
   query: string;
   terminal_id?: string;
 }
 
-export class FileAnalysisTool {
+export class ImageAnalysisTool {
   get name(): string {
-    return '1p_file_analyze';
+    return '1p_image_analyze';
   }
 
   get id(): string {
-    return '1p_file_analyze';
+    return '1p_image_analyze';
   }
 
   get description(): string {
-    return `Ask the active agent a question about a file by embedding its full contents (≤100KB) directly into a temporary provider invocation. Pass the file path plus a query describing what you need. Avoid this tool unless absolutely necessary—prefer DOM/JS parsing, accessibility-tree helpers, or native viewers before embedding raw files (especially when they’re ≲1KB).`;
+    return `Ask the active agent a question about an image by embedding its full contents (≤100KB) directly into a temporary provider invocation. Pass the image file path plus a query describing what you need to know about the image. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).`;
   }
 
   get shortDescription(): string {
-    return 'Ask a question about a file (≤100KB)';
+    return 'Ask a question about an image (≤100KB)';
   }
 
   get categories(): string[] {
-    return ['Terminal', 'File System', 'Read'];
+    return ['Vision', 'Images', 'Analysis'];
   }
 
   get providerId(): string {
-    return 'system';
+    return 'file';
   }
 
   get inputSchema() {
@@ -64,11 +64,12 @@ export class FileAnalysisTool {
       properties: {
         file_path: {
           type: 'string',
-          description: 'Absolute or relative path to the file to read.',
+          description:
+            'Absolute or relative path to the image file to analyze. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).',
         },
         query: {
           type: 'string',
-          description: 'Question or instructions for the agent when analyzing this file.',
+          description: 'Question or instructions for the agent when analyzing this image.',
         },
         terminal_id: {
           type: 'string',
@@ -80,7 +81,7 @@ export class FileAnalysisTool {
     };
   }
 
-  private validateArgs(args: any): asserts args is ReadArgs {
+  private validateArgs(args: any): asserts args is ImageAnalysisArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
     }
@@ -90,6 +91,25 @@ export class FileAnalysisTool {
     if (typeof args.query !== 'string' || !args.query.trim()) {
       throw new Error('query is required and must be a non-empty string.');
     }
+
+    // Check if the file has a valid image extension
+    const validImageExtensions = [
+      '.jpg',
+      '.jpeg',
+      '.png',
+      '.gif',
+      '.bmp',
+      '.webp',
+      '.svg',
+      '.tiff',
+      '.ico',
+    ];
+    const fileExt = path.extname(args.file_path).toLowerCase();
+    if (!validImageExtensions.includes(fileExt)) {
+      throw new Error(
+        `file_path must be an image file with one of these extensions: ${validImageExtensions.join(', ')}`
+      );
+    }
   }
 
   async execute(
@@ -97,8 +117,10 @@ export class FileAnalysisTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const executionId = `read-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
-    console.log(`📖 [ReadTool:${executionId}] Starting read for file: ${args.file_path}`);
+    const executionId = `image-analyze-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
+    console.log(
+      `🖼️ [ImageAnalysisTool:${executionId}] Starting analysis for image: ${args.file_path}`
+    );
 
     let sessionId: string | undefined;
     let resolvedTerminalId: string | undefined;
@@ -109,7 +131,7 @@ export class FileAnalysisTool {
     try {
       this.validateArgs(args);
 
-      const rawArgs = args as ReadArgs & Record<string, unknown>;
+      const rawArgs = args as ImageAnalysisArgs & Record<string, unknown>;
       const requestedTerminalId =
         typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0
           ? rawArgs.terminal_id.trim()
@@ -149,7 +171,7 @@ export class FileAnalysisTool {
           content: [
             {
               type: 'text',
-              text: `read: ${displayPath}: No such file or directory`,
+              text: `analyze_image: ${displayPath}: No such file or directory`,
             },
           ],
           isError: true,
@@ -158,7 +180,7 @@ export class FileAnalysisTool {
             terminalId: resolvedTerminalId,
             filePath: displayPath,
             hostFilePath: filePath,
-            command: `read ${displayPath}`,
+            command: `analyze_image ${displayPath}`,
           },
         };
       }
@@ -171,7 +193,7 @@ export class FileAnalysisTool {
           content: [
             {
               type: 'text',
-              text: `read: ${displayPath}: Is a directory`,
+              text: `analyze_image: ${displayPath}: Is a directory`,
             },
           ],
           isError: true,
@@ -180,14 +202,14 @@ export class FileAnalysisTool {
             terminalId: resolvedTerminalId,
             filePath: displayPath,
             hostFilePath: filePath,
-            command: `read ${displayPath}`,
+            command: `analyze_image ${displayPath}`,
           },
         };
       }
 
       if (stats.size > MAX_EMBED_BYTES) {
         throw new Error(
-          `${displayPath} is ${formatFileSize(stats.size)}. Split the file or ask for a smaller excerpt (≤${formatFileSize(MAX_EMBED_BYTES)}).`
+          `${displayPath} is ${formatFileSize(stats.size)}. Image is too large for analysis (≤${formatFileSize(MAX_EMBED_BYTES)}).`
         );
       }
 
@@ -225,7 +247,7 @@ export class FileAnalysisTool {
         agentConfig,
       });
 
-      console.log(`✅ [ReadTool:${executionId}] Successfully analyzed file: ${filePath}`);
+      console.log(`✅ [ImageAnalysisTool:${executionId}] Successfully analyzed image: ${filePath}`);
 
       const baseResult: CallToolResult = {
         content: [
@@ -253,7 +275,7 @@ export class FileAnalysisTool {
         { includeInstructions: false, metadataMode: 'minimal' }
       );
     } catch (error: any) {
-      console.error(`❌ [ReadTool:${executionId}] Error reading file:`, error);
+      console.error(`❌ [ImageAnalysisTool:${executionId}] Error analyzing image:`, error);
       const fallbackPath =
         lastDisplayPath ??
         (typeof args.file_path === 'string' ? args.file_path : String(args.file_path ?? ''));
@@ -262,7 +284,7 @@ export class FileAnalysisTool {
         content: [
           {
             type: 'text',
-            text: `read: ${fallbackPath}: ${error?.message ?? error}`,
+            text: `analyze_image: ${fallbackPath}: ${error?.message ?? error}`,
           },
         ],
         isError: true,
@@ -315,7 +337,7 @@ export class FileAnalysisTool {
     return sessionPath;
   }
 
-  private resolveProvider(candidate?: string | null): 'claude' | 'codex' {
+  private resolveProvider(candidate?: string | null): Provider {
     const normalized = typeof candidate === 'string' ? candidate.trim().toLowerCase() : '';
     return normalized === 'codex' ? 'codex' : 'claude';
   }
@@ -334,13 +356,13 @@ export class FileAnalysisTool {
   }): string {
     const sections: string[] = [];
     sections.push(
-      'You are being invoked via `1p_terminal_read`. Use the embedded file contents below to answer the user query. ' +
+      'You are being invoked via `1p_image_analyze`. Use the embedded image data below to answer the user query. ' +
         'If the information is insufficient, explicitly say so.'
     );
     sections.push(`User query:\n${params.query}`);
     sections.push(
       [
-        'File info:',
+        'Image info:',
         `• Path: ${params.displayPath}`,
         `• Size: ${params.sizeLabel} (${params.sizeBytes} bytes)`,
         params.mimeType ? `• MIME: ${params.mimeType}` : null,
@@ -350,21 +372,21 @@ export class FileAnalysisTool {
     );
 
     if (params.isBinary) {
-      sections.push('Binary file provided as base64 (do not ignore – decode mentally as needed):');
+      sections.push('Image provided as base64 (analyze visually):');
       sections.push(params.base64Content ?? '(no data)');
     } else {
       const fence = params.formatHint || 'text';
       sections.push(
-        `File contents:\n\n\u0060\u0060\u0060${fence}\n${params.textContent ?? ''}\n\u0060\u0060\u0060`
+        `Image data:\n\n\u0060\u0060\u0060${fence}\n${params.textContent ?? ''}\n\u0060\u0060\u0060`
       );
     }
 
-    sections.push('Respond directly to the user query using only this file.');
+    sections.push('Analyze the image and respond directly to the user query.');
     return sections.join('\n\n');
   }
 
   private async invokeProvider(options: {
-    provider: 'claude' | 'codex';
+    provider: Provider;
     agentId: string;
     sessionId: string;
     sessionPath: string;

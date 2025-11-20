@@ -1,5 +1,6 @@
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { ContainerRuntime } from '../../core/container-service';
+import { LLMProvider } from '../terminal-profile-service';
 
 export interface TerminalSecuritySettingsDefinition {
   shell?: string;
@@ -11,7 +12,7 @@ export interface TerminalSecuritySettingsDefinition {
   environmentVariables?: Record<string, string>;
   timeoutSeconds?: number;
   maxProcesses?: number;
-  primaryProvider?: 'claude' | 'codex' | 'default';
+  primaryProvider?: LLMProvider;
   portMappings?: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }>;
   networkAccess?: 'proxy' | 'host' | 'none';
 }

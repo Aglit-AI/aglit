@@ -159,7 +159,7 @@ export class CodexAdapter implements ProviderAdapter {
     };
   }
 
-  getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec {
+  async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
     console.log(`[CodexAdapter] getCommandSpec called`);
     console.log(`   Node executable: ${nodeExecutable}`);
     console.log(`   Codex CLI path: ${this.cliPath}`);
@@ -186,12 +186,16 @@ export class CodexAdapter implements ProviderAdapter {
         '\n'
       : '';
 
-    const envSection = params.env
-      ? Object.entries(params.env)
-          .filter(([, value]) => value !== undefined && value !== null && value !== '')
-          .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
-          .join('\n')
-      : '';
+    // Build environment section including model if specified
+    const envEntries: [string, string | undefined][] = Object.entries(params.env || {});
+    if (params.env?.AGLIT_MODEL) {
+      envEntries.push(['AGLIT_MODEL', params.env.AGLIT_MODEL]);
+    }
+
+    const envSection = envEntries
+      .filter(([, value]) => value !== undefined && value !== null && value !== '')
+      .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
+      .join('\n');
 
     if (envSection) {
       return `${summaryComment}trust_level = "trusted"

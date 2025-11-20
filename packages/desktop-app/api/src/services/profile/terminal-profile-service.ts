@@ -1,3 +1,4 @@
+import { Provider } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import { inject, singleton } from 'tsyringe';
 
@@ -11,7 +12,7 @@ import {
   TerminalSecuritySettingsDefinition,
 } from './defaults';
 
-export type LLMProvider = 'claude' | 'codex' | 'default';
+export type LLMProvider = Provider | 'default';
 
 export interface TerminalSecuritySettings extends TerminalSecuritySettingsDefinition {
   workingDirectory?: string; // Starting directory

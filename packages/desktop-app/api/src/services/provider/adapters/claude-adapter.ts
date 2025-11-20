@@ -376,7 +376,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     };
   }
 
-  getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec {
+  async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
     return {
       commandExecutable: nodeExecutable,
       commandArgs: [this.cliPath, ...sanitized.cliArgs],
@@ -409,6 +409,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     const env: Record<string, string> = {
       AGLIT_SESSION_PATH: params.projectPath,
     };
+
+    // Include model if specified
+    if (params.env?.AGLIT_MODEL) {
+      env.AGLIT_MODEL = params.env.AGLIT_MODEL;
+    }
 
     // Include PATH so MCP server can find executables
     if (process.env.PATH) {

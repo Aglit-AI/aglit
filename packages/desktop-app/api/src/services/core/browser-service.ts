@@ -497,10 +497,11 @@ export class BrowserService {
     }
   }
 
-  private buildInternalSessionId(sessionId: string, agentId: string): string {
+  private buildInternalSessionId(sessionId: string, agentId: string, browserId?: string): string {
     const normalizedAgent = (agentId || 'unknown-agent').trim() || 'unknown-agent';
     const normalizedSession = (sessionId || this.defaultSessionId).trim() || this.defaultSessionId;
-    return `${normalizedAgent}::${normalizedSession}`;
+    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    return `${normalizedAgent}::${normalizedSession}::${normalizedBrowserId}`;
   }
 
   private registerSessionInstance(session: BrowserSession): void {
@@ -528,13 +529,17 @@ export class BrowserService {
     this.consoleStreamSequences.delete(aliasKey);
   }
 
-  private resolveInternalSessionId(sessionId: string, agentId?: string): string | undefined {
+  private resolveInternalSessionId(
+    sessionId: string,
+    agentId?: string,
+    browserId?: string
+  ): string | undefined {
     if (!sessionId) {
       return undefined;
     }
 
     if (agentId) {
-      const composite = this.buildInternalSessionId(sessionId, agentId);
+      const composite = this.buildInternalSessionId(sessionId, agentId, browserId);
       if (this.sessions.has(composite)) {
         return composite;
       }
@@ -549,6 +554,41 @@ export class BrowserService {
       return aliasSet.values().next().value;
     }
 
+    // Filter sessions that match the requested browserId if provided
+    const matchingKeys: string[] = [];
+    for (const key of aliasSet) {
+      const session = this.sessions.get(key);
+      if (session) {
+        if (
+          !browserId ||
+          this.normalizeBrowserId(session.browserId) === this.normalizeBrowserId(browserId)
+        ) {
+          matchingKeys.push(key);
+        }
+      }
+    }
+
+    if (matchingKeys.length === 1) {
+      return matchingKeys[0];
+    }
+
+    if (matchingKeys.length > 1) {
+      let latestKey: string | undefined;
+      let latestCreatedAt = -Infinity;
+      for (const key of matchingKeys) {
+        const session = this.sessions.get(key);
+        if (session) {
+          const createdAt = session.createdAt?.getTime?.() ?? 0;
+          if (createdAt >= latestCreatedAt) {
+            latestCreatedAt = createdAt;
+            latestKey = key;
+          }
+        }
+      }
+      return latestKey;
+    }
+
+    // If no matching browserId found, fall back to original logic
     let latestKey: string | undefined;
     let latestCreatedAt = -Infinity;
     for (const key of aliasSet) {
@@ -632,8 +672,12 @@ export class BrowserService {
     return null;
   }
 
-  private findSession(sessionId: string, agentId?: string): BrowserSession | undefined {
-    const key = this.resolveInternalSessionId(sessionId, agentId);
+  private findSession(
+    sessionId: string,
+    agentId?: string,
+    browserId?: string
+  ): BrowserSession | undefined {
+    const key = this.resolveInternalSessionId(sessionId, agentId, browserId);
     return key ? this.sessions.get(key) : undefined;
   }
 
@@ -648,10 +692,12 @@ export class BrowserService {
     };
   }
 
-  private requireSession(sessionId: string, agentId?: string): BrowserSession {
-    const session = this.findSession(sessionId, agentId);
+  private requireSession(sessionId: string, agentId?: string, browserId?: string): BrowserSession {
+    const session = this.findSession(sessionId, agentId, browserId);
     if (!session) {
-      throw new Error(`Session not found: ${sessionId}${agentId ? ` (agent: ${agentId})` : ''}`);
+      throw new Error(
+        `Session not found: ${sessionId}${agentId ? ` (agent: ${agentId})` : ''}${browserId ? ` (browser: ${browserId})` : ''}`
+      );
     }
     return session;
   }
@@ -1344,7 +1390,7 @@ export class BrowserService {
       return undefined;
     }
 
-    const session = this.findSession(resolvedSessionId, agentId);
+    const session = this.findSession(resolvedSessionId, agentId, browserId);
     if (session) {
       this.updateAgentActiveSession(agentId, session.sessionId, session.browserId);
     }
@@ -1497,7 +1543,7 @@ export class BrowserService {
     }
 
     const normalizedBrowserId = this.normalizeBrowserId(browserId);
-    const internalSessionId = this.buildInternalSessionId(sessionId, agentId);
+    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
     let existingSession = this.sessions.get(internalSessionId);
     const requestedRuntimeRaw = options.runtime;
     const isSelfBrowserId = normalizedBrowserId.startsWith('aglit-self');
@@ -1525,7 +1571,7 @@ export class BrowserService {
         console.log(
           `🔁 [BrowserService] Closing session ${sessionId} for runtime switch: ${existingRuntime} → ${normalizedRequestedRuntime}`
         );
-        await this.closeSession(sessionId, agentId).catch(closeError => {
+        await this.closeSession(sessionId, agentId, normalizedBrowserId).catch(closeError => {
           console.warn(
             `⚠️ [BrowserService] Failed to close session during runtime switch: ${closeError}`
           );
@@ -5429,9 +5475,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   async closeSession(
     sessionId: string,
-    agentId?: string
+    agentId?: string,
+    browserId?: string
   ): Promise<{ recordingPath?: string; thumbnailPath?: string }> {
-    const session = this.findSession(sessionId, agentId);
+    const session = this.findSession(sessionId, agentId, browserId);
     if (!session) {
       console.warn(`⚠️ [BrowserService] Session not found: ${sessionId}`);
       return {};
@@ -5570,7 +5617,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
   async closeAllSessions(): Promise<void> {
     const activeSessions = Array.from(this.sessions.values());
     await Promise.all(
-      activeSessions.map(session => this.closeSession(session.sessionId, session.agentId))
+      activeSessions.map(session =>
+        this.closeSession(session.sessionId, session.agentId, session.browserId)
+      )
     );
 
     // Reset port counter

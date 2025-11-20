@@ -1,12 +1,14 @@
 import api from '../hooks/api';
-import { CanonicalProvider, normalizeProviderInput } from './provider';
+import { normalizeProviderInput } from '@aglit-ai/types';
+
+import { Provider } from '@aglit-ai/types';
 
 export interface ProviderSettings {
-  provider: CanonicalProvider;
+  provider: Provider;
   model: string | null;
 }
 
-const DEFAULT_PROVIDER: CanonicalProvider = 'claude';
+const DEFAULT_PROVIDER: Provider = 'gemini';
 
 export async function fetchProviderSettings(): Promise<ProviderSettings> {
   try {
@@ -23,8 +25,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     });
 
     if (response?.success && response.settings) {
-      const candidateProvider =
-        response.settings.provider ?? response.settings.llmProvider ?? null;
+      const candidateProvider = response.settings.provider ?? response.settings.llmProvider ?? null;
       const normalized = normalizeProviderInput(candidateProvider) ?? DEFAULT_PROVIDER;
       const model =
         typeof response.settings.model === 'string' && response.settings.model.trim().length > 0

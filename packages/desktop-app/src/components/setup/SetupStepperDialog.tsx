@@ -1,12 +1,13 @@
 import { Dialog } from '@/components/Dialog';
 import { GradientButton } from '@/components/GradientButton';
 import { Step, StepStatus, Stepper } from '@/components/Stepper';
-import { InteractiveTerminal, type TerminalStreamStatus } from '@/components/terminal/InteractiveTerminal';
+import {
+  InteractiveTerminal,
+  type TerminalStreamStatus,
+} from '@/components/terminal/InteractiveTerminal';
 import api from '@/hooks/api';
 import { getAssetPath } from '@/utils/assets';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
-import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
-import { CanonicalProvider } from '@/utils/provider';
 import {
   DependencyItemStatus,
   DependencySetupStatus,
@@ -15,9 +16,11 @@ import {
   fetchDependencySetupStatus,
   fetchProviderSetupStatus,
 } from '@/utils/setupChecks';
+import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { Provider } from '@aglit-ai/types';
 import { ArrowRight, Check, Loader2, RefreshCcw, ShieldAlert } from 'lucide-react';
 
 const BASE_STEPS: Step[] = [
@@ -44,9 +47,10 @@ export function SetupStepperDialog({
   const [dependencyStatus, setDependencyStatus] = useState<DependencySetupStatus | null>(null);
   const [currentStep, setCurrentStep] = useState<SetupStepKey>(initialStepKey);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [providerSelection, setProviderSelection] = useState<CanonicalProvider | null>(null);
+  const [providerSelection, setProviderSelection] = useState<Provider | null>(null);
   const [providerStepError, setProviderStepError] = useState<string | null>(null);
   const [dependencyStepError, setDependencyStepError] = useState<string | null>(null);
+  const [mockSessionId, setMockSessionId] = useState<string>('');
 
   const emitSetupStatusUpdate = useCallback(
     (
@@ -108,8 +112,13 @@ export function SetupStepperDialog({
 
   useEffect(() => {
     if (isOpen) {
-      void refreshAll();
+      // Defer the refresh to not immediately block
+      const refreshTimer = setTimeout(() => {
+        void refreshAll();
+      }, 0);
       setCurrentStep(initialStepKey);
+
+      return () => clearTimeout(refreshTimer);
     } else {
       setProviderStepError(null);
       setDependencyStepError(null);
@@ -148,11 +157,7 @@ export function SetupStepperDialog({
   const stepStatuses: Record<string, StepStatus> = {
     provider: currentStep === 'provider' ? 'current' : providerComplete ? 'completed' : 'upcoming',
     dependencies:
-      currentStep === 'dependencies'
-        ? 'current'
-        : dependenciesComplete
-          ? 'completed'
-          : 'upcoming',
+      currentStep === 'dependencies' ? 'current' : dependenciesComplete ? 'completed' : 'upcoming',
     complete:
       currentStep === 'complete'
         ? 'current'
@@ -175,12 +180,12 @@ export function SetupStepperDialog({
     setCurrentStep(key);
   };
 
-  const handleProviderSelection = (provider: CanonicalProvider) => {
+  const handleProviderSelection = (provider: Provider) => {
     setProviderSelection(provider);
     setProviderStepError(null);
   };
 
-  const refreshProviderStatus = async () => {
+  const refreshProviderStatus = useCallback(async () => {
     try {
       setProviderStepError(null);
       const next = await fetchProviderSetupStatus();
@@ -195,9 +200,9 @@ export function SetupStepperDialog({
       console.error('[Setup] Failed to refresh provider status:', error);
       return providerStatus;
     }
-  };
+  }, [providerSelection, emitSetupStatusUpdate, providerStatus]);
 
-  const refreshDependencyStatus = async () => {
+  const refreshDependencyStatus = useCallback(async () => {
     try {
       setDependencyStepError(null);
       const next = await fetchDependencySetupStatus();
@@ -208,7 +213,7 @@ export function SetupStepperDialog({
       console.error('[Setup] Failed to refresh dependency status:', error);
       return dependencyStatus;
     }
-  };
+  }, [dependencyStatus, emitSetupStatusUpdate]);
 
   const launchProviderTerminal = useCallback(async () => {
     const targetProvider = providerSelection;
@@ -267,7 +272,8 @@ export function SetupStepperDialog({
   const handleProviderTerminalStatus = useCallback(
     (status: TerminalStreamStatus) => {
       if (status === 'ended') {
-        void refreshProviderStatus();
+        // Defer the refresh to not block the UI
+        setTimeout(() => void refreshProviderStatus(), 0);
       }
     },
     [refreshProviderStatus]
@@ -276,7 +282,8 @@ export function SetupStepperDialog({
   const handleDependencyTerminalStatus = useCallback(
     (status: TerminalStreamStatus) => {
       if (status === 'ended') {
-        void refreshDependencyStatus();
+        // Defer the refresh to not block the UI
+        setTimeout(() => void refreshDependencyStatus(), 0);
       }
     },
     [refreshDependencyStatus]
@@ -292,6 +299,13 @@ export function SetupStepperDialog({
       // Save provider selection first before checking completion status
       if (providerSelection) {
         try {
+          if (providerSelection === 'mock' && mockSessionId) {
+            await api.call({
+              method: 'PUT',
+              path: '/system/mock-settings',
+              body: { sessionId: mockSessionId },
+            });
+          }
           await api.call({
             method: 'PUT',
             path: '/system/user-settings',
@@ -352,6 +366,15 @@ export function SetupStepperDialog({
     if (providerSelection === 'codex') {
       return 'OpenAI';
     }
+    if (providerSelection === 'gemini') {
+      return 'Google';
+    }
+    if (providerSelection === 'qwen') {
+      return 'Qwen';
+    }
+    if (providerSelection === 'mock') {
+      return 'Mock';
+    }
     return providerSelection ?? 'the selected provider';
   }, [providerSelection]);
 
@@ -367,14 +390,17 @@ export function SetupStepperDialog({
         instructions={
           <div className="space-y-2">
             <p>
-              Follow the CLI prompts to authenticate <span className="font-semibold">{providerLabel}</span>.
-              Once the CLI reports success, type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
+              Follow the CLI prompts to authenticate{' '}
+              <span className="font-semibold">{providerLabel}</span>. Once the CLI reports success,
+              type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
             </p>
           </div>
         }
         restartLabel="Open CLI"
         onStatusChange={handleProviderTerminalStatus}
         onLaunchError={error => setProviderStepError(error.message)}
+        showControls={false} // Hide the outer controls, header, and refresh button
+        showWrapper={false} // Remove the outer card wrapper
       />
     ) : null;
 
@@ -389,8 +415,9 @@ export function SetupStepperDialog({
       instructions={
         <div className="space-y-2">
           <p>
-            Click <span className="font-semibold">Run installer</span> to execute the setup script. When it finishes, type{' '}
-            <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code> to close the session.
+            Click <span className="font-semibold">Run installer</span> to execute the setup script.
+            When it finishes, type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>{' '}
+            to close the session.
           </p>
         </div>
       }
@@ -401,12 +428,8 @@ export function SetupStepperDialog({
   );
 
   return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={onClose}
-      maxWidth="4xl"
-    >
-      <div className="flex flex-col gap-5">
+    <Dialog isOpen={isOpen} onClose={onClose} maxWidth="4xl">
+      <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
         <Stepper
           steps={steps}
           currentStepKey={currentStep}
@@ -415,35 +438,43 @@ export function SetupStepperDialog({
           className="w-full"
         />
 
-        <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4">
+        <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
           {currentStep === 'provider' && (
-            <ProviderStep
-              status={providerStatus}
-              providerSelection={providerSelection}
-              onSelectProvider={handleProviderSelection}
-              terminal={providerTerminalElement}
-              errorMessage={providerStepError}
-            />
+            <div className="flex-grow min-h-0">
+              <ProviderStep
+                status={providerStatus}
+                providerSelection={providerSelection}
+                onSelectProvider={handleProviderSelection}
+                terminal={providerTerminalElement}
+                errorMessage={providerStepError}
+                mockSessionId={mockSessionId}
+                setMockSessionId={setMockSessionId}
+              />
+            </div>
           )}
 
           {currentStep === 'dependencies' && (
-            <DependencyStep
-              status={dependencyStatus}
-              terminal={dependencyTerminalElement}
-              onRefresh={refreshDependencyStatus}
-              errorMessage={dependencyStepError}
-            />
+            <div className="flex-grow min-h-0">
+              <DependencyStep
+                status={dependencyStatus}
+                terminal={dependencyTerminalElement}
+                onRefresh={refreshDependencyStatus}
+                errorMessage={dependencyStepError}
+              />
+            </div>
           )}
 
           {currentStep === 'complete' && (
-            <CompletionStep
-              providerComplete={providerComplete}
-              dependenciesComplete={dependenciesComplete}
-            />
+            <div className="flex-grow min-h-0">
+              <CompletionStep
+                providerComplete={providerComplete}
+                dependenciesComplete={dependenciesComplete}
+              />
+            </div>
           )}
         </div>
 
-        <div className="flex items-center justify-between text-xs text-blue-200/70">
+        <div className="flex items-center justify-between text-xs text-blue-200/70 mt-4">
           <span>
             {disableContinue
               ? 'Complete the current step before continuing.'
@@ -472,10 +503,12 @@ export function SetupStepperDialog({
 
 interface ProviderStepProps {
   status: ProviderSetupStatus | null;
-  providerSelection: CanonicalProvider | null;
-  onSelectProvider: (provider: CanonicalProvider) => void;
+  providerSelection: Provider | null;
+  onSelectProvider: (provider: Provider) => void;
   terminal: ReactNode;
   errorMessage: string | null;
+  mockSessionId: string;
+  setMockSessionId: (id: string) => void;
 }
 
 function ProviderStep({
@@ -484,11 +517,71 @@ function ProviderStep({
   onSelectProvider,
   terminal,
   errorMessage,
+  mockSessionId,
+  setMockSessionId,
 }: ProviderStepProps) {
   const providerComplete = status?.providerConfigured && status.providerAuthenticated;
 
-  const providerCards: Array<{
-    id: CanonicalProvider;
+  // Add pagination state and model state
+  const [currentPage, setCurrentPage] = useState(0);
+  const [selectedModel, setSelectedModel] = useState<string>('');
+
+  // Get available models for a provider
+  const getAvailableModels = (provider: Provider): string[] => {
+    switch (provider) {
+      case 'claude':
+        return [
+          '', // Default (empty means use CLI default)
+          'claude-3-5-sonnet-latest',
+          'claude-3-5-sonnet-20241022',
+          'claude-3-5-sonnet-20240620',
+          'claude-3-opus-latest',
+          'claude-3-opus-20240229',
+          'claude-3-sonnet-20240229',
+          'claude-3-haiku-20240307',
+        ];
+      case 'codex':
+        return [
+          '', // Default (empty means use CLI default)
+          'gpt-4o',
+          'gpt-4o-2024-08-06',
+          'gpt-4o-2024-05-13',
+          'gpt-4-turbo',
+          'gpt-4-turbo-2024-04-09',
+          'gpt-4',
+          'gpt-3.5-turbo',
+        ];
+      case 'gemini':
+        return [
+          '', // Default (empty means use CLI default)
+          'gemini-2.0-flash-exp',
+          'gemini-1.5-pro-exp-0827',
+          'gemini-1.5-pro-002',
+          'gemini-1.5-pro-exp-0801',
+          'gemini-1.5-pro',
+          'gemini-1.5-flash',
+          'gemini-1.5-flash-8b',
+          'gemini-1.0-pro',
+        ];
+      case 'qwen':
+        return [
+          '', // Default (empty means use CLI default)
+          'qwen-max',
+          'qwen-plus',
+          'qwen-turbo',
+          'qwen-7b',
+          'qwen-14b',
+          'qwen-72b',
+        ];
+      case 'mock':
+        return ['', 'mock-model']; // Default and mock model
+      default:
+        return ['']; // Default for any other provider
+    }
+  };
+
+  const allProviderCards: Array<{
+    id: Provider;
     name: string;
     description: string;
     image: string;
@@ -505,12 +598,45 @@ function ProviderStep({
       description: 'Versatile reasoning and coding assistant.',
       image: getAssetPath('chat-gpt.png'),
     },
+    {
+      id: 'gemini',
+      name: 'Gemini (Google)',
+      description: 'Powerful and scalable multimodal model.',
+      image: getAssetPath('google.png'),
+    },
+    {
+      id: 'qwen',
+      name: 'Qwen (Alibaba)',
+      description: 'Advanced reasoning and coding assistant from Alibaba Cloud.',
+      image: getAssetPath('qwen.png'),
+    },
   ];
+
+  // Paginate providers - 6 per page for 3x2 grid
+  const providersPerPage = 6;
+  const totalPages = Math.ceil(allProviderCards.length / providersPerPage);
+  const paginatedCards = allProviderCards.slice(
+    currentPage * providersPerPage,
+    (currentPage + 1) * providersPerPage
+  );
 
   const activeProvider = providerSelection ?? status?.provider ?? null;
 
+  // Reset the page if the active provider is not on the current page
+  useEffect(() => {
+    if (activeProvider) {
+      const activeIndex = allProviderCards.findIndex(card => card.id === activeProvider);
+      if (activeIndex !== -1) {
+        const providerPage = Math.floor(activeIndex / providersPerPage);
+        if (providerPage !== currentPage) {
+          setCurrentPage(providerPage);
+        }
+      }
+    }
+  }, [activeProvider, allProviderCards, currentPage, providersPerPage]);
+
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col w-full h-full min-h-[80vh]">
       <header className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-semibold text-blue-100">Choose your AI provider</h3>
@@ -531,62 +657,110 @@ function ProviderStep({
         )}
       </header>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        {providerCards.map(card => {
-          const isSelected = activeProvider === card.id;
-          return (
+      {/* Two-column layout: providers and model on left (1/3), terminal on right (2/3) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-grow pt-2">
+        {/* Left column: Provider selection and model (1/3 width) */}
+        <div className="lg:col-span-1 flex flex-col space-y-4">
+          <div className="space-y-3 flex-grow max-h-[40vh] overflow-y-auto pr-2">
+            {allProviderCards.map(card => {
+              // Show all providers without pagination
+              const isSelected = activeProvider === card.id;
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => onSelectProvider(card.id)}
+                  className={`flex items-center gap-3 rounded-lg border-2 p-3 text-left transition w-full relative ${
+                    isSelected
+                      ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_15px_rgba(34,211,238,0.25)]'
+                      : 'border-blue-400/30 bg-slate-900/40 hover:border-blue-300/60'
+                  }`}
+                >
+                  <img
+                    src={card.image}
+                    alt={card.name}
+                    className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
+                  />
+                  <div className="flex-1">
+                    <div className="text-sm font-semibold text-blue-100">{card.name}</div>
+                    <div className="text-xs text-blue-200/70">{card.description}</div>
+                  </div>
+                  {isSelected && (
+                    <div className="absolute top-2 right-2 flex items-center justify-center w-5 h-5 rounded-full border border-cyan-400 bg-cyan-400/10 text-cyan-100">
+                      <Check className="h-3 w-3" />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+
+            {/* Mock Provider - separate card with special functionality */}
             <button
-              key={card.id}
               type="button"
-              onClick={() => onSelectProvider(card.id)}
-              className={`flex h-full flex-col gap-3 rounded-lg border-2 p-4 text-left transition ${
-                isSelected
+              onClick={() => onSelectProvider('mock')}
+              className={`flex items-center gap-3 rounded-lg border-2 p-3 text-left transition w-full relative ${
+                activeProvider === 'mock'
                   ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_15px_rgba(34,211,238,0.25)]'
                   : 'border-blue-400/30 bg-slate-900/40 hover:border-blue-300/60'
               }`}
             >
-              <div className="flex items-center gap-3">
-                <img
-                  src={card.image}
-                  alt={card.name}
-                  className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
-                />
-                <div>
-                  <div className="text-sm font-semibold text-blue-100">{card.name}</div>
-                  <div className="text-xs text-blue-200/70">{card.description}</div>
-                </div>
+              <div className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1 flex items-center justify-center">
+                <span className="text-xl">🧐</span>
               </div>
-              {isSelected && (
-                <div className="flex items-center gap-2 rounded-md border border-cyan-400/40 bg-cyan-400/10 px-3 py-1 text-xs text-cyan-100">
-                  <Check className="h-3 w-3" />
-                  Selected
-                </div>
+              <div className="flex-1">
+                <div className="text-sm font-semibold text-blue-100">Mock Provider</div>
+                <div className="text-xs text-blue-200/70">Replay a session for testing.</div>
+              </div>
+              {activeProvider === 'mock' && (
+                <>
+                  <div className="absolute top-2 right-2 flex items-center justify-center w-5 h-5 rounded-full border border-cyan-400 bg-cyan-400/10 text-cyan-100">
+                    <Check className="h-3 w-3" />
+                  </div>
+                  <div className="flex flex-col gap-1 ml-12">
+                    {' '}
+                    {/* Adjusted margin to account for the checkmark */}
+                    <input
+                      type="text"
+                      value={mockSessionId}
+                      onChange={e => setMockSessionId(e.target.value)}
+                      placeholder="Session ID"
+                      className="w-32 rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1 text-xs text-blue-100 placeholder-blue-200/50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+                    />
+                  </div>
+                </>
               )}
             </button>
-          );
-        })}
+          </div>
+
+          {/* Model Selection - always visible */}
+          {activeProvider && activeProvider !== 'mock' && (
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-blue-100 block">Model (Optional)</label>
+              <input
+                type="text"
+                value={selectedModel}
+                onChange={e => setSelectedModel(e.target.value)}
+                placeholder={`Enter model name (e.g., ${activeProvider ? getAvailableModels(activeProvider)[1] || 'default' : 'default'})`}
+                className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 placeholder-blue-200/50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+              />
+              <p className="text-xs text-blue-200/60">
+                Leave blank to use the default model for this provider
+              </p>
+            </div>
+          )}
+
+          {errorMessage && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
+              {errorMessage}
+            </div>
+          )}
+        </div>
+
+        {/* Right column: Terminal (2/3 width) */}
+        <div className="lg:col-span-2 flex flex-col">
+          {providerSelection && <div className="flex-grow">{terminal}</div>}
+        </div>
       </div>
-
-      {errorMessage && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
-          {errorMessage}
-        </div>
-      )}
-
-      {providerSelection ? (
-        <div className="space-y-3">
-          <p className="text-xs text-blue-100/70">
-            Complete the CLI prompts below to finish logging in. When the authentication succeeds,
-            close the terminal and click Next.
-          </p>
-          {terminal}
-        </div>
-      ) : (
-        <div className="rounded-md border border-blue-500/20 bg-slate-900/40 px-3 py-2 text-xs text-blue-200/70">
-          Select a provider to open the CLI login terminal below. If you need to relaunch it later,
-          select the provider again.
-        </div>
-      )}
     </div>
   );
 }
@@ -648,7 +822,9 @@ function DependencyStep({ status, terminal, onRefresh, errorMessage }: Dependenc
 
       <div className="space-y-3">
         <p className="rounded-md border border-blue-500/20 bg-slate-900/40 p-3 text-xs text-blue-200/70">
-          Use the terminal below to run the installer. Click <span className="font-semibold">Run installer</span> in the terminal header and type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code> when it completes.
+          Use the terminal below to run the installer. Click{' '}
+          <span className="font-semibold">Run installer</span> in the terminal header and type{' '}
+          <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code> when it completes.
         </p>
         {terminal}
       </div>

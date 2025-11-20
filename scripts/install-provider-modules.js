@@ -66,13 +66,15 @@ class ProviderModuleInstaller {
     }
 
     // Development and fallback paths
-    candidates.push(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
+    // candidates.push(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
     candidates.push(path.join(__dirname, '..', 'node_modules'));
     candidates.push(path.join(__dirname, '..', '..', 'node_modules'));
 
     const requiredModules = [
       ['@anthropic-ai', 'claude-code'],
       ['@openai', 'codex'],
+      ['@google', 'gemini-cli'],
+      ['@qwen-code', 'qwen-code'],
     ];
 
     this.log(`Checking ${candidates.length} candidates for node_modules...`);
@@ -267,6 +269,66 @@ class ProviderModuleInstaller {
     }
   }
 
+  async installGemini() {
+    const sourcePath = path.join(this.appRoot, '@google', 'gemini-cli');
+    const destPath = path.join(this.targetDir, 'gemini');
+
+    this.log(`Looking for Gemini at: ${sourcePath}`);
+    if (!fs.existsSync(sourcePath)) {
+      this.warn(`Gemini not found in app bundle at ${sourcePath}, skipping installation`);
+      return false;
+    }
+
+    const version = this.getProviderVersion(sourcePath);
+
+    if (await this.isProviderInstalled('gemini', version)) {
+      this.log(`Gemini ${version} already installed`);
+      return true;
+    }
+
+    this.log(`Installing Gemini ${version}...`);
+
+    try {
+      await this.copyDirectory(sourcePath, destPath);
+      await this.writeVersionFile('gemini', version);
+      this.log(`✅ Gemini ${version} installed successfully`);
+      return true;
+    } catch (error) {
+      this.error(`Failed to install Gemini: ${error.message}`);
+      return false;
+    }
+  }
+
+  async installQwen() {
+    const sourcePath = path.join(this.appRoot, '@qwen-code', 'qwen-code');
+    const destPath = path.join(this.targetDir, 'qwen');
+
+    this.log(`Looking for Qwen at: ${sourcePath}`);
+    if (!fs.existsSync(sourcePath)) {
+      this.warn(`Qwen not found in app bundle at ${sourcePath}, skipping installation`);
+      return false;
+    }
+
+    const version = this.getProviderVersion(sourcePath);
+
+    if (await this.isProviderInstalled('qwen', version)) {
+      this.log(`Qwen ${version} already installed`);
+      return true;
+    }
+
+    this.log(`Installing Qwen ${version}...`);
+
+    try {
+      await this.copyDirectory(sourcePath, destPath);
+      await this.writeVersionFile('qwen', version);
+      this.log(`✅ Qwen ${version} installed successfully`);
+      return true;
+    } catch (error) {
+      this.error(`Failed to install Qwen: ${error.message}`);
+      return false;
+    }
+  }
+
   /**
    * Install all provider modules
    */
@@ -281,11 +343,13 @@ class ProviderModuleInstaller {
     // Create target directory
     await mkdir(this.targetDir, { recursive: true });
 
-    // Install both providers
+    // Install all providers
     const claudeInstalled = await this.installClaude();
     const codexInstalled = await this.installCodex();
+    const geminiInstalled = await this.installGemini();
+    const qwenInstalled = await this.installQwen();
 
-    if (claudeInstalled || codexInstalled) {
+    if (claudeInstalled || codexInstalled || geminiInstalled || qwenInstalled) {
       this.log('🎉 Provider modules installation complete!');
       return true;
     } else {

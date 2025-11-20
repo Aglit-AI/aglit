@@ -73,6 +73,7 @@ export type ToolName =
   | 'start_record'
   | 'end_record'
   | 'claude_code'
+  | 'gemini_code'
   | 'open_terminal'
   | 'terminal_type'
   | 'view_terminal'

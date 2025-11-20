@@ -1,3 +1,5 @@
+import { Provider } from './provider-types';
+
 /**
  * Terminal Types
  * TypeScript interfaces for terminal profiles and access controls
@@ -21,7 +23,7 @@ export interface TerminalSecuritySettings {
   shell?: string;
   timeoutSeconds?: number;
   maxProcesses?: number;
-  primaryProvider?: 'claude' | 'codex' | 'default';
+  primaryProvider?: Provider | 'default';
   portMappings?: TerminalPortMapping[];
   networkAccess?: 'proxy' | 'host' | 'none';
 }
@@ -54,7 +56,7 @@ export interface TerminalProfile {
       initCommands?: string[]; // Commands to run on session start
     };
     llmProvider?: {
-      provider: 'claude' | 'codex' | 'default'; // LLM provider for file analysis and coding
+      provider: Provider | 'default'; // LLM provider for file analysis and coding
       model?: string; // Model name (e.g., 'claude-3-sonnet', 'gpt-4')
       temperature?: number; // Temperature for analysis tasks
       maxTokens?: number; // Max tokens for responses
@@ -152,28 +154,59 @@ export interface TerminalSecurityPreset {
 export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
   {
     name: 'Sandbox Strict',
-    description: 'Restrict execution to the project workspace and agent session with a limited command allowlist.',
+    description:
+      'Restrict execution to the project workspace and agent session with a limited command allowlist.',
     sandbox: {
       allowedReadDirectories: ['${workspace}', '${session}'],
       allowedWriteDirectories: ['${workspace}', '${session}'],
-      allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'cd', 'mkdir', 'rmdir', 'cp', 'mv', 'grep', 'find', 'head', 'tail', 'wc']
-    }
+      allowedCommands: [
+        'ls',
+        'cat',
+        'echo',
+        'pwd',
+        'cd',
+        'mkdir',
+        'rmdir',
+        'cp',
+        'mv',
+        'grep',
+        'find',
+        'head',
+        'tail',
+        'wc',
+      ],
+    },
   },
   {
     name: 'Sandbox Moderate',
-    description: 'Allow typical development commands inside the project workspace, agent session, and temporary storage.',
+    description:
+      'Allow typical development commands inside the project workspace, agent session, and temporary storage.',
     sandbox: {
       allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
       allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
-      allowedCommands: ['ls', 'cat', 'echo', 'pwd', 'npm', 'yarn', 'pnpm', 'bun', 'git', 'node', 'grep', 'find']
-    }
+      allowedCommands: [
+        'ls',
+        'cat',
+        'echo',
+        'pwd',
+        'npm',
+        'yarn',
+        'pnpm',
+        'bun',
+        'git',
+        'node',
+        'grep',
+        'find',
+      ],
+    },
   },
   {
     name: 'Sandbox Permissive',
-    description: 'Allow all commands but keep filesystem access scoped to the workspace, session, and temp directories.',
+    description:
+      'Allow all commands but keep filesystem access scoped to the workspace, session, and temp directories.',
     sandbox: {
       allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
-      allowedWriteDirectories: ['${workspace}', '${session}', '/tmp']
-    }
-  }
+      allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
+    },
+  },
 ];

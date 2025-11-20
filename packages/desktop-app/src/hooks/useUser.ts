@@ -199,7 +199,6 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
     userID: '',
     plan: 'Free' as Plan | 'Free',
     tier: 'free', // Computed from plan
-    isActive: false,
   },
   isLoading: false,
   lastSyncAt: undefined,

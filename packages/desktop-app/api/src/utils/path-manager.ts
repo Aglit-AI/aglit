@@ -312,6 +312,46 @@ export class PathManager {
     );
   }
 
+  static getGeminiCliPath(): string {
+    const userDataPath = this.getUserDataPath();
+    const candidatePaths = [
+      path.join(userDataPath, 'provider-modules', 'gemini', 'cli.js'),
+      path.join(userDataPath, 'provider-modules', 'gemini', 'bin', 'gemini'),
+    ];
+
+    for (const candidatePath of candidatePaths) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    throw new Error(
+      `Gemini CLI executable not found under ~/.aglit-ai/provider-modules.\n` +
+        `Expected files:\n${candidatePaths.join('\n')}\nRun the desktop app to reinstall provider modules.`
+    );
+  }
+
+  static getQwenCliPath(): string {
+    const userDataPath = this.getUserDataPath();
+    const candidatePaths = [
+      path.join(userDataPath, 'provider-modules', 'qwen', 'cli.js'),
+      path.join(userDataPath, 'provider-modules', 'qwen', 'bin', 'qwen'),
+      path.join(userDataPath, 'provider-modules', 'qwen', 'index.js'),
+      path.join(userDataPath, 'provider-modules', 'qwen', 'dist', 'cli.js'),
+    ];
+
+    for (const candidatePath of candidatePaths) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    throw new Error(
+      `Qwen CLI executable not found under ~/.aglit-ai/provider-modules.\n` +
+        `Expected files:\n${candidatePaths.join('\n')}\nRun the desktop app to reinstall provider modules.`
+    );
+  }
+
   static createEnvironmentWithPath(): Record<string, string> {
     const appPath = this.getAppInstallationPath();
     return {

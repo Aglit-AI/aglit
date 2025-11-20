@@ -1,0 +1,354 @@
+import { PathManager } from '../../../utils/path-manager';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import type { ProviderIdentifier } from '../provider-invocation-service';
+import type {
+  AdapterInvocationContext,
+  CommandSpec,
+  ConfigParams,
+  EnvironmentContext,
+  HostConfigParams,
+  InvocationStartPayload,
+  ProcessExitResult,
+  ProviderAdapter,
+  SanitizedArgs,
+  StdoutChunkPayload,
+  StreamEventContext,
+  StreamEventResult,
+} from './base-adapter';
+
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? console.log.bind(console)
+  : () => {};
+
+function ensureFileWithContent(target: string, content: string) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content, 'utf8');
+}
+
+export class QwenAdapter implements ProviderAdapter {
+  readonly provider: ProviderIdentifier = 'qwen';
+  readonly displayName = 'Qwen';
+
+  private _cliPath: string | null = null;
+
+  /**
+   * Lazy-load the CLI path to ensure provider modules are installed first
+   */
+  private get cliPath(): string {
+    if (!this._cliPath) {
+      this._cliPath = PathManager.getQwenCliPath();
+    }
+    return this._cliPath;
+  }
+
+  generateServerName(agentId: string): string {
+    return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
+  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
+    const sanitizedProviderArgs: string[] = [];
+    const sessionArgumentPrefixes = ['--session', '--session-id'];
+    const sessionArgMatches = providerArgs.filter(arg =>
+      sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
+    );
+    if (sessionArgMatches.length > 0) {
+      console.warn(
+        '[QwenAdapter] Stripping session arguments from Qwen provider args:',
+        sessionArgMatches
+      );
+    }
+
+    for (let i = 0; i < providerArgs.length; i++) {
+      const current = providerArgs[i];
+      const matchedPrefix = sessionArgumentPrefixes.find(
+        prefix => current === prefix || current.startsWith(`${prefix}=`)
+      );
+      if (matchedPrefix) {
+        if (!current.includes('=')) {
+          i += 1;
+        }
+        continue;
+      }
+      sanitizedProviderArgs.push(current);
+    }
+
+    const isInteractive = typeof prompt === 'undefined';
+    const cliArgs = isInteractive
+      ? [...sanitizedProviderArgs]
+      : ['--yes', '--non-interactive', ...sanitizedProviderArgs];
+
+    if (!isInteractive && prompt !== undefined) {
+      // Replace literal newlines with \n escape sequences for cleaner CLI argument passing
+      const escapedPrompt = prompt.replace(/\n/g, '\\n');
+      const normalizedPrompt = escapedPrompt.endsWith('\\n')
+        ? escapedPrompt
+        : `${escapedPrompt}\\n`;
+      cliArgs.push(normalizedPrompt);
+    }
+
+    return {
+      cliArgs,
+      isInteractive,
+      interactivePreferred: false,
+    };
+  }
+
+  async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
+    return {
+      commandExecutable: nodeExecutable,
+      commandArgs: [this.cliPath, ...sanitized.cliArgs],
+    };
+  }
+
+  buildConfig(params: ConfigParams): object {
+    // Qwen typically uses a JSON configuration structure
+    const serverName = this.generateServerName(params.agentId);
+    const nodeExecutable = PathManager.getNodeExecutablePath();
+
+    const env: Record<string, string> = {
+      AGLIT_SESSION_PATH: params.projectPath,
+      AGLIT_AGENT_ID: params.agentId,
+      AGLIT_SESSION_ID: params.sessionId,
+    };
+
+    // Include model if specified
+    if (params.env?.AGLIT_MODEL) {
+      env.AGLIT_MODEL = params.env.AGLIT_MODEL;
+    }
+
+    // Include PATH so MCP server can find executables
+    if (process.env.PATH) {
+      env.PATH = process.env.PATH;
+    }
+
+    if (params.env) {
+      for (const [key, value] of Object.entries(params.env)) {
+        if (value !== undefined && value !== null && value !== '') {
+          env[key] = value;
+        }
+      }
+    }
+
+    return {
+      mcp_servers: {
+        [serverName]: {
+          type: 'stdio',
+          command: nodeExecutable,
+          args: [
+            params.commandPath,
+            '--agent-id',
+            params.agentId,
+            '--session-id',
+            params.sessionId,
+          ],
+          env,
+        },
+      },
+      projects: {
+        [params.projectPath]: {
+          mcp_servers: [serverName],
+          description: params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY || 'Aglit AI Qwen Project',
+        },
+      },
+    };
+  }
+
+  writeConfigToHost(params: HostConfigParams): void {
+    try {
+      // Qwen typically uses a JSON configuration file
+      const configPath = path.join(params.hostHomeDir, '.qwen', 'config.json');
+      const configDir = path.dirname(configPath);
+
+      // Build the merged config
+      const mergedConfig = this.buildConfig({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        commandPath: params.mcpStandalonePath,
+        projectPath: params.sessionPath,
+        env: params.env,
+      });
+
+      fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      const serialized = JSON.stringify(mergedConfig, null, 2);
+      ensureFileWithContent(configPath, serialized);
+      console.log(
+        `[QwenAdapter] Updated Qwen config at ${configPath} for session ${params.sessionId}`
+      );
+    } catch (error) {
+      console.warn(`⚠️ [QwenAdapter] Failed to write host Qwen config:`, error);
+    }
+  }
+
+  buildEnvironment(context: EnvironmentContext): Record<string, string> {
+    const env: Record<string, string> = {
+      QWEN_SESSION_PATH: context.sessionPath,
+      QWEN_SESSION_ID: context.sessionId,
+    };
+
+    if (context.terminalProfileSummary) {
+      env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
+    }
+
+    return env;
+  }
+
+  prepareSession(
+    agentId: string,
+    sessionId: string,
+    sessionPath: string,
+    workingDirectory: string
+  ): void {
+    verboseLog(
+      `[QwenAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
+    );
+    verboseLog(`[QwenAdapter] Session files located at ${sessionPath}`);
+
+    // Qwen might need specific session preparation
+    const debugDir = path.join(sessionPath, '.qwen-debug');
+    try {
+      fs.mkdirSync(debugDir, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      console.warn(`[QwenAdapter] Failed to ensure Qwen debug directory ${debugDir}:`, error);
+    }
+  }
+
+  handleStreamEvent(event: any, context: StreamEventContext): StreamEventResult | null {
+    if (!event || typeof event !== 'object') {
+      return null;
+    }
+
+    const { safeWrite, logAssistantMessage, appendAssistantOutput } = context;
+
+    // Handle various Qwen-specific events
+    if (event.type === 'message_start') {
+      return { handled: true };
+    }
+
+    if (event.type === 'content_block_delta' && event.delta?.text) {
+      appendAssistantOutput(event.delta.text);
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (event.type === 'message_stop') {
+      return { handled: true };
+    }
+
+    if (event.type === 'error' && event.error) {
+      const message = typeof event.error === 'string' ? event.error : JSON.stringify(event.error);
+      appendAssistantOutput(`\n⚠️ Qwen reported an error: ${message}\n`);
+      return { handled: true };
+    }
+
+    return null;
+  }
+
+  attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
+    // For Qwen, we may need to handle image attachments differently
+    // This is a placeholder implementation - actual Qwen CLI may have different image handling
+    const cliArgs = [...sanitizedArgs.cliArgs];
+
+    // Add a flag to indicate image attachment support
+    if (!cliArgs.includes('--image')) {
+      cliArgs.push('--image', imagePath);
+    }
+
+    return {
+      ...sanitizedArgs,
+      cliArgs,
+      imageAttachment: {
+        path: imagePath,
+        mimeType,
+        prompt: sanitizedArgs.cliArgs.join(' '), // Capture any existing prompt
+      },
+    };
+  }
+
+  buildStdinContent(imageAttachment: {
+    path: string;
+    mimeType: string;
+    prompt?: string;
+  }): string | null {
+    // For Qwen with image attachments, build structured input if needed
+    try {
+      const imageData = fs.readFileSync(imageAttachment.path, { encoding: 'base64' });
+
+      // Create structured input for Qwen with image
+      const message = {
+        type: 'user',
+        content: [
+          {
+            type: 'text',
+            text: imageAttachment.prompt || 'Analyze this image',
+          },
+          {
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: imageAttachment.mimeType,
+              data: imageData,
+            },
+          },
+        ],
+      };
+
+      return JSON.stringify(message) + '\n';
+    } catch (error) {
+      console.error('[QwenAdapter] Failed to read image for stdin:', error);
+      return null;
+    }
+  }
+
+  handleInvocationStart(payload: InvocationStartPayload, context: AdapterInvocationContext): void {
+    // Handle invocation start for Qwen
+    verboseLog('[QwenAdapter] Invocation started:', payload);
+  }
+
+  handleStdoutChunk(payload: StdoutChunkPayload, context: AdapterInvocationContext): void {
+    // Handle stdout chunks specific to Qwen
+    verboseLog('[QwenAdapter] Stdout chunk:', payload.stripped);
+  }
+
+  handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
+    if (!event || typeof event !== 'object') {
+      return null;
+    }
+
+    const { safeWrite, logAssistantMessage, appendAssistantOutput } = context;
+
+    // Handle Qwen-specific events
+    if (event.type === 'assistant_message' && event.text) {
+      logAssistantMessage(event.text);
+      appendAssistantOutput(event.text);
+      safeWrite({
+        type: 'message_added',
+        message: {
+          role: 'assistant',
+          content: event.text,
+          timestamp: new Date(),
+        },
+      });
+      return { handled: true };
+    }
+
+    if (event.type === 'tool_use') {
+      verboseLog(`🛠️ [Qwen] Tool use: ${event.name}`, event.arguments);
+      return { handled: true };
+    }
+
+    if (event.type === 'tool_result') {
+      verboseLog(`✅ [Qwen] Tool result for ${event.tool_use_id}:`, event.content);
+      return { handled: true };
+    }
+
+    return null;
+  }
+
+  handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
+    verboseLog('[QwenAdapter] Process exited');
+    // Handle any cleanup needed when Qwen process exits
+  }
+}

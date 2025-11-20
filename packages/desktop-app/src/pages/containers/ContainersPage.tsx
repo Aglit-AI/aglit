@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   AgentExamplePhrase,
-  RootAgentContextId,
   SessionConversation,
+  Provider as SessionProvider,
 } from '@aglit-ai/types';
-import {
-  TerminalSecuritySettings as ContainerSecuritySettings,
-} from '@aglit-ai/types';
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
 import {
   Container as ContainerIcon,
   Copy,
@@ -17,10 +16,12 @@ import {
   RotateCcw,
   Settings,
   Shield,
-  Terminal,
   Trash2,
 } from 'lucide-react';
 
+import { Dialog } from '../../components/Dialog';
+import { GradientButton } from '../../components/GradientButton';
+import { Step, Stepper } from '../../components/Stepper';
 import {
   ActionConfig,
   BaseListItem,
@@ -31,28 +32,19 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { Dialog } from '../../components/Dialog';
-import { GradientButton } from '../../components/GradientButton';
-import { Step, Stepper } from '../../components/Stepper';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
+import { type TerminalSessionDescriptor } from '../../components/terminal/InteractiveTerminal';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
+import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
-import {
-  ROOT_AGENT_CONTEXT_IDS,
-  resolveRootAgentContext,
-} from '../../utils/rootAgentContext';
 import { fetchProviderSettings } from '../../utils/providerSettings';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
-import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
-import {
-  InteractiveTerminal,
-  type TerminalSessionDescriptor,
-} from '../../components/terminal/InteractiveTerminal';
 
 // Container Profile interface extending BaseListItem
 interface ContainerProfile extends BaseListItem {
@@ -82,8 +74,6 @@ interface ContainerCreationDraft {
   environmentNotes: string;
   additionalNotes: string;
 }
-
-type SessionProvider = 'claude' | 'codex';
 
 interface ContainerProfileInfoTabProps {
   item: ContainerProfile;
@@ -589,7 +579,9 @@ export function ContainersPage() {
                 updateCreationDetails('usageNotes', event.target.value)
               }
               rows={3}
-              placeholder={'When to use this container...\nRequired binaries or tools...\nValidation checklist...'}
+              placeholder={
+                'When to use this container...\nRequired binaries or tools...\nValidation checklist...'
+              }
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
             <p className="text-xs text-neutral-500">
@@ -747,13 +739,12 @@ export function ContainersPage() {
           {creationSummaryJson}
         </pre>
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-xs text-neutral-400">
-          This configuration will be used to create the container profile and document its usage. Add
-          final context above if something is missing.
+          This configuration will be used to create the container profile and document its usage.
+          Add final context above if something is missing.
         </div>
       </div>
     );
   };
-
 
   const getInlineTerminalDescriptor = useCallback(
     (profileId: string) => inlineTerminalSessions[profileId] ?? null,
@@ -970,9 +961,7 @@ export function ContainersPage() {
           (sessionInfo && typeof (sessionInfo as any).streamId === 'string'
             ? ((sessionInfo as any).streamId as string)
             : undefined) ??
-          (streamInfo && typeof streamInfo.streamId === 'string'
-            ? streamInfo.streamId
-            : undefined);
+          (streamInfo && typeof streamInfo.streamId === 'string' ? streamInfo.streamId : undefined);
         const terminalId =
           (sessionInfo && typeof sessionInfo.terminalId === 'string'
             ? sessionInfo.terminalId
@@ -1125,7 +1114,9 @@ export function ContainersPage() {
           },
         });
 
-        const updatedProfile = response.profile ? normalizeContainerProfile(response.profile) : null;
+        const updatedProfile = response.profile
+          ? normalizeContainerProfile(response.profile)
+          : null;
 
         setProfiles(prev =>
           prev
@@ -1230,7 +1221,9 @@ export function ContainersPage() {
           description: selectedProfile.description,
           categories: selectedProfile.categories,
           runtime: getProfileRuntime(selectedProfile),
-          managed: Boolean(selectedProfile.settings?.metadata?.managed || selectedProfile.isDefault),
+          managed: Boolean(
+            selectedProfile.settings?.metadata?.managed || selectedProfile.isDefault
+          ),
         },
         settings: selectedProfile.settings ?? {},
       };
@@ -1378,7 +1371,14 @@ export function ContainersPage() {
       return;
     }
     handleCreationNext();
-  }, [closeCreationFlow, createProfileFromDraft, creationSaving, handleCreationNext, isOnFinalCreationStep, toast]);
+  }, [
+    closeCreationFlow,
+    createProfileFromDraft,
+    creationSaving,
+    handleCreationNext,
+    isOnFinalCreationStep,
+    toast,
+  ]);
 
   const applyContainerContext = useCallback(() => {
     const contextPayload = resolveRootAgentContext(
@@ -1600,7 +1600,7 @@ export function ContainersPage() {
           onClick: () => handleLaunchProfile(selectedProfile.id),
         },
         createBuildAction({
-          label: 'Container Profile Builder',
+          label: 'Build',
           disabled: isSelectedProfileManaged,
           onClick: () => {
             void handleEnhanceProfile();
@@ -1690,7 +1690,9 @@ export function ContainersPage() {
         onClick={onClick}
       >
         <div className="flex flex-col gap-2">
-          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>{item.name}</div>
+          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+            {item.name}
+          </div>
           <div
             className={`text-xs leading-relaxed line-clamp-2 ${
               isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
@@ -1764,85 +1766,85 @@ export function ContainersPage() {
     <>
       <div className="flex h-full flex-col gap-4">
         <TwoPaneLayout>
-        <ListSidebar
-          title="Containers"
-          description="Create, secure, and launch predefined container environments for your agents."
-          headerActions={
-            <button
-              onClick={() => setShowSettingsModal(true)}
-              className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-              title="Container Settings"
-            >
-              <Settings size={16} />
-            </button>
-          }
-          sections={profileSections}
-          selectedId={selectedProfileId}
-          onSelect={setSelectedProfileId}
-          loading={loading}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          searchPlaceholder="Search profiles..."
-          filters={filters}
-          activeFilter="all"
-          onFilterChange={() => {}}
-          onCreateAction={handleQuickCreateProfile}
-          createButtonText="Create"
-          renderItem={renderListItem}
-          emptyStateTitle="No container profiles yet"
-          emptyStateDescription="Create your first container profile"
-        />
+          <ListSidebar
+            title="Containers"
+            description="Create, secure, and launch predefined container environments for your agents."
+            headerActions={
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                title="Container Settings"
+              >
+                <Settings size={16} />
+              </button>
+            }
+            sections={profileSections}
+            selectedId={selectedProfileId}
+            onSelect={setSelectedProfileId}
+            loading={loading}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Search profiles..."
+            filters={filters}
+            activeFilter="all"
+            onFilterChange={() => {}}
+            onCreateAction={handleQuickCreateProfile}
+            createButtonText="Create"
+            renderItem={renderListItem}
+            emptyStateTitle="No container profiles yet"
+            emptyStateDescription="Create your first container profile"
+          />
 
-        <DetailView
-          item={selectedProfile}
-          tabs={tabs}
-          actions={actions}
-          title={selectedProfile?.name || 'Details'}
-          subtitle={
-            selectedProfile
-              ? selectedProfile.description || 'Document how to use this container profile.'
-              : undefined
-          }
-          quickActions={
-            selectedProfile
-              ? [
-                  {
-                    id: 'clone-container-profile',
-                    icon: <Copy size={14} />,
-                    onClick: () => {
-                      void handleCloneProfile();
+          <DetailView
+            item={selectedProfile}
+            tabs={tabs}
+            actions={actions}
+            title={selectedProfile?.name || 'Details'}
+            subtitle={
+              selectedProfile
+                ? selectedProfile.description || 'Document how to use this container profile.'
+                : undefined
+            }
+            quickActions={
+              selectedProfile
+                ? [
+                    {
+                      id: 'clone-container-profile',
+                      icon: <Copy size={14} />,
+                      onClick: () => {
+                        void handleCloneProfile();
+                      },
+                      title: 'Clone container profile',
+                      disabled: cloneContainerLoading,
                     },
-                    title: 'Clone container profile',
-                    disabled: cloneContainerLoading,
-                  },
-                ]
-              : []
-          }
-          emptyStateTitle="Select a container profile to view details"
-          emptyStateDescription="Create a new profile or choose one from the list"
-          footerLeftActions={leftFooterActions}
-          footerRightActions={rightFooterActions}
-          afterPanel={vmExecutionHint}
-        />
+                  ]
+                : []
+            }
+            emptyStateTitle="Select a container profile to view details"
+            emptyStateDescription="Create a new profile or choose one from the list"
+            footerLeftActions={leftFooterActions}
+            footerRightActions={rightFooterActions}
+            afterPanel={vmExecutionHint}
+          />
         </TwoPaneLayout>
 
         {showEnhanceSessionDialog && selectedProfile && (
-        <SessionDialog
-          isOpen={showEnhanceSessionDialog}
-          onClose={handleEnhanceSessionClose}
-          agentId={ROOT_AGENT_ID}
-          provider={enhanceSessionProvider}
-          defaultModel={enhanceSessionModel}
-          initialMessage={enhanceSessionInitialMessage}
-          initialSession={enhanceSessionInitialSession}
-          autoLaunch={enhanceSessionAutoLaunch}
-          onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
-          sessionContext={enhanceSessionContext ?? containerSessionContext}
-          examplePhraseTagFilter={
-            enhanceExampleTagFilter || ROOT_AGENT_CONTEXT_IDS.containerProfile
-          }
-        />
-      )}
+          <SessionDialog
+            isOpen={showEnhanceSessionDialog}
+            onClose={handleEnhanceSessionClose}
+            agentId={ROOT_AGENT_ID}
+            provider={enhanceSessionProvider}
+            defaultModel={enhanceSessionModel}
+            initialMessage={enhanceSessionInitialMessage}
+            initialSession={enhanceSessionInitialSession}
+            autoLaunch={enhanceSessionAutoLaunch}
+            onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
+            sessionContext={enhanceSessionContext ?? containerSessionContext}
+            examplePhraseTagFilter={
+              enhanceExampleTagFilter || ROOT_AGENT_CONTEXT_IDS.containerProfile
+            }
+          />
+        )}
 
         <Dialog
           isOpen={isCreationFlowOpen}

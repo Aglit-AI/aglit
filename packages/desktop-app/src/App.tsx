@@ -1,22 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types';
+import { AlertTriangle, Copy } from 'lucide-react';
 
-import './utils/debugHelpers'; // Load debug tools
+// Load debug tools
 import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateNotificationContainer } from './components/UpdateNotification';
 import { SetupStepperDialog } from './components/setup/SetupStepperDialog';
-import api from './hooks/api';
 import { getApiBaseUrl } from './config/api';
+import api from './hooks/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
+import { useVmExecutionTarget } from './hooks/useVmExecutionTarget';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
@@ -34,14 +36,13 @@ import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useSessionStreamingStore } from './stores/sessionStreamingStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
+import './utils/debugHelpers';
 import {
   type SetupStepKey,
   determineInitialSetupStep,
   fetchDependencySetupStatus,
   fetchProviderSetupStatus,
 } from './utils/setupChecks';
-import { useVmExecutionTarget } from './hooks/useVmExecutionTarget';
-import { AlertTriangle, Copy } from 'lucide-react';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -148,32 +149,39 @@ export default function App() {
       return;
     }
 
-    const runInitialSetupCheck = async () => {
-      try {
-        const [providerStatus, dependencyStatus] = await Promise.all([
-          fetchProviderSetupStatus(),
-          fetchDependencySetupStatus(),
-        ]);
+    // Defer the setup check to not block initial render
+    const setupCheckTimer = setTimeout(() => {
+      const runInitialSetupCheck = async () => {
+        try {
+          const [providerStatus, dependencyStatus] = await Promise.all([
+            fetchProviderSetupStatus(),
+            fetchDependencySetupStatus(),
+          ]);
 
-        const initialStep = determineInitialSetupStep(providerStatus, dependencyStatus);
-        setRequestedSetupStep(initialStep);
-        if (initialStep !== 'complete') {
+          const initialStep = determineInitialSetupStep(providerStatus, dependencyStatus);
+          setRequestedSetupStep(initialStep);
+          if (initialStep !== 'complete') {
+            setShowSetupStepper(true);
+          }
+        } catch (error) {
+          console.warn('⚠️ [App] Failed to evaluate setup status:', error);
+          setRequestedSetupStep('provider');
           setShowSetupStepper(true);
+        } finally {
+          setInitialSetupChecked(true);
         }
-      } catch (error) {
-        console.warn('⚠️ [App] Failed to evaluate setup status:', error);
+      };
+
+      runInitialSetupCheck().catch(() => {
+        setInitialSetupChecked(true);
         setRequestedSetupStep('provider');
         setShowSetupStepper(true);
-      } finally {
-        setInitialSetupChecked(true);
-      }
-    };
+      });
+    }, 0);
 
-    runInitialSetupCheck().catch(() => {
-      setInitialSetupChecked(true);
-      setRequestedSetupStep('provider');
-      setShowSetupStepper(true);
-    });
+    return () => {
+      clearTimeout(setupCheckTimer);
+    };
   }, [skipSetupFlag, initialSetupChecked]);
 
   useEffect(() => {
@@ -204,23 +212,20 @@ export default function App() {
       return;
     }
 
-    const syncSubscriptionStatus = async () => {
+    // Defer the subscription sync to not block initial render
+    // Only sync once after initial authentication
+    const subscriptionSyncTimer = setTimeout(async () => {
       try {
-        // Sync subscription status with a small delay to allow authentication to settle
-        setTimeout(async () => {
-          try {
-            await syncNow();
-          } catch (error) {
-            console.warn('⚠️ [App] Failed to sync subscription status:', error);
-          }
-        }, 2000);
+        await syncNow();
       } catch (error) {
         console.warn('⚠️ [App] Failed to sync subscription status:', error);
       }
-    };
+    }, 1000); // Run after a short delay to ensure other services are ready
 
-    syncSubscriptionStatus();
-  }, [syncNow, isAuthenticated]);
+    return () => {
+      clearTimeout(subscriptionSyncTimer);
+    };
+  }, [syncNow, isAuthenticated]); // Only run once on auth state change
 
   // Global keyboard shortcuts for input fields
   useEffect(() => {
@@ -273,106 +278,97 @@ export default function App() {
     }
   }, []);
 
-  const processChallengeSummary = useCallback(
-    async (summary: RemoteSessionSummary) => {
-      const pending = (summary?.challenges ?? []).filter(
-        challenge => challenge.status === 'pending'
-      );
-      const pendingIds = new Set(pending.map(challenge => challenge.challengeId));
+  const processChallengeSummary = useCallback(async (summary: RemoteSessionSummary) => {
+    const pending = (summary?.challenges ?? []).filter(challenge => challenge.status === 'pending');
+    const pendingIds = new Set(pending.map(challenge => challenge.challengeId));
 
-      knownChallengeIdsRef.current.forEach(id => {
-        if (!pendingIds.has(id)) {
-          knownChallengeIdsRef.current.delete(id);
-        }
+    knownChallengeIdsRef.current.forEach(id => {
+      if (!pendingIds.has(id)) {
+        knownChallengeIdsRef.current.delete(id);
+      }
+    });
+
+    snoozedChallengeIdsRef.current.forEach(id => {
+      if (!pendingIds.has(id)) {
+        snoozedChallengeIdsRef.current.delete(id);
+      }
+    });
+
+    setChallengeQueue(prev => prev.filter(challenge => pendingIds.has(challenge.challengeId)));
+
+    if (activeChallengeIdRef.current && !pendingIds.has(activeChallengeIdRef.current)) {
+      activeChallengeIdRef.current = null;
+      setActiveChallenge(null);
+    }
+
+    const newIds: string[] = [];
+    for (const challenge of pending) {
+      if (
+        !knownChallengeIdsRef.current.has(challenge.challengeId) &&
+        !snoozedChallengeIdsRef.current.has(challenge.challengeId)
+      ) {
+        newIds.push(challenge.challengeId);
+      }
+    }
+
+    if (newIds.length === 0) {
+      pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
+      return;
+    }
+
+    try {
+      const response = await api.call<{
+        success: boolean;
+        summary: RemoteSessionSummary;
+      }>({
+        method: 'GET',
+        path: '/system/security/remote-sessions',
       });
 
-      snoozedChallengeIdsRef.current.forEach(id => {
-        if (!pendingIds.has(id)) {
-          snoozedChallengeIdsRef.current.delete(id);
-        }
-      });
-
-      setChallengeQueue(prev => prev.filter(challenge => pendingIds.has(challenge.challengeId)));
-
-      if (activeChallengeIdRef.current && !pendingIds.has(activeChallengeIdRef.current)) {
-        activeChallengeIdRef.current = null;
-        setActiveChallenge(null);
-      }
-
-      const newIds: string[] = [];
-      for (const challenge of pending) {
-        if (
-          !knownChallengeIdsRef.current.has(challenge.challengeId) &&
-          !snoozedChallengeIdsRef.current.has(challenge.challengeId)
-        ) {
-          newIds.push(challenge.challengeId);
-        }
-      }
-
-      if (newIds.length === 0) {
+      if (!response?.success || !response.summary?.challenges) {
         pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
         return;
       }
 
-      try {
-        const response = await api.call<{
-          success: boolean;
-          summary: RemoteSessionSummary;
-        }>({
-          method: 'GET',
-          path: '/system/security/remote-sessions',
+      const challengeMap = new Map(
+        response.summary.challenges.map(challenge => [challenge.challengeId, challenge])
+      );
+
+      const newlyDetailed: RemoteTwoFactorChallenge[] = [];
+      for (const id of newIds) {
+        const detailed = challengeMap.get(id);
+        if (
+          detailed &&
+          detailed.status === 'pending' &&
+          typeof detailed.code === 'string' &&
+          detailed.code.trim().length > 0
+        ) {
+          newlyDetailed.push(detailed);
+        } else if (detailed) {
+          knownChallengeIdsRef.current.add(detailed.challengeId);
+        }
+      }
+
+      if (newlyDetailed.length > 0) {
+        newlyDetailed.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+
+        setChallengeQueue(prev => {
+          const filteredPrev = prev.filter(challenge => pendingIds.has(challenge.challengeId));
+          const existingIds = new Set(filteredPrev.map(challenge => challenge.challengeId));
+          const appended = newlyDetailed.filter(
+            challenge => !existingIds.has(challenge.challengeId)
+          );
+          return [...filteredPrev, ...appended];
         });
 
-        if (!response?.success || !response.summary?.challenges) {
-          pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
-          return;
-        }
-
-        const challengeMap = new Map(
-          response.summary.challenges.map(challenge => [challenge.challengeId, challenge])
-        );
-
-        const newlyDetailed: RemoteTwoFactorChallenge[] = [];
-        for (const id of newIds) {
-          const detailed = challengeMap.get(id);
-          if (
-            detailed &&
-            detailed.status === 'pending' &&
-            typeof detailed.code === 'string' &&
-            detailed.code.trim().length > 0
-          ) {
-            newlyDetailed.push(detailed);
-          } else if (detailed) {
-            knownChallengeIdsRef.current.add(detailed.challengeId);
-          }
-        }
-
-        if (newlyDetailed.length > 0) {
-          newlyDetailed.sort(
-            (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
-          );
-
-          setChallengeQueue(prev => {
-            const filteredPrev = prev.filter(challenge => pendingIds.has(challenge.challengeId));
-            const existingIds = new Set(filteredPrev.map(challenge => challenge.challengeId));
-            const appended = newlyDetailed.filter(
-              challenge => !existingIds.has(challenge.challengeId)
-            );
-            return [...filteredPrev, ...appended];
-          });
-
-          newlyDetailed.forEach(challenge =>
-            knownChallengeIdsRef.current.add(challenge.challengeId)
-          );
-        }
-
-        pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
-      } catch (error) {
-        console.error('❌ [App] Failed to load challenge details:', error);
+        newlyDetailed.forEach(challenge => knownChallengeIdsRef.current.add(challenge.challengeId));
       }
-    },
-    []
-  );
+
+      pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
+    } catch (error) {
+      console.error('❌ [App] Failed to load challenge details:', error);
+    }
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -423,12 +419,16 @@ export default function App() {
       }
     };
 
-    establishStream();
+    // Defer the stream initialization to not block initial render
+    const streamInitTimer = setTimeout(establishStream, 2000); // Wait 2 seconds before starting stream
 
     return () => {
       closed = true;
       if (retryTimer !== undefined) {
         window.clearTimeout(retryTimer);
+      }
+      if (streamInitTimer) {
+        clearTimeout(streamInitTimer);
       }
       if (challengeStreamRef.current) {
         challengeStreamRef.current.close();
@@ -659,9 +659,7 @@ export default function App() {
   }, [runInVm, currentView]);
 
   const showVmAlert =
-    runInVm &&
-    vmHealthStatus === 'unreachable' &&
-    currentView !== 'security-sessions';
+    runInVm && vmHealthStatus === 'unreachable' && currentView !== 'security-sessions';
 
   return (
     <div
@@ -723,8 +721,8 @@ export default function App() {
                             <p className="font-semibold">Could not connect to VM</p>
                             <p className="leading-relaxed text-red-100/90">
                               Please ensure your VM is running. Switching back to{' '}
-                              <span className="font-medium">This Computer</span> from Security settings is
-                              temporarily disabled while we stabilize desktop streaming.
+                              <span className="font-medium">This Computer</span> from Security
+                              settings is temporarily disabled while we stabilize desktop streaming.
                             </p>
                             {vmHealthMessage && (
                               <p className="text-xs text-red-100/70">{vmHealthMessage}</p>
@@ -819,8 +817,8 @@ export default function App() {
         onInstall={installUpdate}
       />
 
-      {/* Setup Stepper */}
-      {initialSetupChecked && (
+      {/* Setup Stepper - Only show if user explicitly requests setup or certain conditions are met */}
+      {initialSetupChecked && showSetupStepper && (
         <SetupStepperDialog
           isOpen={showSetupStepper}
           onClose={handleCloseSetupStepper}

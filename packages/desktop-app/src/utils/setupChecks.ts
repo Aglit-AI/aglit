@@ -1,17 +1,22 @@
 import api from '@/hooks/api';
-import { CanonicalProvider, normalizeProviderInput } from './provider';
+import type { Provider } from '@aglit-ai/types';
+import { normalizeProviderInput } from '@aglit-ai/types';
 
 export type SetupStepKey = 'provider' | 'dependencies' | 'complete';
 
 export interface ProviderCliStatus {
   claudeCodeLoggedIn: boolean;
   codexLoggedIn: boolean;
+  geminiCodeLoggedIn: boolean;
+  qwenLoggedIn: boolean;
   codexEvidencePaths?: string[];
   claudeCodeEvidencePaths?: string[];
+  geminiCodeEvidencePaths?: string[];
+  qwenEvidencePaths?: string[];
 }
 
 export interface ProviderSetupStatus {
-  provider: CanonicalProvider | null;
+  provider: Provider | null;
   model: string | null;
   providerConfigured: boolean;
   providerAuthenticated: boolean;
@@ -51,6 +56,10 @@ export async function fetchProviderSetupStatus(): Promise<ProviderSetupStatus> {
     providerAuthenticated = cliStatus.claudeCodeLoggedIn;
   } else if (normalizedProvider === 'codex') {
     providerAuthenticated = cliStatus.codexLoggedIn;
+  } else if (normalizedProvider === 'gemini') {
+    providerAuthenticated = cliStatus.geminiCodeLoggedIn;
+  } else if (normalizedProvider === 'qwen') {
+    providerAuthenticated = cliStatus.qwenLoggedIn;
   }
 
   return {
@@ -63,7 +72,7 @@ export async function fetchProviderSetupStatus(): Promise<ProviderSetupStatus> {
 }
 
 async function fetchProviderSettingsSafe(): Promise<{
-  provider: CanonicalProvider | null;
+  provider: Provider | null;
   model: string | null;
 }> {
   try {
@@ -80,8 +89,7 @@ async function fetchProviderSettingsSafe(): Promise<{
     });
 
     if (response?.success && response.settings) {
-      const candidate =
-        response.settings.provider ?? response.settings.llmProvider ?? undefined;
+      const candidate = response.settings.provider ?? response.settings.llmProvider ?? undefined;
       const normalized = normalizeProviderInput(candidate) ?? null;
       const model =
         typeof response.settings.model === 'string' && response.settings.model.trim().length > 0
@@ -102,8 +110,12 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
       success: boolean;
       claudeCodeLoggedIn: boolean;
       codexLoggedIn: boolean;
+      geminiCodeLoggedIn: boolean;
+      qwenLoggedIn: boolean;
       codexEvidencePaths?: string[];
       claudeCodeEvidencePaths?: string[];
+      geminiCodeEvidencePaths?: string[];
+      qwenEvidencePaths?: string[];
     }>({
       method: 'GET',
       path: '/system/cli-auth-status',
@@ -112,16 +124,24 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
     return {
       claudeCodeLoggedIn: Boolean(response?.claudeCodeLoggedIn),
       codexLoggedIn: Boolean(response?.codexLoggedIn),
+      geminiCodeLoggedIn: Boolean(response?.geminiCodeLoggedIn),
+      qwenLoggedIn: Boolean(response?.qwenLoggedIn),
       codexEvidencePaths: response?.codexEvidencePaths ?? [],
       claudeCodeEvidencePaths: response?.claudeCodeEvidencePaths ?? [],
+      geminiCodeEvidencePaths: response?.geminiCodeEvidencePaths ?? [],
+      qwenEvidencePaths: response?.qwenEvidencePaths ?? [],
     };
   } catch (error) {
     console.warn('[Setup] Failed to fetch CLI auth status:', error);
     return {
       claudeCodeLoggedIn: false,
       codexLoggedIn: false,
+      geminiCodeLoggedIn: false,
+      qwenLoggedIn: false,
       codexEvidencePaths: [],
       claudeCodeEvidencePaths: [],
+      geminiCodeEvidencePaths: [],
+      qwenEvidencePaths: [],
     };
   }
 }
@@ -142,14 +162,13 @@ export async function fetchDependencySetupStatus(): Promise<DependencySetupStatu
     if (response?.success && response.data) {
       return {
         dependencies: response.data.dependencies ?? [],
-        summary:
-          response.data.summary ?? {
-            total: 0,
-            installed: 0,
-            required: 0,
-            requiredInstalled: 0,
-            allRequiredInstalled: false,
-          },
+        summary: response.data.summary ?? {
+          total: 0,
+          installed: 0,
+          required: 0,
+          requiredInstalled: 0,
+          allRequiredInstalled: false,
+        },
       };
     }
   } catch (error) {
@@ -173,9 +192,7 @@ export function determineInitialSetupStep(
   dependencyStatus: DependencySetupStatus | null
 ): SetupStepKey {
   const providerIncomplete =
-    !providerStatus ||
-    !providerStatus.providerConfigured ||
-    !providerStatus.providerAuthenticated;
+    !providerStatus || !providerStatus.providerConfigured || !providerStatus.providerAuthenticated;
   if (providerIncomplete) {
     return 'provider';
   }

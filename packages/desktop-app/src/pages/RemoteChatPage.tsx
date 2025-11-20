@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { AgentConfig } from '@aglit-ai/types';
+import { AgentConfig, Provider } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
@@ -545,16 +545,19 @@ export function RemoteChatPage() {
     ]
   );
 
-  const normalizeProvider = useCallback((provider?: string | null): 'claude' | 'codex' => {
+  const normalizeProvider = useCallback((provider?: string | null): Provider => {
     if (!provider) {
       return 'claude';
     }
-    const normalized = provider.trim().toLowerCase();
+    const normalized = provider.toLowerCase();
     if (normalized === 'codex' || normalized === 'openai' || normalized === 'chatgpt') {
       return 'codex';
     }
     if (normalized === 'claude' || normalized === 'anthropic') {
       return 'claude';
+    }
+    if (normalized === 'gemini') {
+      return 'gemini';
     }
     return 'claude';
   }, []);

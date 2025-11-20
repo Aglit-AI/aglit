@@ -1,9 +1,9 @@
-import type { SessionConversation } from '@aglit-ai/types';
+import type { Provider, SessionConversation } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 export interface SessionNavigationRequest {
   agentId: string;
-  provider: 'claude' | 'codex';
+  provider: Provider;
   session: SessionConversation;
   source?: 'delegation' | 'manual';
   createdAt: number;
