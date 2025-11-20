@@ -27,7 +27,7 @@ export async function initToolRepo(toolPath: string): Promise<void> {
   await git.init({
     fs,
     dir: toolPath,
-    defaultBranch: 'main'
+    defaultBranch: 'main',
   });
 
   console.log(`🔧 [tool-git] Initialized git repo for tool at: ${toolPath}`);
@@ -55,14 +55,14 @@ export async function commitToolVersion(
     await git.add({
       fs,
       dir: toolPath,
-      filepath
+      filepath,
     });
   }
 
   // Also check for new untracked files
   const status = await git.statusMatrix({
     fs,
-    dir: toolPath
+    dir: toolPath,
   });
 
   for (const [filepath, head, workdir, stage] of status) {
@@ -71,7 +71,7 @@ export async function commitToolVersion(
       await git.add({
         fs,
         dir: toolPath,
-        filepath
+        filepath,
       });
     }
   }
@@ -87,15 +87,15 @@ export async function commitToolVersion(
     author: {
       name: 'Aglit Tool Builder',
       email: 'tool-builder@aglit.ai',
-      timestamp: Date.now()
-    }
+      timestamp: Date.now(),
+    },
   });
 
   console.log(`📝 [tool-git] Created commit ${oid} for version ${version} at ${toolPath}`);
 
   return {
     oid,
-    timestamp
+    timestamp,
   };
 }
 
@@ -115,7 +115,7 @@ export async function getCurrentCommit(toolPath: string): Promise<string | null>
     const oid = await git.resolveRef({
       fs,
       dir: toolPath,
-      ref: 'HEAD'
+      ref: 'HEAD',
     });
     return oid;
   } catch (error) {
@@ -144,13 +144,13 @@ export async function getCommitHistory(
     const commits = await git.log({
       fs,
       dir: toolPath,
-      depth
+      depth,
     });
 
     return commits.map(commit => ({
       oid: commit.oid,
       message: commit.commit.message,
-      timestamp: new Date(commit.commit.author.timestamp * 1000).toISOString()
+      timestamp: new Date(commit.commit.author.timestamp * 1000).toISOString(),
     }));
   } catch (error) {
     console.error(`[tool-git] Failed to get commit history:`, error);
@@ -167,7 +167,7 @@ export async function checkoutCommit(toolPath: string, commitOid: string): Promi
   await git.checkout({
     fs,
     dir: toolPath,
-    ref: commitOid
+    ref: commitOid,
   });
 
   console.log(`🔄 [tool-git] Checked out commit ${commitOid} at ${toolPath}`);

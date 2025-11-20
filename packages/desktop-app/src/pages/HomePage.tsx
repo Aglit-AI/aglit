@@ -1,6 +1,7 @@
 import analyticsService from '@/analytics';
 import { ToolTypeSelectionDialog } from '@/components/ToolTypeSelectionDialog';
 import { SessionDialog } from '@/components/session-viewer/session-dialog/SessionDialog';
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
@@ -13,16 +14,17 @@ import {
 } from '@/utils/examplePhraseUtils';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentExamplePhrase, RootAgentContextId, SessionConversation } from '@aglit-ai/types';
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
-import {
-  ROOT_AGENT_CONTEXT_IDS,
-  resolveRootAgentContext,
-} from '@/utils/rootAgentContext';
+import type {
+  AgentExamplePhrase,
+  Provider,
+  RootAgentContextId,
+  SessionConversation,
+} from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
@@ -84,7 +86,7 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
     ? `relative w-full transition-all duration-500 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`
     : `text-left overflow-hidden w-full transition-all duration-400 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`;
 
-  const MAX_DISPLAY_LENGTH = 65;
+  const MAX_DISPLAY_LENGTH = 60;
   const truncatedPhrase =
     displayPhrase.length > MAX_DISPLAY_LENGTH
       ? `${displayPhrase.slice(0, MAX_DISPLAY_LENGTH).trimEnd()}…`
@@ -139,10 +141,7 @@ const AgentCard = memo(function AgentCard({
     [agent.examplePhrases]
   );
 
-  const carouselPhrases = useMemo(
-    () => normalizedExamplePhrases,
-    [normalizedExamplePhrases]
-  );
+  const carouselPhrases = useMemo(() => normalizedExamplePhrases, [normalizedExamplePhrases]);
 
   return (
     <article
@@ -225,7 +224,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const assistantName = rootAgent?.name?.trim() || 'Aglit Assistant';
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const fetchPreferredProvider = useCallback(async (): Promise<{
-    provider: 'claude' | 'codex';
+    provider: Provider;
     model: string | null;
   }> => {
     try {
@@ -256,9 +255,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, []);
   const [showSessionDialog, setShowSessionDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
-  const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('codex');
+  const [sessionProvider, setSessionProvider] = useState<Provider>('codex');
   const [sessionModel, setSessionModel] = useState<string | null>(null);
-  const preferredProviderRef = useRef<'claude' | 'codex'>('codex');
+  const preferredProviderRef = useRef<Provider>('codex');
   const preferredModelRef = useRef<string | null>(null);
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
@@ -267,9 +266,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     null
   );
   const [sessionContext, setSessionContext] = useState<string | null>(null);
-  const [sessionExampleTagFilter, setSessionExampleTagFilter] = useState<
-    string | string[] | null
-  >(null);
+  const [sessionExampleTagFilter, setSessionExampleTagFilter] = useState<string | string[] | null>(
+    null
+  );
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
@@ -294,10 +293,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionProvider(provider);
       setSessionModel(model);
       setSessionAgentId(AGLIT_ASSISTANT_ID);
-      applyRootAgentContext(
-        ROOT_AGENT_CONTEXT_IDS.taskBuilder,
-        taskBuilderDefaultPhrase
-      );
+      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
@@ -318,10 +314,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionProvider(provider);
       setSessionModel(model);
       setSessionAgentId(AGLIT_ASSISTANT_ID);
-      applyRootAgentContext(
-        ROOT_AGENT_CONTEXT_IDS.agentBuilder,
-        agentBuilderDefaultPhrase
-      );
+      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder, agentBuilderDefaultPhrase);
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
@@ -334,7 +327,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionModel(preferredModelRef.current);
       applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder, agentBuilderDefaultPhrase);
     }
-  }, [AGLIT_ASSISTANT_ID, agentBuilderDefaultPhrase, applyRootAgentContext, fetchPreferredProvider]);
+  }, [
+    AGLIT_ASSISTANT_ID,
+    agentBuilderDefaultPhrase,
+    applyRootAgentContext,
+    fetchPreferredProvider,
+  ]);
 
   const handleToolBuilderSelection = useCallback(
     async (type: ToolBuilderType) => {
@@ -346,7 +344,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionProvider(provider);
         setSessionModel(model);
       } catch (error) {
-        console.error('❌ [HomePage] Failed to resolve provider for tool builder selection:', error);
+        console.error(
+          '❌ [HomePage] Failed to resolve provider for tool builder selection:',
+          error
+        );
         setSessionProvider(preferredProviderRef.current);
         setSessionModel(preferredProviderRef.current);
       }
@@ -378,57 +379,72 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, []);
 
   // Check remote configuration status for all agents using individual status endpoints
+  // Use deferred execution to not block initial render
   useEffect(() => {
-    const checkRemoteStatus = async () => {
-      try {
-        // Batch API call to get all agent statuses at once instead of individual calls
-        // This reduces N HTTP requests to 1, dramatically improving load time
-        const allStatuses = await api.call<Record<string, { remoteAccessEnabled: boolean }>>({
-          method: 'GET',
-          path: `/agents/statuses`,
-        });
+    if (agents.length === 0) return;
 
-        const statusMap: Record<string, boolean> = {};
-        agents.forEach(agent => {
-          statusMap[agent.id] = allStatuses[agent.id]?.remoteAccessEnabled ?? false;
-        });
-
-        setRemoteConfigStatus(statusMap);
-      } catch (error) {
-        console.error('Failed to check remote status (falling back to individual checks):', error);
-
-        // Fallback to individual checks if batch endpoint doesn't exist yet
+    // Use setTimeout to defer the status checks after the initial render
+    const deferredCheck = () => {
+      const checkRemoteStatus = async () => {
         try {
+          // Batch API call to get all agent statuses at once instead of individual calls
+          // This reduces N HTTP requests to 1, dramatically improving load time
+          const allStatuses = await api.call<Record<string, { remoteAccessEnabled: boolean }>>({
+            method: 'GET',
+            path: `/agents/statuses`,
+          });
+
           const statusMap: Record<string, boolean> = {};
-          await Promise.all(
-            agents.map(async agent => {
-              try {
-                const status = await api.call<{
-                  remoteAccessEnabled: boolean;
-                }>({
-                  method: 'GET',
-                  path: `/agents/${agent.id}/status`,
-                });
-                statusMap[agent.id] = status.remoteAccessEnabled;
-              } catch (error) {
-                console.error(`Failed to get status for agent ${agent.id}:`, error);
-                statusMap[agent.id] = false;
-              }
-            })
-          );
+          agents.forEach(agent => {
+            statusMap[agent.id] = allStatuses[agent.id]?.remoteAccessEnabled ?? false;
+          });
+
           setRemoteConfigStatus(statusMap);
-        } catch (fallbackError) {
-          console.error('Failed fallback remote status check:', fallbackError);
+        } catch (error) {
+          console.error(
+            'Failed to check remote status (falling back to individual checks):',
+            error
+          );
+
+          // Fallback to individual checks if batch endpoint doesn't exist yet
+          try {
+            const statusMap: Record<string, boolean> = {};
+            await Promise.all(
+              agents.map(async agent => {
+                try {
+                  const status = await api.call<{
+                    remoteAccessEnabled: boolean;
+                  }>({
+                    method: 'GET',
+                    path: `/agents/${agent.id}/status`,
+                  });
+                  statusMap[agent.id] = status.remoteAccessEnabled;
+                } catch (error) {
+                  console.error(`Failed to get status for agent ${agent.id}:`, error);
+                  statusMap[agent.id] = false;
+                }
+              })
+            );
+            setRemoteConfigStatus(statusMap);
+          } catch (fallbackError) {
+            console.error('Failed fallback remote status check:', fallbackError);
+          }
         }
-      }
+      };
+
+      checkRemoteStatus();
     };
 
-    if (agents.length > 0) {
-      checkRemoteStatus();
-      // Check status every 30 seconds
-      const interval = setInterval(checkRemoteStatus, 30000);
-      return () => clearInterval(interval);
-    }
+    // Run the first check after the render is complete
+    const initialCheckTimer = setTimeout(deferredCheck, 0);
+
+    // Set up recurring checks every 30 seconds
+    const interval = setInterval(deferredCheck, 30000);
+
+    return () => {
+      clearTimeout(initialCheckTimer);
+      clearInterval(interval);
+    };
   }, [agents]);
 
   const featuredAgents = useMemo(
@@ -440,7 +456,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   useEffect(() => {
-    void fetchPreferredProvider();
+    // Defer the provider fetch to not block initial render
+    const providerFetchTimer = setTimeout(() => {
+      void fetchPreferredProvider();
+    }, 0);
+
+    return () => {
+      clearTimeout(providerFetchTimer);
+    };
   }, [fetchPreferredProvider, setSessionProvider]);
 
   useEffect(() => {

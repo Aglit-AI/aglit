@@ -4,7 +4,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
-import { ActiveSessionSnapshot, AgentConfig, TerminalSecuritySettings } from '@aglit-ai/types';
+import {
+  ActiveSessionSnapshot,
+  AgentConfig,
+  Provider,
+  TerminalSecuritySettings,
+} from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from '../../utils/session-config-utils';
 
@@ -19,9 +24,12 @@ import type {
 } from '../provider/adapters/base-adapter';
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';
+import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
+import { QwenAdapter } from '../provider/adapters/qwen-adapter';
+import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { ProviderInvocationService } from '../provider/provider-invocation-service';
 
-export type ProviderIdentifier = 'claude' | 'codex';
+export type ProviderIdentifier = Provider;
 
 export interface ProviderInvocationRequest {
   provider: ProviderIdentifier;
@@ -772,6 +780,9 @@ export async function waitForSessionCompletion(
 export class SessionOrchestratorService {
   private readonly codexAdapter: CodexAdapter;
   private readonly claudeAdapter: ClaudeAdapter;
+  private readonly geminiAdapter: GeminiAdapter;
+  private readonly qwenAdapter: QwenAdapter;
+  private readonly mockAdapter: MockAdapter;
 
   constructor(
     @inject('AgentManagementService')
@@ -785,6 +796,9 @@ export class SessionOrchestratorService {
   ) {
     this.codexAdapter = new CodexAdapter();
     this.claudeAdapter = new ClaudeAdapter();
+    this.geminiAdapter = new GeminiAdapter();
+    this.qwenAdapter = new QwenAdapter();
+    this.mockAdapter = new MockAdapter();
   }
 
   private getProviderAdapter(provider: ProviderIdentifier): ProviderAdapter {
@@ -793,6 +807,12 @@ export class SessionOrchestratorService {
         return this.claudeAdapter;
       case 'codex':
         return this.codexAdapter;
+      case 'gemini':
+        return this.geminiAdapter;
+      case 'qwen':
+        return this.qwenAdapter;
+      case 'mock':
+        return this.mockAdapter;
       default:
         throw new Error(`Unsupported provider: ${provider}`);
     }
@@ -829,7 +849,7 @@ export class SessionOrchestratorService {
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
 
     const agentProvider = agentConfig?.provider as ProviderIdentifier | undefined;
-    const effectiveProvider = request.provider || agentProvider || 'claude';
+    const effectiveProvider = request.provider || agentProvider || 'gemini';
 
     if (agentProvider && agentProvider !== request.provider) {
       console.log(
@@ -949,7 +969,7 @@ export class SessionOrchestratorService {
       );
     }
 
-    const commandSpec = adapter.getCommandSpec(nodeExecutable, sanitized);
+    const commandSpec = await adapter.getCommandSpec(nodeExecutable, sanitized);
     const { commandExecutable, commandArgs } = commandSpec;
 
     if (!sanitized.isInteractive) {
@@ -1240,7 +1260,7 @@ export class SessionOrchestratorService {
     const hasFlag = (candidates: string[]): boolean =>
       args.some(arg => candidates.some(flag => arg === flag || arg.startsWith(`${flag}=`)));
 
-    if (provider === 'claude') {
+    if (provider === 'claude' || provider === 'gemini') {
       if (enforceMcpOnly && !hasFlag(['--allowed-tools', '--allowedTools'])) {
         args.push('--allowed-tools=MCP,Read');
       }

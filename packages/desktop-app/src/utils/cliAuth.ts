@@ -1,13 +1,15 @@
 import api from '@/hooks/api';
 
-export type ProviderSelection = 'anthropic' | 'openai';
+export type ProviderSelection = 'anthropic' | 'openai' | 'google';
 
 interface CliAuthStatusResponse {
   success: boolean;
   codexLoggedIn: boolean;
   claudeCodeLoggedIn: boolean;
+  geminiCodeLoggedIn: boolean;
   codexEvidencePaths?: string[];
   claudeCodeEvidencePaths?: string[];
+  geminiCodeEvidencePaths?: string[];
 }
 
 export interface EnsureCliLoginResult {
@@ -19,6 +21,7 @@ export interface EnsureCliLoginResult {
 const providerSetupEndpointMap: Record<ProviderSelection, string> = {
   anthropic: '/system/setup-claude-cli',
   openai: '/system/setup-codex-cli',
+  google: '/system/setup-gemini-cli',
 };
 
 export async function ensureCliProviderLogin(
@@ -30,7 +33,11 @@ export async function ensureCliProviderLogin(
   });
 
   const alreadyLoggedIn =
-    provider === 'anthropic' ? status.claudeCodeLoggedIn : status.codexLoggedIn;
+    provider === 'anthropic'
+      ? status.claudeCodeLoggedIn
+      : provider === 'google'
+        ? status.geminiCodeLoggedIn
+        : status.codexLoggedIn;
 
   if (alreadyLoggedIn) {
     return {

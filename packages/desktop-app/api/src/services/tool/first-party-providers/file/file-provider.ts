@@ -12,7 +12,7 @@ import {
 } from '../../tool-provider-types';
 
 // Import file-specific tools
-import { FileAnalysisTool } from './tools/file-analysis-tool';
+import { ImageAnalysisTool } from './tools/file-analysis-tool';
 import { FileDeleteTool } from './tools/file-delete';
 import { FileUpdateTool } from './tools/file-update-tool';
 import { FileWriteTool } from './tools/file-write-tool';
@@ -52,7 +52,13 @@ export class FileProvider implements FirstPartyToolProvider {
     private liveStreamControllerService: LiveStreamControllerService
   ) {
     // Register all file-specific tools
-    this.registerTools([FileWriteTool, FileUpdateTool, ViewFileTool, FileDeleteTool, FileAnalysisTool]);
+    this.registerTools([
+      FileWriteTool,
+      FileUpdateTool,
+      ViewFileTool,
+      FileDeleteTool,
+      ImageAnalysisTool,
+    ]);
 
     logger.log(`📁 [FileProvider] Initialized with ${this.tools.size} file operation tools`);
   }
@@ -187,9 +193,7 @@ export class FileProvider implements FirstPartyToolProvider {
             },
           });
 
-          logger.log(
-            `📁 [FileProvider] Created file stream ${streamId} for ${meta.filePath}`
-          );
+          logger.log(`📁 [FileProvider] Created file stream ${streamId} for ${meta.filePath}`);
         }
       }
 

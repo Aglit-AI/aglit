@@ -8,6 +8,7 @@ import {
   GetUserResponse,
   DeleteUserResponse,
   Plan,
+  Provider,
 } from '@aglit-ai/types';
 import { StorageInterface } from '@aglit-ai/types';
 import { SystemSettingsService } from '../system-settings-service';
@@ -303,7 +304,7 @@ export class UserInformationService {
    * Get the default LLM provider based on user settings
    * Falls back to 'claude' if not set for backward compatibility
    */
-  async getDefaultProvider(userId: string = 'default-user'): Promise<'claude' | 'codex'> {
+  async getDefaultProvider(userId: string = 'default-user'): Promise<Provider> {
     try {
       const systemSettingsService = this.resolveSystemSettingsService();
       if (systemSettingsService) {
@@ -311,11 +312,14 @@ export class UserInformationService {
           const settings = await systemSettingsService.getSettings();
           const provider =
             typeof settings.provider === 'string' ? settings.provider.trim().toLowerCase() : '';
+          if (provider === 'claude') {
+            return 'claude';
+          }
           if (provider === 'codex') {
             return 'codex';
           }
-          if (provider === 'claude') {
-            return 'claude';
+          if (provider === 'gemini') {
+            return 'gemini';
           }
         } catch (systemError) {
           console.warn(
@@ -333,9 +337,10 @@ export class UserInformationService {
       }
 
       // Map user preference to actual provider
-      const providerMap: Record<'anthropic' | 'openai', 'claude' | 'codex'> = {
+      const providerMap: Record<'anthropic' | 'openai' | 'google', Provider> = {
         anthropic: 'claude',
         openai: 'codex',
+        google: 'gemini',
       };
 
       const resolvedProvider = providerMap[user.llmProvider];
@@ -383,9 +388,22 @@ export class UserInformationService {
    */
   async updateLLMProvider(
     userId: string,
-    llmProvider: 'anthropic' | 'openai'
+    llmProvider: 'anthropic' | 'openai' | 'google'
   ): Promise<UpdateUserResponse> {
-    const provider = llmProvider === 'openai' ? 'codex' : 'claude';
+    let provider: Provider;
+    switch (llmProvider) {
+      case 'openai':
+        provider = 'codex';
+        break;
+      case 'anthropic':
+        provider = 'claude';
+        break;
+      case 'google':
+        provider = 'gemini';
+        break;
+      default:
+        provider = 'claude'; // Default fallback
+    }
     const systemSettingsService = this.resolveSystemSettingsService();
     if (systemSettingsService) {
       try {

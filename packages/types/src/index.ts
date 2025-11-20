@@ -3,6 +3,8 @@
  * Shared TypeScript types for Aglit AI
  */
 
+export * from './provider-types';
+
 // API types (core only, avoiding conflicts)
 export {
   CallToolResult,
@@ -13,7 +15,7 @@ export {
   AudienceTextContent,
   ExtendedJSONSchema,
   ExtendedJSONSchemaProperty,
-  JSONRPCResponse
+  JSONRPCResponse,
 } from './api';
 
 // Re-export MCP types
@@ -21,7 +23,7 @@ export type {
   CallToolRequest,
   Tool as MCPTool,
   TextContent,
-  JSONRPCError
+  JSONRPCError,
 } from '@modelcontextprotocol/sdk/types.js';
 
 // Agent types
@@ -53,7 +55,7 @@ export {
   SystemTool,
   SYSTEM_TOOLS,
   GoogleContact,
-  ContactSearchResult
+  ContactSearchResult,
 } from './tool-types';
 
 // Tool-specific types
@@ -95,7 +97,7 @@ export {
   CreateUserResponse,
   UpdateUserResponse,
   GetUserResponse,
-  DeleteUserResponse
+  DeleteUserResponse,
 } from './user-types';
 
 // Session-based chat history types

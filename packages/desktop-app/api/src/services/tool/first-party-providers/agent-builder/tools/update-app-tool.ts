@@ -2,8 +2,8 @@ import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { sanitizeSessionId } from '../../../../../utils/tool-filesystem';
-import { commitToolVersion } from '../../../../../utils/tool-git';
+import { sanitizeSessionId } from '../../../shared/tool-filesystem';
+import { commitToolVersion } from '../../../shared/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 

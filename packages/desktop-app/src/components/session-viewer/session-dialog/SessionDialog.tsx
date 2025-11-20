@@ -1,7 +1,13 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+import type {
+  AgentConfig,
+  Provider,
+  SessionConversation,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
+import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
@@ -46,13 +52,6 @@ const sessionDialogStreamLog = (...args: unknown[]): void => {
 type PendingAttachmentState = {
   file: File;
   previewUrl: string | null;
-};
-
-const PROVIDER_LABELS: Record<string, string> = {
-  claude: 'Claude',
-  anthropic: 'Claude',
-  codex: 'OpenAI',
-  openai: 'OpenAI',
 };
 
 const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
@@ -959,7 +958,7 @@ function createPlaceholderSession({
 }: {
   agentId: string;
   agentName: string;
-  provider: string;
+  provider: Provider;
 }): SessionConversation {
   const timestamp = new Date();
   return {
@@ -1037,6 +1036,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     headerVariant = 'default',
     showInlineLiveStreamDock = true,
     onBack,
+    providerArgs,
   } = props;
 
   const {
@@ -1064,7 +1064,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     queuedMessages,
     queuedPendingCount,
     queueing,
-  } = useSessionDialogController(props);
+  } = useSessionDialogController({ ...props, providerArgs });
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
@@ -1361,8 +1361,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const providerLabel = useMemo(() => {
     const raw = currentSession?.metadata?.provider || provider;
     if (!raw) return null;
-    const normalized = raw.toLowerCase();
-    return PROVIDER_LABELS[normalized] ?? raw;
+    const normalized = typeof raw === 'string' ? normalizeProviderInput(raw) : raw;
+    return providerDisplayLabel(normalized);
   }, [currentSession?.metadata?.provider, provider]);
 
   const modelLabel = useMemo(() => {

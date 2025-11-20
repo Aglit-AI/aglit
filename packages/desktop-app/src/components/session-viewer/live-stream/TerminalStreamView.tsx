@@ -5,7 +5,6 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
 
-
 type TerminalStreamVariant = 'full' | 'compact';
 
 interface TerminalStreamViewProps {
@@ -28,7 +27,7 @@ const OUTER_BASE_CLASSES =
   'relative flex h-full w-full flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
 const HEADER_CLASSES =
   'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-2 text-[#b7bac2]';
-const BODY_BASE_CLASSES = 'relative flex-1 overflow-hidden bg-[#181a1e]';
+const BODY_BASE_CLASSES = 'relative flex-1 bg-[#181a1e]';
 const CONTROL_COLORS = ['#ff5f56', '#ffbd2e', '#27c93f'];
 
 const TERMINAL_THEME = {
@@ -131,7 +130,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
     const containerNode = containerRef.current;
 
-
     const terminal = new Terminal({
       convertEol: true,
       disableStdin: !interactiveRef.current,
@@ -143,16 +141,28 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       allowTransparency: true,
       theme: TERMINAL_THEME,
       lineHeight: isCompact ? 1.1 : 1.2,
+      // Performance optimizations
+      fastScrollSensitivity: 2,
+      scrollSensitivity: 1,
+      allowProposedApi: true,
+      // Optimize for performance rather than visual effects
+      drawBoldTextInBrightColors: false,
+      minimumContrastRatio: 4.5,
+      // Ensure terminal fills container
+      rows: 30, // Start with reasonable default, FitAddon will adjust
     });
 
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(containerNode);
-    try {
-      fitAddon.fit();
-    } catch {
-      // Ignore fit errors on first paint
-    }
+    // Ensure proper sizing after opening
+    setTimeout(() => {
+      try {
+        fitAddon.fit();
+      } catch {
+        // Ignore fit errors on first paint
+      }
+    }, 0);
 
     if (interactiveRef.current) {
       terminal.focus();
@@ -160,6 +170,15 @@ export const TerminalStreamView = memo(function TerminalStreamView({
 
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
+
+    // Call fit again after a brief delay to ensure proper sizing
+    setTimeout(() => {
+      try {
+        fitAddonRef.current?.fit();
+      } catch {
+        // Ignore fit errors
+      }
+    }, 10);
 
     const emitResize = () => {
       if (latestOnResizeRef.current && terminalRef.current) {
@@ -214,7 +233,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     emitResize();
 
     return () => {
-
       containerNode.removeEventListener('mousedown', handleFocusRequest);
       containerNode.removeEventListener('touchstart', handleFocusRequest);
 
@@ -292,35 +310,51 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       return;
     }
 
+    // Process multiple chunks in a single frame for better performance
+    let processedAny = false;
     const queue = writeQueueRef.current;
-    const nextChunk = queue.shift();
-    if (!nextChunk) {
-      // Always autoscroll when new content arrives if autoScroll prop is true
-      if (autoScroll) {
-        terminal.scrollToBottom();
+
+    // Process up to 3 chunks per frame to reduce function call overhead
+    for (let i = 0; i < 3 && queue.length > 0; i++) {
+      const nextChunk = queue.shift();
+      if (nextChunk) {
+        terminal.write(nextChunk);
+        processedAny = true;
       }
-      return;
     }
 
-
-    terminal.write(nextChunk, () => {
-      if (queue.length > 0) {
-        rafHandleRef.current = window.requestAnimationFrame(flushQueue);
-      } else if (autoScroll) {
-        // Always autoscroll when new content arrives if autoScroll prop is true
-        terminal.scrollToBottom();
-      }
-    });
+    if (queue.length > 0) {
+      // Continue processing in next frame
+      rafHandleRef.current = window.requestAnimationFrame(flushQueue);
+    } else if (processedAny && autoScroll) {
+      // Only scroll if we actually processed something and autoScroll is enabled
+      terminal.scrollToBottom();
+    }
   };
 
   const enqueueWrite = (text: string) => {
     if (!text || !terminalRef.current) {
       return;
     }
+
+    // For small chunks, write directly to avoid queue overhead
+    if (text.length <= CHUNK_SIZE) {
+      terminalRef.current.write(text);
+      if (autoScroll) {
+        terminalRef.current.scrollToBottom();
+      }
+      return;
+    }
+
+    // For larger chunks, use the queue
     const queue = writeQueueRef.current;
     for (let index = 0; index < text.length; index += CHUNK_SIZE) {
-      queue.push(text.slice(index, index + CHUNK_SIZE));
+      const chunk = text.slice(index, index + CHUNK_SIZE);
+      if (chunk.length > 0) {
+        queue.push(chunk);
+      }
     }
+
     if (!rafHandleRef.current) {
       rafHandleRef.current = window.requestAnimationFrame(flushQueue);
     }
@@ -338,6 +372,14 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       lastChunkRevisionRef.current = chunkRevision;
       enqueueWrite(chunk);
       previousContentRef.current = memoizedContent;
+      // After writing chunk, try to fit the terminal again
+      setTimeout(() => {
+        try {
+          fitAddonRef.current?.fit();
+        } catch {
+          // Ignore fit errors
+        }
+      }, 0);
       return;
     }
 
@@ -347,24 +389,34 @@ export const TerminalStreamView = memo(function TerminalStreamView({
 
     const previous = previousContentRef.current;
 
-    const hasShrunk = !previous || !memoizedContent.startsWith(previous);
-
-
-    if (hasShrunk) {
-      terminal.reset();
-      writeQueueRef.current = [];
-      // Write raw PTY output directly - xterm.js will handle it with convertEol: true
+    // Optimized content update - only reset if content has completely changed
+    if (
+      !previous ||
+      memoizedContent.length < previous.length ||
+      !memoizedContent.startsWith(previous)
+    ) {
+      // For major changes or shrinkage, reset efficiently
+      terminal.write('\x1bc'); // Send terminal reset escape sequence instead of full reset
       enqueueWrite(memoizedContent);
     } else {
+      // For append-only updates, just write the diff
       const diff = memoizedContent.slice(previous.length);
       if (diff.length > 0) {
-        // Write raw PTY output directly - xterm.js will handle it with convertEol: true
         enqueueWrite(diff);
       }
     }
 
     previousContentRef.current = memoizedContent;
-  }, [memoizedContent, resolvedStreamId, variant, chunk, chunkRevision]);
+
+    // After content update, try to fit the terminal again
+    setTimeout(() => {
+      try {
+        fitAddonRef.current?.fit();
+      } catch {
+        // Ignore fit errors
+      }
+    }, 0);
+  }, [memoizedContent, resolvedStreamId, variant, chunk, chunkRevision, fitAddonRef.current]);
 
   useEffect(
     () => () => {
@@ -401,7 +453,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         </div>
       ) : null}
       <div className={BODY_BASE_CLASSES}>
-        <div ref={containerRef} className="h-full w-full text-left" />
+        <div ref={containerRef} className="h-full w-full text-left flex flex-col overflow-auto" />
       </div>
       {memoizedContent.length === 0 ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">

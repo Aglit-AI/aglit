@@ -1,3 +1,4 @@
+import { Provider } from '@aglit-ai/types';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -31,7 +32,7 @@ const initSession = async (baseUrl: string, agentId: string) => {
   const response = await fetch(`${baseUrl}/agents/${agentId}/sessions/init`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ provider: 'claude' }),
+    body: JSON.stringify({ provider: 'claude' as Provider }),
   });
 
   const payload = await response.json();

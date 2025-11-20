@@ -39,7 +39,7 @@ const runCliCommand = async (
 
     const cliProcess = spawn('node', [
       CLI_PATH,
-      '-p', 'claude',
+      '-p', 'gemini',
       '-a', agent,
       '--one-shot', command,
       '--verbose'

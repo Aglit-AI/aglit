@@ -17,6 +17,8 @@ import {
 interface ViewFileArgs {
   file_path: string;
   terminal_id?: string;
+  line_range_start?: number;
+  line_range_end?: number;
 }
 
 const MAX_CONTENT_LENGTH = 10000; // 10K characters max in response
@@ -38,7 +40,11 @@ Usage:
 - Returns first ${MAX_CONTENT_LENGTH} characters
 - Sets isTruncated=true if file has more content
 - Full content always available in the file stream
-- If you need to target a specific terminal session for path resolution, include \`terminal_id\`.`;
+- If you need to target a specific terminal session for path resolution, include \`terminal_id\`.
+- To read a specific line range, provide \`line_range_start\` and/or \`line_range_end\` (0-indexed).
+  If only \`line_range_start\` is provided, reads from that line to the end of the file.
+  If only \`line_range_end\` is provided, reads from the beginning to that line.
+  If both are provided, reads the range between them inclusive.`;
   }
 
   get shortDescription(): string {
@@ -70,6 +76,16 @@ Usage:
           description:
             'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
         },
+        line_range_start: {
+          type: 'number',
+          description:
+            'Optional starting line number (0-indexed) to read from the file. If omitted, starts from the beginning.',
+        },
+        line_range_end: {
+          type: 'number',
+          description:
+            'Optional ending line number (0-indexed) to read to in the file. If omitted, reads to the end.',
+        },
       },
       required: ['file_path'],
     };
@@ -84,6 +100,25 @@ Usage:
     }
     if (args.terminal_id && typeof args.terminal_id !== 'string') {
       throw new Error('terminal_id must be a string when provided.');
+    }
+    if (
+      args.line_range_start !== undefined &&
+      (typeof args.line_range_start !== 'number' || args.line_range_start < 0)
+    ) {
+      throw new Error('line_range_start must be a non-negative number when provided.');
+    }
+    if (
+      args.line_range_end !== undefined &&
+      (typeof args.line_range_end !== 'number' || args.line_range_end < 0)
+    ) {
+      throw new Error('line_range_end must be a non-negative number when provided.');
+    }
+    if (
+      args.line_range_start !== undefined &&
+      args.line_range_end !== undefined &&
+      args.line_range_start > args.line_range_end
+    ) {
+      throw new Error('line_range_start must be less than or equal to line_range_end.');
     }
   }
 
@@ -156,11 +191,37 @@ Usage:
 
       // Read text file
       const fullContent = fs.readFileSync(absolutePath, 'utf8');
-      const contentLength = fullContent.length;
+
+      // Process line range if specified
+      let displayContent = fullContent;
+      if (args.line_range_start !== undefined || args.line_range_end !== undefined) {
+        const lines = fullContent.split('\n');
+        const startLine = args.line_range_start !== undefined ? args.line_range_start : 0;
+        const endLine =
+          args.line_range_end !== undefined
+            ? Math.min(args.line_range_end, lines.length - 1)
+            : lines.length - 1;
+
+        if (startLine >= lines.length) {
+          throw new Error(
+            `Start line (${startLine}) is beyond the end of the file (line count: ${lines.length}).`
+          );
+        }
+        if (endLine >= lines.length) {
+          throw new Error(
+            `End line (${endLine}) is beyond the end of the file (line count: ${lines.length}).`
+          );
+        }
+
+        const selectedLines = lines.slice(startLine, endLine + 1);
+        displayContent = selectedLines.join('\n');
+      }
+
+      const contentLength = displayContent.length;
       const isTruncated = contentLength > MAX_CONTENT_LENGTH;
-      const displayContent = isTruncated
-        ? fullContent.substring(0, MAX_CONTENT_LENGTH)
-        : fullContent;
+      const finalDisplayContent = isTruncated
+        ? displayContent.substring(0, MAX_CONTENT_LENGTH)
+        : displayContent;
 
       const formatHint = inferTextFormatFromPath(absolutePath);
 
@@ -168,7 +229,7 @@ Usage:
         content: [
           {
             type: 'text',
-            text: displayContent,
+            text: finalDisplayContent,
           },
         ],
         isError: false,
@@ -180,17 +241,29 @@ Usage:
           isTruncated,
           contentLength,
           streamLabel: absolutePath,
+          ...((args.line_range_start !== undefined || args.line_range_end !== undefined) && {
+            lineRangeStart: args.line_range_start,
+            lineRangeEnd: args.line_range_end,
+          }),
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
-            message: `File: ${absolutePath}`,
+            message: `File: ${absolutePath}${
+              args.line_range_start !== undefined || args.line_range_end !== undefined
+                ? ` (lines ${args.line_range_start ?? 0}-${args.line_range_end ?? 'end'})`
+                : ''
+            }`,
             content: fullContent, // Full content goes to stream
             format: formatHint,
             metadata: {
               operation: 'file_view',
               contentLength,
               isTruncated,
-              displayLength: displayContent.length,
+              displayLength: finalDisplayContent.length,
               fileSize: stats.size,
+              ...((args.line_range_start !== undefined || args.line_range_end !== undefined) && {
+                lineRangeStart: args.line_range_start,
+                lineRangeEnd: args.line_range_end,
+              }),
             },
           }),
         },
@@ -206,13 +279,10 @@ Usage:
         await terminalService.flushSessionBacklog(session);
       }
 
-      return augmentResultWithTerminalHistory(
-        result,
-        sessionId,
-        terminalId,
-        context?.agentId,
-        { includeInstructions: false, metadataMode: 'minimal' }
-      );
+      return augmentResultWithTerminalHistory(result, sessionId, terminalId, context?.agentId, {
+        includeInstructions: false,
+        metadataMode: 'minimal',
+      });
     } catch (error: any) {
       console.error(`❌ [ViewFileTool:${executionId}] Failed`, error);
       return {

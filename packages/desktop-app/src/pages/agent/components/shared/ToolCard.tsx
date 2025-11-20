@@ -18,6 +18,7 @@ interface ToolCardProps {
   disabled?: boolean; // For default agents that cannot be modified
   requireApproval?: boolean;
   requireReason?: boolean;
+  onViewTool?: (() => void) | undefined;
 }
 
 const MAX_TOOL_DESCRIPTION_CHARS = 200;

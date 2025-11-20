@@ -1,7 +1,12 @@
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
-import type { SessionConversation } from '@aglit-ai/types';
+import {
+  AgentExamplePhrase,
+  SessionConversation,
+  Provider as SessionProvider,
+} from '@aglit-ai/types';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   CartesianGrid,
@@ -128,13 +133,13 @@ export function AgentEvaluation({
   const [detailsTab, setDetailsTab] = useState<'request' | 'scores' | 'tools'>('request');
   const [retryDialogOpen, setRetryDialogOpen] = useState(false);
   const [retryAgentId, setRetryAgentId] = useState<string | null>(null);
-  const [retryProvider, setRetryProvider] = useState<'claude' | 'codex'>('codex');
+  const [retryProvider, setRetryProvider] = useState<SessionProvider>('codex');
   const [retryInitialSession, setRetryInitialSession] = useState<SessionConversation | null>(null);
   const [retryDialogKey, setRetryDialogKey] = useState(0);
   const [runEvaluationsDialog, setRunEvaluationsDialog] = useState<{
     isOpen: boolean;
     prompt: string;
-    provider: 'claude' | 'codex';
+    provider: 'claude' | 'codex' | 'gemini' | 'qwen';
     promptSetId?: string | null;
   } | null>(null);
   const evaluationSession = useMemo(() => {
@@ -281,7 +286,9 @@ export function AgentEvaluation({
       } catch (error: any) {
         const message = typeof error?.message === 'string' ? error.message : '';
         if (message.includes('No route found')) {
-          console.info('[AgentEvaluation] Prompt sets API unavailable; defaulting to empty prompt sets');
+          console.info(
+            '[AgentEvaluation] Prompt sets API unavailable; defaulting to empty prompt sets'
+          );
           setPromptSets([]);
         } else {
           console.warn('[AgentEvaluation] Failed to load prompt sets:', error);
@@ -662,9 +669,7 @@ export function AgentEvaluation({
         return;
       }
 
-      const phrases = promptSet.prompts
-        .map(item => (item?.phrase || '').trim())
-        .filter(Boolean);
+      const phrases = promptSet.prompts.map(item => (item?.phrase || '').trim()).filter(Boolean);
 
       const phrasesSection =
         phrases.length > 0
@@ -674,7 +679,9 @@ export function AgentEvaluation({
       const promptSegments = [
         `You are the Agent Evaluator. Run a targeted evaluation for the agent "${agent.name}" (ID: ${agent.id}) using the prompt set "${promptSet.name}" (ID: ${promptSet.id}).`,
         'For each prompt in the set:\n- Execute `test_agent` with the prompt.\n- Allow at least 45–60 seconds for logs to flush.\n- Inspect the resulting session via `view_session` and note failures, regressions, or guardrail gaps.',
-        'When you call submit_evaluation, include promptSetId: "' + promptSet.id + '" in the metadata so feedback is associated with this set.',
+        'When you call submit_evaluation, include promptSetId: "' +
+          promptSet.id +
+          '" in the metadata so feedback is associated with this set.',
         'Provide concise findings about success/failure per prompt and recommend follow-up actions.',
       ];
 
@@ -819,34 +826,31 @@ export function AgentEvaluation({
 
   const totalPages = Math.ceil(scoreTrend.length / evaluationPageSize);
 
-  const promptSetToggle =
-    evaluationToggleDisabled
-      ? null
-      : (
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              {evaluationToolsEnabled ? 'Enabled' : 'Disabled'}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={evaluationToolsEnabled}
-              aria-label="Toggle Submit Evaluation tools"
-              onClick={() => {
-                onEvaluationToolsToggle(!evaluationToolsEnabled);
-              }}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-                evaluationToolsEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
-              } cursor-pointer`}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                  evaluationToolsEnabled ? 'translate-x-5' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-        );
+  const promptSetToggle = evaluationToggleDisabled ? null : (
+    <div className="flex items-center gap-3">
+      <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+        {evaluationToolsEnabled ? 'Enabled' : 'Disabled'}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={evaluationToolsEnabled}
+        aria-label="Toggle Submit Evaluation tools"
+        onClick={() => {
+          onEvaluationToolsToggle(!evaluationToolsEnabled);
+        }}
+        className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+          evaluationToolsEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
+        } cursor-pointer`}
+      >
+        <span
+          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+            evaluationToolsEnabled ? 'translate-x-5' : 'translate-x-1'
+          }`}
+        />
+      </button>
+    </div>
+  );
 
   const promptSetsSection = (
     <DetailSectionCard
@@ -881,8 +885,8 @@ export function AgentEvaluation({
                   </p>
                 ) : null}
                 <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  {set.prompts.length} prompt{set.prompts.length === 1 ? '' : 's'} · {evaluationCount}{' '}
-                  evaluation{evaluationCount === 1 ? '' : 's'}
+                  {set.prompts.length} prompt{set.prompts.length === 1 ? '' : 's'} ·{' '}
+                  {evaluationCount} evaluation{evaluationCount === 1 ? '' : 's'}
                 </div>
               </button>
             );
@@ -1105,200 +1109,202 @@ export function AgentEvaluation({
       >
         {detailsEntry ? (
           <div className="space-y-6">
-              <div className="space-y-4">
-                <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                        Evaluation Summary
-                      </div>
-                      <div className="mt-1 text-base font-semibold text-white">
-                        {detailsEntry.chatTitle || detailsEntry.summary}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-blue-100/70">
-                      <span className="rounded-full bg-blue-500/20 px-3 py-1 font-medium text-blue-100/90">
-                        Score:{' '}
-                        {typeof detailsEntry.score === 'number'
-                          ? `${Math.round(detailsEntry.score * 100)}%`
-                          : 'Pending'}
-                      </span>
-                      <span className="rounded-full border border-blue-500/30 px-3 py-1 font-medium text-blue-100/80">
-                        {detailsEntry.toolsUsed.length} tools
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 space-y-3">
-                  <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                    Feedback Summary
-                  </div>
-                  <p className="text-sm leading-relaxed text-blue-100/90">
-                    {detailsEntry.feedback || 'No feedback provided for this evaluation.'}
-                  </p>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-4">
+              <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                      Overall Score
+                      Evaluation Summary
                     </div>
-                    <div className="mt-1 text-2xl font-semibold text-white">
+                    <div className="mt-1 text-base font-semibold text-white">
+                      {detailsEntry.chatTitle || detailsEntry.summary}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-blue-100/70">
+                    <span className="rounded-full bg-blue-500/20 px-3 py-1 font-medium text-blue-100/90">
+                      Score:{' '}
                       {typeof detailsEntry.score === 'number'
                         ? `${Math.round(detailsEntry.score * 100)}%`
-                        : 'N/A'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs uppercase tracking-wide text-blue-200/80">Completed</div>
-                    <div className="mt-1 text-sm text-blue-100/90">
-                      {detailsEntry.completedAt
-                        ? new Date(detailsEntry.completedAt).toLocaleString()
-                        : 'Unknown'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                      Agent Version
-                    </div>
-                    <div className="mt-1 text-sm text-blue-100/90">
-                      {detailsEntry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
-                    </div>
+                        : 'Pending'}
+                    </span>
+                    <span className="rounded-full border border-blue-500/30 px-3 py-1 font-medium text-blue-100/80">
+                      {detailsEntry.toolsUsed.length} tools
+                    </span>
                   </div>
                 </div>
+              </div>
 
-                <div className="rounded-lg border border-blue-400/30 bg-white/5">
-                  <FlexibleTabs
-                    tabs={detailTabs}
-                    activeTab={detailsTab}
-                    onTabChange={tabId => setDetailsTab(tabId as typeof detailsTab)}
-                    variant="pills"
-                    tone="glass"
-                    className="border-b border-white/10"
-                  />
-                  <div className="p-6">
-                    {detailsTab === 'request' && (
-                      <div className="space-y-3">
-                        <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                          User's Last Request
+              <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 space-y-3">
+                <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                  Feedback Summary
+                </div>
+                <p className="text-sm leading-relaxed text-blue-100/90">
+                  {detailsEntry.feedback || 'No feedback provided for this evaluation.'}
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                    Overall Score
+                  </div>
+                  <div className="mt-1 text-2xl font-semibold text-white">
+                    {typeof detailsEntry.score === 'number'
+                      ? `${Math.round(detailsEntry.score * 100)}%`
+                      : 'N/A'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs uppercase tracking-wide text-blue-200/80">Completed</div>
+                  <div className="mt-1 text-sm text-blue-100/90">
+                    {detailsEntry.completedAt
+                      ? new Date(detailsEntry.completedAt).toLocaleString()
+                      : 'Unknown'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                    Agent Version
+                  </div>
+                  <div className="mt-1 text-sm text-blue-100/90">
+                    {detailsEntry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-blue-400/30 bg-white/5">
+                <FlexibleTabs
+                  tabs={detailTabs}
+                  activeTab={detailsTab}
+                  onTabChange={tabId => setDetailsTab(tabId as typeof detailsTab)}
+                  variant="pills"
+                  tone="glass"
+                  className="border-b border-white/10"
+                />
+                <div className="p-6">
+                  {detailsTab === 'request' && (
+                    <div className="space-y-3">
+                      <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                        User's Last Request
+                      </div>
+                      {detailsLoading && (
+                        <p className="text-sm text-blue-100/80">Loading session data…</p>
+                      )}
+                      {!detailsLoading && detailsError && (
+                        <p className="text-sm text-red-200/80">{detailsError}</p>
+                      )}
+                      {!detailsLoading && lastUserRequest && (
+                        <div className="rounded-md border border-blue-400/20 bg-slate-950/60 p-4 text-sm text-blue-100/90 whitespace-pre-wrap">
+                          {lastUserRequest.content}
                         </div>
-                        {detailsLoading && (
-                          <p className="text-sm text-blue-100/80">Loading session data…</p>
-                        )}
-                        {!detailsLoading && detailsError && (
-                          <p className="text-sm text-red-200/80">{detailsError}</p>
-                        )}
-                        {!detailsLoading && lastUserRequest && (
-                          <div className="rounded-md border border-blue-400/20 bg-slate-950/60 p-4 text-sm text-blue-100/90 whitespace-pre-wrap">
-                            {lastUserRequest.content}
-                          </div>
-                        )}
-                        {!detailsLoading && !lastUserRequest && (
-                          <p className="text-sm text-blue-100/70">
-                            {detailsEntry.sessionId
-                              ? 'No user messages were found in this session.'
-                              : 'Session data is not available for this evaluation.'}
+                      )}
+                      {!detailsLoading && !lastUserRequest && (
+                        <p className="text-sm text-blue-100/70">
+                          {detailsEntry.sessionId
+                            ? 'No user messages were found in this session.'
+                            : 'Session data is not available for this evaluation.'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {detailsTab === 'scores' && (
+                    <div className="space-y-4">
+                      <div>
+                        <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                          Score Breakdown
+                        </div>
+                        <p className="mt-2 text-sm text-blue-100/80">{detailsEntry.summary}</p>
+                        {typeof detailsEntry.score !== 'number' && (
+                          <p className="mt-2 text-xs text-blue-100/60">
+                            No quantitative score was recorded for this evaluation.
                           </p>
                         )}
                       </div>
-                    )}
-
-                    {detailsTab === 'scores' && (
-                      <div className="space-y-4">
-                        <div>
-                          <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                            Score Breakdown
-                          </div>
-                          <p className="mt-2 text-sm text-blue-100/80">{detailsEntry.summary}</p>
-                          {typeof detailsEntry.score !== 'number' && (
-                            <p className="mt-2 text-xs text-blue-100/60">
-                              No quantitative score was recorded for this evaluation.
-                            </p>
-                          )}
-                        </div>
-                        {detailsEntry.subscores && Object.keys(detailsEntry.subscores).length > 0 ? (
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            {Object.entries(detailsEntry.subscores).map(([key, value]) => (
-                              <div
-                                key={key}
-                                className="rounded-md border border-blue-400/20 bg-slate-950/60 p-3 text-sm text-blue-100/90"
-                              >
-                                <div className="text-xs uppercase tracking-wide text-blue-200/70">
-                                  {key}
-                                </div>
-                                <div className="mt-1 text-lg font-semibold text-white">
-                                  {typeof value === 'number'
-                                    ? `${value > 1 ? Math.round(value) : Math.round(value * 100)}%`
-                                    : String(value)}
-                                </div>
+                      {detailsEntry.subscores && Object.keys(detailsEntry.subscores).length > 0 ? (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {Object.entries(detailsEntry.subscores).map(([key, value]) => (
+                            <div
+                              key={key}
+                              className="rounded-md border border-blue-400/20 bg-slate-950/60 p-3 text-sm text-blue-100/90"
+                            >
+                              <div className="text-xs uppercase tracking-wide text-blue-200/70">
+                                {key}
                               </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="text-sm text-blue-100/70">No subscore data available.</p>
-                        )}
-                      </div>
-                    )}
-
-                    {detailsTab === 'tools' && (
-                      <div className="space-y-3">
-                        <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                          Failed Tool Executions
+                              <div className="mt-1 text-lg font-semibold text-white">
+                                {typeof value === 'number'
+                                  ? `${value > 1 ? Math.round(value) : Math.round(value * 100)}%`
+                                  : String(value)}
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                        {detailsEntry.sessionId ? (
-                          (() => {
-                            const errors = detailsEntry ? sessionErrors[detailsEntry.id] : undefined;
-                            if (detailsError) {
-                              return <p className="text-sm text-red-200/80">{detailsError}</p>;
-                            }
-                            if (!errors || errors.errorCount === 0) {
-                              return (
-                                <p className="text-sm text-blue-100/70">
-                                  No failed tools were recorded for this session.
-                                </p>
-                              );
-                            }
+                      ) : (
+                        <p className="text-sm text-blue-100/70">No subscore data available.</p>
+                      )}
+                    </div>
+                  )}
+
+                  {detailsTab === 'tools' && (
+                    <div className="space-y-3">
+                      <div className="text-xs uppercase tracking-wide text-blue-200/80">
+                        Failed Tool Executions
+                      </div>
+                      {detailsEntry.sessionId ? (
+                        (() => {
+                          const errors = detailsEntry ? sessionErrors[detailsEntry.id] : undefined;
+                          if (detailsError) {
+                            return <p className="text-sm text-red-200/80">{detailsError}</p>;
+                          }
+                          if (!errors || errors.errorCount === 0) {
                             return (
-                              <div className="space-y-3">
-                                {errors.errors.map((errorRecord, index) => (
-                                  <div
-                                    key={`${errorRecord.toolName}-${index}`}
-                                    className="rounded-md border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-100/90"
-                                  >
-                                    <div className="font-semibold text-red-100">{errorRecord.toolName}</div>
-                                    <div className="mt-2">
-                                      <div className="text-xs uppercase tracking-wide text-red-200/70">
-                                        Input
-                                      </div>
-                                      <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
-                                        {JSON.stringify(errorRecord.arguments, null, 2)}
-                                      </pre>
-                                    </div>
-                                    <div className="mt-3">
-                                      <div className="text-xs uppercase tracking-wide text-red-200/70">
-                                        Output
-                                      </div>
-                                      <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
-                                        {typeof errorRecord.result === 'string'
-                                          ? errorRecord.result
-                                          : JSON.stringify(errorRecord.result, null, 2)}
-                                      </pre>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
+                              <p className="text-sm text-blue-100/70">
+                                No failed tools were recorded for this session.
+                              </p>
                             );
-                          })()
-                        ) : (
-                          <p className="text-sm text-blue-100/70">
-                            Session data is not available for this evaluation.
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                          }
+                          return (
+                            <div className="space-y-3">
+                              {errors.errors.map((errorRecord, index) => (
+                                <div
+                                  key={`${errorRecord.toolName}-${index}`}
+                                  className="rounded-md border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-100/90"
+                                >
+                                  <div className="font-semibold text-red-100">
+                                    {errorRecord.toolName}
+                                  </div>
+                                  <div className="mt-2">
+                                    <div className="text-xs uppercase tracking-wide text-red-200/70">
+                                      Input
+                                    </div>
+                                    <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
+                                      {JSON.stringify(errorRecord.arguments, null, 2)}
+                                    </pre>
+                                  </div>
+                                  <div className="mt-3">
+                                    <div className="text-xs uppercase tracking-wide text-red-200/70">
+                                      Output
+                                    </div>
+                                    <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
+                                      {typeof errorRecord.result === 'string'
+                                        ? errorRecord.result
+                                        : JSON.stringify(errorRecord.result, null, 2)}
+                                    </pre>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()
+                      ) : (
+                        <p className="text-sm text-blue-100/70">
+                          Session data is not available for this evaluation.
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
+              </div>
             </div>
           </div>
         ) : (
@@ -1371,13 +1377,16 @@ export function AgentEvaluation({
           <div className="space-y-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm text-neutral-500 dark:text-neutral-300">
-                Review prompts in this set, inspect recent evaluations, or run them all again with the Agent Evaluator.
+                Review prompts in this set, inspect recent evaluations, or run them all again with
+                the Agent Evaluator.
               </p>
               <GradientButton
                 onClick={() => handleRunEvaluationsForPromptSet(activePromptSet)}
                 variant="primary"
                 size="sm"
-                disabled={Boolean(runEvaluationsDialog?.isOpen) || activePromptSet.prompts.length === 0}
+                disabled={
+                  Boolean(runEvaluationsDialog?.isOpen) || activePromptSet.prompts.length === 0
+                }
               >
                 Run Evaluations
               </GradientButton>
@@ -1396,7 +1405,10 @@ export function AgentEvaluation({
                   {activePromptSet.prompts.map(prompt => {
                     const latest = getLatestEvaluationForPrompt(prompt);
                     return (
-                      <tr key={prompt.id || prompt.phrase} className="bg-white dark:bg-neutral-900/30">
+                      <tr
+                        key={prompt.id || prompt.phrase}
+                        className="bg-white dark:bg-neutral-900/30"
+                      >
                         <td className="px-4 py-3 text-sm text-neutral-700 dark:text-neutral-200">
                           <div className="font-medium text-neutral-800 dark:text-neutral-100">
                             {prompt.phrase}
@@ -1602,7 +1614,8 @@ export function AgentEvaluation({
                         if (!activeVersion) return null;
 
                         const score = data[`score_${activeVersion.replace(/\./g, '_')}`];
-                        const actualScore = data[`actualScore_${activeVersion.replace(/\./g, '_')}`];
+                        const actualScore =
+                          data[`actualScore_${activeVersion.replace(/\./g, '_')}`];
 
                         return (
                           <div className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg p-3 shadow-lg">
@@ -1703,7 +1716,9 @@ export function AgentEvaluation({
                         )}
                       </td>
                       <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs whitespace-nowrap">
-                        {entry.completedAt ? new Date(entry.completedAt).toLocaleString() : 'Unknown'}
+                        {entry.completedAt
+                          ? new Date(entry.completedAt).toLocaleString()
+                          : 'Unknown'}
                       </td>
                       <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs whitespace-nowrap">
                         {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}

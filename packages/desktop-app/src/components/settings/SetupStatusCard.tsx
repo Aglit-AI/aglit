@@ -1,10 +1,10 @@
-import { providerDisplayLabel } from '@/utils/provider';
 import {
   type DependencySetupStatus,
   type ProviderSetupStatus,
   type SetupStepKey,
 } from '@/utils/setupChecks';
 
+import { providerDisplayLabel } from '@aglit-ai/types';
 import { Cpu, Loader2, Wrench } from 'lucide-react';
 
 import { SettingsCard, settingsCardButtonClass } from './SettingsCard';
@@ -59,10 +59,7 @@ export function ProviderSetupCard({
       title="AI Provider"
       statusSlot={
         <div className="ml-auto">
-          <StatusBadge
-            ready={providerReady}
-            label={providerReady ? 'Ready' : 'Needs attention'}
-          />
+          <StatusBadge ready={providerReady} label={providerReady ? 'Ready' : 'Needs attention'} />
         </div>
       }
       bodyClassName="space-y-2 text-xs"
@@ -114,10 +111,7 @@ export function DependencySetupCard({
       title="System Dependencies"
       statusSlot={
         <div className="ml-auto">
-          <StatusBadge
-            ready={dependencyReady}
-            label={dependencyReady ? 'Installed' : 'Pending'}
-          />
+          <StatusBadge ready={dependencyReady} label={dependencyReady ? 'Installed' : 'Pending'} />
         </div>
       }
       bodyClassName="space-y-2 text-xs"

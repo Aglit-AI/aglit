@@ -1,20 +1,24 @@
 import {
-  StorageInterface,
   DEFAULT_TERMINAL_PROFILE_IDS,
   RemoteClientSession,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
+  StorageInterface,
 } from '@aglit-ai/types';
+import { execSync } from 'child_process';
 import { BrowserWindow, shell } from 'electron';
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
-import { execSync } from 'child_process';
-import { PathManager } from '../utils/path-manager';
 import { openNativeTerminalWindow } from '../utils/open-native-terminal';
+import { PathManager } from '../utils/path-manager';
 
+import { normalizeProviderInput } from '@aglit-ai/types';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
+import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal-service';
 import {
   RateLimitError,
   RegistrationError,
@@ -22,20 +26,16 @@ import {
   TunnelError,
 } from '../services/remote/remote-access-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
-import { BrowserProvider } from '../services/tool/first-party-providers/browser/browser-provider';
-import { UserInformationService } from '../services/user/user-information-service';
-import { FileStorageManager } from '../services/core/file-storage-manager';
-import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
-import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
 import { SystemSettingsService, VmExecutionConfig } from '../services/system-settings-service';
+import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shared/tool-filesystem';
+import { UserInformationService } from '../services/user/user-information-service';
+import { VMService } from '../services/vm-service';
 import {
   VmRemoteExecutionService,
   type UpdateExecutionConfigRequest,
 } from '../services/vm/vm-remote-execution-service';
-import { VMService } from '../services/vm-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
-import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
 import { UserOAuthRouter } from './user-oauth-router';
 
 export interface SystemRouterDependencies {
@@ -70,27 +70,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const router = Router();
 
-  const normalizeProviderInput = (value: unknown): 'claude' | 'codex' | undefined => {
-    if (typeof value !== 'string') {
-      return undefined;
-    }
-    const trimmed = value.trim();
-    if (!trimmed) {
-      return undefined;
-    }
-    const lower = trimmed.toLowerCase();
-    if (['claude', 'anthropic'].includes(lower)) {
-      return 'claude';
-    }
-    if (['codex', 'openai'].includes(lower)) {
-      return 'codex';
-    }
-    return undefined;
-  };
-
   const mapProviderForCompatibility = (
     value: string | null | undefined
-  ): 'anthropic' | 'openai' | undefined => {
+  ): 'anthropic' | 'openai' | 'google' | undefined => {
     if (!value) {
       return undefined;
     }
@@ -100,6 +82,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     }
     if (['codex', 'openai'].includes(lower)) {
       return 'openai';
+    }
+    if (lower === 'gemini') {
+      return 'google';
     }
     return undefined;
   };
@@ -115,7 +100,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     return container.resolve(TerminalService);
   };
 
-  const startVmVerificationTerminal = async (config: VmExecutionConfig): Promise<{
+  const startVmVerificationTerminal = async (
+    config: VmExecutionConfig
+  ): Promise<{
     sessionId: string;
     terminalId: string;
     streamId: string;
@@ -156,7 +143,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     const sshHost = config.sshHost?.trim();
     const sshUser = config.sshUser?.trim();
     if (!sshHost || !sshUser) {
-      throw new Error('SSH host and username are required before launching the verification terminal.');
+      throw new Error(
+        'SSH host and username are required before launching the verification terminal.'
+      );
     }
 
     const sessionId = terminalService.generateSessionId();
@@ -210,29 +199,29 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       '',
       "printf '\\n'",
       "printf '\ud83d\udd10 Preparing SSH key for VM access...\\n'",
-      "if [ ! -f \"$KEY_PATH\" ] || [ ! -f \"$PUB_KEY_PATH\" ]; then",
-      "  printf '\ud83d\udd10 Generating SSH key at %s...\\n' \"$KEY_PATH\"",
-      "  ssh-keygen -t ed25519 -f \"$KEY_PATH\" -C \"aglit ai vm\" -N ''",
+      'if [ ! -f "$KEY_PATH" ] || [ ! -f "$PUB_KEY_PATH" ]; then',
+      '  printf \'\ud83d\udd10 Generating SSH key at %s...\\n\' "$KEY_PATH"',
+      '  ssh-keygen -t ed25519 -f "$KEY_PATH" -C "aglit ai vm" -N \'\'',
       'fi',
-      "printf '\u2705 SSH key ready at %s\\n' \"$KEY_PATH\"",
+      'printf \'\u2705 SSH key ready at %s\\n\' "$KEY_PATH"',
       'if command -v ssh-copy-id >/dev/null 2>&1; then',
-      "  printf '\ud83d\udd10 Installing public key onto %s (enter the VM password once when prompted)...\\n' \"$SSH_TARGET\"",
-      "  ssh-copy-id -i \"$PUB_KEY_PATH\" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p \"$SSH_PORT\" \"$SSH_TARGET\"",
+      '  printf \'\ud83d\udd10 Installing public key onto %s (enter the VM password once when prompted)...\\n\' "$SSH_TARGET"',
+      '  ssh-copy-id -i "$PUB_KEY_PATH" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p "$SSH_PORT" "$SSH_TARGET"',
       'else',
       "  printf '\u26a0\ufe0f ssh-copy-id not found. Attempting manual installation via ssh (you may be prompted for the VM password)...\\n'",
-      "  cat \"$PUB_KEY_PATH\" | ssh -p \"$SSH_PORT\" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \"$SSH_TARGET\" \"mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys\"",
+      '  cat "$PUB_KEY_PATH" | ssh -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_TARGET" "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"',
       'fi',
       'if command -v ssh-add >/dev/null 2>&1; then',
-      "  if ssh-add -K \"$KEY_PATH\" >/dev/null 2>&1; then",
+      '  if ssh-add -K "$KEY_PATH" >/dev/null 2>&1; then',
       "    printf '\ud83d\udd10 Added key to macOS Keychain\\n'",
-      "  elif ssh-add \"$KEY_PATH\" >/dev/null 2>&1; then",
+      '  elif ssh-add "$KEY_PATH" >/dev/null 2>&1; then',
       "    printf '\ud83d\udd10 Added key to ssh-agent\\n'",
       '  else',
-      "    printf '\u26a0\ufe0f Unable to add key to ssh-agent (try running: ssh-add %s)\\n' \"$KEY_PATH\"",
+      '    printf \'\u26a0\ufe0f Unable to add key to ssh-agent (try running: ssh-add %s)\\n\' "$KEY_PATH"',
       '  fi',
       'fi',
       "printf '\ud83d\udd17 Testing key-based SSH connection...\\n'",
-      "ssh -tt -i \"$KEY_PATH\" -p \"$SSH_PORT\" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \"$SSH_TARGET\"",
+      'ssh -tt -i "$KEY_PATH" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$SSH_TARGET"',
       "printf '\\n'",
       "printf 'Type exit (Ctrl-D) when you are finished.\\n'",
     ];
@@ -523,6 +512,84 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     };
   };
 
+  const determineGeminiLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
+    const evidencePaths: string[] = [];
+
+    // Check for environment variable
+    if (process.env.GEMINI_API_KEY) {
+      evidencePaths.push('Environment variable: GEMINI_API_KEY');
+      console.log('✅ [System] Found Gemini API key in environment');
+      return {
+        loggedIn: true,
+        evidencePaths,
+      };
+    }
+
+    // Check if gemini CLI is available (availability check)
+    try {
+      execSync('gemini --version', { stdio: 'pipe' });
+      evidencePaths.push('CLI executable: gemini');
+      console.log('✅ [System] Gemini CLI is available');
+    } catch (error) {
+      console.log('ℹ️ [System] Gemini CLI not available');
+    }
+
+    return {
+      loggedIn: evidencePaths.length > 0,
+      evidencePaths,
+    };
+  };
+
+  const determineQwenLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
+    const evidencePaths: string[] = [];
+
+    // Check for environment variable
+    if (process.env.QWEN_API_KEY) {
+      evidencePaths.push('Environment variable: QWEN_API_KEY');
+      console.log('✅ [System] Found Qwen API key in environment');
+      return {
+        loggedIn: true,
+        evidencePaths,
+      };
+    }
+
+    // Check if qwen CLI is available (availability check)
+    try {
+      execSync('qwen --version', { stdio: 'pipe' });
+      evidencePaths.push('CLI executable: qwen');
+      console.log('✅ [System] Qwen CLI is available');
+    } catch (error) {
+      console.log('ℹ️ [System] Qwen CLI not available');
+    }
+
+    // Check for potential Qwen config files
+    const homeDir = os.homedir();
+    const qwenConfigPaths = [
+      path.join(homeDir, '.qwen', 'config.json'),
+      path.join(homeDir, '.config', 'qwen', 'config.json'),
+      path.join(homeDir, '.qwenrc'),
+    ];
+
+    for (const configPath of qwenConfigPaths) {
+      try {
+        if (fs.existsSync(configPath)) {
+          const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+          if (config && (config.api_key || config.token || config.auth)) {
+            evidencePaths.push(configPath);
+            console.log(`✅ [System] Found Qwen config with credentials at ${configPath}`);
+          }
+        }
+      } catch (error) {
+        console.log(`ℹ️ [System] No valid Qwen config found at ${configPath}`);
+      }
+    }
+
+    return {
+      loggedIn: evidencePaths.length > 0,
+      evidencePaths,
+    };
+  };
+
   // Traffic light hover handler
   const trafficLightHoverHandler = async (req: Request, res: Response) => {
     try {
@@ -591,13 +658,19 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     try {
       const codexStatus = determineCodexLoginStatus();
       const claudeStatus = determineClaudeCodeLoginStatus();
+      const geminiStatus = determineGeminiLoginStatus();
+      const qwenStatus = determineQwenLoginStatus();
 
       res.json({
         success: true,
         codexLoggedIn: codexStatus.loggedIn,
         claudeCodeLoggedIn: claudeStatus.loggedIn,
+        geminiCodeLoggedIn: geminiStatus.loggedIn,
+        qwenLoggedIn: qwenStatus.loggedIn,
         codexEvidencePaths: codexStatus.evidencePaths,
         claudeCodeEvidencePaths: claudeStatus.evidencePaths,
+        geminiCodeEvidencePaths: geminiStatus.evidencePaths,
+        qwenEvidencePaths: qwenStatus.evidencePaths,
       });
     } catch (error) {
       console.error('❌ [System] Failed to gather CLI authentication status:', error);
@@ -709,10 +782,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       const normalizedProvider = providerId?.toLowerCase();
-      if (!['claude-code', 'codex'].includes(normalizedProvider)) {
+      if (!['claude-code', 'codex', 'gemini-code'].includes(normalizedProvider)) {
         return res.status(400).json({
           success: false,
-          error: 'providerId must be "claude-code" or "codex"',
+          error: 'providerId must be "claude-code", "codex", or "gemini-code"',
         });
       }
 
@@ -765,7 +838,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           lines.push('echo "Removing existing Claude MCP server (if present)..."');
           lines.push('$NODE_PATH $CLI_PATH mcp remove $SERVER_NAME || true');
           lines.push('echo "Registering Claude MCP server..."');
-          lines.push('$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"');
+          lines.push(
+            '$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"'
+          );
           lines.push('echo');
           lines.push('echo "Launching Claude CLI..."');
           lines.push('$NODE_PATH $CLI_PATH');
@@ -775,9 +850,25 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           lines.push('echo "Removing existing Codex MCP server (if present)..."');
           lines.push('$NODE_PATH $CLI_PATH mcp remove $SERVER_NAME || true');
           lines.push('echo "Registering Codex MCP server..."');
-          lines.push('$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"');
+          lines.push(
+            '$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"'
+          );
           lines.push('echo');
           lines.push('echo "Launching Codex CLI..."');
+          lines.push('$NODE_PATH $CLI_PATH');
+        } else if (normalizedProvider === 'gemini-code') {
+          const resolvedCli = PathManager.getGeminiCliPath()
+            ? quote(PathManager.getGeminiCliPath())
+            : 'gemini';
+          lines.push(`CLI_PATH=${resolvedCli}`);
+          lines.push('echo "Removing existing Gemini MCP server (if present)..."');
+          lines.push('$NODE_PATH $CLI_PATH mcp remove $SERVER_NAME || true');
+          lines.push('echo "Registering Gemini MCP server..."');
+          lines.push(
+            '$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"'
+          );
+          lines.push('echo');
+          lines.push('echo "Launching Gemini CLI..."');
           lines.push('$NODE_PATH $CLI_PATH');
         } else {
           return null;
@@ -1045,7 +1136,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           activationResult = await remoteService.activate(config.selectedVmId);
         } catch (activationError: any) {
           const message =
-            activationError instanceof Error ? activationError.message : String(activationError ?? '');
+            activationError instanceof Error
+              ? activationError.message
+              : String(activationError ?? '');
           console.error('❌ [System] Failed to activate VM execution after installation:', message);
           return res.status(500).json({
             success: false,
@@ -1060,13 +1153,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           if (typeof localPort === 'number' && Number.isFinite(localPort)) {
             await remoteService.waitForRemoteAgent(localPort);
           } else {
-            console.warn('[System] Activation completed without a tunnel. Skipping readiness check.');
+            console.warn(
+              '[System] Activation completed without a tunnel. Skipping readiness check.'
+            );
           }
         } catch (readinessError: any) {
           const message =
-            readinessError instanceof Error
-              ? readinessError.message
-              : String(readinessError ?? '');
+            readinessError instanceof Error ? readinessError.message : String(readinessError ?? '');
           console.error('❌ [System] VM agent did not become ready after setup:', message);
           return res.status(500).json({
             success: false,
@@ -1373,7 +1466,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       ) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid provider. Must be "claude", "codex", "anthropic", or "openai"',
+          error: 'Invalid provider. Must be "claude", "codex", "anthropic", "openai", or "gemini"',
         });
       }
 
@@ -1421,9 +1514,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       const sanitizedModel =
         typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
-      if (normalizedProvider !== undefined || rawModel !== undefined) {
+      if (normalizedProvider !== null || rawModel !== undefined) {
         await systemSettingsService.updateSettings({
-          ...(normalizedProvider !== undefined ? { provider: normalizedProvider } : {}),
+          ...(normalizedProvider !== null ? { provider: normalizedProvider } : {}),
           ...(rawModel !== undefined ? { model: sanitizedModel } : {}),
         });
       }
@@ -1509,6 +1602,28 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: updateUserSettingsHandler,
   });
 
+  baseRouter.registerRoute({
+    path: '/mock-settings',
+    method: 'PUT',
+    handler: async (req, res) => {
+      try {
+        const { sessionId } = req.body;
+        if (typeof sessionId !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId must be a string',
+          });
+        }
+        const systemSettingsService = container.resolve(SystemSettingsService);
+        await systemSettingsService.updateSettings({ mockSessionId: sessionId });
+        res.json({ success: true });
+      } catch (error) {
+        console.error('Failed to update mock settings:', error);
+        res.status(500).json({ success: false, error: 'Failed to update mock settings' });
+      }
+    },
+  });
+
   // Settings endpoints (for local desktop access without OAuth)
   const getSettingsHandler = async (req: Request, res: Response) => {
     try {
@@ -1585,7 +1700,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       if (!normalizedProvider) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid provider. Must be "claude", "codex", "anthropic", or "openai"',
+          error: 'Invalid provider. Must be "claude", "codex", "anthropic", "openai", or "gemini"',
         });
       }
 
@@ -1640,10 +1755,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         });
       }
 
-      if (
-        requireTwoFactor !== undefined &&
-        typeof requireTwoFactor !== 'boolean'
-      ) {
+      if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean') {
         return res.status(400).json({
           success: false,
           error: 'Invalid requireTwoFactor. Must be a boolean when provided',

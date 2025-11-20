@@ -4,6 +4,7 @@
  * Provides endpoints for managing user preferences and settings
  */
 
+import { Provider } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { UserInformationService } from '../services/user/user-information-service';
@@ -21,7 +22,7 @@ export interface UserSettingsRouterDependencies {
   storageManager: FileStorageManager;
 }
 
-const normalizeProviderInput = (value: unknown): 'claude' | 'codex' | undefined => {
+const normalizeProviderInput = (value: unknown): Provider | undefined => {
   if (typeof value !== 'string') {
     return undefined;
   }
@@ -36,12 +37,15 @@ const normalizeProviderInput = (value: unknown): 'claude' | 'codex' | undefined 
   if (['codex', 'openai'].includes(lower)) {
     return 'codex';
   }
+  if (lower === 'gemini') {
+    return 'gemini';
+  }
   return undefined;
 };
 
 const mapProviderForCompatibility = (
   value: string | null | undefined
-): 'anthropic' | 'openai' | undefined => {
+): 'anthropic' | 'openai' | 'google' | undefined => {
   if (!value) {
     return undefined;
   }
@@ -52,6 +56,9 @@ const mapProviderForCompatibility = (
   if (['codex', 'openai'].includes(lower)) {
     return 'openai';
   }
+  if (lower === 'gemini') {
+    return 'google';
+  }
   return undefined;
 };
 
@@ -59,7 +66,7 @@ const mapProviderForCompatibility = (
  * Request body for updating LLM provider
  */
 export interface UpdateLLMProviderRequest {
-  llmProvider?: 'anthropic' | 'openai';
+  llmProvider?: 'anthropic' | 'openai' | 'google';
   provider?: string;
   model?: string | null;
 }
@@ -178,7 +185,7 @@ export function createUserSettingsRouter(
       } = req.body as UpdateLLMProviderRequest;
 
       const hasProviderInput = providerInput !== undefined || llmProvider !== undefined;
-      let normalizedProvider: 'claude' | 'codex' | undefined;
+      let normalizedProvider: Provider | undefined;
 
       if (hasProviderInput) {
         normalizedProvider =
@@ -187,9 +194,10 @@ export function createUserSettingsRouter(
             : normalizeProviderInput(llmProvider);
 
         if (!normalizedProvider) {
+          const allowedProviders = ['claude', 'codex', 'gemini', 'anthropic', 'openai', 'google'];
           return res.status(400).json({
             error: 'Bad Request',
-            message: 'provider must be "claude", "codex", "anthropic", or "openai"',
+            message: `provider must be one of: ${allowedProviders.join(', ')}`,
           });
         }
       } else {
@@ -200,7 +208,7 @@ export function createUserSettingsRouter(
         typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
       const systemSettingsService = container.resolve(SystemSettingsService);
-      const updates: Partial<{ provider: 'claude' | 'codex'; model?: string }> = {};
+      const updates: Partial<{ provider: Provider; model?: string }> = {};
       if (normalizedProvider) {
         updates.provider = normalizedProvider;
       }

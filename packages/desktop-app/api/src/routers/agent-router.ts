@@ -10,6 +10,7 @@ import {
   AgentToolContext,
   ApiKey,
   CompareVersionsResponse,
+  Provider,
 } from '@aglit-ai/types';
 import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
 import { AgentManagementService } from '../services/agent/agent-management-service';
@@ -27,6 +28,66 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
   : () => undefined;
+
+interface CreateAgentRequest {
+  name: string;
+  description?: string;
+  systemPrompt?: string;
+  shortDescription?: string;
+  picture?: string;
+  toolIds?: string[];
+  capabilities?: string[];
+  categories?: string[];
+  agentFramework?: string;
+  code?: string;
+  codeFilePath?: string;
+  securityConfig?: any;
+  examplePhrases?: any[];
+  assets?: any[];
+  remoteMcpEnabled?: boolean;
+  remotePublicChatEnabled?: boolean;
+  enablePublicChatByDefault?: boolean;
+  toolTimeoutSeconds?: number | null;
+  provider?: Provider;
+}
+
+interface UpdateAgentRequest {
+  name?: string;
+  description?: string;
+  systemPrompt?: string;
+  shortDescription?: string;
+  picture?: string;
+  toolIds?: string[];
+  capabilities?: string[];
+  categories?: string[];
+  agentFramework?: string;
+  code?: string;
+  codeFilePath?: string;
+  securityConfig?: any;
+  examplePhrases?: any[];
+  assets?: any[];
+  remoteMcpEnabled?: boolean;
+  remotePublicChatEnabled?: boolean;
+  enablePublicChatByDefault?: boolean;
+  toolTimeoutSeconds?: number | null;
+  provider?: Provider;
+}
+
+interface McpServerConfig {
+  name: string;
+  url: string;
+  auth: {
+    type: 'bearer';
+    token: string;
+  };
+  description?: string;
+  agentId?: string;
+  provider?: Provider;
+}
+
+interface ClaudeDesktopAgentManagerDeps {
+  agentManagementService: AgentManagementService;
+}
 
 interface CodexToolExecutionState {
   id: string;
@@ -56,10 +117,21 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const remoteAccessService =
     deps.remoteAccessService || container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = deps.apiKeyService || container.resolve<ApiKeyService>('ApiKeyService');
-  const storageManager = container.resolve<FileStorageManager>('StorageManager');
+  const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const warmSessionManager = container.resolve(WarmSessionManager);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
   const sessionOrchestratorService = container.resolve(SessionOrchestratorService);
+
+  const normalizeProvider = (provider: string | undefined): Provider | undefined => {
+    if (!provider) return undefined;
+    const normalized = provider.toLowerCase();
+    if (normalized === 'anthropic') return 'claude';
+    if (normalized === 'openai') return 'codex';
+    if (normalized === 'google') return 'gemini';
+    if (normalized === 'claude' || normalized === 'codex' || normalized === 'gemini')
+      return normalized as Provider;
+    return undefined;
+  };
 
   // Get all agent statuses in batch (lightweight endpoint for performance)
   const getAllAgentStatusesHandler = async (req: any, res: any) => {
@@ -785,6 +857,217 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     }
   };
 
+  const configureGeminiHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+      const { autoRestart = false, version } = req.body;
+
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ success: false, error: 'Agent not found' });
+      }
+
+      const geminiConfigPath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Gemini',
+        'gemini_desktop_config.json'
+      );
+
+      let config: any = { mcpServers: {} };
+
+      try {
+        const configContent = await fs.readFile(geminiConfigPath, 'utf8');
+        config = JSON.parse(configContent);
+        if (!config.mcpServers) {
+          config.mcpServers = {};
+        }
+      } catch (readError) {
+        config = { mcpServers: {} };
+      }
+
+      const versionSuffix = version ? ` (${version})` : '';
+      const serverName = `${agent.name || 'Unnamed Agent'}${versionSuffix}`;
+      const standaloneMcp = PathManager.getMCPStandalonePath();
+
+      const serverArgs = ['--agent-id', agentId];
+      if (version) {
+        serverArgs.push('--version', version);
+      }
+
+      config.mcpServers[serverName] = {
+        command: 'node',
+        args: [standaloneMcp, ...serverArgs],
+        env: {
+          AGLIT_AI_PATH: PathManager.getAppInstallationPath(),
+        },
+      };
+
+      const configDir = path.dirname(geminiConfigPath);
+      await fs.mkdir(configDir, { recursive: true });
+      await fs.writeFile(geminiConfigPath, JSON.stringify(config, null, 2));
+
+      const message = `Gemini Desktop has been configured with MCP server '${serverName}'.`;
+
+      res.json({
+        success: true,
+        message,
+        serverName,
+      });
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Failed to configure Gemini Desktop';
+      res.status(500).json({
+        success: false,
+        error: errorMessage,
+      });
+    }
+  };
+
+  const disableGeminiHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ success: false, error: 'Agent not found' });
+      }
+
+      const geminiConfigPath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Gemini',
+        'gemini_desktop_config.json'
+      );
+
+      let config: any = { mcpServers: {} };
+      try {
+        const configContent = await fs.readFile(geminiConfigPath, 'utf8');
+        config = JSON.parse(configContent);
+        if (!config.mcpServers) {
+          config.mcpServers = {};
+        }
+      } catch (readError) {
+        return res.status(400).json({
+          success: false,
+          error: 'Could not read Gemini Desktop configuration',
+        });
+      }
+
+      const serverName = agent.name ? agent.name.toLowerCase().replace(/\s+/g, '-') : agentId;
+
+      if (!config.mcpServers[serverName]) {
+        return res.status(404).json({
+          success: false,
+          error: `Agent "${agent.name || agentId}" is not configured in Gemini Desktop`,
+        });
+      }
+
+      delete config.mcpServers[serverName];
+
+      try {
+        const configDir = path.dirname(geminiConfigPath);
+        await fs.mkdir(configDir, { recursive: true });
+        await fs.writeFile(geminiConfigPath, JSON.stringify(config, null, 2));
+      } catch (writeError) {
+        return res.status(500).json({
+          success: false,
+          error: 'Failed to update Gemini Desktop configuration',
+        });
+      }
+
+      const message = `Agent "${agent.name || agentId}" removed from Gemini Desktop.`;
+
+      res.json({
+        success: true,
+        message,
+        serverName,
+      });
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Failed to remove agent from Gemini Desktop';
+      res.status(500).json({
+        success: false,
+        error: errorMessage,
+      });
+    }
+  };
+
+  const geminiStatusHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({
+          success: false,
+          configured: false,
+          available: false,
+          error: `Agent not found: ${agentId}`,
+        });
+      }
+
+      const geminiConfigPath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Gemini',
+        'gemini_desktop_config.json'
+      );
+
+      let config: any = {};
+      try {
+        const configContent = await fs.readFile(geminiConfigPath, 'utf8');
+        config = JSON.parse(configContent);
+      } catch (readError) {
+        return res.json({
+          success: true,
+          configured: false,
+          available: false,
+          reason: 'Gemini Desktop configuration file not found',
+        });
+      }
+
+      if (!config.mcpServers) {
+        return res.json({
+          success: true,
+          configured: false,
+          available: false,
+          reason: 'Could not read Gemini Desktop configuration',
+        });
+      }
+
+      const serverName = agent.name ? agent.name.toLowerCase().replace(/\s+/g, '-') : agentId;
+
+      const isConfigured = !!config.mcpServers[serverName];
+
+      const allServers = Object.keys(config.mcpServers);
+      const otherServers = allServers.filter(name => name !== serverName);
+
+      res.json({
+        success: true,
+        configured: isConfigured,
+        available: true,
+        serverName: isConfigured ? serverName : undefined,
+        totalServers: allServers.length,
+        otherServers: otherServers.length > 0 ? otherServers : undefined,
+        reason: isConfigured
+          ? 'Agent configured in Gemini Desktop'
+          : 'Agent not configured in Gemini Desktop',
+      });
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Failed to check Gemini Desktop status';
+      res.status(500).json({
+        success: false,
+        configured: false,
+        available: false,
+        error: errorMessage,
+      });
+    }
+  };
+
   // Configure ChatGPT/OpenAI with custom action/instruction for this agent
   const configureChatGPTHandler = async (req: any, res: any) => {
     try {
@@ -1200,7 +1483,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     try {
       const { agentId } = req.params;
       const { provider, model, context } = (req.body ?? {}) as {
-        provider?: string;
+        provider?: Provider;
         model?: string;
         context?: unknown;
       };
@@ -1214,7 +1497,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         sessionContext = trimmed.length > 0 ? trimmed : null;
       }
 
-      const normalizedProvider = provider === 'codex' ? 'codex' : 'claude';
+      const normalizedProvider = (normalizeProvider(provider) || 'claude') as Provider;
       const normalizedModel = typeof model === 'string' && model.trim() ? model.trim() : null;
       let agentVersion: string | number | null = null;
 
@@ -1372,6 +1655,21 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/:agentId/claude-status',
       method: 'GET',
       handler: claudeStatusHandler,
+    },
+    {
+      path: '/:agentId/configure-gemini',
+      method: 'POST',
+      handler: configureGeminiHandler,
+    },
+    {
+      path: '/:agentId/configure-gemini',
+      method: 'DELETE',
+      handler: disableGeminiHandler,
+    },
+    {
+      path: '/:agentId/gemini-status',
+      method: 'GET',
+      handler: geminiStatusHandler,
     },
     {
       path: '/:agentId/configure-chatgpt',

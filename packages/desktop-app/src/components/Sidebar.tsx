@@ -1,9 +1,4 @@
 import {
-  CanonicalProvider,
-  normalizeProviderInput,
-  normalizeSessionProvider,
-} from '@/utils/provider';
-import {
   type DependencySetupStatus,
   type ProviderSetupStatus,
   type SetupStepKey,
@@ -14,7 +9,8 @@ import {
 
 import React from 'react';
 
-import { SessionConversation, User as UserType } from '@aglit-ai/types';
+import { normalizeProviderInput, normalizeSessionProvider } from '@aglit-ai/types';
+import { Provider, SessionConversation, User as UserType } from '@aglit-ai/types';
 import {
   Bot,
   CheckCircle,
@@ -49,8 +45,8 @@ import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
-import { DependencySetupCard, ProviderSetupCard } from './settings/SetupStatusCard';
 import { SettingsCard, settingsCardButtonClass } from './settings/SettingsCard';
+import { DependencySetupCard, ProviderSetupCard } from './settings/SetupStatusCard';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -68,7 +64,13 @@ export function Sidebar({
   onToggleCollapse,
 }: SidebarProps) {
   usePerformanceMonitor('Sidebar');
-  useWhyDidYouUpdate('Sidebar', { onNavigate, currentView, className, collapsed, onToggleCollapse });
+  useWhyDidYouUpdate('Sidebar', {
+    onNavigate,
+    currentView,
+    className,
+    collapsed,
+    onToggleCollapse,
+  });
 
   const { agents } = useAgentStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
@@ -91,11 +93,10 @@ export function Sidebar({
     }
   }, [agentIds]);
   const [showUserModal, setShowUserModal] = React.useState(false);
-  const [canonicalProvider, setCanonicalProvider] = React.useState<CanonicalProvider>('claude');
+  const [canonicalProvider, setProvider] = React.useState<Provider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
-  const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] =
-    React.useState(true);
+  const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = React.useState(true);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
   const [providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
     null
@@ -109,7 +110,7 @@ export function Sidebar({
     isOpen: boolean;
     session: SessionConversation | null;
     agentId: string | null;
-    provider: 'claude' | 'codex';
+    provider: Provider;
     model: string | null;
   }>({
     isOpen: false,
@@ -123,7 +124,7 @@ export function Sidebar({
   const openSessionDialog = React.useCallback(
     (
       conversation: SessionConversation | null,
-      provider: 'claude' | 'codex',
+      provider: Provider,
       model: string | null,
       overrideAgentId?: string | null
     ) => {
@@ -260,7 +261,7 @@ export function Sidebar({
       dependencySetupStatusRef.current = dependencyStatus;
 
       if (providerStatus?.provider) {
-        setCanonicalProvider(providerStatus.provider);
+        setProvider(providerStatus.provider);
       }
       if (typeof providerStatus?.model === 'string') {
         const trimmedModel = providerStatus.model.trim();
@@ -279,12 +280,7 @@ export function Sidebar({
     }
 
     return result;
-  }, [
-    setCanonicalProvider,
-    setDependencySetupStatus,
-    setProviderSetupStatus,
-    setSavedModel,
-  ]);
+  }, [setProvider, setDependencySetupStatus, setProviderSetupStatus, setSavedModel]);
 
   const openSetupStepper = React.useCallback(
     async (step?: SetupStepKey) => {
@@ -344,7 +340,7 @@ export function Sidebar({
               : response.settings.llmProvider || 'claude';
           const normalized = normalizeProviderInput(rawProvider) ?? 'claude';
 
-          setCanonicalProvider(normalized);
+          setProvider(normalized);
 
           const rawModel =
             typeof response.settings.model === 'string' ? response.settings.model.trim() : '';
@@ -370,13 +366,13 @@ export function Sidebar({
   }, [refreshSetupStatus]); // Fetch once on mount and refresh setup status
 
   React.useEffect(() => {
-    const handleSetupStatusUpdated = (
-      event: Event
-    ): void => {
-      const detail = (event as CustomEvent<{
-        providerStatus?: ProviderSetupStatus | null;
-        dependencyStatus?: DependencySetupStatus | null;
-      }>).detail;
+    const handleSetupStatusUpdated = (event: Event): void => {
+      const detail = (
+        event as CustomEvent<{
+          providerStatus?: ProviderSetupStatus | null;
+          dependencyStatus?: DependencySetupStatus | null;
+        }>
+      ).detail;
 
       if (!detail) {
         return;
@@ -388,13 +384,11 @@ export function Sidebar({
         providerSetupStatusRef.current = nextProviderStatus;
 
         if (nextProviderStatus?.provider) {
-          setCanonicalProvider(nextProviderStatus.provider);
+          setProvider(nextProviderStatus.provider);
         }
 
         const nextModel =
-          typeof nextProviderStatus?.model === 'string'
-            ? nextProviderStatus.model.trim()
-            : '';
+          typeof nextProviderStatus?.model === 'string' ? nextProviderStatus.model.trim() : '';
         setSavedModel(nextModel.length > 0 ? nextModel : null);
       }
 
@@ -413,12 +407,7 @@ export function Sidebar({
     return () => {
       window.removeEventListener('aglit:setup-status-updated', handleSetupStatusUpdated);
     };
-  }, [
-    setCanonicalProvider,
-    setDependencySetupStatus,
-    setProviderSetupStatus,
-    setSavedModel,
-  ]);
+  }, [setProvider, setDependencySetupStatus, setProviderSetupStatus, setSavedModel]);
 
   const handleAnywhereAccessToggle = async (enabled: boolean) => {
     setIsSavingBuilderAccess(true);
@@ -988,9 +977,7 @@ export function Sidebar({
                   </div>
                   <div className="flex items-start justify-between gap-3 text-sm text-blue-100">
                     <div>
-                      <p>
-                        Aglit AI v{appVersion || '0.4.0'}
-                      </p>
+                      <p>Aglit AI v{appVersion || '0.4.0'}</p>
                       <p className="text-xs text-blue-100/60">
                         {updateStatus.updateDownloaded
                           ? 'Update ready to install'
@@ -1005,7 +992,7 @@ export function Sidebar({
                       <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
                     )}
                   </div>
-                  <br/>
+                  <br />
                   {!updateStatus.updateDownloaded && (
                     <button
                       onClick={
@@ -1137,9 +1124,7 @@ export function Sidebar({
                   )
                 }
               >
-                <p>
-                  Allow agents to run from the web and mobile apps using secure remote access.
-                </p>
+                <p>Allow agents to run from the web and mobile apps using secure remote access.</p>
                 <p className="text-sm text-blue-100">
                   Status:{' '}
                   <span className="font-semibold">

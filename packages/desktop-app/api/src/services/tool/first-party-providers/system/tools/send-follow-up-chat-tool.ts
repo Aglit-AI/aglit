@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, Provider } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
@@ -138,8 +138,8 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
     }
 
     const provider =
-      (parsed.provider as 'claude' | 'codex' | undefined) ||
-      ((agentConfig.provider as 'claude' | 'codex' | undefined) ?? 'claude');
+      (parsed.provider as Provider | undefined) ||
+      ((agentConfig.provider as Provider | undefined) ?? 'claude');
 
     const sessionPath = this.assertSessionExists(agentId, sessionId);
     const attachments = await this.processAttachments(parsed.attachments, sessionPath);

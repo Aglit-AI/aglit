@@ -77,10 +77,7 @@
     },
     "provider": {
       "type": "string",
-      "enum": [
-        "claude",
-        "codex"
-      ],
+      "enum": ["claude", "codex", "gemini"],
       "description": "Override the default LLM provider for this agent. If not set, uses the user's default provider."
     },
     "model": {
@@ -107,10 +104,7 @@
       "minimum": 0
     }
   },
-  "required": [
-    "id",
-    "toolIds"
-  ],
+  "required": ["id", "toolIds"],
   "definitions": {
     "AgentToolSettings": {
       "type": "object",
@@ -160,9 +154,7 @@
           "uniqueItems": true
         }
       },
-      "required": [
-        "phrase"
-      ]
+      "required": ["phrase"]
     },
     "AgentAsset": {
       "type": "object",
@@ -179,10 +171,7 @@
         },
         "type": {
           "type": "string",
-          "enum": [
-            "file",
-            "url"
-          ],
+          "enum": ["file", "url"],
           "description": "Indicates whether the asset is a local file path or a web URL."
         },
         "uri": {
@@ -194,12 +183,7 @@
           "description": "Contextual notes describing how this asset should be used by the agent."
         }
       },
-      "required": [
-        "id",
-        "label",
-        "type",
-        "uri"
-      ]
+      "required": ["id", "label", "type", "uri"]
     }
   }
 }

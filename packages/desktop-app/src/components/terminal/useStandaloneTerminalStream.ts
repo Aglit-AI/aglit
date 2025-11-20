@@ -83,7 +83,7 @@ export function useStandaloneTerminalStream({
       setStatus('running');
     };
 
-    eventSource.onmessage = (event) => {
+    eventSource.onmessage = event => {
       try {
         const message = JSON.parse(event.data);
 
@@ -92,9 +92,11 @@ export function useStandaloneTerminalStream({
         } else if (message.type === 'data') {
           const chunk = message.data;
           if (chunk && typeof chunk === 'string') {
-            setContent((prev) => prev + chunk);
             setLastChunk(chunk);
-            setLastChunkRevision((prev) => prev + 1);
+            setLastChunkRevision(prev => prev + 1);
+
+            // Update content immediately to ensure display works
+            setContent(prev => prev + chunk);
           }
         }
       } catch (error) {
@@ -102,7 +104,7 @@ export function useStandaloneTerminalStream({
       }
     };
 
-    eventSource.onerror = (error) => {
+    eventSource.onerror = error => {
       console.error('[useStandaloneTerminalStream] SSE error:', error);
       setStatus('error');
       eventSource.close();

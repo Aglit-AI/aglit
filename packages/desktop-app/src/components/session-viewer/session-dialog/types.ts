@@ -1,8 +1,11 @@
-import type { AgentConfig, AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
+import type {
+  AgentConfig,
+  AgentExamplePhrase,
+  SessionConversation,
+  Provider,
+} from '@aglit-ai/types';
 
 export const ROOT_AGENT_ID = 'root-agent';
-
-export type Provider = 'claude' | 'codex';
 
 export type StreamPreferences = {
   browser: boolean;
@@ -69,6 +72,7 @@ export type SessionDialogProps = {
   showInlineLiveStreamDock?: boolean;
   sessionContext?: string | null;
   examplePhraseTagFilter?: string | string[] | null;
+  providerArgs?: string[];
 };
 
 export type SessionAgentSummary = {

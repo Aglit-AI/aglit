@@ -1,9 +1,10 @@
+import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
+import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
+
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { RefreshCcw, Terminal } from 'lucide-react';
 
-import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
-import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
 import { useStandaloneTerminalStream } from './useStandaloneTerminalStream';
 
 export type TerminalStreamStatus = 'running' | 'ended' | 'completed' | 'error';
@@ -30,6 +31,8 @@ interface InteractiveTerminalProps {
   metadata?: Record<string, unknown>;
   inline?: boolean;
   agentId?: string | null;
+  showControls?: boolean; // Whether to show the header controls (title, refresh button)
+  showWrapper?: boolean; // Whether to show the outer wrapper container
 }
 
 export function InteractiveTerminal({
@@ -47,6 +50,8 @@ export function InteractiveTerminal({
   metadata,
   inline = false,
   agentId: explicitAgentId,
+  showControls = true, // Show controls by default for backward compatibility
+  showWrapper = true, // Show wrapper by default for backward compatibility
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -85,7 +90,8 @@ export function InteractiveTerminal({
   const terminalId = session?.terminalSessionId ?? sessionId;
 
   const resolvedMetadata = useMemo<Record<string, unknown> | null>(() => {
-    const base: Record<string, unknown> = metadata && typeof metadata === 'object' ? { ...metadata } : {};
+    const base: Record<string, unknown> =
+      metadata && typeof metadata === 'object' ? { ...metadata } : {};
     if (session?.agentId && typeof base.agentId !== 'string') {
       base.agentId = session.agentId;
     } else if (explicitAgentId && typeof base.agentId !== 'string') {
@@ -137,36 +143,47 @@ export function InteractiveTerminal({
     if (!inline) {
       return base;
     }
-    return `${base} h-[220px] max-h-[220px]`;
-  }, [inline]);
+    // Use flex-grow to allow maximum height when showWrapper is false
+    if (!showWrapper) {
+      return `${base} flex-grow min-h-[300px]`;
+    }
+    return `${base} min-h-[220px] h-auto max-h-[400px]`;
+  }, [inline, showWrapper]);
 
   const placeholderClasses = inline
     ? 'flex min-h-[120px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400'
     : 'flex min-h-[200px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400';
 
-  const terminalViewStyle = inline ? { height: '220px' } : undefined;
+  const terminalViewStyle =
+    inline && !showWrapper
+      ? { minHeight: '300px', flex: 1 }
+      : inline
+        ? { minHeight: '220px', maxHeight: '400px' }
+        : undefined;
 
-  return (
-    <div className={wrapperClasses}>
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-          <Terminal className="h-4 w-4 text-slate-400" />
-          <span>{title}</span>
+  const content = (
+    <>
+      {showControls && (
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <Terminal className="h-4 w-4 text-slate-400" />
+            <span>{title}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleLaunch}
+              disabled={launching || busy}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <RefreshCcw className="h-3.5 w-3.5" />
+              {launching ? 'Launching…' : restartLabel}
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleLaunch}
-            disabled={launching || busy}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <RefreshCcw className="h-3.5 w-3.5" />
-            {launching ? 'Launching…' : restartLabel}
-          </button>
-        </div>
-      </div>
+      )}
 
-      {instructions && (
+      {instructions && showControls && (
         <div className="rounded-xl border border-slate-700/60 bg-slate-900/60 px-4 py-3 text-xs text-slate-300">
           {instructions}
         </div>
@@ -184,7 +201,7 @@ export function InteractiveTerminal({
             content={terminalState.content}
             chunk={terminalState.lastChunk}
             chunkRevision={terminalState.lastChunkRevision}
-            className={inline ? 'h-full' : undefined}
+            className={inline && !showWrapper ? 'h-full flex-grow' : inline ? 'h-full' : undefined}
             interactive={!disableInput}
             showHeader
             title={title}
@@ -194,12 +211,18 @@ export function InteractiveTerminal({
           />
         </div>
       ) : (
-        <div className={placeholderClasses}>
+        <div
+          className={
+            showWrapper ? placeholderClasses : 'flex flex-col flex-grow items-center justify-center'
+          }
+        >
           {launching ? 'Launching terminal…' : 'Start the terminal to begin.'}
         </div>
       )}
 
       {footer}
-    </div>
+    </>
   );
+
+  return showWrapper ? <div className={wrapperClasses}>{content}</div> : content;
 }

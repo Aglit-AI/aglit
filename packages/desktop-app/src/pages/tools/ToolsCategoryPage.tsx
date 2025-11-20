@@ -2,7 +2,12 @@ import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types'
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentExamplePhrase, RootAgentContextId, SessionConversation } from '@aglit-ai/types';
+import type {
+  AgentExamplePhrase,
+  RootAgentContextId,
+  SessionConversation,
+  Provider as SessionProvider,
+} from '@aglit-ai/types';
 import {
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutCopy,
@@ -417,8 +422,6 @@ type ToolFieldChangeHandler = <K extends keyof ToolFormState>(
   field: K,
   value: ToolFormState[K]
 ) => void;
-
-type SessionProvider = 'claude' | 'codex';
 
 const prettyJson = (value: unknown) => {
   try {
