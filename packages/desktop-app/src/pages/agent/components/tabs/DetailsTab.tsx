@@ -224,8 +224,8 @@ export function DetailsTab({
                         ? 'Anthropic'
                         : formData.provider === 'gemini'
                           ? 'Google'
-                          : formData.provider === 'mock'
-                            ? 'Mock (Dev)'
+                          : formData.provider === 'qwen'
+                            ? 'Qwen'
                             : 'OpenAI'}
                   </span>
                   <ChevronDown size={14} className="text-neutral-400 dark:text-neutral-500" />
@@ -263,11 +263,6 @@ export function DetailsTab({
                         value: 'qwen',
                         label: 'Qwen',
                         image: getAssetPath('qwen.png'),
-                      },
-                      {
-                        value: 'mock',
-                        label: 'Mock (Dev)',
-                        image: getAssetPath('logo.png'),
                       },
                     ].map(option => (
                       <button

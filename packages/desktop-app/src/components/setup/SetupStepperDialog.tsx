@@ -50,7 +50,6 @@ export function SetupStepperDialog({
   const [providerSelection, setProviderSelection] = useState<Provider | null>(null);
   const [providerStepError, setProviderStepError] = useState<string | null>(null);
   const [dependencyStepError, setDependencyStepError] = useState<string | null>(null);
-  const [mockSessionId, setMockSessionId] = useState<string>('');
 
   const emitSetupStatusUpdate = useCallback(
     (
@@ -185,14 +184,6 @@ export function SetupStepperDialog({
     setProviderStepError(null);
     void (async () => {
       try {
-        if (provider === 'mock' && mockSessionId.trim().length > 0) {
-          await api.call({
-            method: 'PUT',
-            path: '/system/mock-settings',
-            body: { sessionId: mockSessionId.trim() },
-          });
-        }
-
         await api.call({
           method: 'PUT',
           path: '/system/user-settings',
@@ -321,13 +312,6 @@ export function SetupStepperDialog({
       // Save provider selection first before checking completion status
       if (providerSelection) {
         try {
-          if (providerSelection === 'mock' && mockSessionId) {
-            await api.call({
-              method: 'PUT',
-              path: '/system/mock-settings',
-              body: { sessionId: mockSessionId },
-            });
-          }
           await api.call({
             method: 'PUT',
             path: '/system/user-settings',
@@ -393,9 +377,6 @@ export function SetupStepperDialog({
     }
     if (providerSelection === 'qwen') {
       return 'Qwen';
-    }
-    if (providerSelection === 'mock') {
-      return 'Mock';
     }
     return providerSelection ?? 'the selected provider';
   }, [providerSelection]);
@@ -469,8 +450,6 @@ export function SetupStepperDialog({
                 onSelectProvider={handleProviderSelection}
                 terminal={providerTerminalElement}
                 errorMessage={providerStepError}
-                mockSessionId={mockSessionId}
-                setMockSessionId={setMockSessionId}
               />
             </div>
           )}
@@ -529,8 +508,6 @@ interface ProviderStepProps {
   onSelectProvider: (provider: Provider) => void;
   terminal: ReactNode;
   errorMessage: string | null;
-  mockSessionId: string;
-  setMockSessionId: (id: string) => void;
 }
 
 function ProviderStep({
@@ -539,8 +516,6 @@ function ProviderStep({
   onSelectProvider,
   terminal,
   errorMessage,
-  mockSessionId,
-  setMockSessionId,
 }: ProviderStepProps) {
   const providerComplete = status?.providerConfigured && status.providerAuthenticated;
 
@@ -595,8 +570,6 @@ function ProviderStep({
           'qwen-14b',
           'qwen-72b',
         ];
-      case 'mock':
-        return ['', 'mock-model']; // Default and mock model
       default:
         return ['']; // Default for any other provider
     }
@@ -715,47 +688,10 @@ function ProviderStep({
                 </button>
               );
             })}
-
-            {/* Mock Provider - separate card with special functionality */}
-            <button
-              type="button"
-              onClick={() => onSelectProvider('mock')}
-              className={`flex items-center gap-3 rounded-lg border-2 p-3 text-left transition w-full relative ${
-                activeProvider === 'mock'
-                  ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_15px_rgba(34,211,238,0.25)]'
-                  : 'border-blue-400/30 bg-slate-900/40 hover:border-blue-300/60'
-              }`}
-            >
-              <div className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1 flex items-center justify-center">
-                <span className="text-xl">🧐</span>
-              </div>
-              <div className="flex-1">
-                <div className="text-sm font-semibold text-blue-100">Mock Provider</div>
-                <div className="text-xs text-blue-200/70">Replay a session for testing.</div>
-              </div>
-              {activeProvider === 'mock' && (
-                <>
-                  <div className="absolute top-2 right-2 flex items-center justify-center w-5 h-5 rounded-full border border-cyan-400 bg-cyan-400/10 text-cyan-100">
-                    <Check className="h-3 w-3" />
-                  </div>
-                  <div className="flex flex-col gap-1 ml-12">
-                    {' '}
-                    {/* Adjusted margin to account for the checkmark */}
-                    <input
-                      type="text"
-                      value={mockSessionId}
-                      onChange={e => setMockSessionId(e.target.value)}
-                      placeholder="Session ID"
-                      className="w-32 rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1 text-xs text-blue-100 placeholder-blue-200/50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
-                    />
-                  </div>
-                </>
-              )}
-            </button>
           </div>
 
           {/* Model Selection - always visible */}
-          {activeProvider && activeProvider !== 'mock' && (
+          {activeProvider && (
             <div className="space-y-1">
               <label className="text-xs font-semibold text-blue-100 block">Model (Optional)</label>
               <input

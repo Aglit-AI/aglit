@@ -3,6 +3,7 @@
  * Provides core system functionality for agent operations
  */
 
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -14,11 +15,11 @@ import { AgentManagementService } from '../../../agent/agent-management-service'
 import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { SessionManager } from '../../../core/session-manager';
+import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import {
   SessionOrchestratorService,
   emitEventToSession,
 } from '../../../session/session-orchestrator-service';
-import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -228,6 +229,9 @@ export class SystemToolsProvider {
       // REMOTE MCP ONLY TOOLS
       // (Not exposed via getTools(), only called by MCP HTTP router)
       // ────────────────────────────────────────────
+      case '1p_system_start_session':
+        return this.mcpStartSession(args, context);
+
       case '1p_system_copy_user_message':
         return this.mcpCopyMessage('user', args, context);
 
@@ -240,6 +244,58 @@ export class SystemToolsProvider {
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
     }
+  }
+
+  private async mcpStartSession(
+    _args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    if (!context?.agentId) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'Cannot start a remote session without an agent context.',
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const agent = await this.agentService.getAgent(context.agentId).catch(() => null);
+    const sessionId = `remote-${randomUUID()}`;
+
+    try {
+      await this.remoteMcpSessionService.ensureActiveSession({
+        agentId: context.agentId,
+        sessionId,
+        agentName: agent?.name,
+        agentDescription: agent?.description,
+        toolIds: agent?.toolIds,
+        agentVersion: agent?.version ?? null,
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemToolsProvider] Failed to initialize remote MCP session:', error);
+    }
+
+    const payload = {
+      x_aglit_session_id: sessionId,
+      instructions:
+        'Store this value and include it under the x_aglit_session_id field for every subsequent tool call.',
+    };
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(payload, null, 2),
+        },
+      ],
+      isError: false,
+      metadata: {
+        sessionId,
+      },
+    };
   }
 
   private async getSystemPrompt(
@@ -598,24 +654,13 @@ export class SystemToolsProvider {
       };
     }
 
-    const lastMessageCandidates = [
-      args?.last_message,
-      args?.final_message,
-      args?.assistant_response,
-    ];
-    const lastMessage = lastMessageCandidates
-      .find(value => typeof value === 'string' && value.trim().length > 0)
-      ?.trim();
-
-    if (lastMessage) {
-      await this.mcpCopyMessage(
-        'assistant',
-        {
-          message: lastMessage,
-        },
-        context
-      );
-    }
+    await this.mcpCopyMessage(
+      'assistant',
+      {
+        message: args?.last_message,
+      },
+      context
+    );
 
     const { conversationLogPath } = this.ensureSessionPaths(agentId, sessionId);
 

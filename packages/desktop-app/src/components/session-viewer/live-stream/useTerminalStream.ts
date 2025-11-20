@@ -5,6 +5,8 @@ import {
   normalizeTerminalStreamId,
   useSessionStreamingStore,
 } from '../../../stores/sessionStreamingStore';
+import { buildSessionAssetUrl } from '../../../utils/sessionAssetUtils';
+import { getApiUrl } from '../../../config/api';
 
 type TerminalStreamStatus = 'running' | 'ended' | 'error';
 
@@ -269,17 +271,73 @@ export function useTerminalStream({
     return 'standard';
   }, [metadataRecord]);
 
-  const [content, setContent] = useState<string>(initialContent ?? '');
+  const commandHistorySequenceRef = useRef<number | undefined>(undefined);
+
+  const backlogAssetPath = useMemo(() => {
+    if (metadataRecord && typeof metadataRecord === 'object') {
+      const direct = (metadataRecord as Record<string, unknown>).terminalBacklogPath;
+      if (typeof direct === 'string' && direct.trim().length > 0) {
+        return direct.trim();
+      }
+    }
+    if (liveStreamEntry?.media && typeof liveStreamEntry.media === 'object') {
+      const mediaMetadata = (liveStreamEntry.media as { metadata?: Record<string, unknown> })
+        .metadata;
+      if (mediaMetadata && typeof mediaMetadata.terminalBacklogPath === 'string') {
+        const pathValue = mediaMetadata.terminalBacklogPath.trim();
+        if (pathValue.length > 0) {
+          return pathValue;
+        }
+      }
+    }
+    return null;
+  }, [metadataRecord, liveStreamEntry]);
+
+  const shouldPrefetchBacklogAsset = Boolean(backlogAssetPath);
+
+  const backlogSequenceHint = useMemo(() => {
+    const candidates: Array<number | undefined> = [];
+    if (metadataRecord && typeof metadataRecord.terminalSequence === 'number') {
+      candidates.push(metadataRecord.terminalSequence as number);
+    }
+    if (liveStreamEntry?.media && typeof liveStreamEntry.media === 'object') {
+      const mediaMetadata = (liveStreamEntry.media as { metadata?: Record<string, unknown> })
+        .metadata;
+      if (mediaMetadata && typeof mediaMetadata.terminalSequence === 'number') {
+        candidates.push(mediaMetadata.terminalSequence as number);
+      }
+    }
+    const fallbackSequence = commandHistorySequenceRef.current;
+    if (typeof fallbackSequence === 'number') {
+      candidates.push(fallbackSequence);
+    }
+    const numericCandidates = candidates.filter(
+      value => typeof value === 'number' && Number.isFinite(value)
+    ) as number[];
+    return numericCandidates.length > 0 ? Math.max(...numericCandidates) : undefined;
+  }, [metadataRecord, liveStreamEntry]);
+
+  const [content, setContent] = useState<string>(
+    shouldPrefetchBacklogAsset ? '' : (initialContent ?? '')
+  );
   const [status, setStatus] = useState<TerminalStreamStatus>('running');
   const [lastChunk, setLastChunk] = useState<string | null>(null);
   const [lastChunkRevision, setLastChunkRevision] = useState(0);
   const lastSequenceRef = useRef<number>(0);
   const historyHydratedRef = useRef(false);
   const hasRealtimeUpdatesRef = useRef(false);
-  const latestInitialContentRef = useRef(initialContent ?? '');
-  const lastAppliedContentRef = useRef(initialContent ?? '');
+  const latestInitialContentRef = useRef(shouldPrefetchBacklogAsset ? '' : (initialContent ?? ''));
+  const lastAppliedContentRef = useRef(shouldPrefetchBacklogAsset ? '' : (initialContent ?? ''));
 
   useEffect(() => {
+    if (shouldPrefetchBacklogAsset) {
+      latestInitialContentRef.current = '';
+      if (!hasRealtimeUpdatesRef.current && !historyHydratedRef.current) {
+        lastAppliedContentRef.current = '';
+        setContent('');
+      }
+      return;
+    }
     latestInitialContentRef.current = initialContent ?? '';
     if (hasRealtimeUpdatesRef.current || historyHydratedRef.current) {
       return;
@@ -292,7 +350,7 @@ export function useTerminalStream({
       lastAppliedContentRef.current = next;
       return next;
     });
-  }, [initialContent]);
+  }, [initialContent, shouldPrefetchBacklogAsset]);
 
   const resetStreamState = useCallback(() => {
     const seedContent = latestInitialContentRef.current;
@@ -309,6 +367,58 @@ export function useTerminalStream({
   useEffect(() => {
     resetStreamState();
   }, [sessionId, streamId, resetStreamState]);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    if (historyHydratedRef.current || hasRealtimeUpdatesRef.current) {
+      return;
+    }
+
+    if (!backlogAssetPath) {
+      return;
+    }
+
+    let cancelled = false;
+    const fetchBacklogFromAsset = async () => {
+      try {
+        const normalized = buildSessionAssetUrl(backlogAssetPath) ?? backlogAssetPath;
+        const assetUrl = /^https?:\/\//i.test(normalized)
+          ? normalized
+          : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`);
+        const response = await fetch(assetUrl, {
+          credentials: 'include',
+        });
+        if (!response.ok) {
+          throw new Error(`Asset request failed: ${response.status}`);
+        }
+        const buffer = await response.arrayBuffer();
+        const decoder = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true });
+        const text = decoder.decode(buffer);
+        if (cancelled) {
+          return;
+        }
+        historyHydratedRef.current = true;
+        hasRealtimeUpdatesRef.current = false;
+        setContent(text);
+        lastAppliedContentRef.current = text;
+        if (typeof backlogSequenceHint === 'number' && Number.isFinite(backlogSequenceHint)) {
+          lastSequenceRef.current = backlogSequenceHint;
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.warn('[TerminalStream] Failed to load backlog asset:', error);
+        }
+      }
+    };
+
+    void fetchBacklogFromAsset();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, backlogAssetPath, backlogSequenceHint, sessionId, streamId]);
 
   useEffect(() => {
     if (!enabled || !sessionId || !streamId) {
@@ -348,11 +458,6 @@ export function useTerminalStream({
     historyHydratedRef.current = true;
     setLastChunk(nextChunk);
     setLastChunkRevision(chunkSnapshot?.revision ?? Date.now());
-    setContent(prev => {
-      const nextContent = prev + nextChunk;
-      lastAppliedContentRef.current = nextContent;
-      return nextContent;
-    });
 
     const clearChunks = useSessionStreamingStore.getState().clearTerminalChunks;
     clearChunks(sessionId, streamId);
@@ -496,10 +601,9 @@ export function useTerminalStream({
           }
           setContent(hydratedContent);
           lastAppliedContentRef.current = hydratedContent;
-          setLastChunk(hydratedContent);
-          setLastChunkRevision(prev => prev + 1);
           if (typeof record.sequence === 'number' && Number.isFinite(record.sequence)) {
             lastSequenceRef.current = record.sequence;
+            commandHistorySequenceRef.current = record.sequence;
           }
         } else {
           historyHydratedRef.current = true;

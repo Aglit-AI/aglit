@@ -713,58 +713,23 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               }
             }
 
-            const pendingToolFileTimers = new Map<string, NodeJS.Timeout>();
-            let toolFileWatcher: fs.FSWatcher | null = null;
-            const stopToolFileWatcher = () => {
-              pendingToolFileTimers.forEach(timer => clearTimeout(timer));
-              pendingToolFileTimers.clear();
-              if (toolFileWatcher) {
-                try {
-                  toolFileWatcher.close();
-                } catch (watcherError) {
-                  console.warn(
-                    '⚠️ [ProviderInvocationRouter] Failed to close tool file watcher:',
-                    watcherError
-                  );
-                } finally {
-                  toolFileWatcher = null;
-                }
+            let assistantStreamStarted = false;
+            const ensureAssistantMessageStart = () => {
+              if (assistantStreamStarted) {
+                return;
               }
+              assistantStreamStarted = true;
+              safeWrite({
+                type: 'message_start',
+                sessionId: actualSessionId,
+                agentId,
+                timestamp: new Date(),
+              });
             };
 
-            if (typeof adapter.handleToolFileUpdate === 'function') {
-              try {
-                toolFileWatcher = fs.watch(toolUseDir, (_eventType, filename) => {
-                  if (!filename || !filename.endsWith('.json')) {
-                    return;
-                  }
+            ensureAssistantMessageStart();
 
-                  const existingTimer = pendingToolFileTimers.get(filename);
-                  if (existingTimer) {
-                    clearTimeout(existingTimer);
-                  }
-
-                  const timer = setTimeout(() => {
-                    pendingToolFileTimers.delete(filename);
-                    try {
-                      adapter.handleToolFileUpdate?.({ filename }, adapterContext);
-                    } catch (toolError) {
-                      console.warn(
-                        '⚠️ [ProviderInvocationRouter] Adapter failed to handle tool file update:',
-                        toolError
-                      );
-                    }
-                  }, 50);
-
-                  pendingToolFileTimers.set(filename, timer);
-                });
-              } catch (watchError) {
-                console.warn(
-                  '⚠️ [ProviderInvocationRouter] Failed to setup tool file watcher:',
-                  watchError
-                );
-              }
-            }
+            const cleanupResources = () => {};
 
             registerProviderInvocation(registryStreamId, {
               process: { kill: invocationHandle.kill },
@@ -899,18 +864,23 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             invocationHandle.stderr.on('data', (data: string | Buffer) => {
               const chunk = data.toString();
-              if (!chunk.trim()) {
-                return;
+              const stripped = stripAnsi(chunk);
+              if (chunk.trim()) {
+                verboseLog(
+                  `⚠️ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
+                  chunk
+                );
               }
-              verboseLog(
-                `⚠️ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
-                chunk
-              );
-            });
 
-            const cleanupResources = () => {
-              stopToolFileWatcher();
-            };
+              try {
+                adapter.handleStderrChunk?.({ raw: chunk, stripped }, adapterContext);
+              } catch (adapterError) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Adapter failed to handle stderr chunk:',
+                  adapterError
+                );
+              }
+            });
 
             // Handle process completion
             invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {

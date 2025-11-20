@@ -222,6 +222,36 @@ export class AppProvider implements FirstPartyToolProvider {
         screenId: args?.screenId,
       });
 
+      const streamLabel =
+        (typeof metadata.appName === 'string' && metadata.appName.trim().length > 0
+          ? metadata.appName.trim()
+          : typeof metadata.windowTitle === 'string' && metadata.windowTitle.trim().length > 0
+            ? metadata.windowTitle.trim()
+            : bundleId || 'App Stream') ?? 'App Stream';
+
+      if (agentId && sessionId) {
+        const windowIdCandidate =
+          (typeof metadata.windowId === 'number' ? metadata.windowId : undefined) ??
+          (typeof args?.windowId === 'number' ? args.windowId : undefined);
+
+        await this.desktopService.ensureDesktopStreamStarted({
+          agentId,
+          sessionId,
+          streamId,
+          label: streamLabel,
+          streamType: 'app',
+          captureTarget:
+            bundleId && typeof windowIdCandidate === 'number'
+              ? {
+                  type: 'app',
+                  bundleId,
+                  windowId: windowIdCandidate,
+                  appName: streamLabel,
+                }
+              : undefined,
+        });
+      }
+
       const annotatedResult: CallToolResult = {
         ...result,
         _meta: metadata,

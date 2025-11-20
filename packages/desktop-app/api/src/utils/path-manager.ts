@@ -397,20 +397,50 @@ export class PathManager {
 
   static getRemoteTunnelProxyPath(): string {
     const userDataPath = this.getUserDataPath();
-    const helperPath = path.join(
-      userDataPath,
-      'runtime',
-      'dist-electron',
-      'runtime',
-      'remote-tunnel-proxy.js'
-    );
+    const helperDir = path.join(userDataPath, 'runtime', 'dist-electron', 'runtime');
+    const helperPath = path.join(helperDir, 'remote-tunnel-proxy.js');
 
-    if (!fs.existsSync(helperPath)) {
-      throw new Error(
-        `Remote tunnel proxy helper missing at ${helperPath}. Please run "npm run sync:runtime-scripts" and restart the desktop app.`
-      );
+    if (fs.existsSync(helperPath)) {
+      return helperPath;
     }
 
-    return helperPath;
+    const sourceCandidates = [
+      path.join(
+        this.getAppInstallationPath(),
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'runtime',
+        'remote-tunnel-proxy.js'
+      ),
+      path.join(
+        this.getAppInstallationPath(),
+        'dist-electron',
+        'runtime',
+        'remote-tunnel-proxy.js'
+      ),
+      path.join(this.getAppInstallationPath(), 'remote-tunnel-proxy.js'),
+    ];
+
+    for (const candidate of sourceCandidates) {
+      if (fs.existsSync(candidate)) {
+        try {
+          fs.mkdirSync(helperDir, { recursive: true });
+          fs.copyFileSync(candidate, helperPath);
+          console.log(`📦 [PathManager] Installed remote tunnel proxy helper from ${candidate}`);
+          return helperPath;
+        } catch (error) {
+          console.warn(
+            `⚠️ [PathManager] Failed to copy remote tunnel helper from ${candidate}: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+      }
+    }
+
+    throw new Error(
+      `Remote tunnel proxy helper missing at ${helperPath}. Run "npm run sync:runtime-scripts" and restart the desktop app.`
+    );
   }
 }

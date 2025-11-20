@@ -227,9 +227,11 @@ export class LiveStreamControllerService {
       const visualStreamTypes: ManagedStreamType[] = ['browser', 'desktop', 'app'];
       let streamType: ManagedStreamType | null = null;
 
-      if (visualStreamTypes.includes(event.type as ManagedStreamType) ||
-          event.type === 'terminal' ||
-          event.type === 'file') {
+      if (
+        visualStreamTypes.includes(event.type as ManagedStreamType) ||
+        event.type === 'terminal' ||
+        event.type === 'file'
+      ) {
         streamType = event.type as ManagedStreamType;
       } else if (event.type === 'live_stream_action') {
         // For annotation events, infer stream type from streamId
@@ -1662,10 +1664,13 @@ export class LiveStreamControllerService {
     }
 
     for (const [streamId, entry] of entries) {
+      const inferredType = this.inferStreamType(streamId);
       const entryStreamType =
         entry.streamType === 'app' || entry.streamType === 'desktop'
           ? (entry.streamType as 'app' | 'desktop')
-          : 'desktop';
+          : inferredType === 'app'
+            ? 'app'
+            : 'desktop';
       const defaultLabel = entryStreamType === 'app' ? 'App Stream' : 'Desktop Stream';
       const statusMessage = 'Desktop stream ended.';
       const existingMedia = entry.media as Record<string, unknown> | null | undefined;
@@ -1860,16 +1865,36 @@ export class LiveStreamControllerService {
               ? (existingMedia.metadata as Record<string, unknown>)
               : {};
 
-          sanitizedExistingMedia = {
-            kind: 'text',
-            text: statusMessage ?? 'Desktop recording unavailable for this stream.',
-            label: entry.title ?? defaultLabel,
-            format: 'plain',
-            metadata: {
-              ...existingMetadata,
-              streamLabel: entry.title ?? defaultLabel,
-            },
-          };
+          if (streamType === 'app' || streamType === 'desktop') {
+            sanitizedExistingMedia = {
+              kind: 'image',
+              path:
+                typeof existingMedia?.path === 'string' && existingMedia.path.length > 0
+                  ? existingMedia.path
+                  : '',
+              mimeType:
+                typeof existingMedia?.mimeType === 'string' && existingMedia.mimeType.length > 0
+                  ? existingMedia.mimeType
+                  : 'image/jpeg',
+              label: entry.title ?? defaultLabel,
+              metadata: {
+                ...existingMetadata,
+                streamLabel: entry.title ?? defaultLabel,
+                statusMessage,
+              },
+            };
+          } else {
+            sanitizedExistingMedia = {
+              kind: 'text',
+              text: statusMessage ?? 'Desktop recording unavailable for this stream.',
+              label: entry.title ?? defaultLabel,
+              format: 'plain',
+              metadata: {
+                ...existingMetadata,
+                streamLabel: entry.title ?? defaultLabel,
+              },
+            };
+          }
         }
 
         this.persistReplaySnapshot({
@@ -1938,7 +1963,9 @@ export class LiveStreamControllerService {
     const metadata = (entry.media as any)?.metadata ?? {};
     const terminalId =
       metadata.terminalSessionId || metadata.terminalStreamId || streamId.split(':').pop();
-    const sanitizedTerminalId = terminalId ? StreamSnapshotService.sanitizeStreamId(terminalId) : null;
+    const sanitizedTerminalId = terminalId
+      ? StreamSnapshotService.sanitizeStreamId(terminalId)
+      : null;
 
     const terminalMetadata: Record<string, unknown> = {
       ...baseMetadata,
@@ -2029,7 +2056,9 @@ export class LiveStreamControllerService {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     const trimmedTerminalId =
       terminalId && terminalId.trim().length > 0 ? terminalId.trim() : undefined;
-    const sanitizedTerminalId = trimmedTerminalId ? StreamSnapshotService.sanitizeStreamId(trimmedTerminalId) : null;
+    const sanitizedTerminalId = trimmedTerminalId
+      ? StreamSnapshotService.sanitizeStreamId(trimmedTerminalId)
+      : null;
     const entries = Object.entries(state).filter(([streamKey, entry]) => {
       if (entry.streamType !== 'terminal') {
         return false;
@@ -2304,7 +2333,12 @@ export class LiveStreamControllerService {
 
   private resolveEventType(streamType: ReplayStreamType, status: StreamStatus): string {
     // Simple stream types - no granular event types needed
-    if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app' || streamType === 'terminal') {
+    if (
+      streamType === 'browser' ||
+      streamType === 'desktop' ||
+      streamType === 'app' ||
+      streamType === 'terminal'
+    ) {
       return streamType;
     }
     // For other types (file, image, video, etc.), return as-is

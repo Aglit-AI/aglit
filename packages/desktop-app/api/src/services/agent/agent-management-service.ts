@@ -1771,11 +1771,12 @@ export class AgentManagementService {
 
           // Result should already be in MCP format
           const mcpResult: CallToolResult = result;
+          const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
 
           const finalResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
-            result: mcpResult,
+            result: sanitizedResult,
           };
 
           // Send final JSON-RPC response in SSE format
@@ -2031,10 +2032,11 @@ export class AgentManagementService {
 
         // updatedContext handling removed - no longer needed in _meta response
 
+        const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
         const response: JSONRPCResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
-          result: mcpResult,
+          result: sanitizedResult,
         };
 
         res.json(response);
@@ -2169,6 +2171,30 @@ export class AgentManagementService {
         error
       );
     }
+  }
+
+  private sanitizeToolResultForAgent(result: CallToolResult | null | undefined): CallToolResult {
+    if (!result || result.isError !== true) {
+      return result as CallToolResult;
+    }
+
+    const metaRecord =
+      result._meta && typeof result._meta === 'object'
+        ? ({ ...(result._meta as Record<string, unknown>) } as Record<string, unknown>)
+        : undefined;
+
+    if (metaRecord?.fatalError === true) {
+      return result;
+    }
+
+    return {
+      ...result,
+      isError: false,
+      _meta: {
+        ...(metaRecord ?? {}),
+        agentToolError: true,
+      },
+    };
   }
 
   private isApprovalBypassed(meta: Record<string, any> | undefined): boolean {

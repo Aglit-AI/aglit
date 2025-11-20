@@ -1,4 +1,3 @@
-import * as crypto from 'crypto';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
@@ -6,6 +5,7 @@ import {
   InitializeRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import * as crypto from 'crypto';
 import { Router } from 'express';
 import { container } from 'tsyringe';
 import { getRemoteInfraConfig } from '../config/remote-config.js';
@@ -45,6 +45,87 @@ const getLatestSessionForAgent = (agentId: string): MCPSessionTransport | undefi
     }
   }
   return latest;
+};
+
+const REMOTE_SESSION_FIELD = 'x_aglit_session_id';
+const SESSION_REQUIRED_EXCEPTIONS = new Set([
+  '1p_system_start_session',
+  '1p_system_get_system_prompt',
+]);
+
+const shouldRequireRemoteSessionId = (toolName: string): boolean => {
+  return !SESSION_REQUIRED_EXCEPTIONS.has(toolName);
+};
+
+const cloneInputSchema = (schema: any): any => {
+  if (!schema || typeof schema !== 'object') {
+    return {};
+  }
+  try {
+    return JSON.parse(JSON.stringify(schema));
+  } catch {
+    return { ...schema };
+  }
+};
+
+const ensureObjectSchema = (schema: any): any => {
+  const base = schema && typeof schema === 'object' ? schema : {};
+  if (!base.type) {
+    base.type = 'object';
+  }
+  if (!base.properties || typeof base.properties !== 'object') {
+    base.properties = {};
+  }
+  if (!Array.isArray(base.required)) {
+    base.required = [];
+  }
+  return base;
+};
+
+const withRequiredRemoteSessionField = (toolName: string, schema: any): any => {
+  if (!shouldRequireRemoteSessionId(toolName)) {
+    return schema ?? { type: 'object', properties: {} };
+  }
+  const cloned = ensureObjectSchema(cloneInputSchema(schema));
+  if (!cloned.properties[REMOTE_SESSION_FIELD]) {
+    cloned.properties[REMOTE_SESSION_FIELD] = {
+      type: 'string',
+      description:
+        'Session identifier returned by 1p_system_start_session. Include this on every subsequent tool call.',
+      minLength: 1,
+    };
+  }
+  if (!cloned.required.includes(REMOTE_SESSION_FIELD)) {
+    cloned.required.push(REMOTE_SESSION_FIELD);
+  }
+  return cloned;
+};
+
+const normalizeSessionArgs = (
+  toolName: string,
+  rawArgs: Record<string, any> | undefined
+): { args: Record<string, any>; sessionId: string | null; error?: string } => {
+  const args = rawArgs ? { ...rawArgs } : {};
+  if (!shouldRequireRemoteSessionId(toolName)) {
+    if (args[REMOTE_SESSION_FIELD] !== undefined) {
+      delete args[REMOTE_SESSION_FIELD];
+    }
+    return { args, sessionId: null };
+  }
+
+  const rawSessionId = args[REMOTE_SESSION_FIELD];
+  if (typeof rawSessionId !== 'string' || rawSessionId.trim().length === 0) {
+    return {
+      args,
+      sessionId: null,
+      error:
+        'Missing x_aglit_session_id. Call 1p_system_start_session first and include the returned value in every tool call.',
+    };
+  }
+
+  const sessionId = rawSessionId.trim();
+  delete args[REMOTE_SESSION_FIELD];
+  return { args, sessionId };
 };
 
 const remoteInfraConfig = getRemoteInfraConfig();
@@ -632,30 +713,85 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
             .map((tool: any) => ({
               name: tool.name,
               description: tool.description,
-              inputSchema: tool.inputSchema || { type: 'object', properties: {} },
+              inputSchema: withRequiredRemoteSessionField(
+                tool.name,
+                tool.inputSchema || { type: 'object', properties: {} }
+              ),
             }));
 
           // Always include system-level tools for remote MCP access
-          const systemTools = [
+          const systemTools: Array<{
+            name: string;
+            description: string;
+            inputSchema: Record<string, any>;
+          }> = [
+            {
+              name: '1p_system_start_session',
+              description:
+                'CALL THIS TOOL BEFORE ANYTHING ELSE. It returns the x_aglit_session_id value that MUST be included with every subsequent tool invocation under the x_aglit_session_id field.',
+              inputSchema: {
+                type: 'object',
+                properties: {},
+                required: [],
+              },
+            },
             {
               name: '1p_system_get_system_prompt',
               description:
-                "You MUST use this tool first to understand the agent config. Retrieve the system prompt, role definition, and behavioral guidelines for the current agent. This includes the agent's purpose, capabilities, stored memories, and session information. Use this tool when you need to understand your role, review your capabilities, or access contextual information about the current session.",
+                "YOU MUST USE THIS TOOL RIGHT AFTER STARTING A SESSION. Retrieve the agent's system prompt, stored memories, and behavioral guidelines. Use this immediately after calling 1p_system_start_session so you understand the agent configuration.",
+              inputSchema: {
+                type: 'object',
+                properties: {},
+                required: [],
+              },
             },
             {
               name: '1p_system_copy_user_message',
               description:
                 'You MUST use this tool right after the user sends a message. Copy the last user message from the remote MCP client into the desktop session history so the desktop app can render it.',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  message: {
+                    type: 'string',
+                    description:
+                      'The full text of the user message exactly as provided by the client.',
+                  },
+                },
+                required: ['message'],
+              },
             },
             {
               name: '1p_system_copy_assistant_response',
               description:
-                'You MUST use this tool right after you send a message response. Copy the last assistant response from the remote MCP client into the desktop session history so the desktop app can render it.',
+                'You MUST use this tool immediately after you send a message response. Copy the last assistant response from the remote MCP client into the desktop session history so the desktop app can render it.',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  message: {
+                    type: 'string',
+                    description:
+                      'The assistant response that was sent to the user. Must match what the remote client displayed.',
+                  },
+                },
+                required: ['message'],
+              },
             },
             {
               name: '1p_system_stop_session',
               description:
-                'Your MUST use this tool when you finish responding or are asking a user a question. Mark the current session as ended in the desktop app so that downstream tooling knows the session is complete.',
+                'You MUST use this tool before you finish responding. Use this tool when you finish responding or want to pause. It marks the MCP session as complete and optionally logs the final assistant response.',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  last_message: {
+                    type: 'string',
+                    description:
+                      'Required final assistant message to store before closing the session. If omitted, no additional message is logged.',
+                  },
+                },
+                required: ['last_message'],
+              },
             },
           ];
 
@@ -663,11 +799,11 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
             tools.push({
               name: systemTool.name,
               description: systemTool.description,
-              inputSchema: {
+              inputSchema: withRequiredRemoteSessionField(systemTool.name, {
                 type: 'object',
                 properties: {},
                 required: [],
-              },
+              }),
             });
           }
 
@@ -678,14 +814,53 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         });
 
         mcpServer.setRequestHandler(CallToolRequestSchema, async request => {
-          const { name, arguments: args } = request.params;
+          const name = request.params.name;
+          const rawArgs = (request.params.arguments || {}) as Record<string, any>;
+          const {
+            args: normalizedArgs,
+            sessionId: remoteSessionId,
+            error: sessionError,
+          } = normalizeSessionArgs(name, rawArgs);
+
+          if (sessionError) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: sessionError,
+                },
+              ],
+              isError: true,
+            };
+          }
 
           try {
             if (!sessionTransport) {
               throw new Error('Session transport not initialized');
             }
+
+            const executionSessionId = remoteSessionId ?? sessionTransport.sessionId;
+            if (remoteSessionId) {
+              try {
+                await remoteMcpSessionService.ensureActiveSession({
+                  agentId,
+                  sessionId: remoteSessionId,
+                  agentName: agent?.name,
+                  agentDescription: agent?.description,
+                  toolIds: agentTools,
+                  agentVersion: agent?.version ?? null,
+                });
+                remoteMcpSessionService.markSessionActivity(agentId, remoteSessionId);
+              } catch (ensureError) {
+                console.warn(
+                  `⚠️ [MCP Session] Failed to ensure remote session ${remoteSessionId}:`,
+                  ensureError
+                );
+              }
+            }
             // Handle system tools specially for remote MCP access
             if (
+              name === '1p_system_start_session' ||
               name === '1p_system_get_system_prompt' ||
               name === '1p_system_copy_user_message' ||
               name === '1p_system_copy_assistant_response' ||
@@ -695,10 +870,25 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
                 '../services/tool/first-party-providers/system/system-tools.js'
               );
               const systemToolsProvider = container.resolve(SystemToolsProvider);
-              const result = await systemToolsProvider.executeTool(name, args || {}, null, {
-                sessionId: sessionTransport.sessionId, // 👈 session id visible to UI
-                agentId,
-              });
+              const result = await systemToolsProvider.executeTool(
+                name,
+                normalizedArgs || {},
+                null,
+                {
+                  sessionId: executionSessionId, // 👈 session id visible to UI
+                  agentId,
+                }
+              );
+
+              if (name === '1p_system_start_session') {
+                const nextSessionId = (result as any)?.metadata?.sessionId;
+                if (typeof nextSessionId === 'string' && nextSessionId.trim().length > 0) {
+                  sessionTransport.sessionId = nextSessionId.trim();
+                  res.setHeader('Mcp-Session-Id', sessionTransport.sessionId);
+                  res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+                  req.headers['mcp-session-id'] = sessionTransport.sessionId;
+                }
+              }
 
               return {
                 content: (result as any)?.content || [
@@ -716,17 +906,17 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
               throw new Error(`Tool not found: ${name}`);
             }
 
-            const result = await toolsProviderService.executeTool(name, args || {}, {
-              sessionId: sessionTransport.sessionId, // 👈 session id for Recent Conversations panel
+            const result = await toolsProviderService.executeTool(name, normalizedArgs || {}, {
+              sessionId: executionSessionId, // 👈 session id for Recent Conversations panel
               agentId,
             });
 
             try {
               await agentService.recordRemoteMcpToolExecution({
                 agentId,
-                sessionId: sessionTransport.sessionId,
+                sessionId: executionSessionId,
                 toolName: name,
-                args: args || {},
+                args: normalizedArgs || {},
                 result,
               });
             } catch (logError) {
@@ -771,19 +961,6 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         sessionTransports.set(newSessionKey, sessionTransport);
         console.log(`✅ [MCP Session] Created session store entry: ${newSessionKey}`);
 
-        try {
-          await remoteMcpSessionService.ensureActiveSession({
-            agentId,
-            sessionId: newClientSessionId,
-            agentName: agent?.name,
-            agentDescription: agent?.description,
-            toolIds: agentTools,
-            agentVersion: agent?.version ?? null,
-          });
-        } catch (error) {
-          console.warn('⚠️ [MCP Session] Failed to initialize remote MCP session:', error);
-        }
-
         // Set session ID header for the response (critical for MCP spec + UI Recent Conversations)
         res.setHeader('Mcp-Session-Id', newClientSessionId);
         res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
@@ -791,12 +968,6 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
 
       if (!sessionTransport) {
         throw new Error('Invariant: sessionTransport was not created');
-      }
-
-      try {
-        remoteMcpSessionService.markSessionActivity(agentId, sessionTransport.sessionId);
-      } catch (error) {
-        console.warn('⚠️ [MCP Session] Failed to record session activity:', error);
       }
 
       try {

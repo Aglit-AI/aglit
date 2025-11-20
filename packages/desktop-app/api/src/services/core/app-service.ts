@@ -43,6 +43,12 @@ export class AppService {
       streamId,
       label: params.appName || params.bundleId,
       streamType: 'app',
+      captureTarget: {
+        type: 'app',
+        bundleId: params.bundleId,
+        windowId: params.windowId,
+        appName: params.appName,
+      },
     });
 
     return streamId;
@@ -177,6 +183,10 @@ export class AppService {
       streamId,
       label: params.displayName || `Display ${params.displayId}`,
       streamType: 'desktop',
+      captureTarget: {
+        type: 'display',
+        displayId: params.displayId,
+      },
     });
 
     return streamId;
@@ -229,10 +239,7 @@ export class AppService {
   /**
    * Find which display contains a screen coordinate
    */
-  async findDisplayForCoordinate(
-    x: number,
-    y: number
-  ): Promise<DisplayInfo | null> {
+  async findDisplayForCoordinate(x: number, y: number): Promise<DisplayInfo | null> {
     const displays = await this.desktopService.getDisplays();
 
     for (const display of displays) {

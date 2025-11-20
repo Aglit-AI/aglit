@@ -29,16 +29,16 @@ import {
 } from 'lucide-react';
 
 import {
+  computeNormalizedAnnotationBox,
+  extractAnnotationMetadata,
+} from '../../utils/annotationMetadata';
+import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../utils/debugFlags';
+import {
   buildSessionAssetUrl as convertSessionAssetUri,
   resolveSessionAssetSrc,
 } from '../../utils/sessionAssetUtils';
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
-import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../utils/debugFlags';
-import {
-  computeNormalizedAnnotationBox,
-  extractAnnotationMetadata,
-} from '../../utils/annotationMetadata';
 
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   const lines: string[] = [];
@@ -197,7 +197,10 @@ const formatAttachmentUrl = (
   }
   const relative =
     typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
-      ? attachment.relativePath.trim().replace(/^\.\/+/, '').replace(/^\/+/, '')
+      ? attachment.relativePath
+          .trim()
+          .replace(/^\.\/+/, '')
+          .replace(/^\/+/, '')
       : undefined;
   const sessionScopedUri =
     relative && relative.length > 0
@@ -225,7 +228,8 @@ const formatAttachmentSize = (bytes?: number): string | null => {
     value /= 1024;
     unitIndex += 1;
   }
-  const formatted = value >= 10 || unitIndex === 0 ? Math.round(value).toString() : value.toFixed(1);
+  const formatted =
+    value >= 10 || unitIndex === 0 ? Math.round(value).toString() : value.toFixed(1);
   return `${formatted} ${units[unitIndex]}`;
 };
 
@@ -648,6 +652,8 @@ const MessageItem = memo(
         : String(message.timestamp);
     const messageKey = `${timestamp}-${index}`;
     const messageText = typeof message.content === 'string' ? message.content : '';
+    const messageHasContent = messageText.trim().length > 0;
+    const assistantToolPlaceholder = isAssistantMessage && tools.length > 0 && !messageHasContent;
     const userLines =
       isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
     const totalUserLines = userLines.length;
@@ -710,7 +716,11 @@ const MessageItem = memo(
               }
             }}
           >
-            {hasMarkdown(messageText) ? (
+            {assistantToolPlaceholder ? (
+              <div className="text-slate-300 text-sm italic">
+                Working through the requested tools…
+              </div>
+            ) : hasMarkdown(messageText) ? (
               <MarkdownRenderer
                 content={renderedContent}
                 className={`prose prose-invert prose-xs max-w-none break-words ${
@@ -738,9 +748,7 @@ const MessageItem = memo(
                   const href = formatAttachmentUrl(session, attachment);
                   const displayName = attachment.name || `Attachment ${attachmentIdx + 1}`;
                   const sizeLabel = formatAttachmentSize(attachment.size);
-                  const metaLabel = [sizeLabel, attachment.mimeType]
-                    .filter(Boolean)
-                    .join(' · ');
+                  const metaLabel = [sizeLabel, attachment.mimeType].filter(Boolean).join(' · ');
                   const pillClass = [
                     'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
                     href
@@ -798,7 +806,8 @@ const MessageItem = memo(
                     | 'approved'
                     | 'rejected'
                     | null;
-                  const metadataStatus = typeof metadata?.status === 'string' ? metadata.status : null;
+                  const metadataStatus =
+                    typeof metadata?.status === 'string' ? metadata.status : null;
                   const isPendingApproval =
                     approvalStatus === 'pending' ||
                     (tool.requiresApproval === true &&
@@ -835,7 +844,9 @@ const MessageItem = memo(
                           ? `${formattedName.slice(0, 20)}…`
                           : formattedName}
                       </span>
-                      {statusIcon ? <span className="ml-1 flex items-center">{statusIcon}</span> : null}
+                      {statusIcon ? (
+                        <span className="ml-1 flex items-center">{statusIcon}</span>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -902,6 +913,21 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
   const previousStreamingRef = useRef<boolean>(false);
+
+  const derivedAgentName = useMemo(() => {
+    const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
+    if (fromProp) {
+      return fromProp;
+    }
+    const sessionName =
+      typeof session.agentName === 'string' && session.agentName.trim().length > 0
+        ? session.agentName.trim()
+        : '';
+    if (sessionName) {
+      return sessionName;
+    }
+    return 'This agent';
+  }, [agentName, session.agentName]);
 
   const trimmedExamplePhrases = useMemo(
     () =>
@@ -1086,7 +1112,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       }
     };
   }, [items.length, scrollToTimelineEnd]);
-  
+
   useEffect(() => {
     if (!scrollContainerRef.current) {
       previousItemCountRef.current = items.length;
@@ -1273,90 +1299,92 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
           return trimmed.length > 0 ? trimmed : null;
         }
       }
-  return null;
-};
+      return null;
+    };
 
-type ScreenshotPreview = {
-  src: string;
-  link?: string;
-};
+    type ScreenshotPreview = {
+      src: string;
+      link?: string;
+    };
 
-const SCREENSHOT_META_KEYS = [
-  'screenshotPath',
-  'latestScreenshot',
-  'sessionAssetUri',
-  'thumbnailPath',
-  'thumbnail',
-  'capturePath',
-  'sharedPath',
-] as const;
+    const SCREENSHOT_META_KEYS = [
+      'screenshotPath',
+      'latestScreenshot',
+      'sessionAssetUri',
+      'thumbnailPath',
+      'thumbnail',
+      'capturePath',
+      'sharedPath',
+    ] as const;
 
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+    const asRecord = (value: unknown): Record<string, unknown> | null =>
+      value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
-const extractScreenshotCandidatesFromRecord = (
-  record?: Record<string, unknown> | null
-): string[] => {
-  if (!record) {
-    return [];
-  }
-  const candidates: string[] = [];
-  SCREENSHOT_META_KEYS.forEach(key => {
-    const value = record[key];
-    if (typeof value === 'string' && value.trim().length > 0) {
-      candidates.push(value.trim());
-    }
-  });
-  const nestedMeta = asRecord((record as Record<string, unknown>)._meta);
-  if (nestedMeta) {
-    candidates.push(...extractScreenshotCandidatesFromRecord(nestedMeta));
-  }
-  return candidates;
-};
-
-const collectScreenshotCandidates = (execution: ToolExecutionRecord): string[] => {
-  const potentialRecords = [
-    asRecord(execution.metadata as Record<string, unknown> | null | undefined),
-    asRecord((execution as any)?._meta),
-    asRecord((execution.result as any)?._meta),
-    asRecord((execution.result as any)?.metadata),
-    asRecord((execution as any)?.fullToolData?.response?._meta),
-    asRecord((execution as any)?.fullToolData?.response?.metadata),
-  ];
-
-  const seen = new Set<string>();
-  const candidates: string[] = [];
-  potentialRecords.forEach(record => {
-    extractScreenshotCandidatesFromRecord(record).forEach(value => {
-      if (!seen.has(value)) {
-        seen.add(value);
-        candidates.push(value);
+    const extractScreenshotCandidatesFromRecord = (
+      record?: Record<string, unknown> | null
+    ): string[] => {
+      if (!record) {
+        return [];
       }
-    });
-  });
-  return candidates;
-};
+      const candidates: string[] = [];
+      SCREENSHOT_META_KEYS.forEach(key => {
+        const value = record[key];
+        if (typeof value === 'string' && value.trim().length > 0) {
+          candidates.push(value.trim());
+        }
+      });
+      const nestedMeta = asRecord((record as Record<string, unknown>)._meta);
+      if (nestedMeta) {
+        candidates.push(...extractScreenshotCandidatesFromRecord(nestedMeta));
+      }
+      return candidates;
+    };
 
-const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPreview | null => {
-  const candidates = collectScreenshotCandidates(execution);
-  if (candidates.length === 0) {
-    return null;
-  }
-  const resolved = resolveSessionAssetSrc(candidates);
-  const preferred = resolved ?? candidates[0];
-  if (!preferred) {
-    return null;
-  }
-  const linkCandidate =
-    resolved ??
-    candidates.find(candidate => candidate.startsWith('http://') || candidate.startsWith('https://')) ??
-    preferred;
+    const collectScreenshotCandidates = (execution: ToolExecutionRecord): string[] => {
+      const potentialRecords = [
+        asRecord(execution.metadata as Record<string, unknown> | null | undefined),
+        asRecord((execution as any)?._meta),
+        asRecord((execution.result as any)?._meta),
+        asRecord((execution.result as any)?.metadata),
+        asRecord((execution as any)?.fullToolData?.response?._meta),
+        asRecord((execution as any)?.fullToolData?.response?.metadata),
+      ];
 
-  return {
-    src: preferred,
-    link: linkCandidate,
-  };
-};
+      const seen = new Set<string>();
+      const candidates: string[] = [];
+      potentialRecords.forEach(record => {
+        extractScreenshotCandidatesFromRecord(record).forEach(value => {
+          if (!seen.has(value)) {
+            seen.add(value);
+            candidates.push(value);
+          }
+        });
+      });
+      return candidates;
+    };
+
+    const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPreview | null => {
+      const candidates = collectScreenshotCandidates(execution);
+      if (candidates.length === 0) {
+        return null;
+      }
+      const resolved = resolveSessionAssetSrc(candidates);
+      const preferred = resolved ?? candidates[0];
+      if (!preferred) {
+        return null;
+      }
+      const linkCandidate =
+        resolved ??
+        candidates.find(
+          candidate => candidate.startsWith('http://') || candidate.startsWith('https://')
+        ) ??
+        preferred;
+
+      return {
+        src: preferred,
+        link: linkCandidate,
+      };
+    };
 
     const extractReasonFromObject = (
       source: Record<string, unknown> | null | undefined
@@ -1605,7 +1633,9 @@ const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPre
       }
 
       return (
-        <span className="text-xs text-slate-500 italic">No additional result content recorded.</span>
+        <span className="text-xs text-slate-500 italic">
+          No additional result content recorded.
+        </span>
       );
     };
 
@@ -1744,9 +1774,7 @@ const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPre
                   </button>
                 )}
               </div>
-              <div
-                className={`px-4 py-3 ${inDialog ? 'max-h-[30vh] overflow-y-auto' : ''}`}
-              >
+              <div className={`px-4 py-3 ${inDialog ? 'max-h-[30vh] overflow-y-auto' : ''}`}>
                 <div className="text-sm text-slate-200">{renderResultContent()}</div>
               </div>
             </div>
@@ -2584,37 +2612,34 @@ const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPre
     );
   };
 
-  const attachScrollContainer = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (scrollContainerRef.current === node) {
-        return;
-      }
+  const attachScrollContainer = useCallback((node: HTMLDivElement | null) => {
+    if (scrollContainerRef.current === node) {
+      return;
+    }
 
-      if (scrollContainerRef.current && updateIsAtBottomRef.current) {
-        scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
-      }
+    if (scrollContainerRef.current && updateIsAtBottomRef.current) {
+      scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
+    }
 
-      scrollContainerRef.current = node;
+    scrollContainerRef.current = node;
 
-      if (!node) {
-        return;
-      }
+    if (!node) {
+      return;
+    }
 
-      const handleScroll = () => {
-        const threshold = 200;
-        const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-        setIsAtBottom(distanceFromBottom <= threshold);
-      };
+    const handleScroll = () => {
+      const threshold = 200;
+      const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+      setIsAtBottom(distanceFromBottom <= threshold);
+    };
 
-      updateIsAtBottomRef.current = handleScroll;
-      node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
+    updateIsAtBottomRef.current = handleScroll;
+    node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
 
-      requestAnimationFrame(() => {
-        handleScroll();
-      });
-    },
-    []
-  );
+    requestAnimationFrame(() => {
+      handleScroll();
+    });
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -2625,18 +2650,6 @@ const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPre
   }, []);
 
   if (items.length === 0) {
-    const displayName = (() => {
-      const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
-      if (fromProp) {
-        return fromProp;
-      }
-      const sessionName = typeof session.agentName === 'string' ? session.agentName.trim() : '';
-      if (sessionName) {
-        return sessionName;
-      }
-      return 'This agent';
-    })();
-
     const trimmedDescription = (() => {
       if (agentShortDescription && agentShortDescription.trim()) {
         return agentShortDescription.trim();
@@ -2667,7 +2680,9 @@ const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPre
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
               <Bot size={14} className="text-emerald-400" />
-              <span className="text-xs font-semibold uppercase text-emerald-300">{displayName}</span>
+              <span className="text-xs font-semibold uppercase text-emerald-300">
+                {derivedAgentName}
+              </span>
               <span className="text-xs text-emerald-200/80">thinking…</span>
               <span className="ml-auto flex gap-1">
                 <span
@@ -2694,7 +2709,7 @@ const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPre
           className="mx-auto mb-3 h-10 w-10 text-sky-300/80 sm:h-14 sm:w-14"
           aria-hidden="true"
         />
-        <h3 className="text-base font-semibold text-white sm:text-lg">{displayName}</h3>
+        <h3 className="text-base font-semibold text-white sm:text-lg">{derivedAgentName}</h3>
         {trimmedDescription ? (
           <p className="max-w-2xl text-sm leading-relaxed text-slate-300/85 sm:text-base">
             {trimmedDescription}
@@ -2822,6 +2837,33 @@ const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPre
               </div>
             );
           })}
+          {isStreaming && !pendingToolApproval ? (
+            <div className="px-1 pb-6 sm:px-3">
+              <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/80 px-4 py-4 shadow-[0_10px_28px_rgba(15,23,42,0.35)]">
+                <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+                  <Bot size={14} className="text-emerald-400" />
+                  <span className="text-xs font-semibold uppercase text-emerald-300">
+                    {derivedAgentName}
+                  </span>
+                  <span className="text-xs text-emerald-200/80">working…</span>
+                  <span className="ml-auto flex gap-1">
+                    <span
+                      className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                      style={{ animationDelay: '0ms' }}
+                    />
+                    <span
+                      className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                      style={{ animationDelay: '150ms' }}
+                    />
+                    <span
+                      className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                      style={{ animationDelay: '300ms' }}
+                    />
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
 

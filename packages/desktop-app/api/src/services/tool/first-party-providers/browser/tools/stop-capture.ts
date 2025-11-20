@@ -13,7 +13,7 @@ export class StopCaptureTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Finish a manual browser capture session started with 1p_browser_start_capture and return the artifact paths (capture directory, console logs, user actions, network requests, trace). Use 1p_browser_visual_analysis when you also need a fresh screenshot.';
+    return 'Finish a manual browser capture session started with 1p_browser_start_capture and return the artifact paths (capture directory, console logs, user actions, network requests, trace).';
   }
 
   get shortDescription(): string {

@@ -66,8 +66,8 @@ export class RemoteMcpSessionService {
     }
 
     const timestamp = new Date().toISOString();
-    const introUserEntry = {
-      role: 'user',
+    const introAssistantEntry = {
+      role: 'assistant',
       content: 'Connected via Remote MCP client.',
       timestamp,
       metadata: {
@@ -78,21 +78,8 @@ export class RemoteMcpSessionService {
       },
     };
 
-    const introAssistantEntry = {
-      role: 'assistant',
-      content: `Ready to help as ${agentName ?? agentId}.`,
-      timestamp,
-      metadata: {
-        provider: RemoteMcpSessionService.PROVIDER_ID,
-        mode: 'remote-mcp',
-        agentId,
-        sessionId,
-      },
-    };
-
     try {
-      const payload =
-        JSON.stringify(introUserEntry) + '\n' + JSON.stringify(introAssistantEntry) + '\n';
+      const payload = JSON.stringify(introAssistantEntry) + '\n';
       await fs.promises.appendFile(conversationLogPath, payload, 'utf-8');
     } catch (error) {
       console.warn('⚠️ [RemoteMcpSessionService] Failed to write intro messages:', error);

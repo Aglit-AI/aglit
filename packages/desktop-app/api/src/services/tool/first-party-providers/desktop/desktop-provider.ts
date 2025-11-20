@@ -290,6 +290,41 @@ export class DesktopProvider {
         screenId: args?.screenId,
       });
 
+      const desktopLabel =
+        (typeof metadata.desktopStreamLabel === 'string' &&
+        metadata.desktopStreamLabel.trim().length > 0
+          ? metadata.desktopStreamLabel.trim()
+          : 'Desktop Stream') ?? 'Desktop Stream';
+
+      if (agentId && sessionId) {
+        const displayCandidate =
+          metadata.display ??
+          metadata.displayId ??
+          metadata.screenId ??
+          (Array.isArray((metadata as any).desktopStreamDisplayIds) &&
+          (metadata as any).desktopStreamDisplayIds.length > 0
+            ? (metadata as any).desktopStreamDisplayIds[0]
+            : undefined) ??
+          args?.display ??
+          args?.displayId ??
+          args?.screenId;
+
+        await this.desktopService.ensureDesktopStreamStarted({
+          agentId,
+          sessionId,
+          streamId,
+          label: desktopLabel,
+          streamType: 'desktop',
+          captureTarget:
+            displayCandidate !== undefined
+              ? {
+                  type: 'display',
+                  displayId: displayCandidate,
+                }
+              : undefined,
+        });
+      }
+
       const annotatedResult: CallToolResult = {
         ...result,
         _meta: metadata,

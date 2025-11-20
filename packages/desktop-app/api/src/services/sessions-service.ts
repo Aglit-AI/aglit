@@ -25,6 +25,50 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
+const splitConcatenatedJson = (line: string): string[] => {
+  if (!line) {
+    return [];
+  }
+  const segments: string[] = [];
+  let depth = 0;
+  let inString = false;
+  let escapeNext = false;
+  let segmentStart = -1;
+
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (escapeNext) {
+      escapeNext = false;
+      continue;
+    }
+    if (char === '\\') {
+      escapeNext = true;
+      continue;
+    }
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) {
+      continue;
+    }
+    if (char === '{') {
+      if (depth === 0) {
+        segmentStart = index;
+      }
+      depth += 1;
+    } else if (char === '}') {
+      depth -= 1;
+      if (depth === 0 && segmentStart >= 0) {
+        segments.push(line.slice(segmentStart, index + 1));
+        segmentStart = -1;
+      }
+    }
+  }
+
+  return segments.length > 0 ? segments : [line];
+};
+
 type ExtractedLLMInfo = {
   provider: string;
   model?: string;
@@ -459,6 +503,7 @@ ${toolsList}
    * Load tool execution records from conversation.jsonl
    * (Legacy tool-use directory is no longer used - all tools are logged to conversation.jsonl)
    */
+
   private async loadToolExecutions(sessionPath: string): Promise<ToolExecutionRecord[]> {
     const executions: ToolExecutionRecord[] = [];
     const isBlankResult = (value: unknown): boolean => {
@@ -504,7 +549,6 @@ ${toolsList}
       }
     };
 
-    // Load tool executions from conversation.jsonl (all provider tools logged here)
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     if (!fs.existsSync(conversationLogPath)) {
       return executions;
@@ -512,16 +556,23 @@ ${toolsList}
 
     try {
       const content = fs.readFileSync(conversationLogPath, 'utf-8');
-      const lines = content
-        .trim()
-        .split('\n')
-        .filter(line => line.trim());
+      const normalizedLines = this.normalizeConversationLogLines(content);
       const indexById = new Map<string, number>();
 
-      for (const line of lines) {
-        try {
-          const entry: ConversationLogEntry = JSON.parse(line);
-          if (entry.role === 'tool') {
+      for (const rawLine of normalizedLines) {
+        const candidateSegments = splitConcatenatedJson(rawLine.trim());
+        for (const segment of candidateSegments) {
+          const trimmedSegment = segment.trim();
+          if (!trimmedSegment) {
+            continue;
+          }
+
+          try {
+            const entry: ConversationLogEntry = JSON.parse(trimmedSegment);
+            if (entry.role !== 'tool') {
+              continue;
+            }
+
             const entryMetadata = entry.metadata as Record<string, any> | undefined;
             const approvalStatus = entryMetadata?.approvalStatus as
               | 'pending'
@@ -529,7 +580,6 @@ ${toolsList}
               | 'rejected'
               | undefined;
             const provider = (entryMetadata?.provider || '').toLowerCase();
-            const isAglitSynthetic = provider === 'mcp';
             const toolRecord: ToolExecutionRecord = {
               id: entry.tool_use_id || `tool-${Date.now()}`,
               toolName: entry.tool_name || 'unknown',
@@ -569,21 +619,6 @@ ${toolsList}
                 const parsedToolData = JSON.parse(rawToolContent);
                 (toolRecord as any).fullToolData = parsedToolData;
 
-                // Debug logging for file tools
-                if (toolRecord.toolName?.includes('file')) {
-                  const beforeSnapshot =
-                    parsedToolData?.response?._meta?.assetEvent?.media?.metadata?.beforeSnapshot;
-                  const diffText =
-                    parsedToolData?.response?._meta?.assetEvent?.media?.metadata?.diffText;
-                  console.log(`[SessionsService] Loaded fullToolData for ${toolRecord.toolName}:`, {
-                    toolUseId: toolRecord.id,
-                    hasFullToolData: !!parsedToolData,
-                    hasBeforeSnapshot: !!beforeSnapshot,
-                    beforeSnapshotLength: beforeSnapshot?.length ?? 0,
-                    hasDiffText: !!diffText,
-                    diffTextLength: diffText?.length ?? 0,
-                  });
-                }
                 if (
                   (toolRecord.result === null ||
                     typeof toolRecord.result === 'undefined' ||
@@ -592,6 +627,7 @@ ${toolsList}
                 ) {
                   toolRecord.result = parsedToolData.response;
                 }
+
                 const responsePayload =
                   parsedToolData && typeof parsedToolData.response === 'object'
                     ? (parsedToolData.response as Record<string, any>)
@@ -639,8 +675,6 @@ ${toolsList}
                 if (executionId) {
                   indexById.set(executionId, existingIndex);
                 }
-
-                // No need to mutate pausedAction here – handled after executions are loaded
               }
             } else {
               executions.push(toolRecord);
@@ -648,9 +682,12 @@ ${toolsList}
                 indexById.set(executionId, executions.length - 1);
               }
             }
+          } catch (lineError) {
+            console.warn(
+              `⚠️  [SessionHistoryService] Failed to parse conversation log line:`,
+              lineError
+            );
           }
-        } catch (error) {
-          console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
         }
       }
     } catch (error) {
@@ -663,7 +700,6 @@ ${toolsList}
 
     return executions;
   }
-
   private loadLiveStreamSnapshots(
     sessionPath: string,
     agentId: string,
@@ -1075,6 +1111,38 @@ ${toolsList}
 
     // Final fallback: Use session ID
     return `Session ${sessionId.split('-').pop()}`;
+  }
+
+  /**
+   * Normalize conversation log content to tolerate legacy entries that embedded literal
+   * `\n{"role"...` separators instead of actual newline characters between JSON objects.
+   */
+  private normalizeConversationLogLines(rawContent: string): string[] {
+    if (!rawContent) {
+      return [];
+    }
+
+    const rawLines = rawContent.split(/\r?\n/);
+    const normalizedLines: string[] = [];
+
+    for (const rawLine of rawLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        continue;
+      }
+
+      if (trimmed.includes('\\n{"role"')) {
+        const fragments = trimmed
+          .split(/\\n(?={"role")/g)
+          .map(fragment => fragment.trim())
+          .filter(fragment => fragment.length > 0);
+        normalizedLines.push(...fragments);
+      } else {
+        normalizedLines.push(trimmed);
+      }
+    }
+
+    return normalizedLines;
   }
 
   /**
@@ -1535,7 +1603,7 @@ export function appendSessionContext(
 ): string | undefined {
   const trimmedContext = typeof context === 'string' ? context.trim() : '';
   if (!trimmedContext) {
-    return basePrompt === undefined ? undefined : basePrompt ?? undefined;
+    return basePrompt === undefined ? undefined : (basePrompt ?? undefined);
   }
 
   const contextBlock = `Session Context:\n${trimmedContext}`;

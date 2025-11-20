@@ -1,12 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import { ToolExecutionContext } from '../../tool-provider-types';
-import { BaseTool } from '../base-tool';
-import { BrowserService } from '../../../core/browser-service';
 import type { BrowserToolMetadata } from '../../../core/browser-service';
+import { BrowserService } from '../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../provider/utils/tool-event-service';
+import { ToolExecutionContext } from '../../tool-provider-types';
+import { BaseTool } from '../base-tool';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
@@ -154,10 +154,6 @@ export abstract class BaseBrowserTool extends BaseTool {
         }
       }
     }
-
-    lines.push(
-      'Need a visual snapshot? Run `1p_browser_visual_analysis` to capture one on demand.'
-    );
 
     return {
       message: lines.join('\n'),
