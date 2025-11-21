@@ -54,7 +54,9 @@ const setupBrowserService = async (): Promise<BrowserService> => {
   const agentManagementService = new AgentManagementService(
     null as any,
     storageManager,
-    toolApprovalService
+    toolApprovalService,
+    undefined,
+    undefined
   );
   await agentManagementService.initializeAsync();
   container.registerInstance('AgentManagementService', agentManagementService);

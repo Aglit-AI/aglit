@@ -1616,7 +1616,8 @@ async function initializeServices() {
         null as any,
         storageManager,
         toolApprovalService,
-        remoteAccessService
+        remoteAccessService,
+        systemSettingsService
       );
       await agentManagementService.initializeAsync();
       container.registerInstance('AgentManagementService', agentManagementService);

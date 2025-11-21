@@ -32,6 +32,7 @@ import {
   unregisterProviderInvocation,
 } from '../session/session-orchestrator-service';
 import type { SessionQueueService } from '../session/session-queue-service';
+import { SystemSettingsService } from '../system-settings-service';
 import { emitEventToSession } from './provider-invocation-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -68,6 +69,7 @@ export interface ExecuteInvocationHandlerDependencies {
   liveStreamStateService: StreamStateRepository;
   liveStreamEventStore: LiveStreamEventStore;
   sessionQueueService: SessionQueueService;
+  systemSettingsService?: SystemSettingsService;
 }
 
 export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDependencies) => {
@@ -85,11 +87,36 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
     // liveStreamStateService,
     // liveStreamEventStore,
     sessionQueueService,
+    systemSettingsService,
   } = deps;
 
   const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
   const queueProcessingSessions = new Set<string>();
+  let cachedSystemModel: string | null | undefined;
+
+  const getSystemDefaultModel = async (): Promise<string | null> => {
+    if (!systemSettingsService) {
+      return null;
+    }
+    if (cachedSystemModel !== undefined) {
+      return cachedSystemModel;
+    }
+    try {
+      const settings = await systemSettingsService.getSettings();
+      cachedSystemModel =
+        typeof settings.model === 'string' && settings.model.trim().length > 0
+          ? settings.model.trim()
+          : null;
+    } catch (error) {
+      console.warn(
+        '⚠️ [ProviderInvocationRouter] Failed to load system default model:',
+        error instanceof Error ? error.message : error
+      );
+      cachedSystemModel = null;
+    }
+    return cachedSystemModel;
+  };
 
   const broadcastQueueState = async (agentId: string, sessionId: string) => {
     try {
@@ -360,10 +387,18 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       // Provider/Model Precedence:
       const agentProvider = agentConfig?.provider as Provider | undefined;
       const agentModel = agentConfig?.model;
+      const systemDefaultModel = await getSystemDefaultModel();
 
       const effectiveProviderForAgent =
         provider || (agentConfig?.provider as Provider | undefined) || 'claude';
-      const effectiveModelForAgent = model || agentModel;
+      const effectiveModelForAgent: string | null =
+        model || agentModel || systemDefaultModel || null;
+
+      if (!agentModel && !model && systemDefaultModel) {
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using system default model for agent ${agentId}: ${systemDefaultModel}`
+        );
+      }
 
       if (agentProvider && agentProvider !== provider) {
         verboseLog(

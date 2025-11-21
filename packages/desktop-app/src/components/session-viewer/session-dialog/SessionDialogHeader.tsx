@@ -53,7 +53,10 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
   const headerContentGap = isPublicChat ? (showBackButton ? 'gap-3' : 'gap-2.5') : 'gap-3';
 
   return (
-    <header className={`border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding}`}>
+    <header
+      className={`border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding}`}
+      data-session-dialog-header="true"
+    >
       <div className="flex items-center justify-between gap-4">
         <div className={`flex items-center ${headerContentGap} min-w-0`}>
           {showBackButton ? (

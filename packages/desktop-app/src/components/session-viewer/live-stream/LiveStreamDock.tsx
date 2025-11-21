@@ -1,4 +1,4 @@
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
@@ -190,7 +190,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
         <div className={`relative ${maxHeightClass}`}>
           <div
             ref={scrollContainerRef}
-            className={`flex ${maxHeightClass} flex-col gap-3 overflow-y-auto pr-1 pb-5 pt-1`}
+            className={`flex ${maxHeightClass} flex-col gap-3 overflow-y-auto pr-1 pb-5 pt-3`}
           >
             {validStreams.map(card => {
               const streamId = card.streamId!;
