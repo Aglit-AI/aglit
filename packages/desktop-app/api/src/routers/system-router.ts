@@ -5,7 +5,7 @@ import {
   RemoteTwoFactorChallenge,
   StorageInterface,
 } from '@aglit-ai/types';
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import { BrowserWindow, shell } from 'electron';
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
@@ -524,6 +524,23 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         loggedIn: true,
         evidencePaths,
       };
+    }
+
+    try {
+      const geminiCliPath = PathManager.getGeminiCliPath();
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      execFileSync(nodeExecutable, [geminiCliPath, '--version'], { stdio: 'pipe' });
+      evidencePaths.push(`Bundled CLI: ${geminiCliPath}`);
+      console.log(`✅ [System] Gemini CLI is available at ${geminiCliPath}`);
+      return {
+        loggedIn: true,
+        evidencePaths,
+      };
+    } catch (error) {
+      console.log(
+        'ℹ️ [System] Bundled Gemini CLI not available yet:',
+        error instanceof Error ? error.message : error
+      );
     }
 
     // Check if gemini CLI is available (availability check)

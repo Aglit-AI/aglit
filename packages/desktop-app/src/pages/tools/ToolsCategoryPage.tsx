@@ -9,9 +9,7 @@ import type {
   Provider as SessionProvider,
 } from '@aglit-ai/types';
 import {
-  BUILDER_SHORTCUT_COPY,
-  type BuilderShortcutCopy,
-  type BuilderShortcutKey,
+  BUILDER_SHORTCUT_COPY
 } from '@aglit-ai/types/src/defaults/builder-copy';
 import {
   Code,
@@ -103,10 +101,10 @@ const TOOL_BUILDER_CONTEXT_IDS_BY_CATEGORY: Record<
 };
 
 const TOOL_BUILDER_LABEL_BY_CATEGORY: Record<'browser' | 'shell' | 'app' | 'mcps', string> = {
-  browser: 'Browser Tool Builder',
-  shell: 'Shell Tool Builder',
-  app: 'App Tool Builder',
-  mcps: 'MCP Tool Builder',
+  browser: 'Build',
+  shell: 'Build',
+  app: 'Build',
+  mcps: 'Build',
 };
 
 const generateSessionId = () => {

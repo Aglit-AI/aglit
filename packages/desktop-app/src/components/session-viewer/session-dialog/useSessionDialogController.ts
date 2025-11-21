@@ -4163,16 +4163,11 @@ export function useSessionDialogController({
   }, [resolvedAgent?.examplePhrases, resolvedAgent?.id]);
 
   const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
-    const filtered = filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
-    console.log('[SessionDialog] Filtered example phrases:', {
-      agentId: resolvedAgent?.id,
-      tagFilter: examplePhraseTagFilter,
-      inputCount: normalizedExamplePhrases.length,
-      outputCount: filtered.length,
-      phrases: filtered,
-    });
-    return filtered;
-  }, [normalizedExamplePhrases, examplePhraseTagFilter, resolvedAgent?.id]);
+    if (!examplePhraseTagFilter) {
+      return normalizedExamplePhrases;
+    }
+    return filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
+  }, [normalizedExamplePhrases, examplePhraseTagFilter]);
 
   const examplePhrases = useMemo(
     () => examplePhrasesToStrings(filteredExamplePhrases),

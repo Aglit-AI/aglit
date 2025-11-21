@@ -19,11 +19,13 @@ import { normalizeProviderInput } from '@aglit-ai/types';
 import {
   Clock,
   Copy,
+  DownloadCloud,
   MessageSquare,
   Plug,
   Plus,
   Search,
   Settings,
+  Share2,
   Shield,
   Sparkles,
   Trash2,
@@ -41,6 +43,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { Dialog } from '../../components/Dialog';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
 import api from '../../hooks/api';
@@ -71,9 +74,12 @@ import {
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
+import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';
+import { PublishModal } from './components/shared/PublishModal';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
 import { ConnectorsTab } from './components/tabs/ConnectorsTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
+import { PublishingTab } from './components/tabs/PublishingTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
@@ -393,6 +399,16 @@ interface ConnectorsTabContentProps {
 const ConnectorsTabContent = ({ item, onLaunchAgent }: ConnectorsTabContentProps) => (
   <ConnectorsTab item={item as any} onLaunchAgent={onLaunchAgent} />
 );
+
+interface PublishingTabContentProps {
+  onOpenPublishDialog: () => void;
+}
+
+const PublishingTabContent = ({ onOpenPublishDialog }: PublishingTabContentProps) => (
+  <PublishingTab onOpenPublishDialog={onOpenPublishDialog} />
+);
+
+type ExecutableTool = Pick<MCPTool, 'name'> & Partial<MCPTool>;
 
 // For the frontend, we'll use a different approach - let the shell handle path expansion
 // The AGLIT_AI_PATH environment variable will be set by the backend/Electron app
@@ -737,6 +753,7 @@ export function AgentsPage() {
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [isDefaultSyncing, setIsDefaultSyncing] = useState(false);
 
   // Derived state for save-related variables
   const saveLoading = saveStatus === 'saving';
@@ -806,9 +823,62 @@ export function AgentsPage() {
 
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
+  const [showImportDialog, setShowImportDialog] = useState(false);
+  const [importUrl, setImportUrl] = useState('');
 
   // Publish Dialog state - using useRemoteChatPublish hook
   const publishHook = useRemoteChatPublish({ agent: current ?? null });
+  const {
+    subscriptionTier: publishSubscriptionTier,
+    agent: publishAgent,
+    isPublished: isRemoteChatPublished,
+    domainStatus: publishDomainStatus,
+    statusMessage: publishStatusMessage,
+    progress: publishProgress,
+    publishError,
+    publicChatUrl,
+    handlePublish: triggerPublishDialog,
+    handleConfirmPublish,
+    handleClosePublishDialog,
+    handleCopyUrl,
+    handleOpenUrl,
+    copiedUrl,
+    handleUnpublish,
+    generatingApiKey,
+    generatedApiKey,
+    copiedGeneratedKey,
+    generateError,
+    handleGenerateApiKey,
+    handleCopyGeneratedKey,
+    chatPreferences,
+    requireApiKey,
+    handlePreferenceToggle,
+    isPreferenceDisabled,
+    chatConfigError,
+    isPublishDialogOpen,
+    confirmingPublish: isPublishConfirming,
+  } = publishHook;
+
+  const handleOpenPublishDialog = useCallback(() => {
+    if (!current) {
+      return;
+    }
+    triggerPublishDialog();
+  }, [current, triggerPublishDialog]);
+
+  const handleOpenImportDialog = useCallback(() => {
+    setShowImportDialog(true);
+  }, []);
+
+  const handleCloseImportDialog = useCallback(() => {
+    setShowImportDialog(false);
+    setImportUrl('');
+  }, []);
+
+  const handleImportSubmit = useCallback(() => {
+    toast.info('Agent import coming soon.');
+    handleCloseImportDialog();
+  }, [handleCloseImportDialog, toast]);
 
   // Enhance session state
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
@@ -1898,23 +1968,76 @@ export function AgentsPage() {
     [applyAgentBuilderSessionContext, current, fetchPreferredProvider, isSystemAgent, toast]
   );
 
+  const handleSyncDefaults = useCallback(async () => {
+    setIsDefaultSyncing(true);
+    try {
+      const response = await api.call<Response>({
+        method: 'GET',
+        path: '/agents/default-sync',
+        rawResponse: true,
+      });
+
+      if (!(response instanceof Response)) {
+        throw new Error('Unexpected response type');
+      }
+
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(text || 'Failed to generate defaults package');
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') || '';
+      const filenameMatch = disposition.match(/filename\*?=(?:UTF-8'')?("?)([^";]+)\1/i);
+      let filename = `aglit-defaults-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
+      if (filenameMatch) {
+        try {
+          filename = decodeURIComponent(filenameMatch[2]);
+        } catch {
+          filename = filenameMatch[2];
+        }
+      }
+
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      toast.success('Exported defaults package.');
+    } catch (error) {
+      console.error('❌ [AgentsPage] Failed to export defaults:', error);
+      const message =
+        error instanceof Error && error.message ? error.message : 'Failed to export defaults.';
+      toast.error(message);
+    } finally {
+      setIsDefaultSyncing(false);
+    }
+  }, [toast]);
+
   const handleTestTool = useCallback((tool: MCPTool) => {
     openToolTestModal(tool);
   }, []);
 
   const handleExecuteTool = useCallback(
     async (
-      tool: MCPTool,
+      tool: ExecutableTool,
       parameters: Record<string, any>,
       browserProfileId?: string,
       containerProfileId?: string
     ) => {
       try {
         const agentId = current?.id || 'default';
+        const toolIdentifier = (tool.id || tool.name || '').trim();
+        if (!toolIdentifier) {
+          throw new Error('Tool identifier is missing.');
+        }
 
         const body: any = {
           params: {
-            name: tool.id,
+            name: toolIdentifier,
             arguments: parameters,
           },
         };
@@ -1990,7 +2113,7 @@ export function AgentsPage() {
 
     const isPublished = currentAgentStatus?.remotePublicChatEnabled;
 
-    return [
+    const baseActions: ActionConfig[] = [
       {
         id: 'launch',
         label: 'Launch',
@@ -1998,10 +2121,7 @@ export function AgentsPage() {
         size: 'md',
         icon: <Sparkles size={16} />,
         onClick: () => handleLaunchAgent(current.id, launchPhrases[0]),
-        disabled: isSystemAgent,
-        tooltip: isSystemAgent
-          ? 'System agents cannot be launched directly'
-          : 'Start a new session with this agent',
+        tooltip: 'Start a new session with this agent',
         dropdownActions: launchPhrases.map(phrase => ({
           id: `launch-${phrase}`,
           label: phrase,
@@ -2028,6 +2148,16 @@ export function AgentsPage() {
         })),
       },
     ];
+    baseActions.push({
+      id: 'sync-defaults',
+      label: isDefaultSyncing ? 'Syncing...' : 'Sync defaults',
+      variant: 'secondary',
+      size: 'md',
+      icon: <DownloadCloud size={16} />,
+      onClick: handleSyncDefaults,
+      loading: isDefaultSyncing,
+    });
+    return baseActions;
   }, [
     current,
     handleLaunchAgent,
@@ -2036,6 +2166,8 @@ export function AgentsPage() {
     builderUpdateExamplePhrases,
     isSystemAgent,
     currentAgentStatus,
+    handleSyncDefaults,
+    isDefaultSyncing,
   ]);
 
   // Footer actions configuration
@@ -2132,6 +2264,15 @@ export function AgentsPage() {
         },
       },
       {
+        id: 'publishing',
+        label: 'Publishing',
+        icon: <Share2 size={16} />,
+        component: PublishingTabContent,
+        additionalProps: {
+          onOpenPublishDialog: handleOpenPublishDialog,
+        },
+      },
+      {
         id: 'security',
         label: 'Security',
         icon: <Shield size={16} />,
@@ -2195,6 +2336,7 @@ export function AgentsPage() {
       securitySaveStatus,
       connectorsOnline,
       renderTabOnlineIndicator,
+      handleOpenPublishDialog,
     ]
   );
 
@@ -2264,31 +2406,36 @@ export function AgentsPage() {
         <div className="flex flex-col h-full flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
           {/* Header */}
           <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between gap-3 mb-3">
               <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
                 Agents
               </div>
-              <GradientButton
-                onClick={() => {
-                  const defaultName = generateDefaultAgentName();
-                  createAgentMutation.mutate(
-                    {
-                      name: defaultName,
-                      systemPrompt: 'You are a helpful AI assistant.',
-                      toolIds: [],
-                    },
-                    {
-                      onSuccess: newAgent => {
-                        upsertAgentFromConfig(newAgent);
-                        setCurrentAgent(newAgent.id);
+              <div className="flex items-center gap-2">
+                <GradientButton
+                  onClick={() => {
+                    const defaultName = generateDefaultAgentName();
+                    createAgentMutation.mutate(
+                      {
+                        name: defaultName,
+                        systemPrompt: 'You are a helpful AI assistant.',
+                        toolIds: [],
                       },
-                    }
-                  );
-                }}
-                variant="primary-light"
-              >
-                <Plus size={16} /> Create
-              </GradientButton>
+                      {
+                        onSuccess: newAgent => {
+                          upsertAgentFromConfig(newAgent);
+                          setCurrentAgent(newAgent.id);
+                        },
+                      }
+                    );
+                  }}
+                  variant="primary-light"
+                >
+                  <Plus size={16} /> Create
+                </GradientButton>
+                <GradientButton variant="secondary" onClick={handleOpenImportDialog}>
+                  <DownloadCloud size={16} /> Import
+                </GradientButton>
+              </div>
             </div>
             <div className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
               Create and manage AI agents with custom tools and configurations
@@ -2484,6 +2631,86 @@ export function AgentsPage() {
           examplePhraseTagFilter={enhanceExampleTagFilter || undefined}
         />
       )}
+
+      {/* Import Agent Dialog */}
+      <Dialog
+        isOpen={showImportDialog}
+        onClose={handleCloseImportDialog}
+        title="Import Agent"
+        maxWidth="lg"
+      >
+        <div className="space-y-4 text-slate-200">
+          <p className="text-sm text-slate-300">
+            Paste a download URL to import one or more agents. This is a placeholder dialog until
+            importing is fully implemented.
+          </p>
+          <div className="space-y-2">
+            <label htmlFor="import-url" className="text-xs uppercase tracking-wide text-slate-400">
+              Agent download URL
+            </label>
+            <input
+              id="import-url"
+              type="url"
+              value={importUrl}
+              onChange={event => setImportUrl(event.target.value)}
+              placeholder="https://example.com/my-agent.zip"
+              className="w-full rounded-lg border border-slate-700/70 bg-slate-900/50 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleCloseImportDialog}
+              className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70"
+            >
+              Cancel
+            </button>
+            <GradientButton
+              variant="primary"
+              onClick={handleImportSubmit}
+              disabled={!importUrl.trim()}
+            >
+              <DownloadCloud size={16} />
+              Import
+            </GradientButton>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Publish Modal */}
+      <PublishModal
+        isOpen={isPublishDialogOpen}
+        onClose={handleClosePublishDialog}
+        onConfirm={handleConfirmPublish}
+        confirming={isPublishConfirming}
+        status={publishDomainStatus}
+        statusMessage={publishStatusMessage}
+        progress={publishProgress}
+        errorMessage={publishError}
+        agentName={publishAgent?.name?.trim() ?? null}
+        isPublished={isRemoteChatPublished}
+        publicChatUrl={publicChatUrl}
+        onCopyUrl={handleCopyUrl}
+        onOpenUrl={handleOpenUrl}
+        copiedUrl={copiedUrl}
+        onUnpublish={handleUnpublish}
+      >
+        <PublishConfiguratorDialog
+          isPublished={isRemoteChatPublished}
+          subscriptionTier={publishSubscriptionTier}
+          generatingApiKey={generatingApiKey}
+          generatedApiKey={generatedApiKey}
+          copiedGeneratedKey={copiedGeneratedKey}
+          generateError={generateError}
+          onGenerateApiKey={handleGenerateApiKey}
+          onCopyGeneratedKey={handleCopyGeneratedKey}
+          chatPreferences={chatPreferences}
+          requireApiKey={requireApiKey}
+          onTogglePreference={handlePreferenceToggle}
+          isPreferenceDisabled={isPreferenceDisabled}
+          chatConfigError={chatConfigError}
+        />
+      </PublishModal>
 
       {/* Tool Test Modal */}
       <ToolTestModal

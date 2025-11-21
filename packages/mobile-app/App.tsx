@@ -2047,6 +2047,7 @@ true;
     queueActiveChat({
       agentId: ROOT_AGENT_ID,
       title: ROOT_AGENT_NAME,
+      examplePhraseFilter: 'help',
     });
   }, [queueActiveChat]);
 

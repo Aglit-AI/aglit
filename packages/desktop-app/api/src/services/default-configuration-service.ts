@@ -1,32 +1,15 @@
-import {
-  MANAGED_AGENT_PROFILES,
-  MANAGED_BROWSER_PROFILES,
-  MANAGED_CONTAINER_PROFILES,
-} from '@aglit-ai/types';
-
-// Add other default imports here
+import { AgentSyncService, type DefaultAssetType } from './default/agent-sync-service';
 
 export class DefaultConfigurationService {
   static getDefaults(type: 'agents' | 'browsers' | 'containers' | 'tools'): any[] {
-    switch (type) {
-      case 'agents':
-        return [...MANAGED_AGENT_PROFILES];
-      case 'browsers':
-        return [...MANAGED_BROWSER_PROFILES];
-      case 'containers':
-        return [...MANAGED_CONTAINER_PROFILES];
-      // Add other default types here
-      default:
-        return [];
-    }
+    return AgentSyncService.getManagedDefaults(type as DefaultAssetType);
   }
 
   static getDefaultById(
     type: 'agents' | 'browsers' | 'containers' | 'tools',
     id: string
   ): any | null {
-    const defaults = this.getDefaults(type);
-    return defaults.find((item: any) => item.id === id) ?? null;
+    return AgentSyncService.getManagedDefaultById(type as DefaultAssetType, id);
   }
 
   static initializeDefaults() {

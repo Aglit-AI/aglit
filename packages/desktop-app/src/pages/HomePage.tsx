@@ -9,6 +9,7 @@ import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { getAssetPath } from '@/utils/assets';
 import {
   ExamplePhraseWithTags,
+  filterExamplePhrasesByTags,
   normalizeExamplePhrase,
   normalizeExamplePhraseList,
 } from '@/utils/examplePhraseUtils';
@@ -43,34 +44,46 @@ interface HomePageProps {
 }
 
 // Carousel component for example phrases - Memoized to prevent unnecessary re-renders
+type LaunchOptions = {
+  examplePhraseTagFilter?: string | string[] | null;
+};
+
 const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
   phrases,
-  agentId,
-  agentName,
   onPhraseClick,
   variant = 'default',
 }: {
   phrases?: ExamplePhraseWithTags[];
-  agentId: string;
-  agentName: string;
-  onPhraseClick: (agentId: string, phrase: AgentExamplePhrase) => void;
+  onPhraseClick?: (phrase: AgentExamplePhrase) => void;
   variant?: 'default' | 'hero';
 }) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isVisible, setIsVisible] = useState(true);
 
   useEffect(() => {
+    // Reset carousel to the start when the phrase list changes
+    setCurrentIndex(0);
+    setIsVisible(true);
+  }, [phrases]);
+
+  useEffect(() => {
     if (!phrases || phrases.length <= 1) return;
 
+    let visibilityTimeout: ReturnType<typeof setTimeout> | null = null;
     const interval = setInterval(() => {
       setIsVisible(false);
-      setTimeout(() => {
+      visibilityTimeout = setTimeout(() => {
         setCurrentIndex(prev => (prev + 1) % phrases.length);
         setIsVisible(true);
       }, 400);
     }, 8000);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      if (visibilityTimeout) {
+        clearTimeout(visibilityTimeout);
+      }
+    };
   }, [phrases]);
 
   if (!phrases || phrases.length === 0) return null;
@@ -101,8 +114,8 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
       <button
         type="button"
         onClick={() => {
-          if (currentPhrase && currentPhrase.phrase) {
-            onPhraseClick(agentId, currentPhrase);
+          if (currentPhrase && currentPhrase.phrase && onPhraseClick) {
+            onPhraseClick(currentPhrase);
           }
         }}
         className={`${textClasses} focus:outline-none transition-colors duration-300`}
@@ -119,11 +132,19 @@ const AgentCard = memo(function AgentCard({
   onLaunchAgent,
   onNavigateToAgent,
   onPhraseClick,
+  examplePhraseTagFilter,
+  examplePhraseVariant = 'default',
 }: {
   agent: Agent;
-  onLaunchAgent: (agentId: string, examplePhrase?: AgentExamplePhrase | string) => void;
+  onLaunchAgent: (
+    agentId: string,
+    examplePhrase?: AgentExamplePhrase | string,
+    options?: LaunchOptions
+  ) => void;
   onNavigateToAgent: (agentId: string) => void;
-  onPhraseClick: (agentId: string, phrase: AgentExamplePhrase) => void;
+  onPhraseClick: (agentId: string, phrase: AgentExamplePhrase, options?: LaunchOptions) => void;
+  examplePhraseTagFilter?: string | string[] | null;
+  examplePhraseVariant?: 'default' | 'hero';
 }) {
   const initials = (agent.name || 'Agent')
     .split(' ')
@@ -141,7 +162,26 @@ const AgentCard = memo(function AgentCard({
     [agent.examplePhrases]
   );
 
-  const carouselPhrases = useMemo(() => normalizedExamplePhrases, [normalizedExamplePhrases]);
+  const launchOptions = useMemo<LaunchOptions | undefined>(() => {
+    if (typeof examplePhraseTagFilter === 'undefined') {
+      return undefined;
+    }
+    return { examplePhraseTagFilter };
+  }, [examplePhraseTagFilter]);
+
+  const carouselPhrases = useMemo(() => {
+    if (!examplePhraseTagFilter) {
+      return normalizedExamplePhrases;
+    }
+    return filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
+  }, [examplePhraseTagFilter, normalizedExamplePhrases]);
+
+  const handleCardPhraseClick = useCallback(
+    (phrase: AgentExamplePhrase) => {
+      onPhraseClick(agent.id, phrase, launchOptions);
+    },
+    [agent.id, launchOptions, onPhraseClick]
+  );
 
   return (
     <article
@@ -178,9 +218,8 @@ const AgentCard = memo(function AgentCard({
             {/* Example phrase carousel */}
             <ExamplePhraseCarousel
               phrases={carouselPhrases}
-              agentId={agent.id}
-              agentName={agent.name || 'Agent'}
-              onPhraseClick={onPhraseClick}
+              onPhraseClick={handleCardPhraseClick}
+              variant={examplePhraseVariant}
             />
           </div>
         </div>
@@ -193,7 +232,7 @@ const AgentCard = memo(function AgentCard({
         <div className="flex">
           <button
             type="button"
-            onClick={() => onLaunchAgent(agent.id)}
+            onClick={() => onLaunchAgent(agent.id, undefined, launchOptions)}
             className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300"
           >
             <Sparkles size={14} />
@@ -485,10 +524,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [applyRootAgentContext, consumeNavigation, pendingNavigation]);
 
   const handleLaunchAgent = useCallback(
-    async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
+    async (
+      agentId: string,
+      examplePhrase?: AgentExamplePhrase | string,
+      options?: LaunchOptions
+    ) => {
       const phraseObject = normalizeExamplePhrase(examplePhrase);
       const starterMessage = phraseObject?.phrase || '';
       const shouldAutoLaunch = Boolean(starterMessage);
+
+      if (options && 'examplePhraseTagFilter' in options) {
+        setSessionExampleTagFilter(options.examplePhraseTagFilter ?? null);
+      } else if (agentId !== AGLIT_ASSISTANT_ID) {
+        setSessionExampleTagFilter(null);
+      }
 
       try {
         // Fetch provider BEFORE opening dialog to ensure correct provider is used
@@ -533,17 +582,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   const handlePhraseClick = useCallback(
-    (agentId: string, phrase: AgentExamplePhrase) => {
-      try {
-        handleLaunchAgent(agentId, phrase);
-      } catch (error) {
+    (agentId: string, phrase: AgentExamplePhrase, options?: LaunchOptions) => {
+      void handleLaunchAgent(agentId, phrase, options).catch(error => {
         console.error('Failed to handle phrase click:', error);
-      }
+      });
     },
     [handleLaunchAgent]
   );
   const handleOpenAssistant = useCallback(() => {
-    void handleLaunchAgent(AGLIT_ASSISTANT_ID);
+    setSessionContext(null);
+    void handleLaunchAgent(AGLIT_ASSISTANT_ID, undefined, { examplePhraseTagFilter: 'help' });
   }, [handleLaunchAgent]);
 
   const handleNavigateToAgent = useCallback(
@@ -734,6 +782,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                       onLaunchAgent={handleLaunchAgent}
                       onNavigateToAgent={handleNavigateToAgent}
                       onPhraseClick={handlePhraseClick}
+                      examplePhraseTagFilter={
+                        agent.id === AGLIT_ASSISTANT_ID ? ('hero' as const) : undefined
+                      }
+                      examplePhraseVariant={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : 'default'}
                     />
                   ))
                 )}

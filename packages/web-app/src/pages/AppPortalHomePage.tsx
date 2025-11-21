@@ -172,7 +172,9 @@ export function AppPortalHomePage() {
   }, []);
 
   const openRootAgentChat = useCallback(() => {
-    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(ROOT_AGENT_ID)}`;
+    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(ROOT_AGENT_ID, {
+      examplePhraseFilter: 'help',
+    })}`;
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
 

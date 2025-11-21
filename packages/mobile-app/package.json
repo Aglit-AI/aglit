@@ -11,7 +11,7 @@
     "dev:go": "node ./scripts/start-expo.js --expo-go",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "ios:device": "node ./scripts/run-ios-device.js",
+    "ios:device": "(nvm use || true) && node ./scripts/run-ios-device.js",
     "ios:device:native": "expo run:ios --device",
     "web": "expo start --web",
     "deploy": "node scripts/deploy-ios.js",

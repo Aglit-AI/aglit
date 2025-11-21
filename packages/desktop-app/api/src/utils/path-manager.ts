@@ -310,6 +310,9 @@ export class PathManager {
     const candidatePaths = [
       path.join(userDataPath, 'provider-modules', 'gemini', 'cli.js'),
       path.join(userDataPath, 'provider-modules', 'gemini', 'bin', 'gemini'),
+      path.join(userDataPath, 'provider-modules', 'gemini', 'dist', 'index.js'),
+      path.join(userDataPath, 'provider-modules', 'gemini', 'dist', 'cli.js'),
+      path.join(userDataPath, 'provider-modules', 'gemini', 'index.js'),
     ];
 
     for (const candidatePath of candidatePaths) {

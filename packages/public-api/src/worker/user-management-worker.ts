@@ -95,6 +95,10 @@ type UserTunnelRecord = {
 
 const MAX_TUNNEL_PROXY_ATTEMPTS = 5;
 const TUNNEL_PROXY_RETRY_DELAY_MS = 1000;
+const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
+const AGENT_ARCHIVE_MAX_BYTES = 25 * 1024 * 1024; // 25 MB limit for KV
+const DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE = 'application/zip';
+const AGENT_FILENAME_HEADER = 'x-aglit-agent-filename';
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -133,6 +137,13 @@ type ProxyRequestFactory = (tunnelUrl: string) => { url: string; init: RequestIn
 type ProxyAttemptResult =
   | { ok: true; status: number; data: unknown }
   | { ok: false; reason: 'missing' | 'disabled' | 'invalid' | 'network'; details: string };
+
+type AgentArchiveMetadata = {
+  contentType?: string;
+  uploadedAt: string;
+  size: number;
+  filename?: string;
+};
 
 const proxyDesktopWithRetries = async (
   c: WorkerContext,
@@ -374,6 +385,36 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 // =============================================================================
 // USER MANAGEMENT ROUTES
 // =============================================================================
+
+const buildAgentArchiveKey = (userId: string, agentId: string): string =>
+  `${AGENT_ARCHIVE_PREFIX}${userId}:${agentId}`;
+
+const sanitizeFilename = (filename: string | undefined | null, fallback: string): string => {
+  const trimmed = typeof filename === 'string' ? filename.trim() : '';
+  if (!trimmed) {
+    return fallback;
+  }
+  const withoutDangerousChars = trimmed.replace(/["\\]/g, '').replace(/[\r\n]/g, '');
+  if (!withoutDangerousChars) {
+    return fallback;
+  }
+  return withoutDangerousChars.slice(0, 180);
+};
+
+const resolveRequestedUserId = (
+  requestedUserId: string | undefined,
+  authenticatedUser: AuthenticatedContextUser | undefined
+): { userId: string } | null => {
+  if (!authenticatedUser?.id) {
+    return null;
+  }
+
+  if (requestedUserId && requestedUserId !== 'me' && requestedUserId !== authenticatedUser.id) {
+    return null;
+  }
+
+  return { userId: authenticatedUser.id };
+};
 
 // POST /create-with-oauth - Create user with Google OAuth
 app.post('/create-with-oauth', async c => {
@@ -929,6 +970,230 @@ app.post('/me/logout', requireAuth, async c => {
     return c.json({ success: true });
   } catch (error) {
     console.error('Logout error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+// =============================================================================
+// AGENT ARCHIVE ROUTES (PUBLISH / DELETE / DOWNLOAD)
+// =============================================================================
+
+app.put('/:userId/agents/:agentId', requireAuth, async c => {
+  try {
+    const routeUserId = c.req.param('userId');
+    const routeAgentId = c.req.param('agentId');
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
+    if (!resolvedUser) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'You are not authorized to modify resources for this user.',
+        },
+        403
+      );
+    }
+
+    const agentId = routeAgentId?.trim();
+    if (!agentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Agent identifier is required.',
+        },
+        400
+      );
+    }
+
+    const declaredLengthHeader = c.req.header('content-length');
+    if (declaredLengthHeader) {
+      const declaredBytes = Number.parseInt(declaredLengthHeader, 10);
+      if (!Number.isNaN(declaredBytes) && declaredBytes > AGENT_ARCHIVE_MAX_BYTES) {
+        return c.json(
+          {
+            error: 'Payload Too Large',
+            message: `Agent archive exceeds the ${AGENT_ARCHIVE_MAX_BYTES / (1024 * 1024)}MB limit.`,
+          },
+          413
+        );
+      }
+    }
+
+    const archiveBuffer = await c.req.arrayBuffer();
+    if (!archiveBuffer || archiveBuffer.byteLength === 0) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'A non-empty agent archive is required.',
+        },
+        400
+      );
+    }
+
+    if (archiveBuffer.byteLength > AGENT_ARCHIVE_MAX_BYTES) {
+      return c.json(
+        {
+          error: 'Payload Too Large',
+          message: `Agent archive exceeds the ${AGENT_ARCHIVE_MAX_BYTES / (1024 * 1024)}MB limit.`,
+        },
+        413
+      );
+    }
+
+    const filenameHeader =
+      c.req.header(AGENT_FILENAME_HEADER) ?? c.req.header(AGENT_FILENAME_HEADER.toUpperCase());
+    const resolvedFilename = sanitizeFilename(
+      filenameHeader,
+      `${agentId}${agentId.endsWith('.zip') ? '' : '.zip'}`
+    );
+
+    const metadata: AgentArchiveMetadata = {
+      contentType: c.req.header('content-type') || DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE,
+      uploadedAt: new Date().toISOString(),
+      size: archiveBuffer.byteLength,
+      filename: resolvedFilename,
+    };
+
+    await c.env.USER_REGISTRY.put(buildAgentArchiveKey(resolvedUser.userId, agentId), archiveBuffer, {
+      metadata,
+    });
+
+    return c.json({
+      success: true,
+      message: 'Agent archive uploaded successfully.',
+      userId: resolvedUser.userId,
+      agentId,
+      bytesStored: archiveBuffer.byteLength,
+      uploadedAt: metadata.uploadedAt,
+    });
+  } catch (error) {
+    console.error('Publish agent archive error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+app.get('/:userId/agents/:agentId', requireAuth, async c => {
+  try {
+    const routeUserId = c.req.param('userId');
+    const routeAgentId = c.req.param('agentId');
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
+
+    if (!resolvedUser) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'You are not authorized to access resources for this user.',
+        },
+        403
+      );
+    }
+
+    const agentId = routeAgentId?.trim();
+    if (!agentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Agent identifier is required.',
+        },
+        400
+      );
+    }
+
+    const stored = await c.env.USER_REGISTRY.getWithMetadata<AgentArchiveMetadata>(
+      buildAgentArchiveKey(resolvedUser.userId, agentId),
+      'arrayBuffer'
+    );
+
+    if (!stored || !stored.value) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: 'No published agent archive is available for this identifier.',
+        },
+        404
+      );
+    }
+
+    const metadata = stored.metadata ?? null;
+    const headers = new Headers();
+    headers.set('Content-Type', metadata?.contentType || DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE);
+    headers.set('Content-Length', `${stored.value.byteLength}`);
+    headers.set(
+      'Content-Disposition',
+      `attachment; filename="${sanitizeFilename(metadata?.filename, `${agentId}.zip`)}"`
+    );
+    headers.set('Cache-Control', 'private, max-age=0, must-revalidate');
+
+    Object.entries(SECURITY_HEADERS).forEach(([key, value]) => headers.set(key, value));
+
+    return new Response(stored.value, {
+      status: 200,
+      headers,
+    });
+  } catch (error) {
+    console.error('Download agent archive error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+app.delete('/:userId/agents/:agentId', requireAuth, async c => {
+  try {
+    const routeUserId = c.req.param('userId');
+    const routeAgentId = c.req.param('agentId');
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
+
+    if (!resolvedUser) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'You are not authorized to modify resources for this user.',
+        },
+        403
+      );
+    }
+
+    const agentId = routeAgentId?.trim();
+    if (!agentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Agent identifier is required.',
+        },
+        400
+      );
+    }
+
+    await c.env.USER_REGISTRY.delete(buildAgentArchiveKey(resolvedUser.userId, agentId));
+
+    return c.json({
+      success: true,
+      message: 'Agent archive deleted (if it existed).',
+      userId: resolvedUser.userId,
+      agentId,
+    });
+  } catch (error) {
+    console.error('Delete agent archive error:', error);
     return c.json(
       {
         error: 'Internal Server Error',

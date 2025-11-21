@@ -70,6 +70,7 @@ export function DetailHeader({
               {actions.map(action => (
                 <GradientButton
                   key={action.id}
+                  title={action.tooltip}
                   onClick={action.onClick}
                   disabled={action.disabled || action.loading}
                   variant={action.variant || 'secondary'}
