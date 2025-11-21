@@ -8,7 +8,7 @@
 import {
   SubdomainRegistration,
   SubdomainRegistrationRequest,
-  SubdomainUnregistrationRequest
+  SubdomainUnregistrationRequest,
 } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
@@ -37,14 +37,13 @@ type Variables = {
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-
 // Initialize services middleware
 app.use('*', async (c, next) => {
   const storage = new CloudflareKVStorage({
     namespace: 'SUBDOMAIN_REGISTRY',
     accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
     apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
-    kv: c.env.SUBDOMAIN_REGISTRY
+    kv: c.env.SUBDOMAIN_REGISTRY,
   });
   const managementService = new SubdomainManagementService(storage);
   // const userService = new UserInformationService(c.env.USER_REGISTRY); // Temporarily disabled
@@ -58,50 +57,55 @@ app.use('*', async (c, next) => {
 // Routes
 
 // POST /register - Register a new subdomain
-app.post('/register', async (c) => {
+app.post('/register', async c => {
   try {
     const managementService = c.get('managementService');
-    const requestData = await c.req.json() as SubdomainRegistrationRequest;
+    const requestData = (await c.req.json()) as SubdomainRegistrationRequest;
     const result = await managementService.register(requestData);
     return c.json(result, result.success ? 200 : 400);
   } catch (error) {
     console.error('Register subdomain error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
-
 // POST /unregister - Unregister a subdomain
-app.post('/unregister', async (c) => {
+app.post('/unregister', async c => {
   try {
     const managementService = c.get('managementService');
-    const requestData = await c.req.json() as SubdomainUnregistrationRequest;
+    const requestData = (await c.req.json()) as SubdomainUnregistrationRequest;
     const result = await managementService.unregister(requestData);
     return c.json(result, result.success ? 200 : 400);
   } catch (error) {
     console.error('Unregister subdomain error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // GET /health - Health check
-app.get('/health', async (c) => {
+app.get('/health', async c => {
   return c.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
     service: 'subdomain-management',
-    version: '1.0.0'
+    version: '1.0.0',
   });
 });
 
 // Subdomain proxy handler - catch all other routes for subdomain access
-app.get('*', async (c) => {
+app.get('*', async c => {
   const hostname = new URL(c.req.url).hostname;
 
   // Extract subdomain hash from hostname
@@ -109,11 +113,14 @@ app.get('*', async (c) => {
   if (hostname.endsWith('.aglit.ai')) {
     subdomainHash = hostname.replace('.aglit.ai', '');
   } else {
-    return c.json({
-      error: 'Invalid domain',
-      hostname,
-      allowedDomains: ['*.aglit.ai']
-    }, 400);
+    return c.json(
+      {
+        error: 'Invalid domain',
+        hostname,
+        allowedDomains: ['*.aglit.ai'],
+      },
+      400
+    );
   }
 
   // Check if subdomain exists and is active
@@ -123,19 +130,25 @@ app.get('*', async (c) => {
       namespace: 'SUBDOMAIN_REGISTRY',
       accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
       apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
-      kv: c.env.SUBDOMAIN_REGISTRY
+      kv: c.env.SUBDOMAIN_REGISTRY,
     });
-    const registration = await storage.get<SubdomainRegistration>('subdomain-registry', `${subdomainHash}`);
+    const registration = await storage.get<SubdomainRegistration>(
+      'subdomain-registry',
+      `${subdomainHash}`
+    );
 
     if (!registration || registration.status !== 'active') {
-      return c.json({
-        error: 'Subdomain not found or inactive',
-        subdomainHash,
-        status: registration?.status || 'not_found',
-        message: registration ?
-          `Subdomain status: ${registration.status}` :
-          'Subdomain not registered'
-      }, 404);
+      return c.json(
+        {
+          error: 'Subdomain not found or inactive',
+          subdomainHash,
+          status: registration?.status || 'not_found',
+          message: registration
+            ? `Subdomain status: ${registration.status}`
+            : 'Subdomain not registered',
+        },
+        404
+      );
     }
 
     // Return agent access portal page
@@ -165,33 +178,41 @@ app.get('*', async (c) => {
     `;
 
     return c.html(html);
-
   } catch (error) {
     console.error('Subdomain lookup error:', error);
-    return c.json({
-      error: 'Failed to verify subdomain',
-      subdomainHash,
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Failed to verify subdomain',
+        subdomainHash,
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // 404 handler
-app.notFound((c) => {
-  return c.json({
-    error: 'Not found',
-    path: c.req.path,
-    method: c.req.method
-  }, 404);
+app.notFound(c => {
+  return c.json(
+    {
+      error: 'Not found',
+      path: c.req.path,
+      method: c.req.method,
+    },
+    404
+  );
 });
 
 // Error handler
 app.onError((err, c) => {
   console.error('Hono error:', err);
-  return c.json({
-    error: 'Internal Server Error',
-    message: err.message
-  }, 500);
+  return c.json(
+    {
+      error: 'Internal Server Error',
+      message: err.message,
+    },
+    500
+  );
 });
 
 export default app;

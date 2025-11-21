@@ -1,8 +1,8 @@
 /**
  * Agents Sidebar - Slide-out panel showing user's agents
  */
-
 import { useEffect, useState } from 'react';
+
 import { API_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
@@ -122,10 +122,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
             <BotIcon className="w-5 h-5 text-blue-400" />
             <h2 className="text-xl font-bold text-white">Your Agents</h2>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-800 rounded-lg transition-colors"
-          >
+          <button onClick={onClose} className="p-2 hover:bg-gray-800 rounded-lg transition-colors">
             <X className="w-5 h-5 text-gray-400" />
           </button>
         </div>
@@ -157,7 +154,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
             </div>
           ) : (
             <div className="space-y-3">
-              {agents.map((agent) => (
+              {agents.map(agent => (
                 <button
                   key={agent.id}
                   onClick={() => handleAgentClick(agent)}

@@ -52,7 +52,7 @@ export interface Chat {
   parentChatId?: string; // Reference to parent chat if this is a delegated chat
   // Agent versioning fields
   agentVersion?: string; // Track which agent version was used for this chat
-  // Evaluation fields  
+  // Evaluation fields
   evaluationId?: string; // If this chat is part of an evaluation run
   evaluationPromptId?: string; // Specific prompt being evaluated
   evaluationStatus?: 'pending' | 'success' | 'failure' | 'timeout'; // Current evaluation status

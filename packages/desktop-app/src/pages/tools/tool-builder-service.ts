@@ -317,9 +317,7 @@ const mapBuiltinTool = (tool: any): ToolListItem => {
   };
 };
 
-const toolToFormState = (
-  tool: ToolListItem
-): { form: ToolFormState; meta: ToolMetaInfo } => {
+const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolMetaInfo } => {
   const body: any = tool.body || {};
   const form: ToolFormState = {
     id: tool.isDraft ? null : tool.id,

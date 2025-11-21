@@ -8,9 +8,17 @@ interface DetailSectionCardProps {
   headerRight?: React.ReactNode;
 }
 
-export function DetailSectionCard({ title, description, children, className, headerRight }: DetailSectionCardProps) {
+export function DetailSectionCard({
+  title,
+  description,
+  children,
+  className,
+  headerRight,
+}: DetailSectionCardProps) {
   return (
-    <section className={`rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700 ${className || ''}`}>
+    <section
+      className={`rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700 ${className || ''}`}
+    >
       <div className="flex items-start justify-between gap-4">
         <div>
           <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">{title}</h3>

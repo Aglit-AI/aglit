@@ -159,7 +159,16 @@ export function ProfileInfoTab({
       setSaving(false);
       onSavingChange?.(false);
     }
-  }, [disabled, hasChanges, item.id, onSavingChange, onUpdateProfile, parsedCategories, profileDescription, profileName]);
+  }, [
+    disabled,
+    hasChanges,
+    item.id,
+    onSavingChange,
+    onUpdateProfile,
+    parsedCategories,
+    profileDescription,
+    profileName,
+  ]);
 
   useEffect(() => {
     if (saveSignal === undefined || disabled) return;

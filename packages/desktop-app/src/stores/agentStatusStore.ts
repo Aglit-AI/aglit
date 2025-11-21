@@ -43,9 +43,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
     const { statuses } = get();
     const statusList = Object.values(statuses);
     return statusList.some(
-      status =>
-        status.remoteMcpEnabled === true ||
-        status.remotePublicChatEnabled === true
+      status => status.remoteMcpEnabled === true || status.remotePublicChatEnabled === true
     );
   },
 
@@ -125,7 +123,10 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
         lastUpdate: Date.now(),
       }));
     } catch (error) {
-      console.warn('❌ [AgentStatusStore] Failed to refresh agent statuses (batch), falling back to individual calls:', error);
+      console.warn(
+        '❌ [AgentStatusStore] Failed to refresh agent statuses (batch), falling back to individual calls:',
+        error
+      );
 
       // Fallback to individual calls if batch endpoint fails
       try {
@@ -151,7 +152,10 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
           lastUpdate: Date.now(),
         }));
       } catch (fallbackError) {
-        console.warn('❌ [AgentStatusStore] Failed to refresh agent statuses (fallback):', fallbackError);
+        console.warn(
+          '❌ [AgentStatusStore] Failed to refresh agent statuses (fallback):',
+          fallbackError
+        );
       }
     }
   },

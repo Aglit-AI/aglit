@@ -81,9 +81,7 @@ declare global {
 
     checkOllamaInstallation: () => Promise<{ installed: boolean; version?: string }>;
     installOllama: () => Promise<{ success: boolean; error?: string }>;
-    downloadOllamaModels: (
-      priorityModels: string[]
-    ) => Promise<{
+    downloadOllamaModels: (priorityModels: string[]) => Promise<{
       success: boolean;
       results: Array<{ model: string; success: boolean; error?: string }>;
     }>;

@@ -109,13 +109,7 @@ const typeClasses: Record<DiffVisualType, string> = {
   separator: 'bg-slate-900/80 text-slate-400 border-slate-800/80 font-semibold uppercase',
 };
 
-const DiffCell = ({
-  text,
-  type,
-}: {
-  text: string | null;
-  type: DiffVisualType;
-}) => {
+const DiffCell = ({ text, type }: { text: string | null; type: DiffVisualType }) => {
   const content = normalizeLine(text ?? '');
   return (
     <div
@@ -131,7 +125,9 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
 
   if (rows.length === 0) {
     return (
-      <div className={`rounded-2xl border border-slate-800/70 bg-slate-950/60 p-4 ${className ?? ''}`}>
+      <div
+        className={`rounded-2xl border border-slate-800/70 bg-slate-950/60 p-4 ${className ?? ''}`}
+      >
         <p className="text-sm text-slate-400">No changes detected for this entry.</p>
       </div>
     );

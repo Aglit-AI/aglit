@@ -16,7 +16,7 @@ import {
   ISubscriptionService,
   UpdateUserResponse,
   User,
-  EnterpriseSeatRecord
+  EnterpriseSeatRecord,
 } from '@aglit-ai/types';
 import { UserInformationService } from './user-information-service';
 
@@ -73,9 +73,7 @@ export class SubscriptionService implements ISubscriptionService {
     }
 
     try {
-      const result = await this.enterpriseSeatKv.get(
-        SubscriptionService.getSeatKey(domain)
-      );
+      const result = await this.enterpriseSeatKv.get(SubscriptionService.getSeatKey(domain));
       if (!result) {
         return null;
       }
@@ -101,17 +99,17 @@ export class SubscriptionService implements ISubscriptionService {
     }
   }
 
-  private async applyEnterpriseSeatTopUp(
-    user: User,
-    additionalSeats: number
-  ): Promise<void> {
+  private async applyEnterpriseSeatTopUp(user: User, additionalSeats: number): Promise<void> {
     if (!this.enterpriseSeatKv || !user.email || additionalSeats <= 0) {
       return;
     }
 
     const domain = SubscriptionService.extractEmailDomain(user.email);
     if (!domain) {
-      console.warn('[EnterpriseSeats] Skipping seat top-up, unable to extract email domain for', user.email);
+      console.warn(
+        '[EnterpriseSeats] Skipping seat top-up, unable to extract email domain for',
+        user.email
+      );
       return;
     }
 
@@ -126,9 +124,7 @@ export class SubscriptionService implements ISubscriptionService {
       usedSeats,
       updatedAt: nowIso,
       lastSeatChangeAt: nowIso,
-      notes:
-        existingRecord?.notes ??
-        'Seat allocation updated via Stripe Enterprise seat top-up',
+      notes: existingRecord?.notes ?? 'Seat allocation updated via Stripe Enterprise seat top-up',
     };
 
     await this.saveEnterpriseSeatRecord(updatedRecord);
@@ -227,7 +223,8 @@ export class SubscriptionService implements ISubscriptionService {
         throw new Error('Unable to resolve Stripe customer for Enterprise seat top-up.');
       }
       const currentQuantity =
-        existingSubscription.items.data[0]?.quantity && existingSubscription.items.data[0].quantity > 0
+        existingSubscription.items.data[0]?.quantity &&
+        existingSubscription.items.data[0].quantity > 0
           ? existingSubscription.items.data[0].quantity
           : 1;
       const targetQuantity = currentQuantity + (normalizedSeatQuantity ?? 0);
@@ -265,8 +262,8 @@ export class SubscriptionService implements ISubscriptionService {
         subscription_data: {
           metadata: {
             upgrade_from: user.plan ?? 'Free',
-            user_id: userID
-          }
+            user_id: userID,
+          },
         },
         line_items: [
           {
@@ -283,7 +280,9 @@ export class SubscriptionService implements ISubscriptionService {
         const userSubscriptionData = await this.subscriptionKv.get(`user_subscription:${userID}`);
         if (userSubscriptionData) {
           const userSubscription: UserSubscriptionData = JSON.parse(userSubscriptionData);
-          const existingSubscription = await this.stripe.subscriptions.retrieve(userSubscription.subscriptionID);
+          const existingSubscription = await this.stripe.subscriptions.retrieve(
+            userSubscription.subscriptionID
+          );
           if (existingSubscription.customer) {
             params.customer = existingSubscription.customer as string;
             delete params.customer_email; // Use customer instead of customer_email
@@ -311,9 +310,7 @@ export class SubscriptionService implements ISubscriptionService {
     const checkoutSession: Stripe.Checkout.Session =
       await this.stripe.checkout.sessions.create(params);
 
-    console.log(
-      `Creating Checkout Session ${checkoutSession.id} for Customer ${userID}`
-    );
+    console.log(`Creating Checkout Session ${checkoutSession.id} for Customer ${userID}`);
 
     if (!checkoutSession.url) {
       throw new Error(
@@ -381,35 +378,27 @@ export class SubscriptionService implements ISubscriptionService {
 
     const userSubscription: UserSubscriptionData = JSON.parse(userSubscriptionData);
 
-    const subscription = await this.stripe.subscriptions.retrieve(
-      userSubscription.subscriptionID
-    );
+    const subscription = await this.stripe.subscriptions.retrieve(userSubscription.subscriptionID);
 
-    await this.stripe.subscriptions.update(
-      userSubscription.subscriptionID,
-      {
-        cancel_at_period_end: false,
-        proration_behavior: 'always_invoice',
-        items: [
-          {
-            id: subscription.items.data[0].id,
-            price: targetPriceId,
-          },
-        ],
-      }
-    );
+    await this.stripe.subscriptions.update(userSubscription.subscriptionID, {
+      cancel_at_period_end: false,
+      proration_behavior: 'always_invoice',
+      items: [
+        {
+          id: subscription.items.data[0].id,
+          price: targetPriceId,
+        },
+      ],
+    });
 
     userSubscription.plan = targetPlan;
-    await this.subscriptionKv.put(
-      `user_subscription:${userID}`,
-      JSON.stringify(userSubscription)
-    );
+    await this.subscriptionKv.put(`user_subscription:${userID}`, JSON.stringify(userSubscription));
 
     return await this.userService.updateUser(userID, {
       plan: targetPlan,
       subscriptionID: user.subscriptionID,
       planExpirationDate: user.planExpirationDate,
-      isAutomaticRenewalDisabled: user.isAutomaticRenewalDisabled
+      isAutomaticRenewalDisabled: user.isAutomaticRenewalDisabled,
     });
   }
 
@@ -422,12 +411,10 @@ export class SubscriptionService implements ISubscriptionService {
     const sessionMapping: StripeSessionIDToUserIDAndPlan = JSON.parse(sessionMappingData);
 
     const session = await this.stripe.checkout.sessions.retrieve(sessionID, {
-      expand: ['subscription']
+      expand: ['subscription'],
     });
     const userID = sessionMapping.userID;
-    console.log(
-      `Associating user ID ${userID} with Stripe session ID ${sessionID}`
-    );
+    console.log(`Associating user ID ${userID} with Stripe session ID ${sessionID}`);
 
     const plan = sessionMapping.plan;
     const subscriptionID = session.subscription;
@@ -436,14 +423,18 @@ export class SubscriptionService implements ISubscriptionService {
     }
 
     // Extract the subscription ID string from the subscription object
-    const subscriptionIdString = typeof subscriptionID === 'string' ? subscriptionID : subscriptionID.id;
+    const subscriptionIdString =
+      typeof subscriptionID === 'string' ? subscriptionID : subscriptionID.id;
 
     // Check if this is an upgrade by looking at the subscription metadata
     const subscription = session.subscription as Stripe.Subscription;
-    const isUpgrade = subscription.metadata?.upgrade_from && subscription.metadata?.user_id === userID;
+    const isUpgrade =
+      subscription.metadata?.upgrade_from && subscription.metadata?.user_id === userID;
 
     if (isUpgrade) {
-      console.log(`Processing upgrade for user ${userID} from ${subscription.metadata.upgrade_from} to ${plan}`);
+      console.log(
+        `Processing upgrade for user ${userID} from ${subscription.metadata.upgrade_from} to ${plan}`
+      );
 
       // Get the old subscription data before we update it
       const oldUserSubscriptionData = await this.subscriptionKv.get(`user_subscription:${userID}`);
@@ -453,9 +444,14 @@ export class SubscriptionService implements ISubscriptionService {
         try {
           // Cancel the old subscription
           await this.stripe.subscriptions.cancel(oldUserSubscription.subscriptionID);
-          console.log(`Cancelled old subscription ${oldUserSubscription.subscriptionID} for user ${userID}`);
+          console.log(
+            `Cancelled old subscription ${oldUserSubscription.subscriptionID} for user ${userID}`
+          );
         } catch (error) {
-          console.warn(`Failed to cancel old subscription ${oldUserSubscription.subscriptionID}:`, error);
+          console.warn(
+            `Failed to cancel old subscription ${oldUserSubscription.subscriptionID}:`,
+            error
+          );
           // Continue anyway, the new subscription is more important
         }
       }
@@ -467,10 +463,7 @@ export class SubscriptionService implements ISubscriptionService {
       plan: plan,
     };
 
-    await this.subscriptionKv.put(
-      `user_subscription:${userID}`,
-      JSON.stringify(userSubscription)
-    );
+    await this.subscriptionKv.put(`user_subscription:${userID}`, JSON.stringify(userSubscription));
 
     // Also store subscription mapping for future lookups
     await this.subscriptionKv.put(
@@ -488,10 +481,7 @@ export class SubscriptionService implements ISubscriptionService {
           `[EnterpriseSeats] Applied seat top-up of ${sessionMapping.seatQuantity} seat(s) for domain associated with ${user.email}`
         );
       } catch (error) {
-        console.error(
-          `[EnterpriseSeats] Failed to apply seat top-up for user ${userID}:`,
-          error
-        );
+        console.error(`[EnterpriseSeats] Failed to apply seat top-up for user ${userID}:`, error);
       }
     }
   }
@@ -509,7 +499,7 @@ export class SubscriptionService implements ISubscriptionService {
       plan: plan,
       subscriptionID,
       planExpirationDate: expirationDateInEpochMS,
-      isAutomaticRenewalDisabled
+      isAutomaticRenewalDisabled,
     });
   }
 
@@ -525,7 +515,9 @@ export class SubscriptionService implements ISubscriptionService {
       throw new Error(`Invoice ${invoice.id} returned unexpected data.`);
     }
 
-    const subscriptionMappingData = await this.subscriptionKv.get(`stripe_subscription:${subscriptionID}`);
+    const subscriptionMappingData = await this.subscriptionKv.get(
+      `stripe_subscription:${subscriptionID}`
+    );
     if (!subscriptionMappingData) {
       throw new Error(`Subscription of ${subscriptionID} not found.`);
     }
@@ -550,7 +542,7 @@ export class SubscriptionService implements ISubscriptionService {
       const receiptKey = `receipt:${userID}:${charge.created}:${invoiceID}`;
       await this.subscriptionKv.put(receiptKey, JSON.stringify(receiptRecord));
     } else {
-      console.warn('Stripe didn\'t provide a receipt');
+      console.warn("Stripe didn't provide a receipt");
     }
   }
 
@@ -578,7 +570,7 @@ export class SubscriptionService implements ISubscriptionService {
       plan: user.plan, // Keep current plan but mark as cancelled
       subscriptionID: user.subscriptionID,
       planExpirationDate: user.planExpirationDate,
-      isAutomaticRenewalDisabled: true // Set automatic renewal disabled
+      isAutomaticRenewalDisabled: true, // Set automatic renewal disabled
     });
   }
 
@@ -599,7 +591,9 @@ export class SubscriptionService implements ISubscriptionService {
   }
 
   async cancelMembershipImmediatelyBySubscription(subscriptionID: string): Promise<void> {
-    const subscriptionMappingData = await this.subscriptionKv.get(`stripe_subscription:${subscriptionID}`);
+    const subscriptionMappingData = await this.subscriptionKv.get(
+      `stripe_subscription:${subscriptionID}`
+    );
     if (!subscriptionMappingData) {
       throw new Error(`Subscription of ${subscriptionID} not found.`);
     }
@@ -614,7 +608,7 @@ export class SubscriptionService implements ISubscriptionService {
       plan: 'Free', // Downgrade to Free
       subscriptionID: undefined, // Clear subscription ID
       planExpirationDate: undefined, // Clear expiration
-      isAutomaticRenewalDisabled: true // Set automatic renewal disabled
+      isAutomaticRenewalDisabled: true, // Set automatic renewal disabled
     });
   }
 }

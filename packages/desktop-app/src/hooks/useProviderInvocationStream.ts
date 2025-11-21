@@ -145,14 +145,18 @@ export async function streamProviderInvocation(
 
     if (isPublicChatMode) {
       try {
-        const storedKey = typeof window !== 'undefined'
-          ? window.localStorage?.getItem('aglit.publicChat.apiKey')
-          : null;
+        const storedKey =
+          typeof window !== 'undefined'
+            ? window.localStorage?.getItem('aglit.publicChat.apiKey')
+            : null;
         if (storedKey && storedKey.trim()) {
           headers['x-api-key'] = storedKey.trim();
         }
       } catch (error) {
-        console.warn('⚠️ [ProviderInvocationStream] Failed to read stored remote chat API key:', error);
+        console.warn(
+          '⚠️ [ProviderInvocationStream] Failed to read stored remote chat API key:',
+          error
+        );
       }
     }
 

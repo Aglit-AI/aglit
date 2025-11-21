@@ -49,11 +49,13 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
         headerRight={toggleGroup}
       >
         <SchemaEditor
-        value={
-          isCustomTool ? formState.inputSchemaText : JSON.stringify(tool.inputSchema || {}, null, 2)
-        }
-        onChange={isCustomTool ? value => onFormChange('inputSchemaText', value) : () => {}}
-        placeholder={`{
+          value={
+            isCustomTool
+              ? formState.inputSchemaText
+              : JSON.stringify(tool.inputSchema || {}, null, 2)
+          }
+          onChange={isCustomTool ? value => onFormChange('inputSchemaText', value) : () => {}}
+          placeholder={`{
   "type": "object",
   "properties": {
     "url": {
@@ -74,10 +76,10 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
   },
   "required": ["url"]
 }`}
-        readOnly={!isCustomTool}
-        showHeader={false}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
+          readOnly={!isCustomTool}
+          showHeader={false}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
         />
       </DetailSectionCard>
     </div>

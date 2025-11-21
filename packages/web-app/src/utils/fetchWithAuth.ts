@@ -108,10 +108,7 @@ export function setupGlobalFetchInterceptor(): void {
   const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
   // Override window.fetch with our wrapper
-  window.fetch = async function (
-    input: RequestInfo | URL,
-    init?: RequestInit
-  ): Promise<Response> {
+  window.fetch = async function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     // Automatically inject CSRF token for non-safe methods
     const method = init?.method?.toUpperCase() || 'GET';
     const needsCsrf = !SAFE_METHODS.has(method);
@@ -119,7 +116,10 @@ export function setupGlobalFetchInterceptor(): void {
     if (needsCsrf) {
       const csrfToken = readCookie('aglit_csrf_token');
       console.log('[Fetch Interceptor] Method:', method, 'Needs CSRF:', needsCsrf);
-      console.log('[Fetch Interceptor] CSRF token from cookie:', csrfToken ? 'present' : 'NOT FOUND');
+      console.log(
+        '[Fetch Interceptor] CSRF token from cookie:',
+        csrfToken ? 'present' : 'NOT FOUND'
+      );
       console.log('[Fetch Interceptor] All cookies:', document.cookie);
 
       if (csrfToken) {
@@ -133,7 +133,9 @@ export function setupGlobalFetchInterceptor(): void {
         };
         console.log('[Fetch Interceptor] Added X-AGLIT-CSRF header');
       } else {
-        console.warn('[Fetch Interceptor] No CSRF token found in cookies - request will likely fail with 403');
+        console.warn(
+          '[Fetch Interceptor] No CSRF token found in cookies - request will likely fail with 403'
+        );
       }
     }
 
@@ -142,7 +144,12 @@ export function setupGlobalFetchInterceptor(): void {
     // Automatically redirect on 401 for any fetch call
     if (response.status === 401) {
       // Check if this is the /users/me endpoint (initial auth check)
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : (input as Request).url;
       const isAuthCheckEndpoint = url.includes('/users/me') && !url.includes('/users/me/');
 
       if (isAuthCheckEndpoint) {
@@ -156,7 +163,9 @@ export function setupGlobalFetchInterceptor(): void {
         const isWithinInitialDelay = timeSinceLoad < INITIAL_AUTH_DELAY_MS;
 
         if (!isWithinInitialDelay) {
-          console.warn('[Global Fetch Interceptor] Received 401 Unauthorized, redirecting to login');
+          console.warn(
+            '[Global Fetch Interceptor] Received 401 Unauthorized, redirecting to login'
+          );
           redirectToLogin();
         }
       }

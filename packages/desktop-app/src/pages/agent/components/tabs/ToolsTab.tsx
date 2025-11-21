@@ -1,7 +1,7 @@
-import { Fragment, ChangeEvent } from 'react';
+import { ChangeEvent, Fragment } from 'react';
 
-import { Popover, Transition } from '@headlessui/react';
 import { AgentToolContext } from '@aglit-ai/types';
+import { Popover, Transition } from '@headlessui/react';
 import { Settings2 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
@@ -67,10 +67,7 @@ export function ToolsTab({
     if (Number.isNaN(parsed)) {
       return;
     }
-    const clamped = Math.min(
-      MAX_TOOL_TIMEOUT_SECONDS,
-      Math.max(MIN_TOOL_TIMEOUT_SECONDS, parsed)
-    );
+    const clamped = Math.min(MAX_TOOL_TIMEOUT_SECONDS, Math.max(MIN_TOOL_TIMEOUT_SECONDS, parsed));
     onToolTimeoutChange(clamped);
   };
 
@@ -170,49 +167,49 @@ export function ToolsTab({
                           requireReason ? 'translate-x-5' : 'translate-x-1'
                         }`}
                       />
-                </button>
-              </div>
-
-              <div className="space-y-2 rounded-lg border border-neutral-200 px-3 py-2 dark:border-neutral-700/80 dark:bg-neutral-800/60">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1">
-                    <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                      Tool timeout
-                    </p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                      Abort tools that run longer than this limit to keep sessions responsive.
-                    </p>
+                    </button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={MIN_TOOL_TIMEOUT_SECONDS}
-                      max={MAX_TOOL_TIMEOUT_SECONDS}
-                      step={1}
-                      value={toolTimeoutSeconds ?? ''}
-                      onChange={handleTimeoutInputChange}
-                      className="w-20 rounded-md border border-neutral-300 px-2 py-1 text-sm text-neutral-900 shadow-sm transition focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-500 dark:focus:ring-neutral-400"
-                    />
-                    <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                      sec
-                    </span>
+
+                  <div className="space-y-2 rounded-lg border border-neutral-200 px-3 py-2 dark:border-neutral-700/80 dark:bg-neutral-800/60">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                          Tool timeout
+                        </p>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                          Abort tools that run longer than this limit to keep sessions responsive.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={MIN_TOOL_TIMEOUT_SECONDS}
+                          max={MAX_TOOL_TIMEOUT_SECONDS}
+                          step={1}
+                          value={toolTimeoutSeconds ?? ''}
+                          onChange={handleTimeoutInputChange}
+                          className="w-20 rounded-md border border-neutral-300 px-2 py-1 text-sm text-neutral-900 shadow-sm transition focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-500 dark:focus:ring-neutral-400"
+                        />
+                        <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                          sec
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                      Leave blank for no limit. Otherwise choose {MIN_TOOL_TIMEOUT_SECONDS}–
+                      {MAX_TOOL_TIMEOUT_SECONDS} seconds.
+                    </p>
+                    {isSystemAgent ? (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        System agents use these values as their shipping defaults. Blank means
+                        infinite.
+                      </p>
+                    ) : null}
                   </div>
                 </div>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Leave blank for no limit. Otherwise choose {MIN_TOOL_TIMEOUT_SECONDS}–
-                  {MAX_TOOL_TIMEOUT_SECONDS} seconds.
-                </p>
-                {isSystemAgent ? (
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    System agents use these values as their shipping defaults. Blank means infinite.
-                  </p>
-                ) : null}
-              </div>
-
-            </div>
-          </DetailSectionCard>
-        </Popover.Panel>
-      </Transition>
+              </DetailSectionCard>
+            </Popover.Panel>
+          </Transition>
         </>
       )}
     </Popover>
@@ -226,7 +223,9 @@ export function ToolsTab({
         headerRight={isSystemAgent ? null : settingsMenu}
       >
         {toolsLoading ? (
-          <div className="text-sm text-neutral-500 dark:text-neutral-400">Loading available tools…</div>
+          <div className="text-sm text-neutral-500 dark:text-neutral-400">
+            Loading available tools…
+          </div>
         ) : toolsError ? (
           <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
             We couldn’t load the tool catalog. Please try again in a moment.

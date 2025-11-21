@@ -195,11 +195,7 @@ const ensureScopePrefixedPath = (rawPath: string, scopePrefix: string): string =
   return `${normalizedScope}${normalized}`;
 };
 
-const rewriteAssetUrls = (
-  html: string,
-  agentId: string | null,
-  scopePrefix: string
-): string => {
+const rewriteAssetUrls = (html: string, agentId: string | null, scopePrefix: string): string => {
   const encodePath = (rawPath: string): string => ensureScopePrefixedPath(rawPath, scopePrefix);
 
   const shouldRewritePath = (value: string): boolean => {
@@ -330,10 +326,7 @@ const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
 const SESSION_SYNC_PUBLIC_PATH = '/remote-access/public/api/session/sync';
 const SESSION_SYNC_USER_PATH = '/remote-access/user/api/session/sync';
 const SESSION_SYNC_LEGACY_PATH = '/session/sync';
-const SESSION_SYNC_PATHS = [
-  SESSION_SYNC_PUBLIC_PATH,
-  SESSION_SYNC_USER_PATH,
-];
+const SESSION_SYNC_PATHS = [SESSION_SYNC_PUBLIC_PATH, SESSION_SYNC_USER_PATH];
 
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
@@ -476,10 +469,7 @@ const loadStaticChatTemplate = async (env: RemoteChatEnv): Promise<string> => {
         throw new Error('static asset manifest unavailable');
       }
       const manifestKey =
-        manifest['index.html'] ??
-        manifest['./index.html'] ??
-        manifest['/index.html'] ??
-        null;
+        manifest['index.html'] ?? manifest['./index.html'] ?? manifest['/index.html'] ?? null;
       if (!manifestKey) {
         throw new Error('index.html missing from static content manifest');
       }
@@ -497,9 +487,7 @@ const loadStaticChatTemplate = async (env: RemoteChatEnv): Promise<string> => {
     }
   };
 
-  const rawHtml =
-    (await fetchViaAssetsBinding()) ??
-    (await fetchViaStaticContent());
+  const rawHtml = (await fetchViaAssetsBinding()) ?? (await fetchViaStaticContent());
 
   if (!rawHtml) {
     throw new Error('Failed to load chat template from asset bucket');
@@ -557,7 +545,11 @@ const fetchStaticAsset = async (
         response?.statusText
       );
     } catch (error) {
-      console.error('[RemoteChatProxy] Error serving asset via ASSETS binding', normalizedKey, error);
+      console.error(
+        '[RemoteChatProxy] Error serving asset via ASSETS binding',
+        normalizedKey,
+        error
+      );
     }
     return null;
   };
@@ -609,8 +601,7 @@ const fetchStaticAsset = async (
   return (await fetchViaAssetsBinding()) ?? (await fetchViaStaticContent());
 };
 
-const safeJson = (value: unknown): string =>
-  JSON.stringify(value ?? null).replace(/</g, '\\u003c');
+const safeJson = (value: unknown): string => JSON.stringify(value ?? null).replace(/</g, '\\u003c');
 
 const escapeHtml = (value: string): string =>
   value

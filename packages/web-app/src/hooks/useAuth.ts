@@ -141,9 +141,7 @@ export const redirectToLogin = () => {
   // Only redirect if we're on app.aglit.ai
   const hostname = window.location.hostname;
   if (hostname === 'app.aglit.ai' || hostname === 'localhost') {
-    const loginUrl = hostname === 'localhost'
-      ? 'http://localhost:5173'
-      : 'https://aglit.ai';
+    const loginUrl = hostname === 'localhost' ? 'http://localhost:5173' : 'https://aglit.ai';
     window.location.href = loginUrl;
   }
 };

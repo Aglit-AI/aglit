@@ -26,7 +26,7 @@ export function generateSuccessPage(options: SuccessPageOptions): string {
     closeMessage = 'You can close this window and return to the app.',
     icon = 'checkmark',
     redirectUrl,
-    customScript = ''
+    customScript = '',
   } = options;
 
   const iconSvg = getIconSvg(icon);
@@ -215,11 +215,15 @@ export function generateSuccessPage(options: SuccessPageOptions): string {
     });
 
     // Redirect after delay if URL provided
-    ${redirectUrl ? `
+    ${
+      redirectUrl
+        ? `
     setTimeout(() => {
       window.location.href = '${redirectUrl}';
     }, 2000);
-    ` : ''}
+    `
+        : ''
+    }
 
     // Custom script injection
     ${customScript}
@@ -272,7 +276,7 @@ export const SuccessTemplates = {
           timestamp: new Date().toISOString(),
           oauthProvider: 'google'
         }));
-      `
+      `,
     }),
 
   subscription: (plan: string): string =>
@@ -281,7 +285,7 @@ export const SuccessTemplates = {
       heading: 'Subscription Activated!',
       message: `Your ${plan} plan has been successfully activated. Welcome to premium!`,
       closeMessage: 'You can close this window and return to the app.',
-      icon: 'star'
+      icon: 'star',
     }),
 
   payment: (amount: string): string =>
@@ -290,6 +294,6 @@ export const SuccessTemplates = {
       heading: 'Payment Complete!',
       message: `Your payment of ${amount} has been processed successfully.`,
       closeMessage: 'You can close this window and return to the app.',
-      icon: 'checkmark'
-    })
+      icon: 'checkmark',
+    }),
 };

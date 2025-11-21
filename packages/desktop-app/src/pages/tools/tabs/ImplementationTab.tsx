@@ -710,9 +710,7 @@ export function ImplementationTab({
                 </button>
               </div>
             </div>
-            {loadError && (
-              <p className="text-sm text-red-600 dark:text-red-400">{loadError}</p>
-            )}
+            {loadError && <p className="text-sm text-red-600 dark:text-red-400">{loadError}</p>}
           </div>
         </div>
       </DetailSectionCard>

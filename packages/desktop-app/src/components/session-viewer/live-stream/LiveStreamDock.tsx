@@ -71,9 +71,10 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     if (orderIndex === -1) {
       return { canMoveForward: false, canMoveBackward: false };
     }
-    const totalLength = Array.isArray(streamOrder) && streamOrder.length > 0
-      ? streamOrder.length
-      : validStreams.length;
+    const totalLength =
+      Array.isArray(streamOrder) && streamOrder.length > 0
+        ? streamOrder.length
+        : validStreams.length;
     return {
       canMoveForward: orderIndex > 0,
       canMoveBackward: orderIndex < totalLength - 1,
@@ -107,7 +108,9 @@ export const LiveStreamDock = memo(function LiveStreamDock({
         <div className={mergeClasses('sticky top-3 z-30', stickyClassName)}>
           <div
             ref={topScrollContainerRef}
-            className={"flex gap-3 overflow-x-auto pb-2 pr-1 [-webkit-overflow-scrolling:touch] justify-start"}
+            className={
+              'flex gap-3 overflow-x-auto pb-2 pr-1 [-webkit-overflow-scrolling:touch] justify-start'
+            }
           >
             {validStreams.map(card => {
               const streamId = card.streamId!;
@@ -123,7 +126,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
               return (
                 <div
                   key={card.id}
-                  className={"flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]"}
+                  className={'flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]'}
                 >
                   <SessionLiveStreamPreview
                     sessionId={card.sessionId!}

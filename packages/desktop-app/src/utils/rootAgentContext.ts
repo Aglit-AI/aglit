@@ -6,7 +6,10 @@ export type RootAgentContextPayload = {
   defaultInitialMessage: string | null;
 };
 
-const CONTEXT_FALLBACKS: Record<RootAgentContextId, { defaultMessage: string; exampleTag?: string | string[] }> = {
+const CONTEXT_FALLBACKS: Record<
+  RootAgentContextId,
+  { defaultMessage: string; exampleTag?: string | string[] }
+> = {
   agent_builder: {
     defaultMessage: 'Build an agent that helps me triage customer support tickets',
     exampleTag: 'agent_builder',
@@ -25,7 +28,8 @@ const CONTEXT_FALLBACKS: Record<RootAgentContextId, { defaultMessage: string; ex
     exampleTag: 'tool_builder_browser',
   },
   tool_builder_app: {
-    defaultMessage: 'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
+    defaultMessage:
+      'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
     exampleTag: 'tool_builder_app',
   },
   tool_builder_mcp: {
@@ -37,11 +41,13 @@ const CONTEXT_FALLBACKS: Record<RootAgentContextId, { defaultMessage: string; ex
     exampleTag: 'browser_profile_builder',
   },
   container_profile_builder: {
-    defaultMessage: 'Create a new read-only container profile that permits git, npm, and test runners.',
+    defaultMessage:
+      'Create a new read-only container profile that permits git, npm, and test runners.',
     exampleTag: 'container_profile_builder',
   },
   chat_builder: {
-    defaultMessage: 'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
+    defaultMessage:
+      'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
     exampleTag: 'chat_builder',
   },
   agent_evaluator: {

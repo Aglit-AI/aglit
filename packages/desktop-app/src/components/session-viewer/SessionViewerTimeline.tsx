@@ -6,7 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
 } from 'react';
 
 import type {
@@ -746,9 +746,7 @@ const MessageItem = memo(
             }}
           >
             {assistantToolPlaceholder ? (
-              <div className="text-slate-300 text-sm italic">
-                Working with tools…
-              </div>
+              <div className="text-slate-300 text-sm italic">Working with tools…</div>
             ) : hasMarkdown(messageText) ? (
               <MarkdownRenderer
                 content={renderedContent}
@@ -1012,8 +1010,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
   const canStepPrev =
     examplePhraseCount > visibleExampleCount && exampleOffset > 0 && maxExampleOffset > 0;
-  const canStepNext =
-    examplePhraseCount > visibleExampleCount && exampleOffset < maxExampleOffset;
+  const canStepNext = examplePhraseCount > visibleExampleCount && exampleOffset < maxExampleOffset;
 
   const compactCarouselRef = useRef<HTMLDivElement | null>(null);
 

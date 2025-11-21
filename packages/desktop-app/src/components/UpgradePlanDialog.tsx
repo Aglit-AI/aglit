@@ -1,6 +1,17 @@
 import React, { useState } from 'react';
 
-import { Building, Check, Crown, LogIn, Settings, Star, Users, UserPlus, Plus, Minus } from 'lucide-react';
+import {
+  Building,
+  Check,
+  Crown,
+  LogIn,
+  Minus,
+  Plus,
+  Settings,
+  Star,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 
 import api from '../hooks/api';
 import { useAuth } from '../hooks/useAuth';
@@ -144,11 +155,7 @@ export function UpgradePlanDialog({
   if (!isOpen) {
     const buttonLabel =
       children ??
-      (isEnterpriseUser
-        ? 'Add More Seats'
-        : hasActiveSubscription
-        ? 'Update Plan'
-        : 'Update Plan');
+      (isEnterpriseUser ? 'Add More Seats' : hasActiveSubscription ? 'Update Plan' : 'Update Plan');
     const ButtonIcon = isEnterpriseUser ? UserPlus : Crown;
 
     return (
@@ -204,8 +211,8 @@ export function UpgradePlanDialog({
   const dialogTitle = isEnterpriseUser
     ? 'Manage Enterprise Seats'
     : isAuthenticated
-    ? 'Update Your Plan'
-    : 'Sign In to Upgrade';
+      ? 'Update Your Plan'
+      : 'Sign In to Upgrade';
 
   const handleSeatTopUp = async () => {
     const quantity = parsedSeatQuantity;
@@ -248,7 +255,9 @@ export function UpgradePlanDialog({
       }
 
       console.error('No checkout URL returned for seat top-up:', response);
-      alert(response.message || response.error || 'Failed to create checkout session. Please try again.');
+      alert(
+        response.message || response.error || 'Failed to create checkout session. Please try again.'
+      );
     } catch (error: any) {
       console.error('Failed to create seat top-up checkout:', error);
       const isAuthExpired =
@@ -274,19 +283,14 @@ export function UpgradePlanDialog({
   };
 
   return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={closeDialog}
-      title={dialogTitle}
-      maxWidth="7xl"
-    >
+    <Dialog isOpen={isOpen} onClose={closeDialog} title={dialogTitle} maxWidth="7xl">
       <div className="mb-4">
         <p className="text-sm text-blue-100/70">
           {isEnterpriseUser
             ? 'Allocate additional enterprise seats for your organization.'
             : isAuthenticated
-            ? 'Choose the plan that best fits your needs'
-            : 'Sign in to access premium plans and features'}
+              ? 'Choose the plan that best fits your needs'
+              : 'Sign in to access premium plans and features'}
         </p>
       </div>
       {!isAuthenticated ? (
@@ -321,8 +325,8 @@ export function UpgradePlanDialog({
                 <div>
                   <h3 className="text-lg font-semibold text-amber-100">Add Enterprise Seats</h3>
                   <p className="text-sm text-amber-100/80">
-                    Increase your organization&apos;s seat allocation. Billing is prorated and tracks
-                    the total seat quantity on your Enterprise subscription.
+                    Increase your organization&apos;s seat allocation. Billing is prorated and
+                    tracks the total seat quantity on your Enterprise subscription.
                   </p>
                 </div>
               </div>
@@ -360,14 +364,21 @@ export function UpgradePlanDialog({
                 </div>
                 <div className="text-sm text-amber-100/80">
                   Signed in as{' '}
-                  <span className="font-semibold text-amber-50">{user?.email ?? 'enterprise user'}</span>
+                  <span className="font-semibold text-amber-50">
+                    {user?.email ?? 'enterprise user'}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
 
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-            <GradientButton variant="secondary" size="lg" onClick={closeDialog} disabled={isProcessingCheckout}>
+            <GradientButton
+              variant="secondary"
+              size="lg"
+              onClick={closeDialog}
+              disabled={isProcessingCheckout}
+            >
               Cancel
             </GradientButton>
             <GradientButton

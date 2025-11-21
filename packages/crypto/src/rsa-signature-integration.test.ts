@@ -15,7 +15,7 @@ describe('RSA Signature Integration', () => {
       modulusLength: 4096,
       publicKeyEncoding: { type: 'spki', format: 'pem' },
       privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicExponent: 65537
+      publicExponent: 65537,
     });
   });
 
@@ -49,10 +49,15 @@ describe('RSA Signature Integration', () => {
       const normalizedPublicKey = testKeypair.publicKey.replace(/\r\n/g, '\n').trim();
       const serverSignedData = normalizedPublicKey + timestamp.toString();
 
-      const isValid = crypto.verify('RSA-SHA256', Buffer.from(serverSignedData, 'utf8'), {
-        key: normalizedPublicKey,
-        padding: crypto.constants.RSA_PKCS1_PADDING
-      }, Buffer.from(clientResult.signature, 'hex'));
+      const isValid = crypto.verify(
+        'RSA-SHA256',
+        Buffer.from(serverSignedData, 'utf8'),
+        {
+          key: normalizedPublicKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        },
+        Buffer.from(clientResult.signature, 'hex')
+      );
 
       expect(isValid).toBe(true);
     });
@@ -81,15 +86,25 @@ describe('RSA Signature Integration', () => {
       const normalizedKey = testKeypair.publicKey.replace(/\r\n/g, '\n').trim();
       const signedData = normalizedKey + timestamp.toString();
 
-      const validCRLF = crypto.verify('RSA-SHA256', Buffer.from(signedData, 'utf8'), {
-        key: normalizedKey,
-        padding: crypto.constants.RSA_PKCS1_PADDING
-      }, Buffer.from(signatureCRLF.signature, 'hex'));
+      const validCRLF = crypto.verify(
+        'RSA-SHA256',
+        Buffer.from(signedData, 'utf8'),
+        {
+          key: normalizedKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        },
+        Buffer.from(signatureCRLF.signature, 'hex')
+      );
 
-      const validLF = crypto.verify('RSA-SHA256', Buffer.from(signedData, 'utf8'), {
-        key: normalizedKey,
-        padding: crypto.constants.RSA_PKCS1_PADDING
-      }, Buffer.from(signatureLF.signature, 'hex'));
+      const validLF = crypto.verify(
+        'RSA-SHA256',
+        Buffer.from(signedData, 'utf8'),
+        {
+          key: normalizedKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        },
+        Buffer.from(signatureLF.signature, 'hex')
+      );
 
       expect(validCRLF).toBe(true);
       expect(validLF).toBe(true);
@@ -110,10 +125,15 @@ describe('RSA Signature Integration', () => {
       const normalizedPublicKey = testKeypair.publicKey.replace(/\r\n/g, '\n').trim();
       const wrongSignedData = normalizedPublicKey + wrongTimestamp.toString();
 
-      const isValid = crypto.verify('RSA-SHA256', Buffer.from(wrongSignedData, 'utf8'), {
-        key: normalizedPublicKey,
-        padding: crypto.constants.RSA_PKCS1_PADDING
-      }, Buffer.from(clientResult.signature, 'hex'));
+      const isValid = crypto.verify(
+        'RSA-SHA256',
+        Buffer.from(wrongSignedData, 'utf8'),
+        {
+          key: normalizedPublicKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        },
+        Buffer.from(clientResult.signature, 'hex')
+      );
 
       expect(isValid).toBe(false);
     });
@@ -138,10 +158,15 @@ describe('RSA Signature Integration', () => {
       const serverSignedData = normalizedPublicKey + timestamp.toString();
 
       // Should verify successfully (this would fail with the old approach)
-      const isValid = crypto.verify('RSA-SHA256', Buffer.from(serverSignedData, 'utf8'), {
-        key: normalizedPublicKey,
-        padding: crypto.constants.RSA_PKCS1_PADDING
-      }, Buffer.from(clientResult.signature, 'hex'));
+      const isValid = crypto.verify(
+        'RSA-SHA256',
+        Buffer.from(serverSignedData, 'utf8'),
+        {
+          key: normalizedPublicKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        },
+        Buffer.from(clientResult.signature, 'hex')
+      );
 
       expect(isValid).toBe(true);
     });

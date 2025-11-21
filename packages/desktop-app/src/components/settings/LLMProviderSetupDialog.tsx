@@ -1,5 +1,5 @@
-import { ensureCliProviderLogin } from '@/utils/cliAuth';
 import { getAssetPath } from '@/utils/assets';
+import { ensureCliProviderLogin } from '@/utils/cliAuth';
 
 import { useState } from 'react';
 

@@ -97,7 +97,9 @@ export function useActiveSessionsStream(enabled: boolean = true) {
         // Get authentication headers for remote chat mode
         const authHeaders = getRemoteUserAuthHeaders();
 
-        console.log(`🔌 [ActiveSessionsStream] Connecting... (attempt ${reconnectAttemptsRef.current + 1})`);
+        console.log(
+          `🔌 [ActiveSessionsStream] Connecting... (attempt ${reconnectAttemptsRef.current + 1})`
+        );
 
         const response = await fetch(url, {
           signal: controller.signal,

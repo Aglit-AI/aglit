@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
+
 import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
-import { redirectToLogin, useAuth } from '../hooks/useAuth';
 import { APP_CHAT_BASE_URL } from '../config';
+import { redirectToLogin, useAuth } from '../hooks/useAuth';
 
 const BUILDER_AGENT_NAMES: Record<string, string> = {
   'agent-builder': 'Agent Builder',
@@ -33,9 +34,10 @@ const RemoteChatPage = () => {
   const sessionIdFromQuery = searchParams.get('sessionId')?.trim() ?? '';
   const sessionId = sessionIdFromPath || sessionIdFromQuery || undefined;
 
-  const builderNotice = agentId && BUILDER_AGENT_NAMES[agentId]
-    ? `Anywhere Access needs to be enabled for ${BUILDER_AGENT_NAMES[agentId]} on the Desktop App in order to use this agent.`
-    : undefined;
+  const builderNotice =
+    agentId && BUILDER_AGENT_NAMES[agentId]
+      ? `Anywhere Access needs to be enabled for ${BUILDER_AGENT_NAMES[agentId]} on the Desktop App in order to use this agent.`
+      : undefined;
 
   const sanitizeChatHtml = useMemo(() => {
     const cspMetaPattern =
@@ -70,13 +72,7 @@ const RemoteChatPage = () => {
     return queryString ? `${USER_REMOTE_BASE_PATH}?${queryString}` : USER_REMOTE_BASE_PATH;
   }, [agentId, sessionId, location.search]);
 
-  const {
-    user,
-    isAuthenticated,
-    isLoading: authLoading,
-    signOut: authSignOut,
-    signIn,
-  } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, signOut: authSignOut, signIn } = useAuth();
 
   const [htmlContent, setHtmlContent] = useState<string | null>(null);
   const [error, setError] = useState<RemoteChatError | null>(null);
@@ -123,9 +119,10 @@ const RemoteChatPage = () => {
           const contentType = response.headers.get('content-type') ?? '';
           let parsedMessage = '';
           if (contentType.includes('application/json')) {
-            const payload = (await response.json().catch(() => null)) as
-              | { message?: string; error?: string }
-              | null;
+            const payload = (await response.json().catch(() => null)) as {
+              message?: string;
+              error?: string;
+            } | null;
             parsedMessage = payload?.message || payload?.error || '';
           } else {
             parsedMessage = await response.text().catch(() => '');
@@ -237,9 +234,7 @@ const RemoteChatPage = () => {
           <h1 className="mt-1 text-xl font-semibold text-blue-100">
             {agentId ? `Chat with ${agentId}` : 'Remote Agent Chat'}
           </h1>
-          {sessionId ? (
-            <p className="text-[11px] text-blue-300/60">Session {sessionId}</p>
-          ) : null}
+          {sessionId ? <p className="text-[11px] text-blue-300/60">Session {sessionId}</p> : null}
         </div>
         <div className="flex items-center gap-3">
           {isAuthenticated && user ? (
@@ -301,7 +296,9 @@ const RemoteChatPage = () => {
             <div className="flex w-full flex-col items-center justify-center gap-4 px-6 text-center">
               <AlertCircle className="h-10 w-10 text-amber-400" />
               <div>
-                <p className="mb-1 text-sm font-semibold text-blue-100">Anywhere Access unavailable</p>
+                <p className="mb-1 text-sm font-semibold text-blue-100">
+                  Anywhere Access unavailable
+                </p>
                 <p className="text-xs text-blue-200/70">
                   This agent is not currently available through Anywhere Access. Enable it from the
                   desktop app and try again.

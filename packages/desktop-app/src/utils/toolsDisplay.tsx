@@ -2,15 +2,15 @@ import React from 'react';
 import { SiApple, SiGmail, SiGoogle, SiGooglecalendar, SiGoogledrive } from 'react-icons/si';
 
 import {
+  BarChart3,
   Calendar as CalendarIcon,
   Database,
+  GitPullRequest,
   Mail,
   Search,
   Settings,
   Users,
   Wrench,
-  BarChart3,
-  GitPullRequest,
 } from 'lucide-react';
 
 export function getFriendlyName(toolName: string): string {

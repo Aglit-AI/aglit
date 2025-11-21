@@ -2,9 +2,9 @@ import { useEffect } from 'react';
 
 import type { AgentConfig } from '@aglit-ai/types';
 
-import { PublishModal } from '../../pages/agent/components/shared/PublishModal';
-import { PublishConfiguratorDialog } from '../../pages/agent/components/shared/PublishConfiguratorDialog';
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
+import { PublishConfiguratorDialog } from '../../pages/agent/components/shared/PublishConfiguratorDialog';
+import { PublishModal } from '../../pages/agent/components/shared/PublishModal';
 
 // Tabs removed - now only showing Remote Chat configuration directly without tabs
 

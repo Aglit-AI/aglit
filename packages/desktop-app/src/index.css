@@ -297,7 +297,9 @@ h6 {
     transform: scale(1);
   }
   50% {
-    box-shadow: 0 0 52px rgba(56, 189, 248, 0.75), 0 0 80px rgba(59, 130, 246, 0.4);
+    box-shadow:
+      0 0 52px rgba(56, 189, 248, 0.75),
+      0 0 80px rgba(59, 130, 246, 0.4);
     transform: scale(1.05);
   }
 }

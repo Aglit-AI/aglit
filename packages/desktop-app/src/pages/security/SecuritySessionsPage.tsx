@@ -17,8 +17,8 @@ import {
   ListSidebar,
   TwoPaneLayout,
 } from '../../components/layouts';
-import api from '../../hooks/api';
 import { getApiBaseUrl } from '../../config/api';
+import api from '../../hooks/api';
 
 interface SessionListItem extends BaseListItem {
   session: RemoteClientSession;
@@ -152,14 +152,9 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
           </div>
           <div className="rounded-2xl border border-neutral-200/60 bg-white/70 p-4 text-sm text-neutral-600 dark:border-neutral-700/60 dark:bg-neutral-900/40 dark:text-neutral-300">
             <p>
-              {session.ipAddress
-                ? `Last IP ${session.ipAddress}`
-                : 'IP address unavailable yet.'}
+              {session.ipAddress ? `Last IP ${session.ipAddress}` : 'IP address unavailable yet.'}
               {session.lastAccessedAt || session.createdAt ? (
-                <>
-                  {' '}
-                  · Last active {formatDateTime(session.lastAccessedAt ?? session.createdAt)}
-                </>
+                <> · Last active {formatDateTime(session.lastAccessedAt ?? session.createdAt)}</>
               ) : null}
             </p>
             {locationDetails.length > 0 ? (
@@ -219,7 +214,8 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
       {!twoFactorRequired ? (
         <DetailSectionCard title="Two-factor status">
           <p className="text-xs text-neutral-500">
-            Two-factor verification is disabled. Remote devices connect without prompting for a code.
+            Two-factor verification is disabled. Remote devices connect without prompting for a
+            code.
           </p>
         </DetailSectionCard>
       ) : null}
@@ -233,7 +229,9 @@ const buildSessionItems = (sessions: RemoteClientSession[]): SessionListItem[] =
     name: session.deviceLabel || 'Unnamed device',
     description:
       session.userAgentSummary ||
-      (session.userAgent && session.userAgent.trim().length > 0 ? session.userAgent : session.userEmail) ||
+      (session.userAgent && session.userAgent.trim().length > 0
+        ? session.userAgent
+        : session.userEmail) ||
       'Remote session',
     createdAt: session.createdAt,
     lastUsed: session.lastAccessedAt ?? session.createdAt,
@@ -491,7 +489,9 @@ export function SecuritySessionsPage() {
             </div>
             <div className="min-w-0">
               <p className="text-sm font-semibold leading-tight">{item.name}</p>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">Last active {lastActiveText}</p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Last active {lastActiveText}
+              </p>
               {item.session.userAgentSummary ? (
                 <p className="mt-1 truncate text-xs text-neutral-500 dark:text-neutral-400">
                   {item.session.userAgentSummary}
@@ -549,7 +549,13 @@ export function SecuritySessionsPage() {
         },
       },
     ];
-  }, [selectedItem, twoFactorRequired, deviceChallenges, handleCancelChallenge, cancellingChallengeId]);
+  }, [
+    selectedItem,
+    twoFactorRequired,
+    deviceChallenges,
+    handleCancelChallenge,
+    cancellingChallengeId,
+  ]);
 
   const sidebarDescription = twoFactorRequired
     ? 'Two-factor verification is required before new mobile and web clients can connect.'

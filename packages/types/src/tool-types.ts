@@ -116,16 +116,12 @@ export interface ToolExecutionOptions {
 }
 
 // System tools that represent completion/final actions (should not auto-continue)
-export const SYSTEM_TOOLS = [
-  'conversation_complete',
-] as const;
+export const SYSTEM_TOOLS = ['conversation_complete'] as const;
 
-export type SystemTool = typeof SYSTEM_TOOLS[number];
+export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
 // Re-export schema-derived tool builder types for convenience
-export type {
-  ToolBuilderRequest,
-} from './generated/tool-builder-input';
+export type { ToolBuilderRequest } from './generated/tool-builder-input';
 
 export {
   TOOL_BUILDER_INPUT_SCHEMA,

@@ -38,7 +38,9 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
       result: undefined,
       approvalStatus: execution.approvalStatus === 'pending' ? 'pending' : execution.approvalStatus,
       // Preserve requiresApproval if it's already set
-      requiresApproval: actuallyRequiresApproval ? actuallyRequiresApproval : execution.requiresApproval,
+      requiresApproval: actuallyRequiresApproval
+        ? actuallyRequiresApproval
+        : execution.requiresApproval,
     };
   }
 

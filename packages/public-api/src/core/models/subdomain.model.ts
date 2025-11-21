@@ -45,7 +45,6 @@ export interface SubdomainRegistration {
     /** Current tunnel status */
     tunnelStatus: 'active' | 'inactive' | 'expired';
   };
-
 }
 
 /**
@@ -81,7 +80,6 @@ export interface SubdomainRegistrationRequest {
     /** Current tunnel status */
     tunnelStatus?: 'active' | 'inactive' | 'expired';
   };
-
 }
 
 /**

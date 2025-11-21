@@ -294,8 +294,7 @@ export function ToolConfigureDialog({
       typeof toolContext.x_aglit_ai_requires_approval === 'boolean'
         ? toolContext.x_aglit_ai_requires_approval
         : undefined;
-    const approvalFlag =
-      contextApproval !== undefined ? contextApproval : defaultRequireApproval;
+    const approvalFlag = contextApproval !== undefined ? contextApproval : defaultRequireApproval;
 
     const contextReason = toolContext.x_aglit_ai_tool_reason;
     const reasonFlag =
@@ -306,8 +305,9 @@ export function ToolConfigureDialog({
           : defaultRequireReason && approvalFlag;
     const reasonValue = typeof contextReason === 'string' ? contextReason : '';
 
-    const metadataSource =
-      toolContext.toolMetadata ? deepClone(toolContext.toolMetadata) : undefined;
+    const metadataSource = toolContext.toolMetadata
+      ? deepClone(toolContext.toolMetadata)
+      : undefined;
 
     const schemaSource =
       metadataSource?.inputSchema ?? tool.inputSchema ?? toolContext.toolMetadata?.inputSchema;
@@ -444,9 +444,7 @@ export function ToolConfigureDialog({
     <div className="space-y-6">
       <section className="space-y-3">
         <div>
-          <h3 className="text-sm font-semibold text-sky-700 dark:text-sky-300">
-            Tool Guidance
-          </h3>
+          <h3 className="text-sm font-semibold text-sky-700 dark:text-sky-300">Tool Guidance</h3>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
             Provide supplemental instructions or categorization to help the model decide when to use
             this tool.
@@ -626,115 +624,119 @@ export function ToolConfigureDialog({
         <section className="space-y-3">
           <div className="flex items-center gap-2">
             <Lock size={14} className="text-neutral-500 dark:text-neutral-400" />
-            <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-50">Fixed Inputs</h3>
+            <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-50">
+              Fixed Inputs
+            </h3>
           </div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
             Pin parameters to specific values when this agent calls the tool.
           </p>
           <div className="space-y-4">
-            {Object.entries(inputSchema.properties).map(([paramKey, paramSchema]: [string, any]) => {
-              const isFixed = Object.prototype.hasOwnProperty.call(fixedInputs, paramKey);
-              const rawValue = fixedInputs[paramKey];
-              const currentValue =
-                typeof rawValue === 'object' && rawValue !== null
-                  ? JSON.stringify(rawValue)
-                  : String(rawValue ?? '');
+            {Object.entries(inputSchema.properties).map(
+              ([paramKey, paramSchema]: [string, any]) => {
+                const isFixed = Object.prototype.hasOwnProperty.call(fixedInputs, paramKey);
+                const rawValue = fixedInputs[paramKey];
+                const currentValue =
+                  typeof rawValue === 'object' && rawValue !== null
+                    ? JSON.stringify(rawValue)
+                    : String(rawValue ?? '');
 
-              return (
-                <div
-                  key={paramKey}
-                  className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-700 dark:bg-neutral-900"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                        {paramKey}
-                      </span>
-                      {inputSchema.required?.includes(paramKey) && (
-                        <span className="rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-red-600 dark:border-red-900/60 dark:bg-red-900/30 dark:text-red-200">
-                          Required
+                return (
+                  <div
+                    key={paramKey}
+                    className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-700 dark:bg-neutral-900"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                          {paramKey}
                         </span>
-                      )}
-                      {isFixed && (
-                        <span className="rounded-full border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-neutral-600 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                          Locked
-                        </span>
-                      )}
+                        {inputSchema.required?.includes(paramKey) && (
+                          <span className="rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-red-600 dark:border-red-900/60 dark:bg-red-900/30 dark:text-red-200">
+                            Required
+                          </span>
+                        )}
+                        {isFixed && (
+                          <span className="rounded-full border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-neutral-600 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                            Locked
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isFixed) {
+                            handleRemoveFixedInput(paramKey);
+                          } else {
+                            handleFixedInputChange(paramKey, '');
+                          }
+                        }}
+                        className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-200 dark:hover:border-neutral-500 dark:hover:bg-neutral-800"
+                      >
+                        {isFixed ? 'Remove lock' : 'Lock value'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isFixed) {
-                          handleRemoveFixedInput(paramKey);
-                        } else {
-                          handleFixedInputChange(paramKey, '');
-                        }
-                      }}
-                      className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-200 dark:hover:border-neutral-500 dark:hover:bg-neutral-800"
-                    >
-                      {isFixed ? 'Remove lock' : 'Lock value'}
-                    </button>
+                    {paramSchema.description && (
+                      <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+                        {paramSchema.description}
+                      </p>
+                    )}
+                    {isFixed && (
+                      <div className="mt-3">
+                        {paramSchema.type === 'boolean' ? (
+                          <select
+                            value={currentValue.toString()}
+                            onChange={event =>
+                              handleFixedInputChange(paramKey, event.target.value === 'true')
+                            }
+                            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+                          >
+                            <option value="false">false</option>
+                            <option value="true">true</option>
+                          </select>
+                        ) : paramSchema.type === 'number' ? (
+                          <input
+                            type="number"
+                            value={currentValue}
+                            onChange={event =>
+                              handleFixedInputChange(
+                                paramKey,
+                                Number.isNaN(Number(event.target.value))
+                                  ? 0
+                                  : Number(event.target.value)
+                              )
+                            }
+                            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+                            placeholder="Number value…"
+                          />
+                        ) : paramSchema.enum ? (
+                          <select
+                            value={currentValue}
+                            onChange={event => handleFixedInputChange(paramKey, event.target.value)}
+                            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+                          >
+                            <option value="">Select value…</option>
+                            {paramSchema.enum.map((option: any) => (
+                              <option key={option} value={option}>
+                                {option}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <textarea
+                            value={currentValue}
+                            onChange={event => handleFixedInputChange(paramKey, event.target.value)}
+                            rows={3}
+                            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+                            placeholder="Fixed value…"
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
-                  {paramSchema.description && (
-                    <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-                      {paramSchema.description}
-                    </p>
-                  )}
-                  {isFixed && (
-                    <div className="mt-3">
-                      {paramSchema.type === 'boolean' ? (
-                        <select
-                          value={currentValue.toString()}
-                          onChange={event =>
-                            handleFixedInputChange(paramKey, event.target.value === 'true')
-                          }
-                          className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
-                        >
-                          <option value="false">false</option>
-                          <option value="true">true</option>
-                        </select>
-                      ) : paramSchema.type === 'number' ? (
-                        <input
-                          type="number"
-                          value={currentValue}
-                          onChange={event =>
-                            handleFixedInputChange(
-                              paramKey,
-                              Number.isNaN(Number(event.target.value))
-                                ? 0
-                                : Number(event.target.value)
-                            )
-                          }
-                          className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
-                          placeholder="Number value…"
-                        />
-                      ) : paramSchema.enum ? (
-                        <select
-                          value={currentValue}
-                          onChange={event => handleFixedInputChange(paramKey, event.target.value)}
-                          className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
-                        >
-                          <option value="">Select value…</option>
-                          {paramSchema.enum.map((option: any) => (
-                            <option key={option} value={option}>
-                              {option}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <textarea
-                          value={currentValue}
-                          onChange={event => handleFixedInputChange(paramKey, event.target.value)}
-                          rows={3}
-                          className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
-                          placeholder="Fixed value…"
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                );
+              }
+            )}
           </div>
         </section>
       )}
@@ -766,8 +768,8 @@ export function ToolConfigureDialog({
           >
             <span
               className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-              approvalRequired ? 'translate-x-5' : 'translate-x-1'
-            }`}
+                approvalRequired ? 'translate-x-5' : 'translate-x-1'
+              }`}
             />
           </button>
         </div>
@@ -878,8 +880,16 @@ export function ToolConfigureDialog({
   };
 
   const tabs = [
-    { id: 'schema' as TabType, name: 'Input Schema', icon: <Code2 size={14} className="text-sky-500" /> },
-    { id: 'approval' as TabType, name: 'Approval', icon: <Shield size={14} className="text-sky-500" /> },
+    {
+      id: 'schema' as TabType,
+      name: 'Input Schema',
+      icon: <Code2 size={14} className="text-sky-500" />,
+    },
+    {
+      id: 'approval' as TabType,
+      name: 'Approval',
+      icon: <Shield size={14} className="text-sky-500" />,
+    },
   ];
 
   return (

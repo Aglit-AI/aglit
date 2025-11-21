@@ -27,9 +27,7 @@ export const normalizeExamplePhraseTags = (value: unknown): string[] | undefined
   return normalized.length > 0 ? normalized : undefined;
 };
 
-export const normalizeExamplePhrase = (
-  input: MaybeExamplePhrase
-): ExamplePhraseWithTags | null => {
+export const normalizeExamplePhrase = (input: MaybeExamplePhrase): ExamplePhraseWithTags | null => {
   if (input == null) {
     return null;
   }

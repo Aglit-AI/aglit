@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAssetPath } from '@/utils/assets';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 
@@ -50,12 +51,13 @@ export function AnthropicProviderTab({
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { remoteMcpEnabled, remotePublicChatEnabled, remotePublicChatDomain, tunnelUrl } = agentStatus || {
-    remoteMcpEnabled: false,
-    remotePublicChatEnabled: false,
-    remotePublicChatDomain: null,
-    tunnelUrl: null,
-  };
+  const { remoteMcpEnabled, remotePublicChatEnabled, remotePublicChatDomain, tunnelUrl } =
+    agentStatus || {
+      remoteMcpEnabled: false,
+      remotePublicChatEnabled: false,
+      remotePublicChatDomain: null,
+      tunnelUrl: null,
+    };
   const remoteAccessEnabled = remoteMcpEnabled || remotePublicChatEnabled;
 
   const {
@@ -103,7 +105,9 @@ export function AnthropicProviderTab({
   }, []);
 
   const stdioCommand = useMemo(() => {
-    const executable = mcpStandalonePath ? JSON.stringify(mcpStandalonePath) : '<path-to-standalone>';
+    const executable = mcpStandalonePath
+      ? JSON.stringify(mcpStandalonePath)
+      : '<path-to-standalone>';
     return `node ${executable} --agent-id ${agent.id}`;
   }, [agent.id, mcpStandalonePath]);
 

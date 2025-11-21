@@ -5052,9 +5052,9 @@ export function useSessionDialogController({
         return;
       }
 
-    const controller = new AbortController(); // For HTTP request cancellation only
-    activeStreamControllerRef.current = controller;
-    setIsStreamActive(true);
+      const controller = new AbortController(); // For HTTP request cancellation only
+      activeStreamControllerRef.current = controller;
+      setIsStreamActive(true);
 
       const uiAttachments =
         attachments && attachments.length > 0

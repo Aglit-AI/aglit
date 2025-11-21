@@ -68,7 +68,10 @@ export class CloudflareKVStorage implements StorageInterface {
 
       return keys.map(key => key.name);
     } catch (error) {
-      console.error(`🗄️ [CloudflareKVStorage] Failed to list keys for ${database} with prefix: ${prefix}`, error);
+      console.error(
+        `🗄️ [CloudflareKVStorage] Failed to list keys for ${database} with prefix: ${prefix}`,
+        error
+      );
       return [];
     }
   }

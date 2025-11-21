@@ -1,5 +1,6 @@
-import { Dialog } from './Dialog';
 import { Code, Earth, Plug, Smartphone, Terminal } from 'lucide-react';
+
+import { Dialog } from './Dialog';
 
 interface ToolTypeSelectionDialogProps {
   isOpen: boolean;
@@ -26,7 +27,8 @@ export function ToolTypeSelectionDialog({
     {
       id: 'browser' as const,
       title: 'Browser-Based Tool',
-      description: 'Record and automate browser interactions to create tools that interact with web applications',
+      description:
+        'Record and automate browser interactions to create tools that interact with web applications',
       icon: Earth,
       gradient: 'from-blue-600 via-blue-500 to-sky-500',
       shadow: 'shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)]',
@@ -36,7 +38,8 @@ export function ToolTypeSelectionDialog({
     {
       id: 'app' as const,
       title: 'App-Based Tool',
-      description: 'Create tools that interact with native desktop applications like Mail, Calendar, or Messages',
+      description:
+        'Create tools that interact with native desktop applications like Mail, Calendar, or Messages',
       icon: Smartphone,
       gradient: 'from-purple-600 via-violet-500 to-indigo-500',
       shadow: 'shadow-[0_0_40px_rgba(139,92,246,0.4)] hover:shadow-[0_0_60px_rgba(139,92,246,0.8)]',
@@ -46,10 +49,12 @@ export function ToolTypeSelectionDialog({
     {
       id: 'mcp' as const,
       title: 'Integrate with MCP',
-      description: 'Connect Model Context Protocol servers so every agent can use their tools safely',
+      description:
+        'Connect Model Context Protocol servers so every agent can use their tools safely',
       icon: Plug,
       gradient: 'from-amber-500 via-orange-500 to-rose-500',
-      shadow: 'shadow-[0_0_40px_rgba(249,115,22,0.4)] hover:shadow-[0_0_60px_rgba(249,115,22,0.75)]',
+      shadow:
+        'shadow-[0_0_40px_rgba(249,115,22,0.4)] hover:shadow-[0_0_60px_rgba(249,115,22,0.75)]',
       iconColor: 'text-amber-200',
       examples: ['Slack', 'Notion', 'Internal APIs'],
     },
@@ -93,9 +98,7 @@ export function ToolTypeSelectionDialog({
               </h3>
 
               {/* Description */}
-              <p className="text-sm text-blue-100/70 leading-relaxed mb-4">
-                {type.description}
-              </p>
+              <p className="text-sm text-blue-100/70 leading-relaxed mb-4">{type.description}</p>
 
               {/* Examples */}
               <div className="mt-auto w-full">
