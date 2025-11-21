@@ -23,10 +23,9 @@ export class RemoteTunnelService {
       process.env.REMOTE_ACCESS_BACKEND_PORT || process.env.REMOTE_ACCESS_TARGET_PORT || '',
       10
     );
-    const defaultBackendPort = parseInt(process.env.SERVER_PORT || '49117', 10);
     const computedBackendPort = Number.isFinite(fallbackBackendPort)
       ? fallbackBackendPort
-      : defaultBackendPort;
+      : this.publicPort + 2000;
     this.backendPort = computedBackendPort;
 
     process.env.REMOTE_ACCESS_BACKEND_PORT = String(this.backendPort);
@@ -162,15 +161,14 @@ export class RemoteTunnelService {
       `🚀 [RemoteTunnelService] Starting gateway proxy on port ${this.publicPort} (target ${this.backendPort})`
     );
 
-    const serverPort = parseInt(process.env.SERVER_PORT || '49117', 10);
     const childEnv = {
       ...process.env,
       REMOTE_TUNNEL_PUBLIC_PORT: String(this.publicPort),
       REMOTE_TUNNEL_TARGET_PORT: String(this.backendPort),
       REMOTE_TUNNEL_TARGET_HOST: 'localhost',
-      REMOTE_ACCESS_DESKTOP_PORT: String(serverPort),
+      REMOTE_ACCESS_DESKTOP_PORT: String(this.backendPort),
       REMOTE_ACCESS_DESKTOP_ORIGIN:
-        process.env.REMOTE_ACCESS_DESKTOP_ORIGIN || `http://localhost:${serverPort}`,
+        process.env.REMOTE_ACCESS_DESKTOP_ORIGIN || `http://localhost:${this.backendPort}`,
       REMOTE_TUNNEL_NAME: 'remote-access-gateway',
       ELECTRON_RUN_AS_NODE: '1',
     };

@@ -1,13 +1,12 @@
 import {
   Fragment,
-  forwardRef,
   memo,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
+  useState
 } from 'react';
 
 import type {
@@ -748,7 +747,7 @@ const MessageItem = memo(
           >
             {assistantToolPlaceholder ? (
               <div className="text-slate-300 text-sm italic">
-                Working through the requested tools…
+                Working with tools…
               </div>
             ) : hasMarkdown(messageText) ? (
               <MarkdownRenderer
