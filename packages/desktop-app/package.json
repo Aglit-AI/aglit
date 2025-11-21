@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.313",
+  "version": "0.4.316",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -174,8 +174,10 @@
     "@vitejs/plugin-react-swc": "^3.7.0",
     "autoprefixer": "^10.4.18",
     "concurrently": "^8.2.2",
+    "esbuild": "^0.23.0",
     "electron": "^30.0.9",
     "electron-builder": "^24.13.3",
+    "glob": "^11.0.0",
     "eslint": "^9.37.0",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^5.2.0",
