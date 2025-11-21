@@ -34,14 +34,6 @@ export class GeminiAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'gemini';
   readonly displayName = 'Gemini';
   private _cliPath: string | null = null;
-  private readonly pendingTools = new Map<
-    string,
-    {
-      toolName: string;
-      arguments: any;
-      startedAtIso: string;
-    }
-  >();
   private readonly streamSessions = new Map<
     string,
     {
@@ -50,6 +42,55 @@ export class GeminiAdapter implements ProviderAdapter {
       logged: boolean;
     }
   >();
+
+  private ensureStreamState(sessionId: string) {
+    let state = this.streamSessions.get(sessionId);
+    if (!state) {
+      state = { messageId: null, text: '', logged: false };
+      this.streamSessions.set(sessionId, state);
+    }
+    return state;
+  }
+
+  private finalizeStreamState(
+    sessionId: string,
+    context: StreamEventContext,
+    options: { clear?: boolean } = {}
+  ): void {
+    const state = this.streamSessions.get(sessionId);
+    if (!state) {
+      return;
+    }
+
+    const trimmed = state.text.trim();
+    if (!trimmed) {
+      state.logged = false;
+      state.text = '';
+      if (options.clear) {
+        this.streamSessions.delete(sessionId);
+      }
+      return;
+    }
+
+    context.logAssistantMessage(trimmed);
+    context.appendAssistantOutput(trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`);
+    context.safeWrite({
+      type: 'message_added',
+      message: {
+        role: 'assistant',
+        content: trimmed,
+        id: `gemini-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+      },
+    });
+
+    state.logged = true;
+    state.text = '';
+
+    if (options.clear) {
+      this.streamSessions.delete(sessionId);
+    }
+  }
 
   private get cliPath(): string {
     if (!this._cliPath) {
@@ -318,162 +359,25 @@ export class GeminiAdapter implements ProviderAdapter {
     );
   }
 
-  private extractToolId(payload: any): string {
-    const candidates = [payload?.tool_use_id, payload?.toolUseId, payload?.tool_id, payload?.id]
-      .filter(value => typeof value === 'string' && value.trim().length > 0)
-      .map(value => value!.trim());
-
-    if (candidates.length > 0) {
-      return candidates[0];
-    }
-    return `gemini-tool-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  }
-
-  private extractToolName(payload: any): string {
-    const candidates = [
-      payload?.name,
-      payload?.tool_name,
-      payload?.toolName,
-      payload?.functionName,
-      payload?.function_call?.name,
-    ].filter(value => typeof value === 'string' && value.trim().length > 0);
-
-    if (candidates.length > 0) {
-      return candidates[0]!.trim();
-    }
-    return 'tool';
-  }
-
-  private normalizeToolArguments(raw: any): any {
-    if (raw === null || typeof raw === 'undefined') {
-      return {};
-    }
+  private extractContentText(raw: any): string {
     if (typeof raw === 'string') {
-      return { input: raw };
-    }
-    if (Array.isArray(raw)) {
-      return { input: raw };
-    }
-    if (typeof raw === 'object') {
       return raw;
     }
-    return { input: raw };
-  }
-
-  private normalizeToolContent(raw: any): Array<Record<string, any>> {
     if (Array.isArray(raw)) {
-      return raw;
+      return raw
+        .map(entry => {
+          if (!entry) return '';
+          if (typeof entry === 'string') return entry;
+          if (typeof entry.text === 'string') return entry.text;
+          return '';
+        })
+        .filter(Boolean)
+        .join('');
     }
-    if (raw && typeof raw === 'object' && Array.isArray(raw.content)) {
-      return raw.content;
+    if (raw && typeof raw === 'object' && typeof raw.text === 'string') {
+      return raw.text;
     }
-    if (typeof raw === 'string') {
-      return [{ type: 'text', text: raw }];
-    }
-    if (typeof raw === 'number' || typeof raw === 'boolean') {
-      return [{ type: 'text', text: String(raw) }];
-    }
-    if (raw === null || typeof raw === 'undefined') {
-      return [];
-    }
-    try {
-      return [{ type: 'text', text: JSON.stringify(raw, null, 2) }];
-    } catch {
-      return [{ type: 'text', text: String(raw) }];
-    }
-  }
-
-  private normalizeToolResultPayload(raw: any): any {
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      const clone = { ...raw };
-      clone.content = this.normalizeToolContent(clone.content ?? clone.text ?? clone.output);
-      clone._meta = {
-        ...(clone._meta || {}),
-        source: 'gemini',
-      };
-      return clone;
-    }
-
-    return {
-      content: this.normalizeToolContent(raw),
-      _meta: {
-        source: 'gemini',
-      },
-    };
-  }
-
-  private emitToolStart(
-    toolId: string,
-    toolName: string,
-    args: any,
-    context: AdapterInvocationContext
-  ): void {
-    this.pendingTools.set(toolId, {
-      toolName,
-      arguments: args,
-      startedAtIso: new Date().toISOString(),
-    });
-
-    context.safeWrite({
-      type: 'tool_start',
-      data: {
-        id: toolId,
-        toolName,
-        arguments: args,
-        timestamp: new Date().toISOString(),
-        metadata: {
-          provider: 'gemini',
-          isExecuting: true,
-        },
-      },
-    });
-  }
-
-  private emitToolResult(toolId: string, payload: any, context: AdapterInvocationContext): void {
-    const pending = this.pendingTools.get(toolId);
-    const toolName = pending?.toolName || this.extractToolName(payload);
-    const args = pending?.arguments || this.normalizeToolArguments(payload?.input);
-    const isError = Boolean(payload?.is_error || payload?.status === 'error');
-    const resultPayload = this.normalizeToolResultPayload(
-      payload?.output ?? payload?.result ?? payload?.content ?? payload
-    );
-    const timestampIso = new Date().toISOString();
-
-    context.safeWrite({
-      type: 'tool_result',
-      data: {
-        id: toolId,
-        toolName,
-        arguments: args,
-        result: resultPayload,
-        isError,
-        timestamp: timestampIso,
-        metadata: {
-          provider: 'gemini',
-          isExecuting: false,
-        },
-      },
-    });
-
-    if (isError) {
-      context.safeWrite({
-        type: 'tool_error',
-        data: {
-          id: toolId,
-          toolName,
-          arguments: args,
-          result: resultPayload,
-          isError: true,
-          timestamp: timestampIso,
-          metadata: {
-            provider: 'gemini',
-            isExecuting: false,
-          },
-        },
-      });
-    }
-
-    this.pendingTools.delete(toolId);
+    return '';
   }
 
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
@@ -866,41 +770,8 @@ export class GeminiAdapter implements ProviderAdapter {
 
     const { sessionId, safeWrite, logAssistantMessage, appendAssistantOutput } = context;
 
-    const ensureState = () => {
-      let state = this.streamSessions.get(sessionId);
-      if (!state) {
-        state = { messageId: null, text: '', logged: false };
-        this.streamSessions.set(sessionId, state);
-      }
-      return state;
-    };
-
-    const finalizeState = (state: { text: string; logged: boolean }) => {
-      const trimmed = state.text.trim();
-      if (!trimmed) {
-        state.logged = false;
-        state.text = '';
-        return;
-      }
-
-      logAssistantMessage(trimmed);
-      appendAssistantOutput(trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`);
-      safeWrite({
-        type: 'message_added',
-        message: {
-          role: 'assistant',
-          content: trimmed,
-          id: `gemini-${Date.now()}`,
-          createdAt: new Date().toISOString(),
-        },
-      });
-
-      state.logged = true;
-      state.text = '';
-    };
-
     if (event.type === 'message_start') {
-      const state = ensureState();
+      const state = this.ensureStreamState(sessionId);
       state.messageId = event.message?.id ?? null;
       state.text = '';
       state.logged = false;
@@ -908,21 +779,19 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     if (event.type === 'message_delta' && event.delta?.text) {
-      const state = ensureState();
+      const state = this.ensureStreamState(sessionId);
       state.text += event.delta.text;
       appendAssistantOutput(event.delta.text);
       return { handled: true, suppressDefault: true };
     }
 
     if (event.type === 'message_stop') {
-      const state = ensureState();
-      finalizeState(state);
-      this.streamSessions.delete(sessionId);
+      this.finalizeStreamState(sessionId, context, { clear: true });
       return { handled: true };
     }
 
     if (event.type === 'error' && event.error) {
-      const state = ensureState();
+      const state = this.ensureStreamState(sessionId);
       const message = typeof event.error === 'string' ? event.error : JSON.stringify(event.error);
 
       // Check if this is a "Prompt is too long" error
@@ -940,8 +809,7 @@ export class GeminiAdapter implements ProviderAdapter {
         appendAssistantOutput(`\n⚠️ Gemini reported an error: ${message}\n`);
       }
 
-      finalizeState(state);
-      this.streamSessions.delete(sessionId);
+      this.finalizeStreamState(sessionId, context, { clear: true });
       return { handled: true };
     }
 
@@ -1047,7 +915,6 @@ export class GeminiAdapter implements ProviderAdapter {
 
   handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
     this.streamSessions.delete(context.sessionId);
-    this.pendingTools.clear();
   }
 
   handleStdoutChunk(_payload: StdoutChunkPayload, _context: AdapterInvocationContext): void {
@@ -1066,16 +933,26 @@ export class GeminiAdapter implements ProviderAdapter {
       return { handled: true };
     }
 
+    if (event.type === 'message') {
+      if (event.role === 'assistant') {
+        const sessionId = context.sessionId;
+        const chunk = this.extractContentText(event.content);
+        if (chunk) {
+          const state = this.ensureStreamState(sessionId);
+          state.text += chunk;
+          appendAssistantOutput(chunk);
+        }
+        const shouldFinalize =
+          event.delta === false || event.finished === true || typeof event.delta === 'undefined';
+        if (shouldFinalize) {
+          this.finalizeStreamState(sessionId, context, { clear: true });
+        }
+        return { handled: true, suppressDefault: true };
+      }
+    }
+
     if (event.type === 'assistant' && event.message?.content) {
       for (const content of event.message.content) {
-        if (content.type === 'tool_use') {
-          const toolId = this.extractToolId(content);
-          const toolName = this.extractToolName(content);
-          const args = this.normalizeToolArguments(content.input ?? content.arguments);
-          this.emitToolStart(toolId, toolName, args, context);
-          continue;
-        }
-
         if (content.type === 'text' && content.text) {
           logAssistantMessage(content.text);
           appendAssistantOutput(content.text);
@@ -1093,17 +970,8 @@ export class GeminiAdapter implements ProviderAdapter {
       return { handled: true };
     }
 
-    if (event.type === 'user' && event.message?.content) {
-      for (const content of event.message.content) {
-        if (content.type === 'tool_result') {
-          const toolId = this.extractToolId(content);
-          this.emitToolResult(toolId, content, context);
-        }
-      }
-      return { handled: true };
-    }
-
     if (event.type === 'result') {
+      this.finalizeStreamState(context.sessionId, context, { clear: true });
       verboseLog('💰 [Gemini] Cost:', event.total_cost_usd, 'Usage:', event.usage);
       return { handled: true };
     }
@@ -1111,7 +979,7 @@ export class GeminiAdapter implements ProviderAdapter {
     return null;
   }
 
-  handleProcessExit(_context: AdapterInvocationContext): ProcessExitResult | void {
-    // Nothing specific for Gemini; stream sessions already cleaned up via handleStreamEvent.
+  handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
+    this.finalizeStreamState(context.sessionId, context, { clear: true });
   }
 }

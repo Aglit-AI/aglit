@@ -71,8 +71,12 @@ export class AppScrollTool extends BaseDesktopTool {
           description:
             'Optional bundle identifier of the target application. If omitted, the current frontmost application is inferred for metadata.',
         },
+        windowId: {
+          type: 'number',
+          description: 'Window ID to target for scrolling (required).',
+        },
       },
-      required: ['direction'],
+      required: ['direction', 'bundleId', 'windowId'],
     };
   }
 
@@ -95,8 +99,13 @@ export class AppScrollTool extends BaseDesktopTool {
       throw new Error('y must be a non-negative number');
     }
 
-    if (args.bundleId !== undefined && typeof args.bundleId !== 'string') {
-      throw new Error('bundleId must be a string when provided');
+    if (!args.bundleId || typeof args.bundleId !== 'string' || args.bundleId.trim().length === 0) {
+      throw new Error('bundleId is required and must be a string');
+    }
+
+    const normalizedWindowId = this.normalizeWindowId(args.windowId);
+    if (normalizedWindowId === undefined) {
+      throw new Error('windowId is required and must be a valid window identifier');
     }
   }
 
@@ -112,29 +121,15 @@ export class AppScrollTool extends BaseDesktopTool {
       const amount = args.amount || 100;
       const x = args.x;
       const y = args.y;
-      const providedBundleId =
-        typeof args.bundleId === 'string' && args.bundleId.trim().length > 0
-          ? args.bundleId.trim()
-          : undefined;
-      const bundleId = providedBundleId ?? (await this.getFrontmostBundleId());
+      const bundleId = args.bundleId.trim();
+      const windowId = this.normalizeWindowId(args.windowId)!;
 
-      // Focus the application if bundleId was explicitly provided
-      if (providedBundleId) {
-        try {
-          const appName = await this.getAppNameFromBundleId(providedBundleId);
-          await this.desktopService.openApplicationWithAutomation({
-            bundleId: providedBundleId,
-            activate: true,
-            waitForLaunch: false,
-            timeoutMs: 1000,
-          });
-          console.log(`✅ [AppScroll] Focused ${appName} (${providedBundleId})`);
-          // Small delay to ensure app is focused
-          await new Promise(resolve => setTimeout(resolve, 300));
-        } catch (error) {
-          console.warn(`⚠️  [AppScroll] Failed to focus app ${providedBundleId}:`, error);
-          // Continue anyway - scroll might still work
-        }
+      const targetWindow = await this.desktopService.getWindowById(windowId, bundleId);
+      if (!targetWindow) {
+        return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
+          bundleId,
+          windowId,
+        });
       }
 
       // Validate coordinates if provided
@@ -149,7 +144,11 @@ export class AppScrollTool extends BaseDesktopTool {
       }
 
       const locationStr =
-        x !== undefined && y !== undefined ? `at (${x}, ${y})` : 'at current cursor position';
+        x !== undefined && y !== undefined
+          ? `at (${x}, ${y})`
+          : targetWindow && targetWindow.bounds
+            ? `within window ${windowId}`
+            : 'at current cursor position';
       console.log(`🖱️  [AppScroll] Scrolling ${direction} by ${amount}px ${locationStr}`);
 
       // Move cursor to position if coordinates provided
@@ -168,26 +167,20 @@ export class AppScrollTool extends BaseDesktopTool {
       // Capture app frame after scroll if we have context and bundleId
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
-          // Get the frontmost window for this app
-          const windows = await this.desktopService.getWindows(bundleId);
-          const frontmostWindow = windows.find(w => w.isFrontmost) || windows[0];
-
-          if (frontmostWindow) {
-            const { deriveDesktopStreamId } = await import(
-              '../../../../provider/utils/tool-event-service'
-            );
-            const streamId = deriveDesktopStreamId(context.sessionId, {
-              bundleId,
-              windowId: frontmostWindow.id,
-            });
-            await this.desktopService.captureAppFrame({
-              agentId: context.agentId,
-              sessionId: context.sessionId,
-              streamId,
-              bundleId,
-              windowId: frontmostWindow.id,
-            });
-          }
+          const { deriveDesktopStreamId } = await import(
+            '../../../../provider/utils/tool-event-service'
+          );
+          const streamId = deriveDesktopStreamId(context.sessionId, {
+            bundleId,
+            windowId,
+          });
+          await this.desktopService.captureAppFrame({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            streamId,
+            bundleId,
+            windowId,
+          });
         } catch (error) {
           console.warn('⚠️  [AppScroll] Failed to capture frame:', error);
         }
@@ -212,7 +205,8 @@ export class AppScrollTool extends BaseDesktopTool {
         {
           action: 'scroll',
           source,
-          ...(bundleId ? { bundleId } : {}),
+          bundleId,
+          windowId,
         }
       );
     } catch (error: any) {

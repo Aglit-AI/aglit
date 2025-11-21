@@ -128,11 +128,15 @@ export class ProviderInvocationService {
     try {
       // Note: spawn() uses streaming pipes so there's no maxBuffer limit like exec()
       // The pipes automatically handle backpressure, so we don't need to worry about buffer overflow
-      child = spawn(command, args, {
+      const spawnOptions: Parameters<typeof spawn>[2] = {
         cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      };
+      if (process.platform !== 'win32') {
+        spawnOptions.detached = true;
+      }
+      child = spawn(command, args, spawnOptions);
     } catch (spawnError: any) {
       console.error(
         `❌ [ProviderInvocationService] FATAL: spawn() threw an error for provider=${provider}`,
@@ -323,7 +327,19 @@ export class ProviderInvocationService {
 
     const kill = (signal?: NodeJS.Signals) => {
       try {
-        child.kill(signal);
+        if (child.pid && process.platform !== 'win32') {
+          try {
+            process.kill(-child.pid, signal);
+          } catch (groupError) {
+            console.warn(
+              `⚠️ [ProviderInvocationService] Failed to kill process group ${child.pid}:`,
+              groupError
+            );
+            child.kill(signal);
+          }
+        } else {
+          child.kill(signal);
+        }
       } catch (error) {
         console.warn('⚠️ [ProviderInvocationService] Failed to kill process:', error);
       }

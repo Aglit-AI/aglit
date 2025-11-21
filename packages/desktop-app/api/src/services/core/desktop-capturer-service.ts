@@ -23,6 +23,9 @@ const DEFAULT_JPEG_QUALITY = 60; // keep screenshots lean without complex scalin
 const DEFAULT_STREAM_CAPTURE_QUALITY = 85; // Higher quality for WebP (better compression than JPEG)
 const CLI_CAPTURE_TIMEOUT_MS = 8000;
 const MIN_WINDOW_CAPTURE_EDGE = 48;
+const DEFAULT_WINDOW_CAPTURE_WIDTH = 1440;
+const DEFAULT_WINDOW_CAPTURE_HEIGHT = 900;
+const MAX_WINDOW_CAPTURE_DIMENSION = 4096;
 const AUTO_FOCUS_FAILURE_THRESHOLD = 2;
 const AUTO_FOCUS_INTERVAL_MS = 2000;
 
@@ -51,7 +54,7 @@ type WindowCaptureRequest = {
   name?: string;
   appName?: string;
   bundleId?: string;
-  bounds?: { width: number; height: number };
+  bounds?: { x?: number; y?: number; width: number; height: number };
   isOnScreen?: boolean;
 };
 
@@ -726,6 +729,166 @@ export class DesktopCapturerService {
     }
   }
 
+  private resolveWindowCaptureDimensions(
+    windowInfo: WindowCaptureRequest,
+    requested?: { width?: number; height?: number }
+  ): { width: number; height: number; scaleFactor: number } {
+    const bounds = windowInfo.bounds ?? null;
+    const hasRequestedWidth =
+      typeof requested?.width === 'number' &&
+      Number.isFinite(requested.width) &&
+      requested.width > 0;
+    const hasRequestedHeight =
+      typeof requested?.height === 'number' &&
+      Number.isFinite(requested.height) &&
+      requested.height > 0;
+
+    let width = hasRequestedWidth ? Math.round(requested!.width!) : bounds?.width ?? 0;
+    let height = hasRequestedHeight ? Math.round(requested!.height!) : bounds?.height ?? 0;
+
+    const aspect =
+      bounds && bounds.width > 0 && bounds.height > 0
+        ? bounds.width / bounds.height
+        : width > 0 && height > 0
+          ? width / height
+          : null;
+
+    if (width <= 0 && height > 0 && aspect && aspect > 0) {
+      width = Math.max(MIN_WINDOW_CAPTURE_EDGE, Math.round(height * aspect));
+    } else if (height <= 0 && width > 0 && aspect && aspect > 0) {
+      height = Math.max(MIN_WINDOW_CAPTURE_EDGE, Math.round(width / aspect));
+    }
+
+    if (width <= 0) {
+      width =
+        bounds?.width && bounds.width > 0 ? Math.round(bounds.width) : DEFAULT_WINDOW_CAPTURE_WIDTH;
+    }
+    if (height <= 0) {
+      height =
+        bounds?.height && bounds.height > 0
+          ? Math.round(bounds.height)
+          : DEFAULT_WINDOW_CAPTURE_HEIGHT;
+    }
+
+    width = Math.max(MIN_WINDOW_CAPTURE_EDGE, width);
+    height = Math.max(MIN_WINDOW_CAPTURE_EDGE, height);
+
+    const shouldScaleForRetina = !(hasRequestedWidth && hasRequestedHeight);
+    const scaleFactor = shouldScaleForRetina ? this.getScaleFactorForWindow(windowInfo) : 1;
+    const scaled = this.scaleDimensionsWithAspect(width, height, scaleFactor);
+
+    return {
+      width: scaled.width,
+      height: scaled.height,
+      scaleFactor,
+    };
+  }
+
+  private scaleDimensionsWithAspect(
+    width: number,
+    height: number,
+    scaleFactor: number
+  ): { width: number; height: number } {
+    if (!(scaleFactor > 1)) {
+      return {
+        width: Math.max(MIN_WINDOW_CAPTURE_EDGE, Math.round(width)),
+        height: Math.max(MIN_WINDOW_CAPTURE_EDGE, Math.round(height)),
+      };
+    }
+
+    const aspect =
+      width > 0 && height > 0 ? width / Math.max(1, height) : 1;
+    let scaledWidth = Math.round(width * scaleFactor);
+    let scaledHeight = Math.round(height * scaleFactor);
+
+    if (scaledWidth > MAX_WINDOW_CAPTURE_DIMENSION) {
+      scaledWidth = MAX_WINDOW_CAPTURE_DIMENSION;
+      scaledHeight = Math.round(scaledWidth / aspect);
+    }
+    if (scaledHeight > MAX_WINDOW_CAPTURE_DIMENSION) {
+      scaledHeight = MAX_WINDOW_CAPTURE_DIMENSION;
+      scaledWidth = Math.round(scaledHeight * aspect);
+    }
+
+    scaledWidth = Math.max(width, Math.max(MIN_WINDOW_CAPTURE_EDGE, scaledWidth));
+    scaledHeight = Math.max(height, Math.max(MIN_WINDOW_CAPTURE_EDGE, scaledHeight));
+
+    return {
+      width: scaledWidth,
+      height: scaledHeight,
+    };
+  }
+
+  private getScaleFactorForWindow(windowInfo: WindowCaptureRequest): number {
+    const display = this.getDisplayForWindow(windowInfo);
+    if (!display) {
+      return 1;
+    }
+    const factor =
+      typeof display.scaleFactor === 'number' && Number.isFinite(display.scaleFactor)
+        ? display.scaleFactor
+        : 1;
+    return Math.max(1, Math.min(4, factor));
+  }
+
+  private getDisplayForWindow(windowInfo: WindowCaptureRequest): Electron.Display | null {
+    if (!this.screen) {
+      return null;
+    }
+    const bounds = windowInfo.bounds;
+    if (bounds && Number.isFinite(bounds.width) && Number.isFinite(bounds.height)) {
+      const rect: Electron.Rectangle = {
+        x: Math.round(bounds.x ?? 0),
+        y: Math.round(bounds.y ?? 0),
+        width: Math.max(1, Math.round(bounds.width)),
+        height: Math.max(1, Math.round(bounds.height)),
+      };
+      try {
+        const matching = this.screen.getDisplayMatching(rect);
+        if (matching) {
+          return matching;
+        }
+      } catch (error) {
+        console.warn(
+          '⚠️ [DesktopCapturerService] Failed to resolve display via getDisplayMatching:',
+          error
+        );
+      }
+    }
+
+    try {
+      return this.screen.getPrimaryDisplay() ?? null;
+    } catch (error) {
+      console.warn('⚠️ [DesktopCapturerService] Unable to resolve primary display:', error);
+      return null;
+    }
+  }
+
+  private isDesktopCapturerDownscaled(
+    expected: { width: number; height: number },
+    actual: { width: number; height: number },
+    scaleFactor: number
+  ): boolean {
+    if (!(scaleFactor > 1)) {
+      return false;
+    }
+
+    const expectedWidth = Math.max(1, Math.round(expected.width));
+    const expectedHeight = Math.max(1, Math.round(expected.height));
+    const actualWidth = Math.max(0, Math.round(actual.width));
+    const actualHeight = Math.max(0, Math.round(actual.height));
+
+    if (!actualWidth || !actualHeight) {
+      return false;
+    }
+
+    const widthRatio = actualWidth / expectedWidth;
+    const heightRatio = actualHeight / expectedHeight;
+    const threshold = 0.8; // treat anything below 80% of the requested dimension as downscaled
+
+    return widthRatio < threshold || heightRatio < threshold;
+  }
+
   /**
    * Start the frame capture loop for a session
    * Uses desktopCapturer.getSources() thumbnails for frame capture
@@ -1330,12 +1493,19 @@ export class DesktopCapturerService {
   ): Promise<void> {
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
-    const derivedWidth = options?.width ?? windowInfo.bounds?.width ?? 0;
-    const derivedHeight = options?.height ?? windowInfo.bounds?.height ?? 0;
-    const width = derivedWidth > 0 ? Math.round(derivedWidth) : 0;
-    const height = derivedHeight > 0 ? Math.round(derivedHeight) : 0;
+    const captureSize = this.resolveWindowCaptureDimensions(windowInfo, {
+      width: options?.width,
+      height: options?.height,
+    });
+    const width = captureSize.width;
+    const height = captureSize.height;
 
-    verboseLog(`📸 [DesktopCapturerService] Capturing screenshot to ${outputPath}`, windowInfo);
+    verboseLog(`📸 [DesktopCapturerService] Capturing screenshot to ${outputPath}`, {
+      windowId: windowInfo.id ?? windowInfo.numericId,
+      bounds: windowInfo.bounds,
+      captureSize: { width, height },
+      scaleFactor: captureSize.scaleFactor,
+    });
 
     // 🔁 NEW BEHAVIOUR:
     // If we're not in an Electron context, use CLI fallback directly instead of throwing.
@@ -1402,8 +1572,8 @@ export class DesktopCapturerService {
         }
       }
 
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const attemptSize = attempt === 2 ? { width: 0, height: 0 } : { width, height };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const attemptSize = attempt === 0 ? { width, height } : { width: 0, height: 0 };
 
         const sources = await this.queueGetSources({
           types: ['window'],
@@ -1430,6 +1600,44 @@ export class DesktopCapturerService {
           lastError = this.createEmptyThumbnailError(`window "${matchedSource.name}"`);
           await new Promise(resolve => setTimeout(resolve, 200));
           continue;
+        }
+
+        const actualSize = thumbnail.getSize();
+        const downscaled = this.isDesktopCapturerDownscaled(
+          { width, height },
+          actualSize,
+          captureSize.scaleFactor
+        );
+
+        if (downscaled) {
+          console.warn(
+            `⚠️ [DesktopCapturerService] Detected downscaled window thumbnail (${actualSize.width}x${actualSize.height} vs expected ${width}x${height})`,
+            {
+              attempt: attempt + 1,
+              scaleFactor: captureSize.scaleFactor,
+              windowId: windowInfo.id ?? windowInfo.numericId,
+              bundleId: windowInfo.bundleId,
+            }
+          );
+
+          if (attempt === 0) {
+            lastError = new Error('DesktopCapturer downscaled window thumbnail');
+            await new Promise(resolve => setTimeout(resolve, 150));
+            continue;
+          }
+
+          const cliBuffer = await this.captureWindowBufferViaCli(windowInfo, format, quality);
+          if (cliBuffer) {
+            await fs.writeFile(outputPath, cliBuffer);
+            verboseLog(
+              `✅ [DesktopCapturerService] CLI fallback screenshot saved (desktopCapturer downscaled) ${outputPath} (${cliBuffer.length} bytes)`
+            );
+            return;
+          }
+
+          console.warn(
+            '⚠️ [DesktopCapturerService] CLI fallback unavailable after detecting downscaled thumbnail; using desktopCapturer frame.'
+          );
         }
 
         buffer = await this.encodeScreenshotWithSizeLimit(thumbnail, format, quality);

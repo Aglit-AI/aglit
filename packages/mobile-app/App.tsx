@@ -12,6 +12,7 @@ import {
   Image,
   Modal,
   Platform,
+  PixelRatio,
   RefreshControl,
   SafeAreaView,
   ScrollView,
@@ -22,6 +23,7 @@ import {
   View,
   useWindowDimensions,
   InteractionManager,
+  Dimensions,
 } from 'react-native';
 import Svg, { Defs, Line, Pattern, Rect } from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
@@ -86,6 +88,14 @@ const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
 const AGENTS_PER_PAGE = 1;
+
+// Function to detect if we're on a tablet
+const isTablet = () => {
+  const { width, height } = Dimensions.get('window');
+  // Using screen diagonal to determine tablet (iPad is typically 9.7" or larger)
+  const screenDiagonalInches = Math.sqrt(width * width + height * height) / PixelRatio.get() / 160;
+  return screenDiagonalInches >= 7; // Consider devices with >= 7" diagonal as tablets
+};
 const CHAT_PAGE_SIZE = 10;
 const CHAT_FETCH_LIMIT = 20;
 const CHAT_FETCH_STEP = 20;
@@ -551,12 +561,15 @@ export default function App(): JSX.Element {
   const [agentsPage, setAgentsPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [webViewReloadKey, setWebViewReloadKey] = useState(0);
+  const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
 
   const renderAccountDrawer = () => {
-    const drawerWidth = Math.min(windowWidth * 0.8, 320);
+    const isTabletDevice = isTablet();
+    const drawerWidth = Math.min(windowWidth * (isTabletDevice ? 0.6 : 0.8), isTabletDevice ? 400 : 320);
     return (
       <SlideOver
         visible={showAccountDrawer}
@@ -667,6 +680,60 @@ export default function App(): JSX.Element {
 
     void initializeNotifications();
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (webViewRetryTimeoutRef.current) {
+        clearTimeout(webViewRetryTimeoutRef.current);
+        webViewRetryTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setWebViewReloadKey(prev => prev + 1);
+  }, [activeChat?.agentId, activeChat?.sessionId, hasSession]);
+
+  const scheduleWebViewReload = useCallback(
+    (delayMs = 2000) => {
+      if (webViewRetryTimeoutRef.current) {
+        clearTimeout(webViewRetryTimeoutRef.current);
+      }
+      webViewRetryTimeoutRef.current = setTimeout(() => {
+        webViewRetryTimeoutRef.current = null;
+        setWebViewReloadKey(prev => prev + 1);
+      }, delayMs);
+    },
+    []
+  );
+
+  const handleTransientWebViewError = useCallback(
+    (statusCode?: number) => {
+      if (typeof statusCode !== 'number') {
+        scheduleWebViewReload();
+        return;
+      }
+      const transientStatuses = new Set([
+        0,
+        408,
+        425,
+        429,
+        500,
+        502,
+        503,
+        504,
+        522,
+        523,
+        524,
+        525,
+        530,
+      ]);
+      if (transientStatuses.has(statusCode)) {
+        scheduleWebViewReload();
+      }
+    },
+    [scheduleWebViewReload]
+  );
 
   const buildAuthHeaders = useCallback((): Record<string, string> => {
     const token = accessTokenRef.current;
@@ -1902,12 +1969,18 @@ true;
   const buildCardSize = useMemo(() => {
     const availableWidth = Math.max(windowWidth - 40, 320);
     const gap = 16;
-    const columns = 3;
+    const isTabletDevice = isTablet();
+    const columns = isTabletDevice ? 4 : 3; // Use 4 columns on tablets
     const computed = (availableWidth - gap * (columns - 1)) / columns;
-    return Math.max(160, Math.min(computed, 240));
+    const maxCardSize = isTabletDevice ? 280 : 240; // Larger cards on tablets
+    return Math.max(160, Math.min(computed, maxCardSize));
   }, [windowWidth]);
 
-  const agentPageWidth = useMemo(() => Math.max(windowWidth - 40, 320), [windowWidth]);
+  const agentPageWidth = useMemo(() => {
+    const isTabletDevice = isTablet();
+    const maxWidth = isTabletDevice ? 600 : 520; // Wider cards on tablets
+    return Math.min(Math.max(windowWidth - 40, 320), maxWidth);
+  }, [windowWidth]);
 
   const assistantPulseScale = useMemo(
     () =>
@@ -2045,7 +2118,8 @@ true;
   }, []);
 
   const renderNavigationDrawer = () => {
-    const drawerWidth = Math.min(windowWidth * 0.88, 360);
+    const isTabletDevice = isTablet();
+    const drawerWidth = Math.min(windowWidth * (isTabletDevice ? 0.5 : 0.88), isTabletDevice ? 420 : 360);
     return (
       <SlideOver
         visible={showNavDrawer}
@@ -2197,7 +2271,8 @@ true;
   };
 
   const renderToolBuilderModal = () => {
-    const sheetHeight = Math.min(windowHeight * 0.9, 600);
+    const isTabletDevice = isTablet();
+    const sheetHeight = Math.min(windowHeight * (isTabletDevice ? 0.7 : 0.9), isTabletDevice ? 650 : 600);
     return (
       <SlideOver
         visible={showToolBuilderModal}
@@ -2301,6 +2376,7 @@ true;
         <View style={styles.chatContent}>
           {chatSource ? (
             <WebView
+              key={`chat-webview-${webViewReloadKey}`}
               source={chatSource}
               startInLoadingState
               renderLoading={() => (
@@ -2357,13 +2433,19 @@ true;
               onError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
                 console.error('WebView error:', nativeEvent);
+                handleTransientWebViewError(nativeEvent?.code ? Number(nativeEvent.code) : undefined);
               }}
               onHttpError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
                 console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
+                handleTransientWebViewError(nativeEvent.statusCode);
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
+                if (webViewRetryTimeoutRef.current) {
+                  clearTimeout(webViewRetryTimeoutRef.current);
+                  webViewRetryTimeoutRef.current = null;
+                }
                 console.log(
                   'WebView loaded:',
                   nativeEvent.url,
@@ -2684,7 +2766,7 @@ true;
                                   style={[
                                     styles.agentCard,
                                     {
-                                      width: Math.min(Math.max(agentPageWidth - 32, 280), 520),
+                                      width: Math.min(Math.max(agentPageWidth - 32, 280), isTablet() ? 650 : 520),
                                     },
                                   ]}
                                 >
@@ -2781,12 +2863,15 @@ true;
               colors={['#38bdf8', '#2563eb']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={styles.assistantFabGradient}
+              style={[
+                styles.assistantFabGradient,
+                isTablet() && styles.assistantFabGradientTablet
+              ]}
             >
-              <View style={styles.assistantFabInner}>
+              <View style={[styles.assistantFabInner, isTablet() && styles.assistantFabInnerTablet]}>
                 <Image
                   source={{ uri: AGLIT_LOGO_URI }}
-                  style={styles.assistantFabLogo}
+                  style={[styles.assistantFabLogo, isTablet() && styles.assistantFabLogoTablet]}
                   resizeMode="contain"
                 />
               </View>
@@ -3854,5 +3939,18 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: 15,
     tintColor: '#ffffff',
+  },
+  assistantFabGradientTablet: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+  },
+  assistantFabInnerTablet: {
+    borderRadius: 28,
+  },
+  assistantFabLogoTablet: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
   },
 });

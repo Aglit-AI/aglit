@@ -120,6 +120,50 @@ process.stderr.write(`\n🔵 [MCP Stdio] Script loaded at ${new Date().toISOStri
 process.stderr.write(`🔵 [MCP Stdio] Process ID: ${process.pid}\n`);
 process.stderr.write(`🔵 [MCP Stdio] Command line: ${process.argv.join(' ')}\n`);
 
+const toolAliasByOriginal = new Map<string, string>();
+const originalToolByAlias = new Map<string, string>();
+
+const sanitizeToolName = (name: string): string => {
+  if (!name || typeof name !== 'string') {
+    return 'tool';
+  }
+  const allowed = name.replace(/[^a-zA-Z0-9_.:-]/g, '_');
+  const startsValid = /^[A-Za-z_]/.test(allowed);
+  let sanitized = startsValid ? allowed : `tool_${allowed}`;
+  if (sanitized.length > 64) {
+    sanitized = sanitized.slice(0, 64);
+  }
+  if (!sanitized) {
+    sanitized = 'tool';
+  }
+  return sanitized;
+};
+
+const registerToolAlias = (originalName: string): string => {
+  if (toolAliasByOriginal.has(originalName)) {
+    return toolAliasByOriginal.get(originalName)!;
+  }
+
+  const base = sanitizeToolName(originalName);
+  let alias = base;
+  let suffix = 1;
+  while (originalToolByAlias.has(alias) && originalToolByAlias.get(alias) !== originalName) {
+    const candidate = `${base}_${suffix++}`;
+    alias = candidate.length > 64 ? candidate.slice(0, 64) : candidate;
+  }
+
+  toolAliasByOriginal.set(originalName, alias);
+  originalToolByAlias.set(alias, originalName);
+  return alias;
+};
+
+const resolveOriginalToolName = (aliasOrOriginal: string): string => {
+  if (!aliasOrOriginal) {
+    return aliasOrOriginal;
+  }
+  return originalToolByAlias.get(aliasOrOriginal) || aliasOrOriginal;
+};
+
 // Parse command line arguments
 const args = process.argv.slice(2);
 let agentId = DEFAULT_AGENT_ID;
@@ -364,11 +408,12 @@ function setupMCPHandlers(server: Server) {
         }
 
         const fullToolName = toolMetadata?.name || stableId;
+        const sanitizedName = registerToolAlias(fullToolName);
         const fallbackDescription =
           context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`;
 
         return {
-          name: fullToolName,
+          name: sanitizedName,
           description: fallbackDescription,
           inputSchema: toolMetadata?.inputSchema || {
             type: 'object',
@@ -400,11 +445,13 @@ function setupMCPHandlers(server: Server) {
 
   server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
     try {
-      const toolId = request.params.name; // Tool ID is now the full ID (e.g., "1p_open_browser")
+      const aliasName = request.params.name;
+      const toolId = resolveOriginalToolName(aliasName);
       const args = request.params.arguments || {};
 
+      const aliasSuffix = aliasName && aliasName !== toolId ? ` (alias: ${aliasName})` : '';
       process.stderr.write(
-        `🔧 [MCP Stdio] Executing tool: ${toolId} with args: ${JSON.stringify(args).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
+        `🔧 [MCP Stdio] Executing tool: ${toolId}${aliasSuffix} with args: ${JSON.stringify(args).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
       );
 
       // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.

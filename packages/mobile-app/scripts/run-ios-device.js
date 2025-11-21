@@ -173,7 +173,7 @@ async function ensureMetro() {
   console.log('[mobile-app] Metro is ready. Ensure your device can reach the host shown above.');
 }
 
-function resolveTargetDevice() {
+async function resolveTargetDevice() {
   const overrideSpecifier = parseDeviceSpecifier(EXPLICIT_DEVICE);
   if (overrideSpecifier) {
     console.log(`[mobile-app] Using device override: ${overrideSpecifier}`);
@@ -186,36 +186,67 @@ function resolveTargetDevice() {
     const result = spawnSync('xcrun', ['devicectl', 'list', 'devices', '--json-output', jsonPath], {
       stdio: 'ignore',
     });
-    let bestDevice = null;
     if (result.status === 0 && fs.existsSync(jsonPath)) {
       const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
       const devices = data?.result?.devices ?? [];
-      bestDevice =
-        devices.find(device => {
-          const platform = device?.hardwareProperties?.platform ?? '';
-          const state = device?.connectionProperties?.pairingState ?? '';
-          return platform === 'iOS' && state !== 'unpaired';
-        }) ?? null;
+      const iosDevices = devices.filter(device => {
+        const platform = device?.hardwareProperties?.platform ?? '';
+        const state = device?.connectionProperties?.pairingState ?? '';
+        return platform === 'iOS' && state !== 'unpaired';
+      });
 
-      if (!bestDevice) {
-        bestDevice = devices.find(device => device?.hardwareProperties?.platform === 'iOS') ?? null;
+      fs.rmSync(tmpPath, { recursive: true, force: true });
+
+      if (iosDevices.length === 0) {
+        console.log('[mobile-app] No connected iOS devices found.');
+        return null;
+      } else if (iosDevices.length === 1) {
+        const device = iosDevices[0];
+        const udid = device.hardwareProperties?.udid ?? device.identifier;
+        const name = device.deviceProperties?.name ?? device.hardwareProperties?.marketingName;
+        console.log(`[mobile-app] Found 1 iOS device: ${name} (${udid})`);
+        if (udid) {
+          console.log(`[mobile-app] Targeting iOS device ${name ?? 'unknown'} (${udid}).`);
+          return `id=${udid}`;
+        }
+        if (name) {
+          console.log(`[mobile-app] Targeting iOS device ${name}.`);
+          return `name=${name}`;
+        }
+      } else {
+        // Multiple devices connected - prompt user to select
+        console.log(`[mobile-app] Found ${iosDevices.length} iOS devices:`);
+        iosDevices.forEach((device, index) => {
+          const name = device.deviceProperties?.name ?? device.hardwareProperties?.marketingName;
+          const udid = device.hardwareProperties?.udid ?? device.identifier;
+          console.log(`  ${index + 1}. ${name} (${udid})`);
+        });
+
+        const readline = require('readline');
+        const rl = readline.createInterface({
+          input: process.stdin,
+          output: process.stdout
+        });
+
+        return new Promise((resolve) => {
+          rl.question(`[mobile-app] Select device (1-${iosDevices.length}): `, (answer) => {
+            rl.close();
+            const index = parseInt(answer) - 1;
+            if (index >= 0 && index < iosDevices.length) {
+              const device = iosDevices[index];
+              const udid = device.hardwareProperties?.udid ?? device.identifier;
+              const name = device.deviceProperties?.name ?? device.hardwareProperties?.marketingName;
+              console.log(`[mobile-app] Targeting iOS device ${name ?? 'unknown'} (${udid}).`);
+              resolve(`id=${udid}`);
+            } else {
+              console.log('[mobile-app] Invalid selection. Exiting.');
+              process.exit(1);
+            }
+          });
+        });
       }
     }
     fs.rmSync(tmpPath, { recursive: true, force: true });
-
-    if (bestDevice) {
-      const udid = bestDevice.hardwareProperties?.udid ?? bestDevice.identifier;
-      const name =
-        bestDevice.deviceProperties?.name ?? bestDevice.hardwareProperties?.marketingName;
-      if (udid) {
-        console.log(`[mobile-app] Targeting iOS device ${name ?? 'unknown'} (${udid}).`);
-        return `id=${udid}`;
-      }
-      if (name) {
-        console.log(`[mobile-app] Targeting iOS device ${name}.`);
-        return `name=${name}`;
-      }
-    }
   } catch (error) {
     console.warn('[mobile-app] Failed to auto-detect connected iOS device:', error);
   }
@@ -249,7 +280,7 @@ process.on('unhandledRejection', reason => {
 (async () => {
   try {
     await ensureMetro();
-    const destination = resolveTargetDevice();
+    const destination = await resolveTargetDevice();
     if (!destination) {
       throw new Error(
         'Unable to determine target device. Connect exactly one iPhone or set EXPO_IOS_DEVICE.'

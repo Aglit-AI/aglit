@@ -206,17 +206,29 @@ export class AppProvider implements FirstPartyToolProvider {
           ? (metadata.desktopAppleBundleId as string)
           : undefined) ??
         (typeof args?.bundleId === 'string' ? args.bundleId : undefined);
-      if (bundleId) {
-        metadata.bundleId = bundleId;
-        if (!metadata.desktopAppleBundleId) {
-          metadata.desktopAppleBundleId = bundleId;
-        }
+      const normalizedBundleId = this.normalizeBundleId(bundleId);
+      if (!normalizedBundleId) {
+        logger.warn(
+          `⚠️ [AppProvider] Unable to resolve bundleId while annotating ${toolId}; skipping stream annotation.`
+        );
+        return;
       }
+      metadata.bundleId = normalizedBundleId;
+      metadata.desktopAppleBundleId = normalizedBundleId;
+
+      const resolvedWindowId = await this.resolveAppWindowId(normalizedBundleId, metadata, args);
+      if (resolvedWindowId === null) {
+        logger.warn(
+          `⚠️ [AppProvider] Unable to resolve windowId for bundle ${normalizedBundleId} while annotating ${toolId}; skipping stream annotation.`
+        );
+        return;
+      }
+      metadata.windowId = resolvedWindowId;
 
       const streamId = deriveDesktopStreamId(sessionId, {
         metadata,
-        bundleId,
-        windowId: args?.windowId,
+        bundleId: normalizedBundleId,
+        windowId: resolvedWindowId,
         display: args?.display ?? args?.displayId,
         displayId: args?.displayId,
         screenId: args?.screenId,
@@ -227,28 +239,21 @@ export class AppProvider implements FirstPartyToolProvider {
           ? metadata.appName.trim()
           : typeof metadata.windowTitle === 'string' && metadata.windowTitle.trim().length > 0
             ? metadata.windowTitle.trim()
-            : bundleId || 'App Stream') ?? 'App Stream';
+            : normalizedBundleId || 'App Stream') ?? 'App Stream';
 
       if (agentId && sessionId) {
-        const windowIdCandidate =
-          (typeof metadata.windowId === 'number' ? metadata.windowId : undefined) ??
-          (typeof args?.windowId === 'number' ? args.windowId : undefined);
-
         await this.desktopService.ensureDesktopStreamStarted({
           agentId,
           sessionId,
           streamId,
           label: streamLabel,
           streamType: 'app',
-          captureTarget:
-            bundleId && typeof windowIdCandidate === 'number'
-              ? {
-                  type: 'app',
-                  bundleId,
-                  windowId: windowIdCandidate,
-                  appName: streamLabel,
-                }
-              : undefined,
+          captureTarget: {
+            type: 'app',
+            bundleId: normalizedBundleId,
+            windowId: resolvedWindowId,
+            appName: streamLabel,
+          },
         });
       }
 
@@ -268,5 +273,77 @@ export class AppProvider implements FirstPartyToolProvider {
     } catch (error) {
       logger.warn('⚠️ [AppProvider] Failed to annotate live stream action:', error);
     }
+  }
+
+  private normalizeBundleId(value?: string): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private normalizeWindowIdentifier(value: unknown): number | null {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Math.trunc(value);
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const directNumber = Number.parseInt(trimmed, 10);
+      if (Number.isFinite(directNumber)) {
+        return directNumber;
+      }
+      const match = trimmed.match(/window:(\d+)/i);
+      if (match) {
+        const parsed = Number.parseInt(match[1], 10);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+    }
+    return null;
+  }
+
+  private async resolveAppWindowId(
+    bundleId: string,
+    metadata: Record<string, unknown>,
+    args?: Record<string, any>
+  ): Promise<number | null> {
+    const candidateSources: unknown[] = [
+      metadata.windowId,
+      metadata.windowIdentifier,
+      metadata.windowSessionId,
+      (metadata.window && typeof metadata.window === 'object'
+        ? (metadata.window as Record<string, unknown>).id
+        : undefined),
+      args?.windowId,
+    ];
+
+    for (const candidate of candidateSources) {
+      const normalized = this.normalizeWindowIdentifier(candidate);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+
+    try {
+      const windows = await this.desktopService.getWindows(bundleId);
+      const frontmost = windows.find(w => w.isFrontmost) ?? windows[0];
+      if (frontmost && typeof frontmost.id === 'number') {
+        metadata.windowTitle =
+          typeof frontmost.title === 'string' && frontmost.title.trim().length > 0
+            ? frontmost.title
+            : metadata.windowTitle;
+        return frontmost.id;
+      }
+    } catch (error) {
+      logger.warn(
+        `⚠️ [AppProvider] Failed to enumerate windows for bundle ${bundleId}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+
+    return null;
   }
 }

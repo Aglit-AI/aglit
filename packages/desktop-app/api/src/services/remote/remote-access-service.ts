@@ -545,6 +545,20 @@ export class RemoteAccessService extends EventEmitter {
     return true;
   }
 
+  private async ensureGatewayProxyReady(context: string): Promise<void> {
+    if (!this.remoteTunnelService) {
+      return;
+    }
+    try {
+      await this.remoteTunnelService.ensureGatewayProxyRunning();
+    } catch (error) {
+      console.warn(
+        `⚠️ [RemoteAccess] Failed to ensure gateway proxy for ${context}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+
   private async ensureRemoteChatServer(): Promise<void> {
     if (
       !this.remoteInfraConfig.features.publicChatEnabled &&
@@ -636,6 +650,18 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureUserRemoteAccessForOwner(): Promise<void> {
+    if (this.ensuringUserRemoteAccess) {
+      return this.ensuringUserRemoteAccess;
+    }
+
+    this.ensuringUserRemoteAccess = this.doEnsureUserRemoteAccessForOwner().finally(() => {
+      this.ensuringUserRemoteAccess = null;
+    });
+
+    return this.ensuringUserRemoteAccess;
+  }
+
+  private async doEnsureUserRemoteAccessForOwner(): Promise<void> {
     if (!this.ensureWorkerModeEnabled('user remote access ensure')) {
       this.agentTunnelProvisioningAllowed = false;
       return;
@@ -848,6 +874,7 @@ export class RemoteAccessService extends EventEmitter {
   private accessToken?: string;
 
   private publicChatSessions = new Map<string, Map<string, PublicChatSession>>();
+  private ensuringUserRemoteAccess: Promise<void> | null = null;
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
@@ -860,15 +887,6 @@ export class RemoteAccessService extends EventEmitter {
 
     this.remoteInfraConfig = getRemoteInfraConfig();
 
-    if (this.remoteTunnelService) {
-      void this.remoteTunnelService.ensureGatewayProxyRunning().catch(error => {
-        console.warn(
-          '⚠️ [RemoteAccess] Failed to ensure gateway proxy:',
-          error instanceof Error ? error.message : error
-        );
-      });
-    }
-
     if (this.remoteChatGatewayService) {
       void this.remoteChatGatewayService.ensureProxyRunning().catch(error => {
         console.warn(
@@ -880,8 +898,17 @@ export class RemoteAccessService extends EventEmitter {
 
     // Initialize tunnel configuration
     // Use REMOTE_ACCESS_PORT for tunnel (separate server for published agents)
+    const candidateGatewayPort =
+      typeof this.remoteTunnelService?.getGatewayPort === 'function'
+        ? this.remoteTunnelService.getGatewayPort()
+        : undefined;
+    const configuredGatewayPort =
+      typeof candidateGatewayPort === 'number' && Number.isFinite(candidateGatewayPort)
+        ? candidateGatewayPort
+        : parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+
     this.tunnelConfig = {
-      localPort: parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10),
+      localPort: configuredGatewayPort,
       debug: process.env.NODE_ENV === 'development',
     };
 
@@ -4095,6 +4122,8 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
 
+    await this.ensureGatewayProxyReady(`agent tunnel for ${agentId}`);
+
     this.log(`🌐 Starting ${provider.displayName} tunnel for agent ${agentId}...`);
 
     // Get the agent's Express app port from the mapping (before creating Promise)
@@ -4813,6 +4842,8 @@ export class RemoteAccessService extends EventEmitter {
     if (!dependenciesReady) {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
+
+    await this.ensureGatewayProxyReady('user remote access tunnel');
 
     const localPort = this.tunnelConfig.localPort;
     const normalizedUserId = userId || this.userRemoteAccessUserId || null;

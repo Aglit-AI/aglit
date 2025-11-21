@@ -48,8 +48,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
         },
         windowId: {
           type: 'number',
-          description:
-            'Optional window ID. If omitted, uses the focused or main window.',
+          description: 'Window ID to inspect. Use App View to enumerate available windows.',
         },
         maxDepth: {
           type: 'number',
@@ -65,7 +64,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
           default: true,
         },
       },
-      required: ['bundleId'],
+      required: ['bundleId', 'windowId'],
     };
   }
 
@@ -74,9 +73,11 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
       throw new Error('bundleId is required and must be a string');
     }
 
-    if (args.windowId !== undefined && typeof args.windowId !== 'number') {
-      throw new Error('windowId must be a number when provided');
+    const normalizedWindowId = this.normalizeWindowId(args.windowId);
+    if (normalizedWindowId === undefined) {
+      throw new Error('windowId is required and must be a valid window identifier');
     }
+    args.windowId = normalizedWindowId;
 
     if (args.maxDepth !== undefined) {
       if (typeof args.maxDepth !== 'number' || args.maxDepth < 1 || args.maxDepth > 6) {
@@ -90,13 +91,14 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
-    try {
-      this.checkMacOS();
-      this.validateArgs(args);
+    this.checkMacOS();
+    this.validateArgs(args);
+    const windowId = this.normalizeWindowId(args.windowId)!;
 
+    try {
       const result = await this.desktopService.getAccessibilityTree({
         bundleId: args.bundleId,
-        windowId: args.windowId,
+        windowId,
         maxDepth: args.maxDepth,
         includeAttributes: args.includeAttributes,
       });
@@ -112,7 +114,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
           result.message || result.error || 'Failed to retrieve accessibility tree',
           {
             bundleId: args.bundleId,
-            windowId: args.windowId,
+            windowId,
             error: result.error,
           }
         );
@@ -135,7 +137,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
         error?.message || 'Unexpected error retrieving accessibility tree',
         {
           bundleId: args.bundleId,
-          windowId: args.windowId,
+          windowId,
         }
       );
     }

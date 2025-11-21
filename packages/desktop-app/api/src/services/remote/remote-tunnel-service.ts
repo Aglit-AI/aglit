@@ -10,6 +10,7 @@ export class RemoteTunnelService {
   private readonly publicPort: number;
   private readonly backendPort: number;
   private readonly pidFilePath: string;
+  private readonly pidMetaPath: string;
   private ensurePromise: Promise<void> | null = null;
   private managedProcess: ChildProcess | null = null;
   private adoptedPid: number | null = null;
@@ -22,18 +23,22 @@ export class RemoteTunnelService {
       process.env.REMOTE_ACCESS_BACKEND_PORT || process.env.REMOTE_ACCESS_TARGET_PORT || '',
       10
     );
+    const defaultBackendPort = parseInt(process.env.SERVER_PORT || '49117', 10);
     const computedBackendPort = Number.isFinite(fallbackBackendPort)
       ? fallbackBackendPort
-      : this.publicPort + 2000;
+      : defaultBackendPort;
     this.backendPort = computedBackendPort;
 
     process.env.REMOTE_ACCESS_BACKEND_PORT = String(this.backendPort);
     process.env.REMOTE_ACCESS_TARGET_PORT = String(this.backendPort);
 
+    process.env.REMOTE_ACCESS_GATEWAY_PORT = String(this.publicPort);
+
     const pidDir = this.storageManager.getFullFilePath(['remote-access'], {
       ensureDirectory: true,
     });
     this.pidFilePath = path.join(pidDir, 'remote-tunnel-proxy.pid');
+    this.pidMetaPath = path.join(pidDir, 'remote-tunnel-proxy.meta.json');
 
     try {
       if (fs.existsSync(this.pidFilePath) && fs.lstatSync(this.pidFilePath).isDirectory()) {
@@ -121,6 +126,16 @@ export class RemoteTunnelService {
         return false;
       }
       process.kill(pid, 0);
+      if (await this.isHelperVersionMismatch()) {
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {
+          /* ignore */
+        }
+        await fs.promises.rm(this.pidFilePath, { force: true }).catch(() => undefined);
+        await fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
+        return false;
+      }
       this.adoptedPid = pid;
       console.log(
         `♻️  [RemoteTunnelService] Reusing existing gateway proxy (PID ${pid}) on port ${this.publicPort}`
@@ -129,6 +144,7 @@ export class RemoteTunnelService {
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === 'ESRCH') {
         await fs.promises.rm(this.pidFilePath, { force: true });
+        await fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
       }
       return false;
     }
@@ -146,22 +162,28 @@ export class RemoteTunnelService {
       `🚀 [RemoteTunnelService] Starting gateway proxy on port ${this.publicPort} (target ${this.backendPort})`
     );
 
+    const serverPort = parseInt(process.env.SERVER_PORT || '49117', 10);
     const childEnv = {
       ...process.env,
       REMOTE_TUNNEL_PUBLIC_PORT: String(this.publicPort),
       REMOTE_TUNNEL_TARGET_PORT: String(this.backendPort),
+      REMOTE_TUNNEL_TARGET_HOST: 'localhost',
+      REMOTE_ACCESS_DESKTOP_PORT: String(serverPort),
+      REMOTE_ACCESS_DESKTOP_ORIGIN:
+        process.env.REMOTE_ACCESS_DESKTOP_ORIGIN || `http://localhost:${serverPort}`,
       REMOTE_TUNNEL_NAME: 'remote-access-gateway',
       ELECTRON_RUN_AS_NODE: '1',
     };
 
     const child = spawn(process.execPath, [this.proxyEntryPath], {
       env: childEnv,
-      stdio: ['ignore', 'ignore', 'inherit'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     });
 
     child.unref();
     this.managedProcess = child;
+    this.attachProxyLogging(child, childEnv.REMOTE_TUNNEL_NAME || 'remote-tunnel-proxy');
 
     child.on('exit', (code, signal) => {
       console.warn(
@@ -170,6 +192,7 @@ export class RemoteTunnelService {
       this.managedProcess = null;
       this.adoptedPid = null;
       void fs.promises.rm(this.pidFilePath, { force: true }).catch(() => undefined);
+      void fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
       if (code !== 0) {
         setTimeout(() => {
           void this.ensureGatewayProxyRunning().catch(error => {
@@ -181,12 +204,18 @@ export class RemoteTunnelService {
 
     if (child.pid) {
       await fs.promises.writeFile(this.pidFilePath, String(child.pid), 'utf-8');
+      const meta = {
+        pid: child.pid,
+        helperPath: this.proxyEntryPath,
+        updatedAt: Date.now(),
+      };
+      await fs.promises.writeFile(this.pidMetaPath, JSON.stringify(meta), 'utf-8');
     }
   }
 
   private resolveProxyEntryPath(): string | null {
     try {
-      return PathManager.getRemoteTunnelProxyPath();
+      return PathManager.getRemoteAccessGatewayPath();
     } catch (error) {
       console.warn(
         `⚠️ [RemoteTunnelService] ${
@@ -194,6 +223,49 @@ export class RemoteTunnelService {
         }`
       );
       return null;
+    }
+  }
+
+  private attachProxyLogging(child: ChildProcess, label: string): void {
+    const formatLine = (line: string): string => {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        return '';
+      }
+      return trimmed.startsWith('[') ? trimmed : `[${label}] ${trimmed}`;
+    };
+
+    const forward = (chunk: Buffer | string, logger: (message?: any, ...optionalParams: any[]) => void) => {
+      const text = chunk.toString();
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = formatLine(rawLine);
+        if (line) {
+          logger(line);
+        }
+      }
+    };
+
+    if (child.stdout) {
+      child.stdout.setEncoding('utf-8');
+      child.stdout.on('data', data => forward(data, console.log));
+    }
+
+    if (child.stderr) {
+      child.stderr.setEncoding('utf-8');
+      child.stderr.on('data', data => forward(data, console.warn));
+    }
+  }
+
+  private async isHelperVersionMismatch(): Promise<boolean> {
+    try {
+      if (!this.proxyEntryPath || !fs.existsSync(this.pidMetaPath)) {
+        return true;
+      }
+      const raw = await fs.promises.readFile(this.pidMetaPath, 'utf-8');
+      const metadata = JSON.parse(raw) as { helperPath?: string };
+      return metadata.helperPath !== this.proxyEntryPath;
+    } catch {
+      return true;
     }
   }
 }

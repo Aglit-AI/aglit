@@ -27,14 +27,25 @@ import { createRemoteAccessPublicChatRouters } from './routers/remote-access-pub
 import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
+import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { TerminalService } from './services/core/terminal-service.js';
+import { SessionsService } from './services/sessions-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
 } from './services/remote/remote-access-service.js';
+import { RemoteTunnelService } from './services/remote/remote-tunnel-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
+
+let sessionsService: SessionsService | null = null;
+try {
+  sessionsService = container.resolve(SessionsService);
+} catch (error) {
+  console.warn('⚠️ [RemoteAccess] SessionsService unavailable:', error);
+  sessionsService = null;
+}
 
 const extractSessionIdFromSegments = (segments: string[]): string | null => {
   if (segments.length >= 4 && segments[0] === 'agents' && segments[2] === 'sessions') {
@@ -441,6 +452,144 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   );
   app.all('/remote-access/public/api/agents/:agentId', requireApiKey, proxyAgentRoutesToMainServer);
 
+  app.get('/api/users/me/agents', ensureAnywhereAccessEnabled, async (_req, res) => {
+    try {
+      const agents = await agentManagementSvc.getAllAgents();
+      const agentMapEntries = await Promise.all(
+        agents.map(async agent => {
+          if (!agent?.id) {
+            return null;
+          }
+          const mapping = remoteAccessSvc
+            ? await remoteAccessSvc.getRemoteAccessMapping(agent.id).catch(() => null)
+            : null;
+          const shortDescription =
+            agent.shortDescription?.trim() || agent.description?.split('\n')[0]?.trim() || '';
+
+          return {
+            id: agent.id,
+            name: agent.name || agent.id,
+            shortDescription,
+            description: agent.description || '',
+            picture: agent.picture || null,
+            remoteAccessEnabled: mapping?.enabled ?? false,
+            remotePublicChatEnabled: mapping?.publicChatEnabled ?? false,
+            remotePublicChatUrl: mapping?.publicChatUrl ?? null,
+            remotePublicChatDomain: mapping?.domain ?? null,
+          };
+        })
+      );
+
+      const sanitized = agentMapEntries.filter((entry): entry is NonNullable<typeof entry> => !!entry);
+      res.json({ success: true, agents: sanitized });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to load user agents:', error);
+      res.status(500).json({
+        success: false,
+        error: 'failed_to_load_agents',
+        message: error instanceof Error ? error.message : 'Failed to load agents',
+      });
+    }
+  });
+
+  app.get('/api/users/me/chats', ensureAnywhereAccessEnabled, async (req, res) => {
+    if (!sessionsService) {
+      return res.status(503).json({
+        success: false,
+        error: 'sessions_unavailable',
+        message: 'Session service is not available on this build.',
+      });
+    }
+
+    const limit = Math.max(
+      1,
+      Math.min(100, Number.parseInt((req.query?.limit as string) || '20', 10) || 20)
+    );
+
+    try {
+      const isSessionConversation = (
+        conversation: SessionConversation | ConversationSummary
+      ): conversation is SessionConversation => {
+        return Array.isArray((conversation as SessionConversation).messages);
+      };
+
+      const result = await sessionsService.getRecentConversations({ limit });
+      const conversations = result.conversations.map(conversation => {
+        const messages = isSessionConversation(conversation) ? conversation.messages : [];
+        const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+        const preview =
+          isSessionConversation(conversation) && lastMessage?.content
+            ? lastMessage.content.slice(0, 280)
+            : typeof (conversation as ConversationSummary).preview === 'string'
+              ? (conversation as ConversationSummary).preview
+              : null;
+
+        const messageCount = isSessionConversation(conversation)
+          ? messages.length
+          : (conversation as ConversationSummary).messageCount ?? 0;
+
+        const normalizedLastActivity =
+          conversation.lastActivity instanceof Date
+            ? conversation.lastActivity.toISOString()
+            : typeof (conversation.lastActivity as any)?.toISOString === 'function'
+              ? (conversation.lastActivity as any).toISOString()
+              : new Date(conversation.lastActivity as any).toISOString();
+
+        return {
+          id: conversation.id,
+          agentId: conversation.agentId,
+          agentName: conversation.agentName,
+          title: conversation.title || `Session ${conversation.id}`,
+          preview,
+          lastActivity: normalizedLastActivity,
+          messageCount,
+        };
+      });
+
+      res.json({
+        success: true,
+        conversations,
+        totalCount: typeof result.totalCount === 'number' ? result.totalCount : conversations.length,
+      });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to load recent chats:', error);
+      res.status(500).json({
+        success: false,
+        error: 'failed_to_load_chats',
+        message: error instanceof Error ? error.message : 'Failed to load chats',
+      });
+    }
+  });
+
+  const distDir = resolveDesktopDistDir();
+
+  // Serve built assets ahead of auth-protected routers so hashed bundles bypass authentication middleware
+  try {
+    const assetsDir = path.join(distDir, 'assets');
+    if (fs.existsSync(assetsDir)) {
+      console.log(`📦 [RemoteAccess] Serving static assets from ${assetsDir}`);
+      const assetStaticOptions = {
+        index: false,
+        maxAge: 0,
+        setHeaders: (res: Response) => {
+          res.set('Access-Control-Allow-Origin', '*');
+          res.set('Access-Control-Allow-Methods', 'GET');
+          res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+          res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+          res.set('Pragma', 'no-cache');
+        },
+      } satisfies Parameters<typeof express.static>[1];
+
+      ['/remote-access/public/assets', '/remote-access/user/assets'].forEach(mountPoint => {
+        app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
+      });
+    } else {
+      console.warn(`⚠️ [RemoteAccess] Assets directory not found at ${assetsDir}`);
+    }
+  } catch (error) {
+    console.error('❌ [RemoteAccess] Failed to configure static asset serving:', error);
+  }
+
   app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
   app.use('/remote-access/public', requireApiKey, publicChatStaticRouter);
   app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userChatApiRouter);
@@ -494,8 +643,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const isDev = process.env.NODE_ENV !== 'production';
   const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
 
-  const distDir = resolveDesktopDistDir();
-
   if (isDev) {
     console.log(
       `🔥 [RemoteAccess] Development mode - will proxy /public-* routes to Vite dev server (port ${VITE_DEV_PORT})`
@@ -503,34 +650,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     console.log(`📁 [RemoteAccess] Static assets from: ${distDir} (for remote access routes)`);
   } else {
     console.log(`📁 [RemoteAccess] Production mode - serving static assets from: ${distDir}`);
-  }
-
-  // Serve built asset bundles before mounting the unified router so hashed files never hit API routes
-  try {
-    const assetsDir = path.join(distDir, 'assets');
-    if (fs.existsSync(assetsDir)) {
-      console.log(`📦 [RemoteAccess] Serving static assets from ${assetsDir}`);
-      const assetStaticOptions = {
-        index: false,
-        maxAge: 0,
-        setHeaders: (res: Response) => {
-          res.set('Access-Control-Allow-Origin', '*');
-          res.set('Access-Control-Allow-Methods', 'GET');
-          res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
-          res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-          res.set('Pragma', 'no-cache');
-        },
-      } satisfies Parameters<typeof express.static>[1];
-
-      const assetMountPoints = ['/remote-access/public/assets', '/remote-access/user/assets'];
-      assetMountPoints.forEach(mountPoint => {
-        app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
-      });
-    } else {
-      console.warn(`⚠️ [RemoteAccess] Assets directory not found at ${assetsDir}`);
-    }
-  } catch (error) {
-    console.error('❌ [RemoteAccess] Failed to configure static asset serving:', error);
   }
 
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
@@ -626,6 +745,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   // Proxy API requests needed by remote chat UI back to the main desktop API
   app.use('/api', async (req: any, res: any) => {
+    console.log(`🔀 [RemoteAccess] Proxying API request: ${req.method} ${req.originalUrl}`);
     if (req.method === 'OPTIONS') {
       res.status(200).end();
       return;
@@ -1733,10 +1853,22 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
   const host = config.host || process.env.SERVER_HOST || '0.0.0.0';
 
   let remoteAccessSvc: RemoteAccessService | null = null;
+  let remoteTunnelSvc: RemoteTunnelService | null = null;
+  let sessionsService: SessionsService | null = null;
   try {
     remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   } catch {
     remoteAccessSvc = null;
+  }
+  try {
+    remoteTunnelSvc = container.resolve(RemoteTunnelService);
+  } catch {
+    remoteTunnelSvc = null;
+  }
+  try {
+    sessionsService = container.resolve(SessionsService);
+  } catch {
+    sessionsService = null;
   }
 
   remoteAccessSvc?.markRemoteGatewayReady('initializing');
@@ -1765,6 +1897,14 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       console.log('⚠️  This server is exposed to the internet via Cloudflare tunnel');
       console.log('⏱️  Server timeouts disabled for SSE streaming support');
       remoteAccessSvc?.markRemoteGatewayReady('ready');
+      if (remoteTunnelSvc) {
+        remoteTunnelSvc.ensureGatewayProxyRunning().catch(error => {
+          console.warn(
+            '⚠️  [RemoteAccess] Gateway proxy not ready yet:',
+            error instanceof Error ? error.message : error
+          );
+        });
+      }
       resolve(server);
     });
 

@@ -40,6 +40,7 @@ import type {
 } from '../remote/remote-access-service';
 import { DEFAULT_AGENTS, DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
+import { UserInformationService } from '../user/user-information-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -70,6 +71,13 @@ const GLOBAL_TOOL_TIMEOUT_SECONDS = parseDefaultToolTimeout(
 
 const liveStreamStateCache: Map<string, Record<string, any>> = new Map();
 
+class ToolExecutionCancelledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ToolExecutionCancelledError';
+  }
+}
+
 @singleton()
 export class AgentManagementService {
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
@@ -78,6 +86,8 @@ export class AgentManagementService {
   private backgroundManager: BackgroundExecutionManager;
   private sseResponseRegistry: Map<string, Response> = new Map();
   private toolExecutionFileMap: Map<string, string> = new Map();
+  private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
+  private userInformationService?: UserInformationService;
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
@@ -93,6 +103,10 @@ export class AgentManagementService {
     });
 
     // Note: initializeAsync() must be called explicitly after construction
+  }
+
+  public setUserInformationService(service: UserInformationService): void {
+    this.userInformationService = service;
   }
 
   private normalizeTimeoutSeconds(value: unknown): number | null | undefined {
@@ -851,36 +865,76 @@ export class AgentManagementService {
   }
 
   private async hydrateRootAgentTools(agent: AgentConfig): Promise<AgentConfig> {
-    if (!agent || agent.id !== ROOT_AGENT_ID) {
-      return agent;
+    const agentWithProvider = await this.ensureAgentProvider(agent);
+    if (!agentWithProvider || agentWithProvider.id !== ROOT_AGENT_ID) {
+      return agentWithProvider;
     }
 
     const provider = this.toolsProviderService;
     if (!provider) {
-      return agent;
+      return agentWithProvider;
     }
 
     try {
       const tools = await provider.getAllProviderTools();
       if (!Array.isArray(tools) || tools.length === 0) {
-        return agent;
+        return agentWithProvider;
       }
 
       const toolIds = Array.from(new Set(tools.map(tool => tool.id as ToolId))).sort();
-      const existing = Array.isArray(agent.toolIds) ? agent.toolIds : [];
+      const existing = Array.isArray(agentWithProvider.toolIds) ? agentWithProvider.toolIds : [];
       const unchanged =
         existing.length === toolIds.length && existing.every((id, index) => id === toolIds[index]);
 
       if (unchanged) {
-        return agent;
+        return agentWithProvider;
       }
 
       return {
-        ...agent,
+        ...agentWithProvider,
         toolIds,
       };
     } catch (error) {
       console.warn('[AgentManagement] Failed to hydrate root-agent tool list:', error);
+      return agentWithProvider;
+    }
+  }
+
+  private async ensureAgentProvider(agent: AgentConfig): Promise<AgentConfig> {
+    if (!agent) {
+      return agent;
+    }
+
+    const providerValue =
+      typeof agent.provider === 'string' && agent.provider.trim().length > 0
+        ? agent.provider.trim()
+        : '';
+
+    if (providerValue && providerValue !== 'default') {
+      if (providerValue === agent.provider) {
+        return agent;
+      }
+      return { ...agent, provider: providerValue };
+    }
+
+    if (!this.userInformationService) {
+      return agent;
+    }
+
+    try {
+      const resolved = await this.userInformationService.getDefaultProvider();
+      if (!resolved || resolved === providerValue) {
+        return agent;
+      }
+      return {
+        ...agent,
+        provider: resolved,
+      };
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagement] Failed to resolve default provider, falling back to stored value:',
+        error instanceof Error ? error.message : error
+      );
       return agent;
     }
   }
@@ -1731,43 +1785,74 @@ export class AgentManagementService {
           `🔧 [AgentManagementService] Starting streaming tool execution: ${toolName} (timeout: ${timeoutLabel})`
         );
 
+        const streamingToolExecutionId = crypto.randomUUID();
+        const cancellationController = this.registerActiveToolExecution(
+          requestSessionId,
+          streamingToolExecutionId
+        );
+        const abortSignal = cancellationController?.signal;
+        let abortListener: (() => void) | null = null;
+        const cancellationPromise =
+          abortSignal !== undefined
+            ? new Promise<CallToolResult>((_, reject) => {
+                abortListener = () => {
+                  abortSignal.removeEventListener('abort', abortListener!);
+                  const abortReason =
+                    abortSignal.reason instanceof Error
+                      ? abortSignal.reason
+                      : new ToolExecutionCancelledError('Tool execution cancelled');
+                  reject(abortReason);
+                };
+                abortSignal.addEventListener('abort', abortListener);
+              })
+            : null;
+
         try {
+          const executionContext = {
+            agentId,
+            toolContext: requestToolContext,
+            sessionId: requestSessionId,
+            timeoutMs: toolTimeoutMs ?? undefined,
+            abortSignal,
+            streamUpdate: (type: string, data: any) => {
+              const payload = { type, data };
+              res.write(`data: ${JSON.stringify(payload)}\n\n`);
+
+              if (progressToken) {
+                const progressNotification = {
+                  jsonrpc: '2.0',
+                  method: 'notifications/progress',
+                  params: {
+                    progressToken,
+                    progress:
+                      data?.progress ??
+                      ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
+                    total: data?.totalFiles || 100,
+                    message: data?.status || data?.message || `${type}: Processing...`,
+                  },
+                };
+                res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
+              }
+            },
+          };
+
           // Execute tool with streaming callback using typed method
           const executePromise = toolsProviderService.executeTool(
             toolName, // Use toolName which is the full tool ID
             args,
-            {
-              agentId,
-              toolContext: requestToolContext,
-              sessionId: requestSessionId,
-              timeoutMs: toolTimeoutMs ?? undefined,
-              streamUpdate: (type: string, data: any) => {
-                const payload = { type, data };
-                res.write(`data: ${JSON.stringify(payload)}\n\n`);
-
-                // Maintain backward-compatibility with MCP progress notifications when token supplied
-                if (progressToken) {
-                  const progressNotification = {
-                    jsonrpc: '2.0',
-                    method: 'notifications/progress',
-                    params: {
-                      progressToken,
-                      progress:
-                        data?.progress ??
-                        ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
-                      total: data?.totalFiles || 100,
-                      message: data?.status || data?.message || `${type}: Processing...`,
-                    },
-                  };
-                  res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
-                }
-              },
-            }
+            executionContext
           );
 
-          const result = timeoutPromise
-            ? await Promise.race([executePromise, timeoutPromise])
-            : await executePromise;
+          const racePromises: Array<Promise<CallToolResult>> = [executePromise];
+          if (timeoutPromise) {
+            racePromises.push(timeoutPromise);
+          }
+          if (cancellationPromise) {
+            racePromises.push(cancellationPromise);
+          }
+
+          const result =
+            racePromises.length > 1 ? await Promise.race(racePromises) : await executePromise;
 
           // Result should already be in MCP format
           const mcpResult: CallToolResult = result;
@@ -1783,10 +1868,6 @@ export class AgentManagementService {
           res.write(`data: ${JSON.stringify(finalResponse)}\n\n`);
           res.end();
         } catch (error: any) {
-          if (timeoutHandle) {
-            clearTimeout(timeoutHandle);
-            timeoutHandle = null;
-          }
           const errorResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
@@ -1798,10 +1879,15 @@ export class AgentManagementService {
           // Send final JSON-RPC error response in SSE format
           res.write(`data: ${JSON.stringify(errorResponse)}\n\n`);
           res.end();
-        }
-        if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
-          timeoutHandle = null;
+        } finally {
+          if (timeoutHandle) {
+            clearTimeout(timeoutHandle);
+            timeoutHandle = null;
+          }
+          if (abortListener && abortSignal) {
+            abortSignal.removeEventListener('abort', abortListener);
+          }
+          this.unregisterActiveToolExecution(requestSessionId, streamingToolExecutionId);
         }
       } else {
         if (requiresApproval && !approvalBypassed) {
@@ -1956,6 +2042,27 @@ export class AgentManagementService {
           });
         }
 
+        const cancellationController = this.registerActiveToolExecution(
+          requestSessionId,
+          toolExecutionId
+        );
+        const abortSignal = cancellationController?.signal;
+        let abortListener: (() => void) | null = null;
+        const cancellationPromise =
+          abortSignal !== undefined
+            ? new Promise<CallToolResult>((_, reject) => {
+                abortListener = () => {
+                  abortSignal.removeEventListener('abort', abortListener!);
+                  const abortReason =
+                    abortSignal.reason instanceof Error
+                      ? abortSignal.reason
+                      : new ToolExecutionCancelledError('Tool execution cancelled');
+                  reject(abortReason);
+                };
+                abortSignal.addEventListener('abort', abortListener);
+              })
+            : null;
+
         let result: CallToolResult;
         try {
           const executionContext = {
@@ -1963,6 +2070,7 @@ export class AgentManagementService {
             toolContext: requestToolContext,
             sessionId: requestSessionId,
             timeoutMs: toolTimeoutMs ?? undefined,
+            abortSignal,
           };
           // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
           //   toolName,
@@ -1974,14 +2082,24 @@ export class AgentManagementService {
             args,
             executionContext
           );
-          result = timeoutPromise
-            ? await Promise.race([executionPromise, timeoutPromise])
-            : await executionPromise;
+          const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
+          if (timeoutPromise) {
+            racePromises.push(timeoutPromise);
+          }
+          if (cancellationPromise) {
+            racePromises.push(cancellationPromise);
+          }
+          result =
+            racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
         } finally {
           if (timeoutHandle) {
             clearTimeout(timeoutHandle);
             timeoutHandle = null;
           }
+          if (abortListener && abortSignal) {
+            abortSignal.removeEventListener('abort', abortListener);
+          }
+          this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
         }
         verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
 
@@ -2171,6 +2289,62 @@ export class AgentManagementService {
         error
       );
     }
+  }
+
+  private registerActiveToolExecution(
+    sessionId: string | undefined,
+    toolExecutionId: string | null
+  ): AbortController | null {
+    if (!sessionId || !toolExecutionId) {
+      return null;
+    }
+    let sessionMap = this.activeToolExecutions.get(sessionId);
+    if (!sessionMap) {
+      sessionMap = new Map();
+      this.activeToolExecutions.set(sessionId, sessionMap);
+    }
+    if (sessionMap.has(toolExecutionId)) {
+      return sessionMap.get(toolExecutionId) ?? null;
+    }
+    const controller = new AbortController();
+    sessionMap.set(toolExecutionId, controller);
+    return controller;
+  }
+
+  private unregisterActiveToolExecution(
+    sessionId: string | undefined,
+    toolExecutionId: string | null
+  ): void {
+    if (!sessionId || !toolExecutionId) {
+      return;
+    }
+    const sessionMap = this.activeToolExecutions.get(sessionId);
+    if (!sessionMap) {
+      return;
+    }
+    sessionMap.delete(toolExecutionId);
+    if (sessionMap.size === 0) {
+      this.activeToolExecutions.delete(sessionId);
+    }
+  }
+
+  public cancelActiveToolExecutions(sessionId: string, reason = 'Tool execution cancelled'): number {
+    const sessionMap = this.activeToolExecutions.get(sessionId);
+    if (!sessionMap) {
+      return 0;
+    }
+    let cancelled = 0;
+    for (const controller of sessionMap.values()) {
+      try {
+        controller.abort(new ToolExecutionCancelledError(reason));
+        cancelled += 1;
+      } catch (error) {
+        console.warn('⚠️ [AgentManagementService] Failed to abort tool execution:', error);
+      }
+    }
+    sessionMap.clear();
+    this.activeToolExecutions.delete(sessionId);
+    return cancelled;
   }
 
   private sanitizeToolResultForAgent(result: CallToolResult | null | undefined): CallToolResult {
@@ -2705,16 +2879,42 @@ export class AgentManagementService {
         });
       }
 
+      const cancellationController = this.registerActiveToolExecution(sessionId, toolExecutionId);
+      const abortSignal = cancellationController?.signal;
+      let abortListener: (() => void) | null = null;
+      const cancellationPromise =
+        abortSignal !== undefined
+          ? new Promise<CallToolResult>((_, reject) => {
+              abortListener = () => {
+                abortSignal.removeEventListener('abort', abortListener!);
+                const abortReason =
+                  abortSignal.reason instanceof Error
+                    ? abortSignal.reason
+                    : new ToolExecutionCancelledError('Tool execution cancelled');
+                reject(abortReason);
+              };
+              abortSignal.addEventListener('abort', abortListener);
+            })
+          : null;
+
       try {
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, toolArgs, {
           agentId,
           sessionId,
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: { autoExecute: true },
+          abortSignal,
         });
-        const result = timeoutPromise
-          ? await Promise.race([executionPromise, timeoutPromise])
-          : await executionPromise;
+        const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
+        if (timeoutPromise) {
+          racePromises.push(timeoutPromise);
+        }
+        if (cancellationPromise) {
+          racePromises.push(cancellationPromise);
+        }
+
+        const result =
+          racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
 
         if (sessionPath) {
           await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath, {
@@ -2853,6 +3053,12 @@ export class AgentManagementService {
       } finally {
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
+        }
+        if (abortListener && abortSignal) {
+          abortSignal.removeEventListener('abort', abortListener);
+        }
+        if (sessionId) {
+          this.unregisterActiveToolExecution(sessionId, toolExecutionId);
         }
       }
     })();

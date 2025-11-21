@@ -13,7 +13,8 @@ const targetPort = parseInt(
     '0',
   10
 );
-const targetHost = process.env.REMOTE_TUNNEL_TARGET_HOST || '127.0.0.1';
+// Default to localhost so Node can resolve whichever loopback interface is available (IPv4 or IPv6).
+const targetHost = process.env.REMOTE_TUNNEL_TARGET_HOST || 'localhost';
 const proxyName = process.env.REMOTE_TUNNEL_NAME || 'remote-access-gateway';
 
 if (!Number.isFinite(targetPort) || targetPort <= 0) {

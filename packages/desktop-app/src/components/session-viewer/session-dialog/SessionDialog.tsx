@@ -1100,6 +1100,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     handleExamplePhraseClick,
     resetAndClose,
     abortStreaming,
+    isStreamActive,
     reconnectSession,
     handleQueueMessage,
     queuedMessages,
@@ -2083,7 +2084,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
   // Stop button availability should not depend on live stream state because
   // backend sessions may already be torn down while streams linger in-memory.
-  const stopAvailable = loading || hasStreamingOutput;
+  const stopAvailable = isStreamActive || loading || hasStreamingOutput;
 
   // Log sidebar visibility changes
   useEffect(() => {

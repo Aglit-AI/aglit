@@ -32,6 +32,8 @@ export class RemoteChatGatewayService {
       ? fallbackPublicPort
       : this.targetPort + FALLBACK_PORT_OFFSET;
 
+    process.env.REMOTE_CHAT_GATEWAY_PORT = String(this.publicPort);
+
     const pidDir = this.storageManager.getFullFilePath(['remote-access'], {
       ensureDirectory: true,
     });
@@ -149,12 +151,13 @@ export class RemoteChatGatewayService {
 
     const child = spawn(process.execPath, [this.proxyEntryPath], {
       env: childEnv,
-      stdio: ['ignore', 'ignore', 'inherit'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     });
 
     child.unref();
     this.managedProcess = child;
+    this.attachProxyLogging(child, childEnv.REMOTE_TUNNEL_NAME || 'remote-chat-gateway');
 
     child.on('exit', (code, signal) => {
       console.warn(`🛑 [RemoteChatGateway] Proxy exited (code=${code}, signal=${signal})`);
@@ -183,6 +186,36 @@ export class RemoteChatGatewayService {
         `⚠️ [RemoteChatGateway] ${error instanceof Error ? error.message : 'Proxy helper missing'}`
       );
       return null;
+    }
+  }
+
+  private attachProxyLogging(child: ChildProcess, label: string): void {
+    const formatLine = (line: string): string => {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        return '';
+      }
+      return trimmed.startsWith('[') ? trimmed : `[${label}] ${trimmed}`;
+    };
+
+    const forward = (chunk: Buffer | string, logger: (message?: any, ...optionalParams: any[]) => void) => {
+      const text = chunk.toString();
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = formatLine(rawLine);
+        if (line) {
+          logger(line);
+        }
+      }
+    };
+
+    if (child.stdout) {
+      child.stdout.setEncoding('utf-8');
+      child.stdout.on('data', data => forward(data, console.log));
+    }
+
+    if (child.stderr) {
+      child.stderr.setEncoding('utf-8');
+      child.stderr.on('data', data => forward(data, console.warn));
     }
   }
 }
