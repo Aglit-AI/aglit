@@ -985,10 +985,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     if (examplePhraseCount <= visibleExampleCount) {
       return 0;
     }
-    const remainder = examplePhraseCount % visibleExampleCount;
-    return remainder === 0
-      ? examplePhraseCount - visibleExampleCount
-      : examplePhraseCount - remainder;
+    return Math.max(examplePhraseCount - visibleExampleCount, 0);
   }, [examplePhraseCount, visibleExampleCount]);
 
   const visibleExamplePhrases = useMemo(() => {
@@ -1013,6 +1010,11 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     visibleExampleCount,
   ]);
 
+  const canStepPrev =
+    examplePhraseCount > visibleExampleCount && exampleOffset > 0 && maxExampleOffset > 0;
+  const canStepNext =
+    examplePhraseCount > visibleExampleCount && exampleOffset < maxExampleOffset;
+
   const compactCarouselRef = useRef<HTMLDivElement | null>(null);
 
   const scrollCompactCarousel = useCallback((direction: 'prev' | 'next') => {
@@ -1033,22 +1035,21 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     }
     setExampleOffset(prev => {
       if (prev === 0) {
-        return maxExampleOffset;
+        return prev;
       }
       return Math.max(prev - visibleExampleCount, 0);
     });
-  }, [examplePhraseCount, maxExampleOffset, visibleExampleCount]);
+  }, [examplePhraseCount, visibleExampleCount]);
 
   const handleExampleNext = useCallback(() => {
     if (examplePhraseCount <= visibleExampleCount) {
       return;
     }
     setExampleOffset(prev => {
-      const next = prev + visibleExampleCount;
-      if (next > maxExampleOffset) {
-        return 0;
+      if (prev >= maxExampleOffset) {
+        return prev;
       }
-      return next;
+      return Math.min(prev + visibleExampleCount, maxExampleOffset);
     });
   }, [examplePhraseCount, maxExampleOffset, visibleExampleCount]);
 
@@ -2801,7 +2802,9 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
                   <button
                     type="button"
                     onClick={handleExamplePrev}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                    disabled={!canStepPrev}
+                    aria-disabled={!canStepPrev}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
                     aria-label="Previous example phrases"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -2833,7 +2836,9 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
                   <button
                     type="button"
                     onClick={handleExampleNext}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                    disabled={!canStepNext}
+                    aria-disabled={!canStepNext}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
                     aria-label="Next example phrases"
                   >
                     <ChevronRight className="h-4 w-4" />

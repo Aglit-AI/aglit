@@ -127,16 +127,27 @@ const sanitizeToolName = (name: string): string => {
   if (!name || typeof name !== 'string') {
     return 'tool';
   }
+
   const allowed = name.replace(/[^a-zA-Z0-9_.:-]/g, '_');
-  const startsValid = /^[A-Za-z_]/.test(allowed);
-  let sanitized = startsValid ? allowed : `tool_${allowed}`;
+  let sanitized = allowed.length > 0 ? allowed : 'tool';
+
+  if (!/^[A-Za-z_]/.test(sanitized)) {
+    sanitized = `tool_${sanitized}`;
+  }
+
+  sanitized = sanitized.replace(/^[^A-Za-z_]+/, match => {
+    return match.length > 0 ? 'tool_' : '';
+  });
+
+  if (!/^[A-Za-z_]/.test(sanitized)) {
+    sanitized = `tool_${toolAliasByOriginal.size || ''}${sanitized}`;
+  }
+
   if (sanitized.length > 64) {
     sanitized = sanitized.slice(0, 64);
   }
-  if (!sanitized) {
-    sanitized = 'tool';
-  }
-  return sanitized;
+
+  return sanitized || 'tool';
 };
 
 const registerToolAlias = (originalName: string): string => {
