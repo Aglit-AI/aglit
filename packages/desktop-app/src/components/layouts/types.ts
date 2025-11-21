@@ -57,6 +57,14 @@ export interface ActionConfig {
   onPhraseClick?: (phrase: AgentExamplePhrase) => void; // Optional handler when example phrase is clicked
   examplePhrase?: string; // Deprecated: Use examplePhrases instead
   examplePhrases?: AgentExamplePhrase[]; // Optional array of example phrases to display in carousel
+  tooltip?: string;
+  dropdownActions?: Array<{
+    id: string;
+    label: string;
+    onClick: () => void;
+    variant?: 'primary' | 'secondary' | 'outline';
+    size?: 'sm' | 'md' | 'lg';
+  }>;
 }
 
 // List sidebar props

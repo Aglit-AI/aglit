@@ -84,6 +84,7 @@ export { BrowserProvider } from './services/tool/first-party-providers/browser/b
 export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { UserInformationService } from './services/user/user-information-service';
+export { AgentSyncService } from './services/default/agent-sync-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
 export { VmRemoteExecutionService } from './services/vm/vm-remote-execution-service';

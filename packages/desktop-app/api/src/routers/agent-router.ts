@@ -23,6 +23,7 @@ import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { SessionOrchestratorService } from '../services/session/session-orchestrator-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';
+import { AgentSyncService } from '../services/default/agent-sync-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -121,6 +122,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const warmSessionManager = container.resolve(WarmSessionManager);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
   const sessionOrchestratorService = container.resolve(SessionOrchestratorService);
+  const agentSyncService = container.resolve(AgentSyncService);
 
   const normalizeProvider = (provider: string | undefined): Provider | undefined => {
     if (!provider) return undefined;
@@ -1574,6 +1576,18 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     }
   };
 
+  const exportDefaultsHandler = async (_req: Request, res: Response) => {
+    try {
+      const archive = await agentSyncService.exportDefaultsArchive();
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${archive.filename}"`);
+      res.send(archive.buffer);
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to export defaults archive:', error);
+      res.status(500).json({ error: 'Failed to export defaults' });
+    }
+  };
+
   // No dynamic agent management needed
 
   // Register all routes
@@ -1587,6 +1601,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/statuses',
       method: 'GET',
       handler: getAllAgentStatusesHandler,
+    },
+    {
+      path: '/default-sync',
+      method: 'GET',
+      handler: exportDefaultsHandler,
     },
     {
       path: '/',

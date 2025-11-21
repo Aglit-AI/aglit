@@ -435,24 +435,58 @@ class ProviderModuleInstaller {
   }
 
   resolvePackageSource(packageName, parentModulePath) {
-    let currentPath = parentModulePath;
-    while (currentPath) {
-      const candidate = path.join(currentPath, 'node_modules', packageName);
-      if (fs.existsSync(candidate)) {
-        return candidate;
+    const searchRoots = [];
+    const pushRoot = value => {
+      if (value && !searchRoots.includes(value)) {
+        searchRoots.push(value);
       }
+    };
 
-      const lastNodeModulesIndex = currentPath.lastIndexOf(`${path.sep}node_modules${path.sep}`);
-      if (lastNodeModulesIndex === -1) {
-        break;
+    if (parentModulePath) {
+      pushRoot(parentModulePath);
+      try {
+        const realPath = fs.realpathSync(parentModulePath);
+        pushRoot(realPath);
+      } catch {
+        // best effort - continue with provided path
       }
-      currentPath = currentPath.slice(0, lastNodeModulesIndex);
+    }
+
+    const visited = new Set();
+
+    for (const root of searchRoots) {
+      let currentPath = root;
+      while (currentPath && !visited.has(currentPath)) {
+        visited.add(currentPath);
+        const candidate = path.join(currentPath, 'node_modules', packageName);
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+
+        const lastNodeModulesIndex = currentPath.lastIndexOf(
+          `${path.sep}node_modules${path.sep}`
+        );
+        if (lastNodeModulesIndex === -1) {
+          break;
+        }
+        currentPath = currentPath.slice(0, lastNodeModulesIndex);
+      }
     }
 
     if (this.appRoot) {
-      const globalCandidate = path.join(this.appRoot, packageName);
-      if (fs.existsSync(globalCandidate)) {
-        return globalCandidate;
+      const appRootCandidate = path.join(this.appRoot, packageName);
+      if (fs.existsSync(appRootCandidate)) {
+        return appRootCandidate;
+      }
+
+      try {
+        const realAppRoot = fs.realpathSync(this.appRoot);
+        const realCandidate = path.join(realAppRoot, packageName);
+        if (fs.existsSync(realCandidate)) {
+          return realCandidate;
+        }
+      } catch {
+        // ignore and fall through
       }
     }
 

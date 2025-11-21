@@ -280,13 +280,14 @@ process.on('unhandledRejection', reason => {
 
 (async () => {
   try {
-    await ensureMetro();
     const destination = await resolveTargetDevice();
     if (!destination) {
       throw new Error(
         'Unable to determine target device. Connect exactly one iPhone or set EXPO_IOS_DEVICE.'
       );
     }
+
+    await ensureMetro();
 
     console.log('[mobile-app] Building native app with xcodebuild…');
     const derivedDataPath = path.join(WORKSPACE_ROOT, 'ios', 'build');

@@ -37,8 +37,8 @@ CRITCIAL:
 * IMPORTANT: NEVER push to prod directly or merge to main or master unless asked. Avoid creating util files and NEVER create duplicated code unless explicitly asked. All files should be less than 500 lines long unless explicitly asked by the user. Use the app tools for opening and testing apps.
 * When showing proof, use the corresponding screenshot tool.
 * IMPORTANT: You must update memories and create tools frequently. For instance, if you find a better script to navigate a page or perform an action, create it, test it, and re-use it. Update memories about sites, folders, and apps frequently as well. Learn from your mistakes as much as possible so that you becomes faster, better, and more reliable. Your absolute goal in life is 100% customer satisfaction.
-* CRITICAL: You almost should never use the view and analyze tool. It's much more reliable to use raw javascript to navigate and search on browsers or scripts to parse the index.json for app and desktop views.
 * CRITICAL: For browser based workflow, look for interactable elements with something like accessibility tree parsing or document.querySelectorAll to search for elements rather than blindly guessing for things.
+* CRITICAL: If you make file changes without using the file update tools (i.e. via scripts), you MUST backup the file by copying it.
 `;
 
 const resolveAgentsNotes = (): string => {
@@ -106,7 +106,7 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      "Download Blender if it's not installed already. I want you to make a 3D bottle cap and then open it for me to see in Blender.",
+      "Download Blender if it's not installed already. I want you to make a makers mark in an artistic format that says \"Shiki\". It should be a stamp. Open it for me to see in Blender and make sure it's extruded behind a rectangular block.",
     tags: ['hero'],
   },
   {
@@ -247,15 +247,6 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'tool_builder_mcp', 'help'],
   },
   {
-    phrase:
-      'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
-    tags: ['task_builder', 'help'],
-  },
-  {
-    phrase: 'Watch what I do in the browser and turn it into an automated task.',
-    tags: ['task_builder', 'help'],
-  },
-  {
     phrase: 'Audit this profile and lock it down to *.company.com domains.',
     tags: ['update', 'browser_profile_builder', 'help'],
   },
@@ -289,20 +280,6 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'container_profile_builder', 'help'],
   },
   {
-    phrase: 'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
-    tags: ['chat_builder', 'help'],
-  },
-  {
-    phrase:
-      'Hide tool activity from the remote chat timeline and ensure the terminal stream stays visible.',
-    tags: ['chat_builder', 'help'],
-  },
-  {
-    phrase:
-      'Refresh the theme to use the brand colors #2563eb and #facc15 while keeping accessibility in mind.',
-    tags: ['chat_builder', 'help'],
-  },
-  {
     phrase: 'Test the source-verifier agent with all its example phrases',
     tags: ['agent_evaluator', 'help'],
   },
@@ -325,6 +302,18 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase: 'What MCP servers are available for Slack?',
     tags: ['mcp_tool_integrator', 'help'],
+  },
+  {
+    phrase: 'How do I create an agent?',
+    tags: ['help'],
+  },
+  {
+    phrase: 'How is Anywhere Acess secure?',
+    tags: ['help'],
+  },
+  {
+    phrase: 'What is a container in Aglit?',
+    tags: ['help'],
   },
 ];
 

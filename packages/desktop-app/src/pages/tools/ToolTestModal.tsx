@@ -4,10 +4,494 @@ import ReactDOM from 'react-dom';
 import { Code, Eye, Earth as Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
 
 import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
+import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
+import { ROOT_AGENT_ID } from '../../components/session-viewer/session-dialog/types';
 import { TabContent } from '../../components/layouts/TabContent';
 import api from '../../hooks/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
+import {
+  Provider as SessionProvider,
+  SessionConversation,
+} from '@aglit-ai/types';
+
+// Helper functions for tool type checking
+function isCustomTool(target: MCPTool): boolean {
+  const providerId = (target.providerId || '').toLowerCase();
+
+  // First-party providers (these are not custom)
+  const firstPartyProviders = [
+    'terminal',
+    'container',
+    'browser',
+    '1p-tools',
+    'terminalbrowser',
+    'container-builder',
+  ];
+
+  // If it's not a first-party provider, it's a custom/MCP tool
+  if (!firstPartyProviders.includes(providerId)) {
+    return true;
+  }
+
+  return false;
+}
+
+function isToolBrowserRelated(target: MCPTool): boolean {
+  const providerId = (target.providerId || '').toLowerCase();
+  const categories = (target.categories || []).map((category: string) => category.toLowerCase());
+
+  // Check provider ID
+  if (providerId.includes('browser')) {
+    return true;
+  }
+
+  // Check categories
+  if (categories.some((category: string) => category.includes('browser'))) {
+    return true;
+  }
+
+  // Custom/MCP tools support browser profiles
+  if (isCustomTool(target)) {
+    return true;
+  }
+
+  return false;
+}
+
+function isToolContainerRelated(target: MCPTool): boolean {
+  const providerId = (target.providerId || '').toLowerCase();
+  const categories = (target.categories || []).map((category: string) => category.toLowerCase());
+
+  // Match tools from the container or terminal providers
+  if (providerId.includes('terminal') || providerId.includes('container')) {
+    return true;
+  }
+
+  // Check categories for container/terminal semantics
+  if (
+    categories.some((category: string) => category.includes('terminal') || category.includes('container'))
+  ) {
+    return true;
+  }
+
+  // Custom/MCP tools support container profiles
+  if (isCustomTool(target)) {
+    return true;
+  }
+
+  return false;
+}
+
+const ManualTab = ({
+  tool,
+  parameters,
+  setParameters,
+  result,
+  isExecuting,
+  error,
+  browserProfiles,
+  containerProfiles,
+  selectedBrowserProfile,
+  setSelectedBrowserProfile,
+  selectedContainerProfile,
+  setSelectedContainerProfile,
+  loadingProfiles,
+  renderAsMarkdown,
+  setRenderAsMarkdown,
+  sessionId,
+  setSessionId,
+  hideBrowserAndContainerProfiles,
+  getNestedValue,
+  updateParameter,
+  flattenSchema,
+  sessionParamKeys,
+  visibleParams,
+  shouldShowSecuritySection,
+  displayScreenshotSrc,
+  screenshotDataUrl,
+  screenshotLoadError,
+  screenshotMedia,
+}: any) => {
+  return (
+    <TabContent className="flex-1 overflow-hidden min-h-0">
+      <div className="grid grid-cols-3 h-full">
+        {/* Left side: Profile Selection and Parameters (1/3 width) */}
+        <div className="col-span-1 border-r border-gray-200 dark:border-gray-700 overflow-y-scroll">
+          <div className="h-full">
+            <div className="p-6 space-y-6">
+              {/* Parameters */}
+              <div>
+                <h3 className="font-semibold mb-3">Parameters</h3>
+                <div className="space-y-3">
+                  {visibleParams.length > 0 ? (
+                    visibleParams.map((param: any) => {
+                      const currentValue = getNestedValue(parameters, param.key);
+                      return (
+                        <div key={param.key} className="space-y-1">
+                          {param.schema.type === 'boolean' ? (
+                            <label className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
+                              <input
+                                type="checkbox"
+                                checked={currentValue ?? false}
+                                onChange={e => updateParameter(param.key, e.target.checked)}
+                                className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2 mr-2"
+                              />
+                              {param.key}
+                              {param.required && <span className="text-red-500 ml-1">*</span>}
+                            </label>
+                          ) : (
+                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                              {param.key}
+                              {param.required && <span className="text-red-500 ml-1">*</span>}
+                            </label>
+                          )}
+                          <div className="relative">
+                            {param.schema.type !== 'boolean' && (
+                              <input
+                                type={param.schema.type === 'number' ? 'number' : 'text'}
+                                value={currentValue ?? ''}
+                                onChange={e =>
+                                  updateParameter(
+                                    param.key,
+                                    param.schema.type === 'number'
+                                      ? Number(e.target.value)
+                                      : e.target.value
+                                  )
+                                }
+                                placeholder={param.schema.description || `Enter ${param.key}`}
+                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                              />
+                            )}
+                          </div>
+                          {param.schema.description && (
+                            <p className="text-xs text-gray-500 dark:text-gray-400">
+                              {param.schema.description}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p className="text-sm text-gray-600 dark:text-gray-400">
+                      No parameters required
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Security */}
+              {shouldShowSecuritySection && (
+                <div>
+                  <h3 className="font-semibold mb-3">Security</h3>
+                  <div className="space-y-4">
+                    {/* Browser profiles only for browser-capable tools */}
+                    {tool && isToolBrowserRelated(tool) && (
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                          <Globe size={16} className="inline mr-1" />
+                          Browser Profile
+                        </label>
+                        <select
+                          value={selectedBrowserProfile}
+                          onChange={e => setSelectedBrowserProfile(e.target.value)}
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                          disabled={loadingProfiles || browserProfiles.length === 0}
+                        >
+                          {browserProfiles.map((profile: any) => (
+                            <option key={profile.id} value={profile.id}>
+                              {profile.name} {profile.isActive ? '(Active)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {selectedBrowserProfile && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                            {
+                              browserProfiles.find((p: any) => p.id === selectedBrowserProfile)
+                                ?.description
+                            }
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {tool && isToolContainerRelated(tool) && (
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                          <Terminal size={16} className="inline mr-1" />
+                          Container Profile
+                        </label>
+                        <select
+                          value={selectedContainerProfile}
+                          onChange={e => setSelectedContainerProfile(e.target.value)}
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                          disabled={loadingProfiles}
+                        >
+                          <option value="">No container profile</option>
+                          {containerProfiles.map((profile: any) => (
+                            <option key={profile.id} value={profile.id}>
+                              {profile.name} {profile.isActive ? '(Active)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {selectedContainerProfile && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                            {
+                              containerProfiles.find((p: any) => p.id === selectedContainerProfile)
+                                ?.description
+                            }
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {loadingProfiles && (
+                      <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
+                        <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
+                        Loading profiles...
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Session */}
+              <div>
+                <h3 className="font-semibold mb-3">Session</h3>
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      Session ID
+                    </label>
+                    <input
+                      type="text"
+                      value={sessionId}
+                      onChange={e => setSessionId(e.target.value)}
+                      placeholder="Defaults to MCP session context"
+                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                    />
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                      Leave blank to let the MCP server manage the session automatically.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right side: Results (2/3 width) */}
+        <div className="col-span-2 flex flex-col min-h-0">
+          <div className="overflow-y-auto flex-1 min-h-0">
+            <div className="p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold">Results</h3>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setRenderAsMarkdown(false)}
+                    className={`inline-flex items-center gap-1 px-3 py-1 text-xs rounded-md transition-colors ${
+                      !renderAsMarkdown
+                        ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100'
+                        : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    <Code size={12} />
+                    Raw
+                  </button>
+                  <button
+                    onClick={() => setRenderAsMarkdown(true)}
+                    className={`inline-flex items-center gap-1 px-3 py-1 text-xs rounded-md transition-colors ${
+                      renderAsMarkdown
+                        ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100'
+                        : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                    }`}
+                  >
+                    <Eye size={12} />
+                    Markdown
+                  </button>
+                </div>
+              </div>
+
+              {isExecuting && (
+                <div className="border border-blue-200 dark:border-blue-800 rounded-lg p-8 bg-blue-50 dark:bg-blue-900/50 text-center">
+                  <div className="flex items-center justify-center mb-4">
+                    <svg className="animate-spin h-8 w-8 text-blue-600" viewBox="0 0 24 24">
+                      <circle
+                        className="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        strokeWidth="4"
+                      ></circle>
+                      <path
+                        className="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                      ></path>
+                    </svg>
+                  </div>
+                  <p className="text-blue-700 dark:text-blue-300 font-medium mb-2">
+                    Executing Tool...
+                  </p>
+                  <p className="text-sm text-blue-600 dark:text-blue-400">
+                    Please wait while the tool processes your request
+                  </p>
+                </div>
+              )}
+
+              {error && !isExecuting && (
+                <div className="border border-red-200 dark:border-red-800 rounded-lg p-4 bg-red-50 dark:bg-red-900/50">
+                  <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-medium mb-2">
+                    <Code size={16} />
+                    Error
+                  </div>
+                  <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">
+                    {error}
+                  </pre>
+                </div>
+              )}
+
+              {result && !isExecuting && (
+                <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
+                  {displayScreenshotSrc ? (
+                    <div className="space-y-3 mb-4">
+                      <div className="flex items-center justify-between text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                        <span>{screenshotMedia?.label || 'Captured Screenshot'}</span>
+                        <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                          {screenshotMedia?.mimeType}
+                        </span>
+                      </div>
+                      {screenshotDataUrl ? (
+                        <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10">
+                          <img
+                            src={screenshotDataUrl}
+                            alt={screenshotMedia?.label || 'Tool execution screenshot'}
+                            className="w-full max-h-[320px] object-contain bg-black"
+                          />
+                        </div>
+                      ) : screenshotLoadError ? (
+                        <div className="rounded-md border border-red-300 dark:border-red-700 bg-red-50/70 dark:bg-red-900/30 px-3 py-2 text-xs text-red-600 dark:text-red-300">
+                          {screenshotLoadError}
+                        </div>
+                      ) : (
+                        <div className="flex h-40 items-center justify-center rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10 text-xs text-gray-500 dark:text-gray-400">
+                          Loading screenshot…
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                  {(() => {
+                    const processedResult = result;
+                    const resultText =
+                      typeof processedResult === 'string'
+                        ? processedResult
+                        : JSON.stringify(processedResult, null, 2);
+
+                    const isMarkdownResult = hasMarkdownMimeType(processedResult);
+
+                    // Extract text from nested result structure: result.content[0].text
+                    let markdownContent = resultText;
+                    if (processedResult?.result?.content?.[0]?.text) {
+                      markdownContent = processedResult.result.content[0].text;
+                    } else if (processedResult?.content?.[0]?.text) {
+                      markdownContent = processedResult.content[0].text;
+                    } else if (processedResult?.content?.[0]) {
+                      markdownContent =
+                        typeof processedResult.content[0] === 'string'
+                          ? processedResult.content[0]
+                          : JSON.stringify(processedResult.content[0], null, 2);
+                    }
+
+                    if (renderAsMarkdown || isMarkdownResult) {
+                      return (
+                        <div className="space-y-3">
+                          <MarkdownRenderer
+                            content={markdownContent}
+                            enableBreaks
+                            className="text-sm text-gray-700 dark:text-gray-300 overflow-auto max-h-96 prose prose-sm max-w-none dark:prose-invert"
+                            components={{
+                              p: ({ children }: any) => <p className="mb-2">{children}</p>,
+                            }}
+                          />
+
+                          {!renderAsMarkdown && isMarkdownResult && (
+                            <details className="text-xs text-gray-500 dark:text-gray-400">
+                              <summary className="cursor-pointer select-none">
+                                View raw content
+                              </summary>
+                              <pre className="mt-2 text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-64 border border-gray-200 dark:border-gray-700 rounded-md p-3 bg-white dark:bg-gray-900">
+                                {resultText}
+                              </pre>
+                            </details>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">
+                        {resultText}
+                      </pre>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {!result && !error && !isExecuting && (
+                <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-8 bg-gray-50 dark:bg-gray-800 text-center">
+                  <Code size={24} className="mx-auto text-gray-400 dark:text-gray-500 mb-2" />
+                  <p className="text-gray-600 dark:text-gray-400">
+                    Execute the tool to see results here
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </TabContent>
+  );
+};
+
+const AssistedTab = ({ tool, onClose }: { tool: MCPTool; onClose: () => void }) => {
+  const [provider, setProvider] = useState<SessionProvider>('claude');
+  const [model, setModel] = useState<string | null>(null);
+  const [initialMessage, setInitialMessage] = useState('');
+  const [initialSession, setInitialSession] = useState<SessionConversation | null>(null);
+  const [autoLaunch, setAutoLaunch] = useState(false);
+  const [sessionContext, setSessionContext] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (tool) {
+      const context = `This session is for testing the "${
+        tool.displayName || tool.name
+      }" tool. The user wants to use this tool, please hint the user to use any prior tools needed to make it. \n\nTool Details:\n${JSON.stringify(
+        tool,
+        null,
+        2
+      )}`;
+      setSessionContext(context);
+    }
+  }, [tool]);
+
+  return (
+    <div className="h-full w-full">
+      <SessionDialog
+        isOpen={true}
+        onClose={onClose}
+        agentId={ROOT_AGENT_ID}
+        provider={provider}
+        defaultModel={model}
+        initialMessage={initialMessage}
+        initialSession={initialSession}
+        autoLaunch={autoLaunch}
+        sessionContext={sessionContext}
+        onAutoLaunchComplete={() => setAutoLaunch(false)}
+      />
+    </div>
+  );
+};
 
 interface BrowserProfile {
   id: string;
@@ -292,6 +776,7 @@ export function ToolTestModal({
   const [renderAsMarkdown, setRenderAsMarkdown] = useState(true);
   const [sessionId, setSessionId] = useState<string>('');
   const isMountedRef = useRef(false);
+  const [activeTab, setActiveTab] = useState<'assisted' | 'manual'>('manual');
 
   const isBrowserTool = tool ? isToolBrowserRelated(tool) : false;
   const isContainerTool = tool ? isToolContainerRelated(tool) : false;
@@ -604,73 +1089,6 @@ export function ToolTestModal({
     containerProfiles,
   ]);
 
-  function isToolBrowserRelated(target: MCPTool): boolean {
-    const providerId = (target.providerId || '').toLowerCase();
-    const categories = (target.categories || []).map(category => category.toLowerCase());
-
-    // Check provider ID
-    if (providerId.includes('browser')) {
-      return true;
-    }
-
-    // Check categories
-    if (categories.some(category => category.includes('browser'))) {
-      return true;
-    }
-
-    // Custom/MCP tools support browser profiles
-    if (isCustomTool(target)) {
-      return true;
-    }
-
-    return false;
-  }
-
-  function isToolContainerRelated(target: MCPTool): boolean {
-    const providerId = (target.providerId || '').toLowerCase();
-    const categories = (target.categories || []).map(category => category.toLowerCase());
-
-    // Match tools from the container or terminal providers
-    if (providerId.includes('terminal') || providerId.includes('container')) {
-      return true;
-    }
-
-    // Check categories for container/terminal semantics
-    if (
-      categories.some(category => category.includes('terminal') || category.includes('container'))
-    ) {
-      return true;
-    }
-
-    // Custom/MCP tools support container profiles
-    if (isCustomTool(target)) {
-      return true;
-    }
-
-    return false;
-  }
-
-  function isCustomTool(target: MCPTool): boolean {
-    const providerId = (target.providerId || '').toLowerCase();
-
-    // First-party providers (these are not custom)
-    const firstPartyProviders = [
-      'terminal',
-      'container',
-      'browser',
-      '1p-tools',
-      'terminalbrowser',
-      'container-builder',
-    ];
-
-    // If it's not a first-party provider, it's a custom/MCP tool
-    if (!firstPartyProviders.includes(providerId)) {
-      return true;
-    }
-
-    return false;
-  }
-
   const handleExecute = async () => {
     if (!tool) return;
 
@@ -791,6 +1209,28 @@ export function ToolTestModal({
             </div>
             <p className="text-sm text-blue-100/70 line-clamp-2">{tool.description}</p>
           </div>
+          <div className="flex space-x-1 border border-slate-700 rounded-lg p-1">
+            <button
+              onClick={() => setActiveTab('assisted')}
+              className={`px-4 py-2 text-sm font-semibold rounded-md ${
+                activeTab === 'assisted'
+                  ? 'bg-slate-700 text-white'
+                  : 'text-slate-400 hover:bg-slate-800'
+              }`}
+            >
+              Assisted
+            </button>
+            <button
+              onClick={() => setActiveTab('manual')}
+              className={`px-4 py-2 text-sm font-semibold rounded-md ${
+                activeTab === 'manual'
+                  ? 'bg-slate-700 text-white'
+                  : 'text-slate-400 hover:bg-slate-800'
+              }`}
+            >
+              Manual
+            </button>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -800,371 +1240,69 @@ export function ToolTestModal({
           </button>
         </div>
 
-        {/* Content Area - 2 columns with 1/3 and 2/3 split */}
-        <TabContent className="flex-1 overflow-hidden min-h-0">
-          <div className="grid grid-cols-3 h-full">
-            {/* Left side: Profile Selection and Parameters (1/3 width) */}
-            <div className="col-span-1 border-r border-gray-200 dark:border-gray-700 overflow-y-scroll">
-              <div className="h-full">
-                <div className="p-6 space-y-6">
-                  {/* Parameters */}
-                  <div>
-                    <h3 className="font-semibold mb-3">Parameters</h3>
-                    <div className="space-y-3">
-                      {visibleParams.length > 0 ? (
-                        visibleParams.map(param => {
-                          const currentValue = getNestedValue(parameters, param.key);
-                          return (
-                            <div key={param.key} className="space-y-1">
-                              {param.schema.type === 'boolean' ? (
-                                <label className="flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
-                                  <input
-                                    type="checkbox"
-                                    checked={currentValue ?? false}
-                                    onChange={e => updateParameter(param.key, e.target.checked)}
-                                    className="h-4 w-4 text-blue-600 border-gray-300 dark:border-gray-600 rounded focus:ring-blue-500 focus:ring-2 mr-2"
-                                  />
-                                  {param.key}
-                                  {param.required && <span className="text-red-500 ml-1">*</span>}
-                                </label>
-                              ) : (
-                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                                  {param.key}
-                                  {param.required && <span className="text-red-500 ml-1">*</span>}
-                                </label>
-                              )}
-                              <div className="relative">
-                                {param.schema.type !== 'boolean' && (
-                                  <input
-                                    type={param.schema.type === 'number' ? 'number' : 'text'}
-                                    value={currentValue ?? ''}
-                                    onChange={e =>
-                                      updateParameter(
-                                        param.key,
-                                        param.schema.type === 'number'
-                                          ? Number(e.target.value)
-                                          : e.target.value
-                                      )
-                                    }
-                                    placeholder={param.schema.description || `Enter ${param.key}`}
-                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                                  />
-                                )}
-                              </div>
-                              {param.schema.description && (
-                                <p className="text-xs text-gray-500 dark:text-gray-400">
-                                  {param.schema.description}
-                                </p>
-                              )}
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <p className="text-sm text-gray-600 dark:text-gray-400">
-                          No parameters required
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Security */}
-                  {shouldShowSecuritySection && (
-                    <div>
-                      <h3 className="font-semibold mb-3">Security</h3>
-                      <div className="space-y-4">
-                        {/* Browser profiles only for browser-capable tools */}
-                        {isBrowserTool && (
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                              <Globe size={16} className="inline mr-1" />
-                              Browser Profile
-                            </label>
-                            <select
-                              value={selectedBrowserProfile}
-                              onChange={e => setSelectedBrowserProfile(e.target.value)}
-                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                              disabled={loadingProfiles || browserProfiles.length === 0}
-                            >
-                              {browserProfiles.map(profile => (
-                                <option key={profile.id} value={profile.id}>
-                                  {profile.name} {profile.isActive ? '(Active)' : ''}
-                                </option>
-                              ))}
-                            </select>
-                            {selectedBrowserProfile && (
-                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                {
-                                  browserProfiles.find(p => p.id === selectedBrowserProfile)
-                                    ?.description
-                                }
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {isContainerTool && (
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                              <Terminal size={16} className="inline mr-1" />
-                              Container Profile
-                            </label>
-                            <select
-                              value={selectedContainerProfile}
-                              onChange={e => setSelectedContainerProfile(e.target.value)}
-                              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                              disabled={loadingProfiles}
-                            >
-                              <option value="">No container profile</option>
-                              {containerProfiles.map(profile => (
-                                <option key={profile.id} value={profile.id}>
-                                  {profile.name} {profile.isActive ? '(Active)' : ''}
-                                </option>
-                              ))}
-                            </select>
-                            {selectedContainerProfile && (
-                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                {
-                                  containerProfiles.find(p => p.id === selectedContainerProfile)
-                                    ?.description
-                                }
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {loadingProfiles && (
-                          <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
-                            <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
-                            Loading profiles...
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Session */}
-                  <div>
-                    <h3 className="font-semibold mb-3">Session</h3>
-                    <div className="space-y-2">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                          Session ID
-                        </label>
-                        <input
-                          type="text"
-                          value={sessionId}
-                          onChange={e => setSessionId(e.target.value)}
-                          placeholder="Defaults to MCP session context"
-                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                        />
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                          Leave blank to let the MCP server manage the session automatically.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Right side: Results (2/3 width) */}
-            <div className="col-span-2 flex flex-col min-h-0">
-              <div className="overflow-y-auto flex-1 min-h-0">
-                <div className="p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-semibold">Results</h3>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => setRenderAsMarkdown(false)}
-                        className={`inline-flex items-center gap-1 px-3 py-1 text-xs rounded-md transition-colors ${
-                          !renderAsMarkdown
-                            ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-                            : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
-                        }`}
-                      >
-                        <Code size={12} />
-                        Raw
-                      </button>
-                      <button
-                        onClick={() => setRenderAsMarkdown(true)}
-                        className={`inline-flex items-center gap-1 px-3 py-1 text-xs rounded-md transition-colors ${
-                          renderAsMarkdown
-                            ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100'
-                            : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
-                        }`}
-                      >
-                        <Eye size={12} />
-                        Markdown
-                      </button>
-                    </div>
-                  </div>
-
-                  {isExecuting && (
-                    <div className="border border-blue-200 dark:border-blue-800 rounded-lg p-8 bg-blue-50 dark:bg-blue-900/50 text-center">
-                      <div className="flex items-center justify-center mb-4">
-                        <svg className="animate-spin h-8 w-8 text-blue-600" viewBox="0 0 24 24">
-                          <circle
-                            className="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            strokeWidth="4"
-                          ></circle>
-                          <path
-                            className="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
-                          ></path>
-                        </svg>
-                      </div>
-                      <p className="text-blue-700 dark:text-blue-300 font-medium mb-2">
-                        Executing Tool...
-                      </p>
-                      <p className="text-sm text-blue-600 dark:text-blue-400">
-                        Please wait while the tool processes your request
-                      </p>
-                    </div>
-                  )}
-
-                  {error && !isExecuting && (
-                    <div className="border border-red-200 dark:border-red-800 rounded-lg p-4 bg-red-50 dark:bg-red-900/50">
-                      <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-medium mb-2">
-                        <Code size={16} />
-                        Error
-                      </div>
-                      <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">
-                        {error}
-                      </pre>
-                    </div>
-                  )}
-
-                  {result && !isExecuting && (
-                    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
-                      {displayScreenshotSrc ? (
-                        <div className="space-y-3 mb-4">
-                          <div className="flex items-center justify-between text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                            <span>{screenshotMedia?.label || 'Captured Screenshot'}</span>
-                            <span className="text-[10px] text-gray-400 dark:text-gray-500">
-                              {screenshotMedia?.mimeType}
-                            </span>
-                          </div>
-                          {screenshotDataUrl ? (
-                            <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10">
-                              <img
-                                src={screenshotDataUrl}
-                                alt={screenshotMedia?.label || 'Tool execution screenshot'}
-                                className="w-full max-h-[320px] object-contain bg-black"
-                              />
-                            </div>
-                          ) : screenshotLoadError ? (
-                            <div className="rounded-md border border-red-300 dark:border-red-700 bg-red-50/70 dark:bg-red-900/30 px-3 py-2 text-xs text-red-600 dark:text-red-300">
-                              {screenshotLoadError}
-                            </div>
-                          ) : (
-                            <div className="flex h-40 items-center justify-center rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10 text-xs text-gray-500 dark:text-gray-400">
-                              Loading screenshot…
-                            </div>
-                          )}
-                        </div>
-                      ) : null}
-                      {(() => {
-                        const processedResult = result;
-                        const resultText =
-                          typeof processedResult === 'string'
-                            ? processedResult
-                            : JSON.stringify(processedResult, null, 2);
-
-                        const isMarkdownResult = hasMarkdownMimeType(processedResult);
-
-                        // Extract text from nested result structure: result.content[0].text
-                        let markdownContent = resultText;
-                        if (processedResult?.result?.content?.[0]?.text) {
-                          markdownContent = processedResult.result.content[0].text;
-                        } else if (processedResult?.content?.[0]?.text) {
-                          markdownContent = processedResult.content[0].text;
-                        } else if (processedResult?.content?.[0]) {
-                          markdownContent =
-                            typeof processedResult.content[0] === 'string'
-                              ? processedResult.content[0]
-                              : JSON.stringify(processedResult.content[0], null, 2);
-                        }
-
-                        if (renderAsMarkdown || isMarkdownResult) {
-                          return (
-                            <div className="space-y-3">
-                              <MarkdownRenderer
-                                content={markdownContent}
-                                enableBreaks
-                                className="text-sm text-gray-700 dark:text-gray-300 overflow-auto max-h-96 prose prose-sm max-w-none dark:prose-invert"
-                                components={{
-                                  p: ({ children }) => <p className="mb-2">{children}</p>,
-                                }}
-                              />
-
-                              {!renderAsMarkdown && isMarkdownResult && (
-                                <details className="text-xs text-gray-500 dark:text-gray-400">
-                                  <summary className="cursor-pointer select-none">
-                                    View raw content
-                                  </summary>
-                                  <pre className="mt-2 text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-64 border border-gray-200 dark:border-gray-700 rounded-md p-3 bg-white dark:bg-gray-900">
-                                    {resultText}
-                                  </pre>
-                                </details>
-                              )}
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <pre className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-96">
-                            {resultText}
-                          </pre>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {!result && !error && !isExecuting && (
-                    <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-8 bg-gray-50 dark:bg-gray-800 text-center">
-                      <Code size={24} className="mx-auto text-gray-400 dark:text-gray-500 mb-2" />
-                      <p className="text-gray-600 dark:text-gray-400">
-                        Execute the tool to see results here
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </TabContent>
+        {activeTab === 'manual' ? (
+          <ManualTab
+            tool={tool}
+            parameters={parameters}
+            setParameters={setParameters}
+            result={result}
+            isExecuting={isExecuting}
+            error={error}
+            browserProfiles={browserProfiles}
+            containerProfiles={containerProfiles}
+            selectedBrowserProfile={selectedBrowserProfile}
+            setSelectedBrowserProfile={setSelectedBrowserProfile}
+            selectedContainerProfile={selectedContainerProfile}
+            setSelectedContainerProfile={setSelectedContainerProfile}
+            loadingProfiles={loadingProfiles}
+            renderAsMarkdown={renderAsMarkdown}
+            setRenderAsMarkdown={setRenderAsMarkdown}
+            sessionId={sessionId}
+            setSessionId={setSessionId}
+            hideBrowserAndContainerProfiles={hideBrowserAndContainerProfiles}
+            getNestedValue={getNestedValue}
+            updateParameter={updateParameter}
+            flattenSchema={flattenSchema}
+            sessionParamKeys={sessionParamKeys}
+            visibleParams={visibleParams}
+            shouldShowSecuritySection={shouldShowSecuritySection}
+            displayScreenshotSrc={displayScreenshotSrc}
+            screenshotDataUrl={screenshotDataUrl}
+            screenshotLoadError={screenshotLoadError}
+            screenshotMedia={screenshotMedia}
+          />
+        ) : (
+          <AssistedTab tool={tool} onClose={onClose} />
+        )}
 
         {/* Footer with Test button */}
-        <div className="border-t border-blue-400/20 px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={handleExecute}
-              disabled={isExecuting}
-              className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isExecuting ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Executing...
-                </>
-              ) : (
-                <>
-                  <Play
-                    size={16}
-                    className="group-hover:rotate-[360deg] transition-all duration-500"
-                  />
-                  Execute Tool
-                </>
-              )}
-            </button>
+        {activeTab === 'manual' && (
+          <div className="border-t border-blue-400/20 px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleExecute}
+                disabled={isExecuting}
+                className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isExecuting ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    Executing...
+                  </>
+                ) : (
+                  <>
+                    <Play
+                      size={16}
+                      className="group-hover:rotate-[360deg] transition-all duration-500"
+                    />
+                    Execute Tool
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>,
     document.body
