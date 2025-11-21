@@ -204,6 +204,7 @@ export function RemoteChatPage() {
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
+  const hasExplicitForkParamRef = useRef(false);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
   const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
@@ -695,7 +696,11 @@ export function RemoteChatPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const forkParam = params.get('forkSession');
-    setForkSessionId(forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null);
+    const normalizedForkParam = forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null;
+    if (normalizedForkParam) {
+      hasExplicitForkParamRef.current = true;
+    }
+    setForkSessionId(normalizedForkParam);
     const sessionParam = params.get('sessionId');
     setSessionIdParam(sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : null);
     const contextParam = params.get('context');
@@ -744,6 +749,22 @@ export function RemoteChatPage() {
     setForkSessionId(prev => (prev && prev.trim().length > 0 ? prev : trimmed));
     setSessionIdParam(prev => (prev && prev.trim().length > 0 ? prev : trimmed));
   }, [persistedSnapshotConfig?.activeSessionId]);
+
+  useEffect(() => {
+    if (!sessionIdParam) {
+      return;
+    }
+    if (hasExplicitForkParamRef.current) {
+      return;
+    }
+    setForkSessionId(prev => {
+      const prevTrimmed = typeof prev === 'string' ? prev.trim() : '';
+      if (prevTrimmed === sessionIdParam) {
+        return prev;
+      }
+      return sessionIdParam;
+    });
+  }, [sessionIdParam]);
 
   useEffect(() => {
     const bridge = (window as any).ReactNativeWebView;
