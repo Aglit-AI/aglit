@@ -1,9 +1,6 @@
-import {
-  AgentConfig,
-  DEFAULT_BROWSER_PROFILE_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
-  ToolId,
-} from '@aglit-ai/types';
+import { AgentConfig, ToolId } from '../../agent-types';
+import { DEFAULT_BROWSER_PROFILE_IDS } from '../browser-profiles';
+import { DEFAULT_TERMINAL_PROFILE_IDS } from '../terminal-profiles';
 
 const SCHEDULING_ASSISTANT_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.GOOGLE;
 const SCHEDULING_ASSISTANT_TERMINAL_PROFILE_ID =

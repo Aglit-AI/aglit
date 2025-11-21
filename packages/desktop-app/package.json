@@ -14,7 +14,7 @@
     "dev:public-chat": "vite build --mode development --watch --emptyOutDir=false",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
-    "prebuild": "pnpm run build:deps && pnpm run build:api && pnpm run sync:interfaces",
+    "prebuild": "rm -rf node_modules/.cache && pnpm run build:deps && pnpm run build:api && pnpm run sync:interfaces",
     "build:deps": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build",
     "build:api": "tsc -p api/tsconfig.json",
     "sync:runtime-scripts": "node scripts/sync-runtime-scripts.js",

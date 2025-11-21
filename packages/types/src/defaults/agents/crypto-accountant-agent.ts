@@ -1,9 +1,6 @@
-import {
-  AgentConfig,
-  DEFAULT_BROWSER_PROFILE_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
-  ToolId,
-} from '@aglit-ai/types';
+import { AgentConfig, ToolId } from '../../agent-types';
+import { DEFAULT_BROWSER_PROFILE_IDS } from '../browser-profiles';
+import { DEFAULT_TERMINAL_PROFILE_IDS } from '../terminal-profiles';
 
 const CRYPTO_ACCOUNTANT_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.BLOCKCHAIN_SANDBOX;
 const CRYPTO_ACCOUNTANT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_ONLY;
