@@ -63,6 +63,11 @@ export type SessionDialogProps = {
   agentConfigOverride?: AgentConfig | null;
   hideToolEvents?: boolean;
   useOverlayChrome?: boolean;
+  /**
+   * Applies chrome styling (border, background, shadow) around the chat container.
+   * Disable for full-page remote chat surfaces where the dialog shell is redundant.
+   */
+  useCardChrome?: boolean;
   layout?: 'desktop' | 'public';
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';
@@ -73,6 +78,7 @@ export type SessionDialogProps = {
   sessionContext?: string | null;
   examplePhraseTagFilter?: string | string[] | null;
   providerArgs?: string[];
+  containerClassName?: string;
 };
 
 export type SessionAgentSummary = {

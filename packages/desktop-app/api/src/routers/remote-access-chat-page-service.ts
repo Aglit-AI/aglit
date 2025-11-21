@@ -1,5 +1,6 @@
 import { CookieOptions, Response } from 'express';
 import { container } from 'tsyringe';
+import type { AgentConfig } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import {
   RemoteAccessService,
@@ -15,9 +16,11 @@ import type {
   RemoteAccessChatConfig,
 } from '../services/remote/remote-access-service.js';
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
+import { SystemSettingsService } from '../services/system-settings-service.js';
 
 const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
+const getSystemSettingsService = () => container.resolve<SystemSettingsService>(SystemSettingsService);
 
 async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
   try {
@@ -122,6 +125,60 @@ const buildSafeAgentBootstrapPayload = (agent: any, fallbackId: string) => {
     ...(model ? { model } : {}),
     ...(provider ? { provider } : {}),
   };
+};
+
+const applySystemDefaultsToAgent = (
+  agent: AgentConfig | null | undefined,
+  systemSettings?: { provider?: unknown; model?: unknown } | null
+): AgentConfig | null => {
+  if (!agent) {
+    return agent ?? null;
+  }
+
+  const normalizeSetting = (value: unknown): string | null => {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  const systemProvider = normalizeSetting(systemSettings?.provider);
+  const systemModel = normalizeSetting(systemSettings?.model);
+
+  const currentProvider = normalizeSetting(agent.provider);
+  const currentModel = normalizeSetting(agent.model);
+
+  const needsProvider =
+    systemProvider && (!currentProvider || currentProvider.toLowerCase() === 'system');
+  const needsModel =
+    systemModel && (!currentModel || currentModel.toLowerCase() === 'system');
+
+  if (!needsProvider && !needsModel) {
+    return agent;
+  }
+
+  return {
+    ...agent,
+    ...(needsProvider ? { provider: systemProvider! } : {}),
+    ...(needsModel ? { model: systemModel! } : {}),
+  };
+};
+
+const hydrateAgentWithSystemDefaults = async (
+  agent: AgentConfig | null | undefined
+): Promise<AgentConfig | null> => {
+  if (!agent) {
+    return agent ?? null;
+  }
+  try {
+    const systemSettingsService = getSystemSettingsService();
+    const settings = await systemSettingsService.getSettings();
+    return applySystemDefaultsToAgent(agent, settings);
+  } catch (error) {
+    console.warn('⚠️ [RemoteChat] Failed to apply system defaults to agent config:', error);
+    return agent;
+  }
 };
 
 export const sanitizeChatConfigForClient = (
@@ -230,8 +287,9 @@ export async function loadChatResources(agentId: string): Promise<ChatResources>
   ]);
 
   const chatConfig = chatConfigRaw ? { ...chatConfigRaw } : null;
+  const agentWithDefaults = await hydrateAgentWithSystemDefaults(fullAgentConfig);
 
-  return { chatConfig, fullAgentConfig };
+  return { chatConfig, fullAgentConfig: agentWithDefaults };
 }
 
 export type RemoteChatScope = 'public' | 'user';
@@ -254,7 +312,8 @@ export async function renderChatPage({
   const fs = await import('fs');
   const distIndexPath = resolveDesktopIndexHtmlPath();
 
-  const safeAgentPayload = buildSafeAgentBootstrapPayload(agent, agentId);
+  const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
+  const safeAgentPayload = buildSafeAgentBootstrapPayload(resolvedAgent, agentId);
   const allowLocalRemoteChat = process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1';
 
   let html: string;
@@ -343,17 +402,17 @@ export async function renderChatPage({
   };
 
   html = rewriteAssetPaths(html).replace('</body>', injectedScript);
-  if (agent?.name) {
-    html = html.replace(/<title>.*?<\/title>/, `<title>${agent.name}</title>`);
+  if (resolvedAgent?.name) {
+    html = html.replace(/<title>.*?<\/title>/, `<title>${resolvedAgent.name}</title>`);
     if (html.includes('<meta name="description"')) {
       html = html.replace(
         /<meta name="description" content=".*?"/,
-        `<meta name="description" content="Chat with ${agent.name}"`
+        `<meta name="description" content="Chat with ${resolvedAgent.name}"`
       );
     } else {
       html = html.replace(
         '</head>',
-        `    <meta name="description" content="Chat with ${agent.name}" />\n  </head>`
+        `    <meta name="description" content="Chat with ${resolvedAgent.name}" />\n  </head>`
       );
     }
   }

@@ -7802,12 +7802,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // Update the session to use the new page
     session.page = targetPage;
 
-    // Always try to bring the tab to the foreground so the physical browser reflects the change
-    try {
-      await targetPage.bringToFront();
-    } catch (error) {
-      // Some runtimes (headless/background) may not support bringToFront; surface only when we expect focus
-      if (session.startInFocus) {
+    if (session.startInFocus) {
+      try {
+        await targetPage.bringToFront();
+      } catch (error) {
+        // Some runtimes (headless/background) may not support bringToFront; surface only when we expect focus
         console.warn(
           `⚠️ [BrowserService] Failed to bring tab ${pageIndex} to front for session ${sessionId}:`,
           error

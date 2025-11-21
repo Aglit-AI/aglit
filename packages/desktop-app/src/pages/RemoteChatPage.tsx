@@ -881,9 +881,6 @@ export function RemoteChatPage() {
     setIsAuthenticated(true);
   };
 
-  const containerClass =
-    'mx-auto flex w-full flex-1 min-h-0 flex-col overflow-hidden px-4 pt-3 pb-3 sm:px-6 sm:pt-4 sm:pb-4';
-
   if (requiresTwoFactor) {
     const challenge = twoFactorChallenge;
     return (
@@ -1041,99 +1038,77 @@ export function RemoteChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div
-      className="safe-area-container flex h-screen min-h-screen w-full flex-col overflow-hidden overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 pb-0"
-      style={{ paddingBottom: 0 }}
-    >
+    <div className="safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
-        <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className={containerClass}>
-            <div className="flex min-h-0 flex-1 flex-col items-stretch justify-start overflow-hidden">
-              <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl text-[0.85rem] sm:text-[0.95rem]">
-                <span
-                  aria-hidden
-                  className="pointer-events-none absolute -inset-[10px] rounded-[36px] bg-gradient-to-r from-blue-600/20 via-cyan-500/20 to-sky-500/20 blur-3xl opacity-80"
-                />
-                <span
-                  aria-hidden
-                  className="pointer-events-none absolute inset-0 rounded-[26px] shadow-[0_0_90px_rgba(56,189,248,0.45)]"
-                />
-                <div className="relative z-10 flex h-full flex-col">
-                  <SessionDialog
-                    isOpen={true}
-                    onClose={() => {
-                      // In public mode, closing just reloads or navigates elsewhere
-                    }}
-                    agentId={agentId}
-                    provider={resolvedProvider}
-                    defaultModel={resolvedModel}
-                    initialMessage=""
-                    autoLaunch={false}
-                    onAutoLaunchComplete={() => {}}
-                    initialSession={null}
-                    forkSessionId={forkSessionId}
-                    allowSessionActions={false}
-                    streamPreferencesOverride={streamPreferencesOverride ?? undefined}
-                    hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
-                    agentConfigOverride={agent}
-                    useOverlayChrome
-                    layout="public"
-                    showInlineLiveStreamDock={true}
-                    allowAgentNavigation={false}
-                    headerVariant="publicChat"
-                    onBack={isMobileEmbed ? handleMobileBack : undefined}
-                    sessionContext={sessionContextParam}
-                    examplePhraseTagFilter={sessionExampleFilterParam}
-                    sessionApiConfig={{
-                      buildInitSessionPath: () => '/sessions/init',
-                      buildGetSessionPath: (sessionIdParam, targetAgentId) => {
-                        const normalizedSessionId =
-                          typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
-                            ? sessionIdParam.trim()
-                            : null;
-                        if (!normalizedSessionId) {
-                          return null;
-                        }
+        <main className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <SessionDialog
+            isOpen={true}
+            onClose={() => {
+              // Remote chat is a dedicated page; closing is a no-op.
+            }}
+            agentId={agentId}
+            provider={resolvedProvider}
+            defaultModel={resolvedModel}
+            initialMessage=""
+            autoLaunch={false}
+            onAutoLaunchComplete={() => {}}
+            initialSession={null}
+            forkSessionId={forkSessionId}
+            allowSessionActions={false}
+            streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+            hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
+            agentConfigOverride={agent}
+            useOverlayChrome={false}
+            useCardChrome={false}
+            containerClassName="flex flex-1 min-h-0 bg-transparent"
+            layout="public"
+            showInlineLiveStreamDock={true}
+            allowAgentNavigation={false}
+            headerVariant="publicChat"
+            onBack={isMobileEmbed ? handleMobileBack : undefined}
+            sessionContext={sessionContextParam}
+            examplePhraseTagFilter={sessionExampleFilterParam}
+            sessionApiConfig={{
+              buildInitSessionPath: () => '/sessions/init',
+              buildGetSessionPath: (sessionIdParam, targetAgentId) => {
+                const normalizedSessionId =
+                  typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+                    ? sessionIdParam.trim()
+                    : null;
+                if (!normalizedSessionId) {
+                  return null;
+                }
 
-                        const publicChatMode =
-                          typeof window !== 'undefined' &&
-                          (window as any).__PUBLIC_CHAT_MODE__ === true;
-                        const resolvedAgentId = targetAgentId ?? agentId ?? null;
+                const publicChatMode =
+                  typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+                const resolvedAgentId = targetAgentId ?? agentId ?? null;
 
-                        if (publicChatMode) {
-                          const basePath = `/sessions/${encodeURIComponent(normalizedSessionId)}/history`;
-                          if (resolvedAgentId) {
-                            return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
-                          }
-                          return basePath;
-                        }
+                if (publicChatMode) {
+                  const basePath = `/sessions/${encodeURIComponent(normalizedSessionId)}/history`;
+                  if (resolvedAgentId) {
+                    return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
+                  }
+                  return basePath;
+                }
 
-                        if (
-                          forkSessionId &&
-                          normalizedSessionId === forkSessionId &&
-                          resolvedAgentId
-                        ) {
-                          return `/sessions/${encodeURIComponent(normalizedSessionId)}?agentId=${encodeURIComponent(resolvedAgentId)}`;
-                        }
+                if (forkSessionId && normalizedSessionId === forkSessionId && resolvedAgentId) {
+                  return `/sessions/${encodeURIComponent(normalizedSessionId)}?agentId=${encodeURIComponent(resolvedAgentId)}`;
+                }
 
-                        return null;
-                      },
-                      buildApproveToolPath: (toolExecutionId, _agentId) =>
-                        `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
-                      buildRejectToolPath: (toolExecutionId, _agentId) =>
-                        `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
-                      buildCancelStreamPath: (streamId, _agentId) =>
-                        `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
-                      buildCancelSessionPath: (sessionIdParam, _agentId) =>
-                        `/provider-invocations/sessions/${encodeURIComponent(sessionIdParam)}/cancel`,
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
+                return null;
+              },
+              buildApproveToolPath: (toolExecutionId, _agentId) =>
+                `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
+              buildRejectToolPath: (toolExecutionId, _agentId) =>
+                `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
+              buildCancelStreamPath: (streamId, _agentId) =>
+                `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+              buildCancelSessionPath: (sessionIdParam, _agentId) =>
+                `/provider-invocations/sessions/${encodeURIComponent(sessionIdParam)}/cancel`,
+            }}
+          />
         </main>
       ) : null}
     </div>

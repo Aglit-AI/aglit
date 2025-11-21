@@ -811,7 +811,10 @@ export function SessionLiveStreamPreview({
       child: ReactNode,
       options?: { scrollable?: boolean; className?: string; bodyHeight?: number }
     ) => (
-      <div className={`relative flex-1 min-h-0 w-full p-1 ${options?.className ?? ''}`}>
+      <div
+        className={`relative flex-1 min-h-0 w-full p-1 ${options?.className ?? ''}`}
+        data-stream-preview-body="true"
+      >
         <div
           className={
             options?.scrollable
@@ -1077,11 +1080,30 @@ export function SessionLiveStreamPreview({
     );
   };
 
+  const handlePreviewClick = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!canOpenStream) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (!target) {
+        return;
+      }
+      const previewBody = target.closest('[data-stream-preview-body="true"]');
+      if (!previewBody) {
+        return;
+      }
+      onOpen?.(streamKey);
+    },
+    [canOpenStream, onOpen, streamKey]
+  );
+
   return (
     <div
       className={`${rootClasses} min-h-0 shrink-0 transition-all duration-300 ease-out transform ${
         isEntering ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-[0.98]'
       }`}
+      onClick={handlePreviewClick}
     >
       <div className="relative">
         {isAnnotation && imageMedia && annotationBox ? (
@@ -1096,7 +1118,10 @@ export function SessionLiveStreamPreview({
                 </span>
               </div>
             </div>
-            <div className="relative w-full flex-1 overflow-auto bg-black p-2">
+            <div
+              className="relative w-full flex-1 overflow-auto bg-black p-2"
+              data-stream-preview-body="true"
+            >
               <img
                 key={mediaKey}
                 src={imageMedia.src}
@@ -1134,7 +1159,7 @@ export function SessionLiveStreamPreview({
                 ) : null}
               </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-hidden">
+            <div className="flex-1 min-h-0 overflow-hidden" data-stream-preview-body="true">
               <TerminalStreamView
                 content={resolvedTerminalPreview}
                 chunk={terminalPreviewChunk}

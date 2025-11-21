@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
-import { inject, singleton } from 'tsyringe';
+import { delay, inject, singleton } from 'tsyringe';
 
 import type { ToolId } from '@aglit-ai/types';
 import {
@@ -41,6 +41,7 @@ import type {
 import { DEFAULT_AGENTS, DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { UserInformationService } from '../user/user-information-service';
+import { SystemSettingsService } from '../system-settings-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -93,7 +94,8 @@ export class AgentManagementService {
     private toolsProviderService: ToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: ToolApprovalService,
-    @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService
+    @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
+    @inject(delay(() => SystemSettingsService)) private systemSettingsService?: SystemSettingsService
   ) {
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
@@ -107,6 +109,36 @@ export class AgentManagementService {
 
   public setUserInformationService(service: UserInformationService): void {
     this.userInformationService = service;
+  }
+
+  private async applySystemModel(agent: AgentConfig): Promise<AgentConfig> {
+    const hasExplicitModel =
+      typeof agent.model === 'string' &&
+      agent.model.trim().length > 0 &&
+      agent.model.trim().toLowerCase() !== 'system';
+
+    if (!hasExplicitModel && this.systemSettingsService) {
+      try {
+        const settings = await this.systemSettingsService.getSettings();
+        const defaultModel =
+          typeof settings.model === 'string' && settings.model.trim().length > 0
+            ? settings.model.trim()
+            : null;
+        if (defaultModel) {
+          return {
+            ...agent,
+            model: defaultModel,
+          };
+        }
+      } catch (error) {
+        console.warn(
+          '⚠️ [AgentManagement] Failed to apply default model from system settings:',
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+
+    return agent;
   }
 
   private normalizeTimeoutSeconds(value: unknown): number | null | undefined {
@@ -866,19 +898,20 @@ export class AgentManagementService {
 
   private async hydrateRootAgentTools(agent: AgentConfig): Promise<AgentConfig> {
     const agentWithProvider = await this.ensureAgentProvider(agent);
-    if (!agentWithProvider || agentWithProvider.id !== ROOT_AGENT_ID) {
-      return agentWithProvider;
+    const agentWithDefaults = await this.applySystemModel(agentWithProvider);
+    if (agentWithDefaults.id !== ROOT_AGENT_ID) {
+      return agentWithDefaults;
     }
 
     const provider = this.toolsProviderService;
     if (!provider) {
-      return agentWithProvider;
+      return agentWithDefaults;
     }
 
     try {
       const tools = await provider.getAllProviderTools();
       if (!Array.isArray(tools) || tools.length === 0) {
-        return agentWithProvider;
+        return agentWithDefaults;
       }
 
       const toolIds = Array.from(new Set(tools.map(tool => tool.id as ToolId))).sort();
@@ -887,16 +920,16 @@ export class AgentManagementService {
         existing.length === toolIds.length && existing.every((id, index) => id === toolIds[index]);
 
       if (unchanged) {
-        return agentWithProvider;
+        return agentWithDefaults;
       }
 
       return {
-        ...agentWithProvider,
+        ...agentWithDefaults,
         toolIds,
       };
     } catch (error) {
       console.warn('[AgentManagement] Failed to hydrate root-agent tool list:', error);
-      return agentWithProvider;
+      return agentWithDefaults;
     }
   }
 

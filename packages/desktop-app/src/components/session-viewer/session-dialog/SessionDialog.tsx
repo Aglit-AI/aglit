@@ -1,4 +1,13 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import ReactDOM from 'react-dom';
 
 import type {
@@ -1072,12 +1081,14 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     agentId,
     provider,
     useOverlayChrome = false,
+    useCardChrome = true,
     layout = 'desktop',
     allowAgentNavigation = true,
     headerVariant = 'default',
     showInlineLiveStreamDock = true,
     onBack,
     providerArgs,
+    containerClassName = '',
   } = props;
 
   const {
@@ -2127,13 +2138,24 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     return () => window.removeEventListener('resize', checkSize);
   }, []);
 
+  const [isWidePublicLayout, setIsWidePublicLayout] = useState(false);
+  useEffect(() => {
+    const checkWidth = () => {
+      setIsWidePublicLayout(window.innerWidth >= 1280);
+    };
+
+    checkWidth();
+    window.addEventListener('resize', checkWidth);
+    return () => window.removeEventListener('resize', checkWidth);
+  }, []);
+
   const showInlineDock = dockStreamsAvailable && !isToolDialogOpen;
-  const showDesktopFloatingDock = showInlineDock && isDesktopLayout && !isCompactDialog;
+  const showSideDock =
+    showInlineDock && !isCompactDialog && (isDesktopLayout || (isPublicLayout && isWidePublicLayout));
+  const showDesktopFloatingDock = showSideDock && isDesktopLayout;
+  const showPublicFloatingDock = showSideDock && isPublicLayout;
   const showTopLiveStreamDock =
-    showInlineLiveStreamDock &&
-    showInlineDock &&
-    (!isDesktopLayout || isPublicLayout || isCompactDialog) &&
-    !showDesktopFloatingDock;
+    showInlineLiveStreamDock && showInlineDock && !showSideDock;
 
   const sendDisabled = !canSend;
 
@@ -2326,8 +2348,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
 
-  const shouldReserveSideSpace = showDesktopFloatingDock;
-
   const topDock = showTopLiveStreamDock ? (
     <div className="px-1 pt-3 sm:px-3 sm:pt-4">
       <LiveStreamDock
@@ -2346,10 +2366,20 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   ) : null;
 
   const mainPanelMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-96px)]';
+  const chromeClasses = useCardChrome
+    ? 'border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
+    : '';
+  const mainPanelClasses = [
+    'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+    chromeClasses,
+    mainPanelMaxHeightClass,
+    containerClassName || '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
   const mainPanel = (
-    <div
-      className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)] ${mainPanelMaxHeightClass}`}
-    >
+    <div className={mainPanelClasses}>
       <SessionDialogHeader
         agent={agent}
         agentId={agentId}
@@ -2524,13 +2554,53 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     </div>
   );
 
+  const dialogContentRef = useRef<HTMLDivElement | null>(null);
+  const [dockTopOffset, setDockTopOffset] = useState(96);
+
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const updateDockTop = () => {
+      const contentEl = dialogContentRef.current;
+      if (!contentEl) {
+        return;
+      }
+      let anchorTop = contentEl.getBoundingClientRect().top;
+      const headerEl = contentEl.querySelector<HTMLElement>('[data-session-dialog-header="true"]');
+      if (headerEl) {
+        anchorTop = headerEl.getBoundingClientRect().top;
+      }
+      setDockTopOffset(Math.max(0, anchorTop));
+    };
+
+    updateDockTop();
+    window.addEventListener('resize', updateDockTop);
+    window.addEventListener('scroll', updateDockTop, true);
+    return () => {
+      window.removeEventListener('resize', updateDockTop);
+      window.removeEventListener('scroll', updateDockTop, true);
+    };
+  }, []);
+
+  const desktopDockTop = Math.max(dockTopOffset, 72);
+  const publicDockTop = Math.max(dockTopOffset, 0);
+
   const dialogMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-64px)]';
   const baseDialogContentClass = `relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible ${dialogMaxHeightClass}`;
-  const dialogContentClassName = shouldReserveSideSpace
-    ? `${baseDialogContentClass} lg:pr-[420px]`
-    : baseDialogContentClass;
+  const desktopSidePaddingClass = showDesktopFloatingDock ? 'lg:pr-[420px]' : '';
+  const publicSidePaddingClass = showPublicFloatingDock ? 'xl:pr-[420px]' : '';
+  const dialogContentClassName = [baseDialogContentClass, desktopSidePaddingClass, publicSidePaddingClass]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
 
-  const dialogContent = <div className={dialogContentClassName}>{mainPanel}</div>;
+  const dialogContent = (
+    <div ref={dialogContentRef} className={dialogContentClassName}>
+      {mainPanel}
+    </div>
+  );
 
   if (!isOpen) {
     return null;
@@ -2563,6 +2633,28 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     return (
       <>
         {dialogContent}
+        {showPublicFloatingDock ? (
+          <div
+            className="pointer-events-none fixed right-4 bottom-4 z-[100000] hidden xl:flex"
+            style={{ top: `${publicDockTop}px` }}
+          >
+            <div className="pointer-events-auto flex h-full max-h-[calc(100vh-128px)]">
+              <LiveStreamDock
+                streams={readyStreamCards}
+                placement="side"
+                onOpenStream={handleOpenLiveStream}
+                onMinimizeStream={handleMinimizeStream}
+                onCloseStream={handleCloseStream}
+                className="flex w-[360px]"
+                stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
+                forceVisible
+                reorderable={readyStreamCards.length > 1}
+                onReorderStream={handleReorderStream}
+                streamOrder={streamOrder}
+              />
+            </div>
+          </div>
+        ) : null}
         {publishDialog}
         {exportDialog}
         {activeStreamCard && !isToolDialogOpen ? (
@@ -2616,7 +2708,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                 </div>
               </div>
 
-              <div className="pointer-events-none fixed right-6 top-[120px] bottom-6 z-[100000] hidden lg:flex">
+              <div
+                className="pointer-events-none fixed right-6 bottom-6 z-[100000] hidden lg:flex"
+                style={{ top: `${desktopDockTop}px` }}
+              >
                 <div className="pointer-events-auto flex h-full max-h-[calc(100vh-144px)]">
                   <LiveStreamDock
                     streams={readyStreamCards}

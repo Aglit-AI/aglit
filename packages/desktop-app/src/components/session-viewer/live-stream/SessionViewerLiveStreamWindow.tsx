@@ -3036,6 +3036,13 @@ function SessionViewerLiveStreamWindowComponent({
     setIsExpanded(previous => !previous);
   }, []);
 
+  const handleExpandFromMedia = useCallback(() => {
+    if (pointerInteractionsActive) {
+      return;
+    }
+    setIsExpanded(true);
+  }, [pointerInteractionsActive]);
+
   if (typeof document === 'undefined') {
     return null;
   }
@@ -3247,8 +3254,9 @@ function SessionViewerLiveStreamWindowComponent({
                 <img
                   src={currentFrameSrc ?? ''}
                   alt={`Frame ${currentFrame?.index ?? 0}`}
-                  className="h-full w-full select-none object-contain"
+                  className={`h-full w-full select-none object-contain ${pointerInteractionsActive ? '' : 'cursor-zoom-in'}`}
                   draggable={false}
+                  onClick={handleExpandFromMedia}
                 />
                 {currentAction?.coordinates && (
                   <div
@@ -3434,8 +3442,9 @@ function SessionViewerLiveStreamWindowComponent({
                   ref={setMediaElementRef as any}
                   src={streamMedia.src}
                   alt={annotationLabel}
-                  className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                  className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${pointerInteractionsActive ? '' : 'cursor-zoom-in'}`}
                   draggable={false}
+                  onClick={handleExpandFromMedia}
                 />
                 <div
                   className="pointer-events-none absolute border-[4px] border-amber-400/90 bg-amber-200/15 shadow-[0_0_25px_rgba(245,179,66,0.45)]"
@@ -3458,8 +3467,9 @@ function SessionViewerLiveStreamWindowComponent({
                     ref={setMediaElementRef as any}
                     src={streamMedia.src}
                     alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
-                    className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                    className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${pointerInteractionsActive ? '' : 'cursor-zoom-in'}`}
                     draggable={false}
+                    onClick={handleExpandFromMedia}
                   />
                   {/* Click location marker for main preview */}
                   {currentAction &&

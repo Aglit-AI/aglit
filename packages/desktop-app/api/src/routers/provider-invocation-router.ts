@@ -16,6 +16,7 @@ import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 import { createExecuteInvocationHandler } from '../services/provider/execute-invocation-handler';
+import { SystemSettingsService } from '../services/system-settings-service';
 import {
   SessionOrchestratorService,
   addSubscriber,
@@ -153,6 +154,7 @@ export function createProviderInvocationRouter(
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionQueueService = container.resolve(SessionQueueService);
+  const systemSettingsService = container.resolve(SystemSettingsService);
 
   const { handler: executeInvocationHandler, processQueuedMessages } =
     createExecuteInvocationHandler({
@@ -169,6 +171,7 @@ export function createProviderInvocationRouter(
       liveStreamStateService,
       liveStreamEventStore,
       sessionQueueService,
+      systemSettingsService,
     });
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();

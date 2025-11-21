@@ -25,6 +25,18 @@ export function useAudioRecorder(): UseAudioRecorderResult {
       // Don't set to 'processing' immediately - this causes button lag
       // setRecordingState('processing');
 
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        const message = 'Microphone capture is not available in this environment.';
+        console.error('❌ Failed to start recording:', message, navigator?.mediaDevices);
+        setError(message);
+        setRecordingState('error');
+        throw new Error(message);
+      }
+
       // Request microphone access
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {

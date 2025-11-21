@@ -296,53 +296,75 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         const { container } = await import('tsyringe');
 
         const streamControllerService = container.resolve(LiveStreamControllerService);
+        const agentId = context.agentId;
+        const sessionId = context.sessionId;
 
         // Get windows for the newly opened app
         try {
           const windows = await this.desktopService.getWindows(resolvedBundleId);
-          for (const window of windows) {
-            // Skip windows without IDs (defensive check)
+
+          const contentFallback: CallToolResult['content'] =
+            result.content && result.content.length > 0
+              ? result.content
+              : [
+                  {
+                    type: 'text',
+                    text: `Opened ${resolvedAppName ?? resolvedBundleId ?? 'application'}`,
+                  },
+                ];
+
+          const baseToolResult: CallToolResult = {
+            ...result,
+            content: contentFallback,
+            _meta: {
+              ...(result._meta ?? {}),
+            },
+          };
+
+          const annotationTasks = windows.map(async window => {
             if (!window.id) {
               console.warn(`⚠️ [AppOpenApplication] Skipping window with no ID`);
-              continue;
+              return;
             }
 
-            const streamId = deriveDesktopStreamId(context.sessionId, {
+            const streamId = deriveDesktopStreamId(sessionId, {
               bundleId: resolvedBundleId,
               windowId: window.id,
-              metadata: result._meta,
+              metadata: baseToolResult._meta,
             });
 
-            // 🚀 NEW: best-effort initial frame capture so app streams behave like browser streams
-            try {
-              await this.desktopService.captureAppFrame({
-                agentId: context.agentId,
-                sessionId: context.sessionId,
+            // Kick off an initial frame capture, but don't block the tool completion on it
+            void this.desktopService
+              .captureAppFrame({
+                agentId,
+                sessionId,
                 streamId,
                 bundleId: resolvedBundleId,
                 windowId: window.id,
+              })
+              .catch(captureError => {
+                console.warn(
+                  '⚠️ [AppOpenApplication] Failed to capture initial frame for app stream:',
+                  captureError
+                );
               });
-            } catch (captureError) {
-              console.warn(
-                '⚠️ [AppOpenApplication] Failed to capture initial frame for app stream:',
-                captureError
-              );
-            }
 
             await streamControllerService.annotateStreamAction({
-              agentId: context.agentId,
-              sessionId: context.sessionId,
+              agentId,
+              sessionId,
               streamId,
               streamType: 'app',
               toolResult: {
-                ...result,
+                ...baseToolResult,
                 _meta: {
                   ...result._meta,
                   windowTitle: window.title,
                 },
               },
             });
-          }
+          });
+
+          await Promise.all(annotationTasks);
         } catch (error: any) {
           console.warn(
             `⚠️ [AppOpenApplication] Could not get windows for annotation:`,
