@@ -49,11 +49,13 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
         headerRight={toggleGroup}
       >
         <SchemaEditor
-        value={
-          isCustomTool ? formState.outputSchemaText : JSON.stringify(tool.outputSchema || {}, null, 2)
-        }
-        onChange={isCustomTool ? value => onFormChange('outputSchemaText', value) : () => {}}
-        placeholder={`{
+          value={
+            isCustomTool
+              ? formState.outputSchemaText
+              : JSON.stringify(tool.outputSchema || {}, null, 2)
+          }
+          onChange={isCustomTool ? value => onFormChange('outputSchemaText', value) : () => {}}
+          placeholder={`{
   "type": "object",
   "properties": {
     "success": {
@@ -82,10 +84,10 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
   },
   "required": ["success"]
 }`}
-        readOnly={!isCustomTool}
-        showHeader={false}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
+          readOnly={!isCustomTool}
+          showHeader={false}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
         />
       </DetailSectionCard>
     </div>

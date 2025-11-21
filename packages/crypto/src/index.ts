@@ -6,7 +6,7 @@ export {
   type RSASignOptions,
   type RSAVerifyOptions,
   type RSASignatureResult,
-  type RSAVerificationResult
+  type RSAVerificationResult,
 } from './rsa-operations';
 
 // Crypto Key helpers

@@ -54,7 +54,7 @@ export function useVmExecutionTarget() {
       setRunInVm(shouldRunInVm);
 
       if (shouldRunInVm) {
-        const selectedVmId = config?.success ? config.data?.selectedVmId ?? null : null;
+        const selectedVmId = config?.success ? (config.data?.selectedVmId ?? null) : null;
         if (selectedVmId && selectedVmId !== LOCAL_EXECUTION_ID) {
           const vmList = await api.call<VmListResponse>({
             method: 'GET',

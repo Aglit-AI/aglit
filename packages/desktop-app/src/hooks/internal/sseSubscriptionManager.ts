@@ -247,8 +247,10 @@ class SSESubscriptionManager {
    * This is the ONLY way sessions data is updated.
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
-    console.log(`📊 [SSEManager] Received session snapshot with ${snapshots.length} sessions:`,
-      snapshots.map(s => ({ id: s.sessionId, status: s.status, agentId: s.agentId })));
+    console.log(
+      `📊 [SSEManager] Received session snapshot with ${snapshots.length} sessions:`,
+      snapshots.map(s => ({ id: s.sessionId, status: s.status, agentId: s.agentId }))
+    );
 
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);
@@ -264,7 +266,8 @@ class SSESubscriptionManager {
 
       // Normalize 'completed' to 'ended' for backward compatibility with old persisted data
       // Cast to string to allow comparison with legacy 'completed' status that might exist in runtime data
-      const normalizedStatus = (snapshot.status as string) === 'completed' ? 'ended' : snapshot.status;
+      const normalizedStatus =
+        (snapshot.status as string) === 'completed' ? 'ended' : snapshot.status;
 
       if (normalizedStatus === 'ended' || normalizedStatus === 'stopped') {
         console.log(`🛑 [SSEManager] Filtering ended session from active map:`, {
@@ -298,16 +301,20 @@ class SSESubscriptionManager {
           sessionId,
           agentId: snapshot.agentId,
           streamId: snapshot.streamId,
-          status: snapshot.status
+          status: snapshot.status,
         });
         void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
       }
       // Handle status transitions - unsubscribe when session completes/stops
       else if (previousSession && previousSession.status !== session.status) {
-        console.log(`🔄 [SSEManager] Status transition detected for ${sessionId}: ${previousSession.status} → ${session.status}`);
+        console.log(
+          `🔄 [SSEManager] Status transition detected for ${sessionId}: ${previousSession.status} → ${session.status}`
+        );
         // Unsubscribe from ended/stopped sessions
         if (session.status === 'ended' || session.status === 'stopped') {
-          console.log(`🛑 [SSEManager] Session ${sessionId} stopped/ended, will trigger immediate UI update`);
+          console.log(
+            `🛑 [SSEManager] Session ${sessionId} stopped/ended, will trigger immediate UI update`
+          );
           sessionEventsManager.unsubscribeFromSession(sessionId);
           hasStopOrEndTransition = true;
         }

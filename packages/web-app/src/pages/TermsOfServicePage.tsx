@@ -102,8 +102,8 @@ export function TermsOfServicePage(): JSX.Element {
             <h2 className="text-2xl font-semibold text-white">5. Indemnification</h2>
             <p className="text-blue-200/80">
               You agree to indemnify and hold harmless Aglit AI Inc., its officers, employees, and
-              partners from any claims, losses, or damages arising out of your use of the software or
-              the actions of agents you configure.
+              partners from any claims, losses, or damages arising out of your use of the software
+              or the actions of agents you configure.
             </p>
           </section>
 

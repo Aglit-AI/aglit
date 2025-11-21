@@ -59,17 +59,18 @@ export function useDomainSetup(agentId?: string) {
     setState(INITIAL_STATE);
   }, []);
 
-  const setupRemoteAccess = useCallback(async (type: 'mcp' | 'public-chat' | 'chat' = 'mcp'): Promise<RemoteAccessResult | null> => {
-    if (!agentId) {
-      const message = 'Agent ID is required to enable remote access.';
-      setState({
-        status: 'error',
-        progress: 0,
-        statusMessage: message,
-        error: message,
-      });
-      return null;
-    }
+  const setupRemoteAccess = useCallback(
+    async (type: 'mcp' | 'public-chat' | 'chat' = 'mcp'): Promise<RemoteAccessResult | null> => {
+      if (!agentId) {
+        const message = 'Agent ID is required to enable remote access.';
+        setState({
+          status: 'error',
+          progress: 0,
+          statusMessage: message,
+          error: message,
+        });
+        return null;
+      }
 
       const normalizedType = type === 'chat' ? 'public-chat' : type;
 
@@ -80,56 +81,58 @@ export function useDomainSetup(agentId?: string) {
         error: null,
       });
 
-    try {
-      setState(prev => ({
-        ...prev,
-        progress: 25,
-        statusMessage: `Configuring agent for remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'}...`,
-      }));
+      try {
+        setState(prev => ({
+          ...prev,
+          progress: 25,
+          statusMessage: `Configuring agent for remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'}...`,
+        }));
 
-      // Use the new remote access API endpoint with type parameter
-      const data = await api.call({
-        method: 'POST',
-        path: '/remote-access/configure',
-        body: { agentId, type: normalizedType },
-      });
+        // Use the new remote access API endpoint with type parameter
+        const data = await api.call({
+          method: 'POST',
+          path: '/remote-access/configure',
+          body: { agentId, type: normalizedType },
+        });
 
-      const { success, publicKey, subdomain, domain, tunnel } = data as {
-        success?: boolean;
-        publicKey?: string;
-        subdomain?: string;
-        domain?: string;
-        tunnel?: RemoteAccessResult['tunnel'];
-      };
+        const { success, publicKey, subdomain, domain, tunnel } = data as {
+          success?: boolean;
+          publicKey?: string;
+          subdomain?: string;
+          domain?: string;
+          tunnel?: RemoteAccessResult['tunnel'];
+        };
 
-      if (!success || !publicKey || !subdomain) {
-        throw new Error(parseErrorMessage(data, 'Failed to configure remote access'));
+        if (!success || !publicKey || !subdomain) {
+          throw new Error(parseErrorMessage(data, 'Failed to configure remote access'));
+        }
+
+        setState({
+          status: 'success',
+          progress: 100,
+          statusMessage: `Remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'} enabled successfully.`,
+          error: null,
+        });
+
+        return {
+          publicKey,
+          subdomain,
+          domain: domain || `${subdomain}.aglit.ai`, // Use provided domain or construct default
+          tunnel,
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to enable remote access';
+        setState({
+          status: 'error',
+          progress: 0,
+          statusMessage: message,
+          error: message,
+        });
+        return null;
       }
-
-      setState({
-        status: 'success',
-        progress: 100,
-        statusMessage: `Remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'} enabled successfully.`,
-        error: null,
-      });
-
-      return {
-        publicKey,
-        subdomain,
-        domain: domain || `${subdomain}.aglit.ai`, // Use provided domain or construct default
-        tunnel,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to enable remote access';
-      setState({
-        status: 'error',
-        progress: 0,
-        statusMessage: message,
-        error: message,
-      });
-      return null;
-    }
-  }, [agentId]);
+    },
+    [agentId]
+  );
 
   const unpublishRemoteAccess = useCallback(async (): Promise<boolean> => {
     if (!agentId) {

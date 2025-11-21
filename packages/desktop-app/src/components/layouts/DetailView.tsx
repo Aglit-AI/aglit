@@ -7,7 +7,11 @@ import type { FooterAction } from './types';
 
 const DEFAULT_PADDING = 'px-8';
 
-interface DetailViewProps<T> extends Omit<DetailPanelProps<T>, 'headerPaddingClassName' | 'tabPaddingClassName' | 'contentPaddingClassName'> {
+interface DetailViewProps<T>
+  extends Omit<
+    DetailPanelProps<T>,
+    'headerPaddingClassName' | 'tabPaddingClassName' | 'contentPaddingClassName'
+  > {
   footerLeftActions?: FooterAction[];
   footerRightActions?: FooterAction[];
   footerClassName?: string;
@@ -36,7 +40,8 @@ export function DetailView<T>({
   afterPanel,
   showFooter = true,
 }: DetailViewProps<T>) {
-  const footerHasContent = (footerLeftActions?.length ?? 0) > 0 || (footerRightActions?.length ?? 0) > 0;
+  const footerHasContent =
+    (footerLeftActions?.length ?? 0) > 0 || (footerRightActions?.length ?? 0) > 0;
 
   return (
     <div className="flex-1 flex flex-col min-h-0">

@@ -2151,11 +2151,12 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const showInlineDock = dockStreamsAvailable && !isToolDialogOpen;
   const showSideDock =
-    showInlineDock && !isCompactDialog && (isDesktopLayout || (isPublicLayout && isWidePublicLayout));
+    showInlineDock &&
+    !isCompactDialog &&
+    (isDesktopLayout || (isPublicLayout && isWidePublicLayout));
   const showDesktopFloatingDock = showSideDock && isDesktopLayout;
   const showPublicFloatingDock = showSideDock && isPublicLayout;
-  const showTopLiveStreamDock =
-    showInlineLiveStreamDock && showInlineDock && !showSideDock;
+  const showTopLiveStreamDock = showInlineLiveStreamDock && showInlineDock && !showSideDock;
 
   const sendDisabled = !canSend;
 
@@ -2591,7 +2592,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const baseDialogContentClass = `relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible ${dialogMaxHeightClass}`;
   const desktopSidePaddingClass = showDesktopFloatingDock ? 'lg:pr-[420px]' : '';
   const publicSidePaddingClass = showPublicFloatingDock ? 'xl:pr-[420px]' : '';
-  const dialogContentClassName = [baseDialogContentClass, desktopSidePaddingClass, publicSidePaddingClass]
+  const dialogContentClassName = [
+    baseDialogContentClass,
+    desktopSidePaddingClass,
+    publicSidePaddingClass,
+  ]
     .filter(Boolean)
     .join(' ')
     .trim();

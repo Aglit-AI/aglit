@@ -1,29 +1,29 @@
-import type { ComponentType } from 'react'
+import type { ComponentType } from 'react';
 
-import { Globe, Plug, Smartphone, Terminal, X } from './icons'
+import { Globe, Plug, Smartphone, Terminal, X } from './icons';
 
-export type ToolBuilderType = 'browser' | 'shell' | 'app' | 'mcp'
+export type ToolBuilderType = 'browser' | 'shell' | 'app' | 'mcp';
 
 type ToolBuilderModalProps = {
-  isOpen: boolean
-  onClose: () => void
-  onSelect: (type: ToolBuilderType) => void
-}
+  isOpen: boolean;
+  onClose: () => void;
+  onSelect: (type: ToolBuilderType) => void;
+};
 
 type ToolOption = {
-  id: ToolBuilderType
-  title: string
-  description: string
-  icon: ComponentType<{ className?: string }>
-  gradient: string
-  shadow: string
-  accent: string
-  examples: string[]
-}
+  id: ToolBuilderType;
+  title: string;
+  description: string;
+  icon: ComponentType<{ className?: string }>;
+  gradient: string;
+  shadow: string;
+  accent: string;
+  examples: string[];
+};
 
 export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModalProps) {
   if (!isOpen) {
-    return null
+    return null;
   }
 
   const toolOptions: ToolOption[] = [
@@ -33,7 +33,8 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       description: 'Record or author browser flows to automate any web application.',
       icon: Globe,
       gradient: 'from-blue-600 via-blue-500 to-sky-500',
-      shadow: 'shadow-[0_0_45px_rgba(59,130,246,0.45)] hover:shadow-[0_0_70px_rgba(59,130,246,0.75)]',
+      shadow:
+        'shadow-[0_0_45px_rgba(59,130,246,0.45)] hover:shadow-[0_0_70px_rgba(59,130,246,0.75)]',
       accent: 'text-sky-300',
       examples: ['Web flows', 'Dashboards', 'Data capture'],
     },
@@ -43,7 +44,8 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       description: 'Wrap CLI programs, scripts, or APIs into reusable automations.',
       icon: Terminal,
       gradient: 'from-green-600 via-emerald-500 to-teal-500',
-      shadow: 'shadow-[0_0_45px_rgba(16,185,129,0.45)] hover:shadow-[0_0_70px_rgba(16,185,129,0.75)]',
+      shadow:
+        'shadow-[0_0_45px_rgba(16,185,129,0.45)] hover:shadow-[0_0_70px_rgba(16,185,129,0.75)]',
       accent: 'text-emerald-300',
       examples: ['APIs', 'Scripts', 'Automation'],
     },
@@ -53,7 +55,8 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       description: 'Automate native desktop applications across macOS.',
       icon: Smartphone,
       gradient: 'from-violet-600 via-purple-500 to-indigo-500',
-      shadow: 'shadow-[0_0_45px_rgba(139,92,246,0.45)] hover:shadow-[0_0_70px_rgba(139,92,246,0.75)]',
+      shadow:
+        'shadow-[0_0_45px_rgba(139,92,246,0.45)] hover:shadow-[0_0_70px_rgba(139,92,246,0.75)]',
       accent: 'text-violet-300',
       examples: ['Mail', 'Calendar', 'Messaging'],
     },
@@ -63,11 +66,12 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       description: 'Discover and connect Model Context Protocol servers for every agent.',
       icon: Plug,
       gradient: 'from-amber-500 via-orange-500 to-rose-500',
-      shadow: 'shadow-[0_0_45px_rgba(249,115,22,0.45)] hover:shadow-[0_0_70px_rgba(249,115,22,0.75)]',
+      shadow:
+        'shadow-[0_0_45px_rgba(249,115,22,0.45)] hover:shadow-[0_0_70px_rgba(249,115,22,0.75)]',
       accent: 'text-amber-200',
       examples: ['Slack', 'Notion', 'Internal APIs'],
     },
-  ]
+  ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 px-4">
@@ -102,8 +106,8 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
               key={option.id}
               type="button"
               onClick={() => {
-                onSelect(option.id)
-                onClose()
+                onSelect(option.id);
+                onClose();
               }}
               className={`group relative flex h-full flex-col items-start rounded-2xl border border-blue-400/20 bg-gradient-to-br from-slate-800/70 to-slate-900/80 p-5 text-left transition duration-300 hover:-translate-y-1 hover:border-blue-400/40 hover:scale-[1.02] ${option.shadow}`}
             >
@@ -141,5 +145,5 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
         </div>
       </div>
     </div>
-  )
+  );
 }

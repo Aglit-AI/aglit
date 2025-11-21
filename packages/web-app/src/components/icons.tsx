@@ -1,5 +1,5 @@
-import { forwardRef } from 'react'
-import type { SVGProps } from 'react'
+import { forwardRef } from 'react';
+import type { SVGProps } from 'react';
 
 /*
    * Icon path data from Lucide (https://lucide.dev), ISC License.
@@ -20,9 +20,9 @@ import type { SVGProps } from 'react'
    * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
    */
 
-type IconProps = SVGProps<SVGSVGElement>
+type IconProps = SVGProps<SVGSVGElement>;
 
-const cn = (base: string, className?: string) => (className ? `${base} ${className}` : base)
+const cn = (base: string, className?: string) => (className ? `${base} ${className}` : base);
 
 const svgProps: Partial<IconProps> = {
   xmlns: 'http://www.w3.org/2000/svg',
@@ -32,7 +32,7 @@ const svgProps: Partial<IconProps> = {
   strokeWidth: 2,
   strokeLinecap: 'round',
   strokeLinejoin: 'round',
-}
+};
 
 export const AlertCircle = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-circle-alert', className)} {...props}>
@@ -40,16 +40,16 @@ export const AlertCircle = forwardRef<SVGSVGElement, IconProps>(({ className, ..
     <line x1="12" x2="12" y1="8" y2="12" />
     <line x1="12" x2="12.01" y1="16" y2="16" />
   </svg>
-))
-AlertCircle.displayName = 'AlertCircle'
+));
+AlertCircle.displayName = 'AlertCircle';
 
 export const ArrowRight = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-arrow-right', className)} {...props}>
     <path d="M5 12h14" />
     <path d="m12 5 7 7-7 7" />
   </svg>
-))
-ArrowRight.displayName = 'ArrowRight'
+));
+ArrowRight.displayName = 'ArrowRight';
 
 export const Bot = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-bot', className)} {...props}>
@@ -60,16 +60,16 @@ export const Bot = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }
     <path d="M15 13v2" />
     <path d="M9 13v2" />
   </svg>
-))
-Bot.displayName = 'Bot'
+));
+Bot.displayName = 'Bot';
 
 export const Clock = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-clock', className)} {...props}>
     <circle cx="12" cy="12" r="10" />
     <polyline points="12 6 12 12 16 14" />
   </svg>
-))
-Clock.displayName = 'Clock'
+));
+Clock.displayName = 'Clock';
 
 export const Download = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-download', className)} {...props}>
@@ -77,8 +77,8 @@ export const Download = forwardRef<SVGSVGElement, IconProps>(({ className, ...pr
     <polyline points="7 10 12 15 17 10" />
     <line x1="12" x2="12" y1="15" y2="3" />
   </svg>
-))
-Download.displayName = 'Download'
+));
+Download.displayName = 'Download';
 
 export const Globe = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-earth', className)} {...props}>
@@ -87,8 +87,8 @@ export const Globe = forwardRef<SVGSVGElement, IconProps>(({ className, ...props
     <path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05" />
     <circle cx="12" cy="12" r="10" />
   </svg>
-))
-Globe.displayName = 'Globe'
+));
+Globe.displayName = 'Globe';
 
 export const Container = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-container', className)} {...props}>
@@ -98,8 +98,8 @@ export const Container = forwardRef<SVGSVGElement, IconProps>(({ className, ...p
     <path d="M14 19.8v-8.1" />
     <path d="M18 17.5V9.4" />
   </svg>
-))
-Container.displayName = 'Container'
+));
+Container.displayName = 'Container';
 
 export const Hash = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-hash', className)} {...props}>
@@ -108,8 +108,8 @@ export const Hash = forwardRef<SVGSVGElement, IconProps>(({ className, ...props 
     <line x1="10" x2="8" y1="3" y2="21" />
     <line x1="16" x2="14" y1="3" y2="21" />
   </svg>
-))
-Hash.displayName = 'Hash'
+));
+Hash.displayName = 'Hash';
 
 export const ListTodo = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-list-todo', className)} {...props}>
@@ -119,15 +119,15 @@ export const ListTodo = forwardRef<SVGSVGElement, IconProps>(({ className, ...pr
     <path d="M13 12h8" />
     <path d="M13 18h8" />
   </svg>
-))
-ListTodo.displayName = 'ListTodo'
+));
+ListTodo.displayName = 'ListTodo';
 
 export const Loader2 = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-loader-circle', className)} {...props}>
     <path d="M21 12a9 9 0 1 1-6.219-8.56" />
   </svg>
-))
-Loader2.displayName = 'Loader2'
+));
+Loader2.displayName = 'Loader2';
 
 export const LogIn = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-log-in', className)} {...props}>
@@ -135,8 +135,8 @@ export const LogIn = forwardRef<SVGSVGElement, IconProps>(({ className, ...props
     <polyline points="10 17 15 12 10 7" />
     <line x1="15" x2="3" y1="12" y2="12" />
   </svg>
-))
-LogIn.displayName = 'LogIn'
+));
+LogIn.displayName = 'LogIn';
 
 export const LogOut = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-log-out', className)} {...props}>
@@ -144,8 +144,8 @@ export const LogOut = forwardRef<SVGSVGElement, IconProps>(({ className, ...prop
     <polyline points="16 17 21 12 16 7" />
     <line x1="21" x2="9" y1="12" y2="12" />
   </svg>
-))
-LogOut.displayName = 'LogOut'
+));
+LogOut.displayName = 'LogOut';
 
 export const Menu = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-menu', className)} {...props}>
@@ -153,15 +153,22 @@ export const Menu = forwardRef<SVGSVGElement, IconProps>(({ className, ...props 
     <line x1="4" x2="20" y1="6" y2="6" />
     <line x1="4" x2="20" y1="18" y2="18" />
   </svg>
-))
-Menu.displayName = 'Menu'
+));
+Menu.displayName = 'Menu';
 
-export const MessageSquare = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
-  <svg ref={ref} {...svgProps} className={cn('lucide lucide-message-square', className)} {...props}>
-    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-  </svg>
-))
-MessageSquare.displayName = 'MessageSquare'
+export const MessageSquare = forwardRef<SVGSVGElement, IconProps>(
+  ({ className, ...props }, ref) => (
+    <svg
+      ref={ref}
+      {...svgProps}
+      className={cn('lucide lucide-message-square', className)}
+      {...props}
+    >
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  )
+);
+MessageSquare.displayName = 'MessageSquare';
 
 export const Monitor = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-monitor', className)} {...props}>
@@ -169,16 +176,16 @@ export const Monitor = forwardRef<SVGSVGElement, IconProps>(({ className, ...pro
     <line x1="8" x2="16" y1="21" y2="21" />
     <line x1="12" x2="12" y1="17" y2="21" />
   </svg>
-))
-Monitor.displayName = 'Monitor'
+));
+Monitor.displayName = 'Monitor';
 
 export const Smartphone = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-smartphone', className)} {...props}>
     <rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
     <path d="M12 18h.01" />
   </svg>
-))
-Smartphone.displayName = 'Smartphone'
+));
+Smartphone.displayName = 'Smartphone';
 
 export const Sparkles = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-sparkles', className)} {...props}>
@@ -188,16 +195,16 @@ export const Sparkles = forwardRef<SVGSVGElement, IconProps>(({ className, ...pr
     <path d="M4 17v2" />
     <path d="M5 18H3" />
   </svg>
-))
-Sparkles.displayName = 'Sparkles'
+));
+Sparkles.displayName = 'Sparkles';
 
 export const Terminal = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-terminal', className)} {...props}>
     <polyline points="4 17 10 11 4 5" />
     <line x1="12" x2="20" y1="19" y2="19" />
   </svg>
-))
-Terminal.displayName = 'Terminal'
+));
+Terminal.displayName = 'Terminal';
 
 export const Plug = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-plug', className)} {...props}>
@@ -207,20 +214,20 @@ export const Plug = forwardRef<SVGSVGElement, IconProps>(({ className, ...props 
     <path d="M7 16a5 5 0 0 0 10 0" />
     <line x1="8" x2="16" y1="12" y2="12" />
   </svg>
-))
-Plug.displayName = 'Plug'
+));
+Plug.displayName = 'Plug';
 
 export const Wrench = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-wrench', className)} {...props}>
     <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
   </svg>
-))
-Wrench.displayName = 'Wrench'
+));
+Wrench.displayName = 'Wrench';
 
 export const X = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-x', className)} {...props}>
     <path d="M18 6 6 18" />
     <path d="m6 6 12 12" />
   </svg>
-))
-X.displayName = 'X'
+));
+X.displayName = 'X';

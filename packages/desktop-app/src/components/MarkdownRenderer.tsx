@@ -321,11 +321,7 @@ const MarkdownRendererInner = ({
   }, [enableBreaks]);
 
   const rehypePlugins = useMemo((): any[] => {
-    return [
-      rehypeKatex,
-      rehypeHighlight,
-      rehypeSlug,
-    ];
+    return [rehypeKatex, rehypeHighlight, rehypeSlug];
   }, []);
 
   return (

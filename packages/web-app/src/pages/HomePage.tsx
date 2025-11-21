@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import type { RootAgentContextId } from '@aglit-ai/types';
+
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
 import { LogoBadge } from '../components/LogoBadge';

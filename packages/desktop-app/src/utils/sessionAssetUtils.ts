@@ -33,8 +33,10 @@ const buildFromSegments = (segments: string[]): string | undefined => {
 
 const normalizeCandidate = (candidate: string): string => {
   // Handle already-prefixed remote access paths
-  if (candidate.startsWith('/remote-access/public/api/session-assets/') ||
-      candidate.startsWith('/remote-access/user/api/session-assets/')) {
+  if (
+    candidate.startsWith('/remote-access/public/api/session-assets/') ||
+    candidate.startsWith('/remote-access/user/api/session-assets/')
+  ) {
     return candidate;
   }
 
@@ -66,9 +68,7 @@ const normalizeCandidate = (candidate: string): string => {
   }
 
   if (candidate.startsWith(SHARED_ASSET_PREFIX) || candidate === '~/.aglit-ai') {
-    const relative = candidate === '~/.aglit-ai'
-      ? ''
-      : candidate.slice(SHARED_ASSET_PREFIX.length);
+    const relative = candidate === '~/.aglit-ai' ? '' : candidate.slice(SHARED_ASSET_PREFIX.length);
     const segments = relative.split('/').filter(Boolean);
     const built = buildFromSegments(segments);
     return built ?? candidate;
@@ -77,18 +77,18 @@ const normalizeCandidate = (candidate: string): string => {
   return candidate;
 };
 
-export function buildSessionAssetUrl(
-  candidate: string | null | undefined
-): string | undefined {
+export function buildSessionAssetUrl(candidate: string | null | undefined): string | undefined {
   if (!candidate || typeof candidate !== 'string') {
     return undefined;
   }
 
   const normalized = normalizeCandidate(candidate.trim());
-  if (normalized.startsWith('/session-assets/') ||
-      normalized.startsWith('/api/session-assets/') ||
-      normalized.startsWith('/remote-access/public/api/session-assets/') ||
-      normalized.startsWith('/remote-access/user/api/session-assets/')) {
+  if (
+    normalized.startsWith('/session-assets/') ||
+    normalized.startsWith('/api/session-assets/') ||
+    normalized.startsWith('/remote-access/public/api/session-assets/') ||
+    normalized.startsWith('/remote-access/user/api/session-assets/')
+  ) {
     return normalized;
   }
 
@@ -118,8 +118,7 @@ const isSecureBrowserContext =
     ? window.location.protocol === 'https:'
     : false;
 
-const isElectronEnvironment =
-  typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+const isElectronEnvironment = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
 
 const getPortForProtocol = (protocol: string, explicitPort?: string): string => {
   if (explicitPort && explicitPort.length > 0) {
@@ -201,7 +200,8 @@ const rewriteForBrowserCsp = (src: string): string => {
     const sameHost = url.hostname === pageHostname;
     const samePort =
       (url.port || (url.protocol === 'https:' ? '443' : url.protocol === 'http:' ? '80' : '')) ===
-      (window.location.port || (pageProtocol === 'https:' ? '443' : pageProtocol === 'http:' ? '80' : ''));
+      (window.location.port ||
+        (pageProtocol === 'https:' ? '443' : pageProtocol === 'http:' ? '80' : ''));
     const sameOrigin = sameHost && samePort;
     const isLocalHost = LOCAL_HOSTNAMES.has(url.hostname);
     const matchesApiHost =
@@ -219,8 +219,7 @@ const rewriteForBrowserCsp = (src: string): string => {
     }
 
     const shouldRewriteForHttpsPage =
-      pageProtocol === 'https:' &&
-      (isLocalHost || sameHost || matchesApiHost);
+      pageProtocol === 'https:' && (isLocalHost || sameHost || matchesApiHost);
 
     if (!shouldRewriteForHttpsPage) {
       return src;

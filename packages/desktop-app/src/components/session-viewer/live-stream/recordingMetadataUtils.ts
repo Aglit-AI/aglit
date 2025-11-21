@@ -104,7 +104,10 @@ const buildRecordingMetadata = (
     defaults?.streamSanitizedId ?? null
   );
   const streamSanitizedId =
-    explicitSanitized ?? sanitizeIdentifier(streamId ?? undefined) ?? defaults?.streamSanitizedId ?? null;
+    explicitSanitized ??
+    sanitizeIdentifier(streamId ?? undefined) ??
+    defaults?.streamSanitizedId ??
+    null;
 
   let windowIndex = pickNumber(['windowIndex'], defaults?.windowIndex ?? null);
   let windowNumber = pickNumber(['windowNumber'], defaults?.windowNumber ?? null);
@@ -209,11 +212,7 @@ const formatRecordingLabels = (
   };
 };
 
-export type {
-  NormalizedStreamKind,
-  RecordingMetadataInfo,
-  RecordingCandidateBase,
-};
+export type { NormalizedStreamKind, RecordingMetadataInfo, RecordingCandidateBase };
 
 export {
   toNonEmptyString,

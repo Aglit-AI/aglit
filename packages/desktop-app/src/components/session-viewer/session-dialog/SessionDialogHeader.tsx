@@ -76,7 +76,9 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
               className={`flex-shrink-0 border border-slate-500/30 object-cover shadow-[0_0_35px_rgba(14,165,233,0.25)] transition-all duration-300 ${iconSize} ${iconRounding}`}
             />
           ) : (
-            <div className={`flex flex-shrink-0 items-center justify-center border border-sky-400/40 bg-sky-500/15 text-sky-200 transition-all duration-300 ${iconSize} ${iconRounding}`}>
+            <div
+              className={`flex flex-shrink-0 items-center justify-center border border-sky-400/40 bg-sky-500/15 text-sky-200 transition-all duration-300 ${iconSize} ${iconRounding}`}
+            >
               <Bot className={`transition-all duration-300 ${iconInnerSize}`} />
             </div>
           )}

@@ -25,13 +25,13 @@ export interface VBoxVM {
   UUID: string;
   groups: string;
   ostype: string;
-  memory: number;           // MB
+  memory: number; // MB
   cpus: number;
-  vram: number;            // Video RAM
+  vram: number; // Video RAM
   VMState: 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted';
   SessionName: string;
   SessionType: string;
-  CfgFile: string;         // VM config file path
+  CfgFile: string; // VM config file path
   BootOrder1?: 'floppy' | 'dvd' | 'disk' | 'net' | 'none';
   acpi?: 'on' | 'off';
   ioapic?: 'on' | 'off';
@@ -45,19 +45,20 @@ export interface VMProfile {
   id: string;
   name: string;
   description?: string;
-  ostype: string;           // VirtualBox OS type
+  ostype: string; // VirtualBox OS type
 
   resources: {
-    cpu: number;            // Number of CPU cores
-    memory: number;         // Memory in MB (VBox format)
-    vram: number;           // Video RAM in MB
-    disk: number;           // Disk size in MB
+    cpu: number; // Number of CPU cores
+    memory: number; // Memory in MB (VBox format)
+    vram: number; // Video RAM in MB
+    disk: number; // Disk size in MB
   };
 
   network: {
     type: 'none' | 'nat' | 'bridged' | 'hostonly' | 'intnet';
     bridgeAdapter?: string; // For bridged networking
-    natRules?: Array<{      // Port forwarding for NAT
+    natRules?: Array<{
+      // Port forwarding for NAT
       name: string;
       protocol: 'tcp' | 'udp';
       hostPort: number;
@@ -77,7 +78,7 @@ export interface VMProfile {
 }
 
 export interface VMInstance {
-  id: string;               // VM UUID
+  id: string; // VM UUID
   name: string;
   profileId: string;
   status: 'poweroff' | 'running' | 'paused' | 'saved' | 'aborted' | 'needs-creation';

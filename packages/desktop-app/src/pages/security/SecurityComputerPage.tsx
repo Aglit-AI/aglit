@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import type { SessionConversation, SessionRecording } from '@aglit-ai/types';
 import { Loader2, Monitor, RefreshCcw, Settings, Zap } from 'lucide-react';
 
-import type { SessionConversation, SessionRecording } from '@aglit-ai/types';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
+import type { SessionScreenCard } from '../../components/ToolActivityPanel';
 import {
   ActionConfig,
   BaseListItem,
@@ -15,9 +16,8 @@ import {
   TwoPaneLayout,
 } from '../../components/layouts';
 import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
-import { VMSetupDialog, type SetupStep } from '../../components/settings/VMSetupDialog';
+import { type SetupStep, VMSetupDialog } from '../../components/settings/VMSetupDialog';
 import { LOCAL_EXECUTION_ID } from '../../constants/vm';
-import type { SessionScreenCard } from '../../components/ToolActivityPanel';
 import api from '../../hooks/api';
 
 interface VMInstance {
@@ -124,10 +124,10 @@ export function SecurityComputerPage() {
   const [savingTarget, setSavingTarget] = useState(false);
   const [pendingVmId, setPendingVmId] = useState<string | null>(null);
   const [isSetupRunning] = useState(false);
-  const [verificationStatus, setVerificationStatus] = useState<
-    | { status: 'pending' | 'checking' | 'ready' | 'error'; message?: string }
-    | null
-  >(null);
+  const [verificationStatus, setVerificationStatus] = useState<{
+    status: 'pending' | 'checking' | 'ready' | 'error';
+    message?: string;
+  } | null>(null);
   const [setupInitialStep, setSetupInitialStep] = useState<SetupStep>('config');
   const [setupVerifyTargetId, setSetupVerifyTargetId] = useState<string | null>(null);
 
@@ -155,7 +155,8 @@ export function SecurityComputerPage() {
         headers: { 'x-aglit-vm-proxy': '0' },
       });
 
-      let nextRunInVm = runModeResponse.success && runModeResponse.data?.runInVirtualMachine === true;
+      let nextRunInVm =
+        runModeResponse.success && runModeResponse.data?.runInVirtualMachine === true;
 
       const configResponse = await api.call<{
         success: boolean;
@@ -172,7 +173,7 @@ export function SecurityComputerPage() {
         headers: { 'x-aglit-vm-proxy': '0' },
       });
 
-      let configData = configResponse.success ? configResponse.data ?? null : null;
+      let configData = configResponse.success ? (configResponse.data ?? null) : null;
 
       const selectedVmIdRaw = configData?.selectedVmId ?? null;
       const selectedVmIdTrimmed =
@@ -261,9 +262,7 @@ export function SecurityComputerPage() {
             : null;
 
         if (remoteCandidate) {
-          setSelectedVmId(prev =>
-            prev && prev !== LOCAL_EXECUTION_ID ? prev : remoteCandidate
-          );
+          setSelectedVmId(prev => (prev && prev !== LOCAL_EXECUTION_ID ? prev : remoteCandidate));
           setActiveVmId(nextRunInVm ? remoteCandidate : LOCAL_EXECUTION_ID);
         } else {
           setSelectedVmId(prev =>
@@ -538,7 +537,14 @@ export function SecurityComputerPage() {
         fetchRunMode().catch(() => undefined);
       }
     },
-    [fetchRunMode, isSetupRunning, runInVm, savingTarget, selectedVmId, updateExecutionTargetOnServer]
+    [
+      fetchRunMode,
+      isSetupRunning,
+      runInVm,
+      savingTarget,
+      selectedVmId,
+      updateExecutionTargetOnServer,
+    ]
   );
 
   const handleOpenUtm = useCallback(async () => {
@@ -1170,7 +1176,8 @@ export function SecurityComputerPage() {
         id: 'sessions',
         label: 'Sessions',
         component: SessionsTab,
-        badge: desktopReplays.length > 0 ? Math.min(desktopReplays.length, 99).toString() : undefined,
+        badge:
+          desktopReplays.length > 0 ? Math.min(desktopReplays.length, 99).toString() : undefined,
       },
       {
         id: 'ssh',
@@ -1228,7 +1235,13 @@ export function SecurityComputerPage() {
     setSetupInitialStep(nextStep);
     setSetupVerifyTargetId(targetId);
     setPendingVmId(targetId);
-  }, [confirmTargetId, handleExecutionTargetChange, vmExecutionConfig?.sshHost, vmExecutionConfig?.sshUser, vmOptions]);
+  }, [
+    confirmTargetId,
+    handleExecutionTargetChange,
+    vmExecutionConfig?.sshHost,
+    vmExecutionConfig?.sshUser,
+    vmOptions,
+  ]);
 
   const handleSetupVerifyContinue = useCallback(async () => {
     if (!setupVerifyTargetId) {
@@ -1325,7 +1338,7 @@ export function SecurityComputerPage() {
         id: 'setup-machine',
         label: 'Setup',
         variant: 'secondary',
-        icon: <Settings size={16} />, 
+        icon: <Settings size={16} />,
         disabled: isSetupRunning,
         onClick: () => {
           setSetupInitialStep('config');
@@ -1473,8 +1486,8 @@ export function SecurityComputerPage() {
                 unlocked so Aglit can automate it.
               </li>
               <li>
-                Return here, choose the VM in the sidebar, and press <span className="font-semibold">Setup</span>{' '}
-                to connect it to Aglit.
+                Return here, choose the VM in the sidebar, and press{' '}
+                <span className="font-semibold">Setup</span> to connect it to Aglit.
               </li>
             </ol>
           </div>

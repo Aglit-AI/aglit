@@ -11,12 +11,13 @@ const isTerminalEvent = (event: any): boolean => {
   }
 
   const type = typeof event.type === 'string' ? event.type.toLowerCase() : '';
-  if (TERMINAL_EVENT_TOKENS.some((token) => type.includes(token))) {
+  if (TERMINAL_EVENT_TOKENS.some(token => type.includes(token))) {
     return true;
   }
 
   const nested = event.event ?? event.data ?? null;
-  const streamType = typeof nested?.streamType === 'string' ? nested.streamType.toLowerCase() : undefined;
+  const streamType =
+    typeof nested?.streamType === 'string' ? nested.streamType.toLowerCase() : undefined;
   if (streamType === 'terminal') {
     return true;
   }
@@ -36,7 +37,12 @@ const isTerminalEvent = (event: any): boolean => {
 
 const logTerminalEventSummary = (sessionId: string, eventCount: number, event: any): void => {
   const nested = event.event ?? event.data ?? {};
-  const frame = typeof nested.frame === 'string' ? nested.frame : typeof event.frame === 'string' ? event.frame : '';
+  const frame =
+    typeof nested.frame === 'string'
+      ? nested.frame
+      : typeof event.frame === 'string'
+        ? event.frame
+        : '';
   const payloadLength = frame ? frame.length : 0;
   const streamId =
     (typeof nested.streamId === 'string' && nested.streamId) ||
@@ -157,7 +163,9 @@ class SessionEventsManager {
   private subscribeElectron(sessionId: string, agentId: string): void {
     const electronAPI = (window as any).electronAPI;
     if (!electronAPI?.agentSessions?.streamSessionEvents) {
-      console.warn('⚠️ [SessionEventsManager] Electron IPC methods not available, falling back to HTTP');
+      console.warn(
+        '⚠️ [SessionEventsManager] Electron IPC methods not available, falling back to HTTP'
+      );
       this.subscribeHTTP(sessionId, agentId);
       return;
     }
@@ -187,7 +195,9 @@ class SessionEventsManager {
 
     const connectToStream = async () => {
       try {
-        const url = getApiUrl(`/provider-invocations/sessions/${encodeURIComponent(sessionId)}/events/stream`);
+        const url = getApiUrl(
+          `/provider-invocations/sessions/${encodeURIComponent(sessionId)}/events/stream`
+        );
         console.log(`🔌 [SessionEventsManager] Connecting to: ${url}`);
 
         const authHeaders = getRemoteUserAuthHeaders();
@@ -272,16 +282,19 @@ class SessionEventsManager {
               continue;
             }
 
-              try {
-                const event = JSON.parse(payload);
-                eventCount++;
-                if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
-                  console.log(`📨 [SessionEventsManager] Event ${eventCount} for ${sessionId}:`, event.type);
-                } else if (ENABLE_TERMINAL_EVENT_LOGS && isTerminalEvent(event)) {
-                  logTerminalEventSummary(sessionId, eventCount, event);
-                }
-                this.handleEvent(sessionId, event);
-              } catch (error) {
+            try {
+              const event = JSON.parse(payload);
+              eventCount++;
+              if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
+                console.log(
+                  `📨 [SessionEventsManager] Event ${eventCount} for ${sessionId}:`,
+                  event.type
+                );
+              } else if (ENABLE_TERMINAL_EVENT_LOGS && isTerminalEvent(event)) {
+                logTerminalEventSummary(sessionId, eventCount, event);
+              }
+              this.handleEvent(sessionId, event);
+            } catch (error) {
               console.warn('⚠️ [SessionEventsManager] Failed to parse SSE event:', error);
             }
           }
@@ -309,7 +322,9 @@ class SessionEventsManager {
     const store = this.sessions.get(sessionId);
     if (!store) {
       if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
-        console.warn(`⚠️ [SessionEventsManager] Received event for untracked session: ${sessionId}`);
+        console.warn(
+          `⚠️ [SessionEventsManager] Received event for untracked session: ${sessionId}`
+        );
       }
       return;
     }
@@ -367,7 +382,9 @@ class SessionEventsManager {
    * Unsubscribe from SSE stream but keep event data
    */
   private unsubscribeFromStream(sessionId: string): void {
-    console.log(`🔌 [SessionEventsManager] Unsubscribing from stream (keeping events): ${sessionId}`);
+    console.log(
+      `🔌 [SessionEventsManager] Unsubscribing from stream (keeping events): ${sessionId}`
+    );
 
     // Abort HTTP connection
     const controller = this.subscriptions.get(sessionId);

@@ -3,7 +3,11 @@
  * Access via window.__debug in browser console
  */
 
-import { getPerformanceStats, logPerformanceStats, resetPerformanceStats } from './performanceMonitor';
+import {
+  getPerformanceStats,
+  logPerformanceStats,
+  resetPerformanceStats,
+} from './performanceMonitor';
 
 // Enable React DevTools Profiler
 if (typeof window !== 'undefined') {

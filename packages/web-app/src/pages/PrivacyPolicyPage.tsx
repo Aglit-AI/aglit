@@ -73,9 +73,7 @@ export function PrivacyPolicyPage(): JSX.Element {
 
           <section className="space-y-4">
             <h2 className="text-2xl font-semibold text-white">4. Your Choices &amp; Rights</h2>
-            <p className="text-blue-200/80">
-              Depending on your jurisdiction, you may be able to:
-            </p>
+            <p className="text-blue-200/80">Depending on your jurisdiction, you may be able to:</p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
               <li>Access or export personal data associated with your account</li>
               <li>Request deletion of stored data</li>

@@ -27,7 +27,8 @@ export const BUILDER_SHORTCUT_COPY: Record<BuilderShortcutKey, BuilderShortcutCo
   },
   'build-tools': {
     title: 'Tools',
-    description: 'Browse and test available tools for agents including browser automation and custom code',
+    description:
+      'Browse and test available tools for agents including browser automation and custom code',
   },
   'build-browsers': {
     title: 'Browser Tools',

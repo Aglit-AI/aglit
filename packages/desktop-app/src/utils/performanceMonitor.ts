@@ -6,7 +6,8 @@ import { useEffect, useRef } from 'react';
  */
 
 // Allow enabling in production via env var
-const isEnabled = import.meta.env.DEV || import.meta.env.VITE_ENABLE_PERFORMANCE_MONITORING === 'true';
+const isEnabled =
+  import.meta.env.DEV || import.meta.env.VITE_ENABLE_PERFORMANCE_MONITORING === 'true';
 const VERBOSE_STORAGE_KEY = 'AGLIT_VERBOSE_PERF';
 
 const getStoredVerbosePreference = (): boolean => {
@@ -27,7 +28,9 @@ const envWarnLimit = Number.parseInt(
 const defaultWarningsPerComponent = Number.isFinite(envWarnLimit) ? Math.max(0, envWarnLimit) : 1;
 const forceVerboseLogging =
   import.meta.env.VITE_PERFORMANCE_VERBOSE_LOGGING === 'true' || getStoredVerbosePreference();
-const warningsPerComponentLimit = forceVerboseLogging ? Number.POSITIVE_INFINITY : defaultWarningsPerComponent;
+const warningsPerComponentLimit = forceVerboseLogging
+  ? Number.POSITIVE_INFINITY
+  : defaultWarningsPerComponent;
 const isRealtimeLoggingEnabled = isEnabled && warningsPerComponentLimit > 0;
 const componentWarningUsage = new Map<string, number>();
 

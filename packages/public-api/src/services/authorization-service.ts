@@ -57,9 +57,12 @@ export class AuthorizationService {
     clientId: string,
     clientSecret: string,
     redirectUri: string
-  ): Promise<
-    { accessToken: string; refreshToken?: string; userInfo: GoogleUserInfo; expiresIn?: number } | null
-  > {
+  ): Promise<{
+    accessToken: string;
+    refreshToken?: string;
+    userInfo: GoogleUserInfo;
+    expiresIn?: number;
+  } | null> {
     try {
       console.log('🔍 [AuthService] Token exchange parameters:', {
         hasCode: !!authorizationCode,
@@ -69,7 +72,7 @@ export class AuthorizationService {
         hasClientSecret: !!clientSecret,
         clientSecretPrefix: clientSecret?.substring(0, 15) + '...',
         clientSecretSuffix: '...' + clientSecret?.substring(clientSecret.length - 8),
-        redirectUri: redirectUri
+        redirectUri: redirectUri,
       });
 
       // Exchange authorization code for access token
@@ -121,7 +124,7 @@ export class AuthorizationService {
       console.log('✅ [AuthService] Successfully exchanged code for tokens and user info', {
         hasAccessToken: !!accessToken,
         hasRefreshToken: !!refreshToken,
-        expiresIn
+        expiresIn,
       });
 
       return { accessToken, refreshToken, expiresIn, userInfo };
@@ -172,13 +175,13 @@ export class AuthorizationService {
       console.log('✅ [AuthService] Successfully refreshed access token', {
         hasAccessToken: !!accessToken,
         hasNewRefreshToken: !!newRefreshToken,
-        expiresIn
+        expiresIn,
       });
 
       return {
         accessToken,
         refreshToken: newRefreshToken, // Use new refresh token if provided
-        expiresIn
+        expiresIn,
       };
     } catch (error) {
       console.error('Error refreshing access token:', error);
@@ -193,7 +196,7 @@ export class AuthorizationService {
     try {
       const response = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
         headers: {
-          'Authorization': `Bearer ${accessToken}`,
+          Authorization: `Bearer ${accessToken}`,
         },
       });
 
@@ -202,7 +205,7 @@ export class AuthorizationService {
         return null;
       }
 
-      const userInfo = await response.json() as GoogleUserInfo;
+      const userInfo = (await response.json()) as GoogleUserInfo;
 
       // Validate required fields
       if (!userInfo.email || !userInfo.verified_email) {
@@ -239,13 +242,13 @@ export class AuthorizationService {
     // Store session in KV with expiration
     const ttl = Math.floor(this.SESSION_DURATION / 1000); // Convert to seconds
     await this.sessions.put(`session:${sessionId}`, JSON.stringify(session), {
-      expirationTtl: ttl
+      expirationTtl: ttl,
     });
 
     console.log('✅ [AuthService] Created session:', {
       sessionId: sessionId.substring(0, 8) + '...',
       userId: user.id,
-      expiresAt: session.expiresAt
+      expiresAt: session.expiresAt,
     });
 
     return session;
@@ -294,7 +297,7 @@ export class AuthorizationService {
         console.log('❌ [AuthService] Session expired or invalid:', {
           sessionId: sessionId.substring(0, 8) + '...',
           expired: now > expiresAt,
-          valid: sessionRecord.isValid
+          valid: sessionRecord.isValid,
         });
 
         // Clean up expired session
@@ -304,7 +307,7 @@ export class AuthorizationService {
 
       console.log('✅ [AuthService] Session validated:', {
         sessionId: sessionId.substring(0, 8) + '...',
-        userId: sessionRecord.userId
+        userId: sessionRecord.userId,
       });
 
       return sessionRecord;
@@ -343,24 +346,18 @@ export class AuthorizationService {
   /**
    * Generate secure session cookie options
    */
-  getSecureCookieOptions(options: {
-    domain?: string;
-    secure?: boolean;
-    sameSite?: 'Lax' | 'Strict' | 'None';
-    maxAgeSeconds?: number;
-    httpOnly?: boolean;
-  } = {}): string {
-    const {
-      domain,
-      secure = true,
-      sameSite = 'Lax',
-      maxAgeSeconds,
-      httpOnly = true,
-    } = options;
+  getSecureCookieOptions(
+    options: {
+      domain?: string;
+      secure?: boolean;
+      sameSite?: 'Lax' | 'Strict' | 'None';
+      maxAgeSeconds?: number;
+      httpOnly?: boolean;
+    } = {}
+  ): string {
+    const { domain, secure = true, sameSite = 'Lax', maxAgeSeconds, httpOnly = true } = options;
     const maxAge =
-      typeof maxAgeSeconds === 'number'
-        ? maxAgeSeconds
-        : Math.floor(this.SESSION_DURATION / 1000);
+      typeof maxAgeSeconds === 'number' ? maxAgeSeconds : Math.floor(this.SESSION_DURATION / 1000);
 
     const parts: string[] = [];
     if (httpOnly) {
@@ -378,12 +375,14 @@ export class AuthorizationService {
     return parts.join('; ');
   }
 
-  getCsrfCookieOptions(options: {
-    domain?: string;
-    secure?: boolean;
-    sameSite?: 'Lax' | 'Strict' | 'None';
-    maxAgeSeconds?: number;
-  } = {}): string {
+  getCsrfCookieOptions(
+    options: {
+      domain?: string;
+      secure?: boolean;
+      sameSite?: 'Lax' | 'Strict' | 'None';
+      maxAgeSeconds?: number;
+    } = {}
+  ): string {
     return this.getSecureCookieOptions({
       ...options,
       httpOnly: false,
@@ -422,7 +421,10 @@ export class AuthorizationService {
     return this.CSRF_COOKIE_NAME;
   }
 
-  validateCsrfToken(expected: string | null | undefined, provided: string | null | undefined): boolean {
+  validateCsrfToken(
+    expected: string | null | undefined,
+    provided: string | null | undefined
+  ): boolean {
     if (!expected || !provided) {
       return false;
     }
@@ -515,8 +517,7 @@ export class AuthorizationService {
 
       const payloadSegment = segments[1];
       const normalized = payloadSegment.replace(/-/g, '+').replace(/_/g, '/');
-      const padded =
-        normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
       const decoded = atob(padded);
       const payload = JSON.parse(decoded) as {
         sub?: string;

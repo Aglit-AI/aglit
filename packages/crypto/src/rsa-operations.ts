@@ -40,14 +40,14 @@ export class RSAOperations {
     try {
       const signature = crypto.sign(SIGNATURE_ALGORITHM, Buffer.from(data, 'utf8'), {
         key: privateKey,
-        padding: crypto.constants.RSA_PKCS1_PADDING
+        padding: crypto.constants.RSA_PKCS1_PADDING,
       });
 
       return {
         signature: signature.toString('hex'),
         algorithm: SIGNATURE_ALGORITHM,
         padding: 'PKCS1',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown signing error';
@@ -59,7 +59,11 @@ export class RSAOperations {
    * Sign public key + timestamp for subdomain registration (PKCS1 v1.5)
    * This consolidates the data creation and signing to avoid inconsistencies
    */
-  static signForSubdomainRegistration(publicKey: string, timestamp: number, privateKey: string): RSASignatureResult {
+  static signForSubdomainRegistration(
+    publicKey: string,
+    timestamp: number,
+    privateKey: string
+  ): RSASignatureResult {
     try {
       // Normalize public key format (consistent with server)
       const normalizedPublicKey = publicKey.replace(/\r\n/g, '\n').trim();
@@ -69,14 +73,14 @@ export class RSAOperations {
 
       const signature = crypto.sign(SIGNATURE_ALGORITHM, Buffer.from(signedData, 'utf8'), {
         key: privateKey,
-        padding: crypto.constants.RSA_PKCS1_PADDING
+        padding: crypto.constants.RSA_PKCS1_PADDING,
       });
 
       return {
         signature: signature.toString('hex'),
         algorithm: SIGNATURE_ALGORITHM,
         padding: 'PKCS1',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown signing error';
@@ -92,14 +96,14 @@ export class RSAOperations {
       const signature = crypto.sign(SIGNATURE_ALGORITHM, Buffer.from(data, 'utf8'), {
         key: privateKey,
         padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-        saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+        saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST,
       });
 
       return {
         signature: signature.toString('hex'),
         algorithm: SIGNATURE_ALGORITHM,
         padding: 'PSS',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown signing error';
@@ -110,18 +114,27 @@ export class RSAOperations {
   /**
    * Verify signature using RSA with PKCS1 v1.5 padding (default)
    */
-  static verifyWithPKCS1(data: string, signature: string, publicKey: string): RSAVerificationResult {
+  static verifyWithPKCS1(
+    data: string,
+    signature: string,
+    publicKey: string
+  ): RSAVerificationResult {
     try {
-      const isValid = crypto.verify(SIGNATURE_ALGORITHM, Buffer.from(data, 'utf8'), {
-        key: publicKey,
-        padding: crypto.constants.RSA_PKCS1_PADDING
-      }, Buffer.from(signature, 'hex'));
+      const isValid = crypto.verify(
+        SIGNATURE_ALGORITHM,
+        Buffer.from(data, 'utf8'),
+        {
+          key: publicKey,
+          padding: crypto.constants.RSA_PKCS1_PADDING,
+        },
+        Buffer.from(signature, 'hex')
+      );
 
       return {
         isValid,
         algorithm: SIGNATURE_ALGORITHM,
         padding: 'PKCS1',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown verification error';
@@ -130,7 +143,7 @@ export class RSAOperations {
         algorithm: SIGNATURE_ALGORITHM,
         padding: 'PKCS1',
         timestamp: new Date().toISOString(),
-        error: errorMessage
+        error: errorMessage,
       };
     }
   }
@@ -140,17 +153,22 @@ export class RSAOperations {
    */
   static verifyWithPSS(data: string, signature: string, publicKey: string): RSAVerificationResult {
     try {
-      const isValid = crypto.verify(SIGNATURE_ALGORITHM, Buffer.from(data, 'utf8'), {
-        key: publicKey,
-        padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-        saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
-      }, Buffer.from(signature, 'hex'));
+      const isValid = crypto.verify(
+        SIGNATURE_ALGORITHM,
+        Buffer.from(data, 'utf8'),
+        {
+          key: publicKey,
+          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST,
+        },
+        Buffer.from(signature, 'hex')
+      );
 
       return {
         isValid,
         algorithm: SIGNATURE_ALGORITHM,
         padding: 'PSS',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown verification error';
@@ -159,7 +177,7 @@ export class RSAOperations {
         algorithm: SIGNATURE_ALGORITHM,
         padding: 'PSS',
         timestamp: new Date().toISOString(),
-        error: errorMessage
+        error: errorMessage,
       };
     }
   }
@@ -167,7 +185,11 @@ export class RSAOperations {
   /**
    * Attempt verification with multiple padding schemes
    */
-  static verifyWithFallback(data: string, signature: string, publicKey: string): RSAVerificationResult {
+  static verifyWithFallback(
+    data: string,
+    signature: string,
+    publicKey: string
+  ): RSAVerificationResult {
     // Try PKCS1 v1.5 first (recommended)
     const pkcs1Result = this.verifyWithPKCS1(data, signature, publicKey);
     if (pkcs1Result.isValid) {
@@ -183,7 +205,7 @@ export class RSAOperations {
     // Return PKCS1 result with fallback indication
     return {
       ...pkcs1Result,
-      error: `Both PKCS1 and PSS verification failed. PKCS1 error: ${pkcs1Result.error}, PSS error: ${pssResult.error}`
+      error: `Both PKCS1 and PSS verification failed. PKCS1 error: ${pkcs1Result.error}, PSS error: ${pssResult.error}`,
     };
   }
 
@@ -195,15 +217,15 @@ export class RSAOperations {
       modulusLength: RSA_KEY_SIZE,
       publicKeyEncoding: {
         type: 'spki',
-        format: 'pem'
+        format: 'pem',
       },
       privateKeyEncoding: {
         type: 'pkcs8',
         format: 'pem',
         cipher: password ? 'aes-256-cbc' : undefined,
-        passphrase: password
+        passphrase: password,
       },
-      publicExponent: RSA_PUBLIC_EXPONENT
+      publicExponent: RSA_PUBLIC_EXPONENT,
     });
   }
 
@@ -217,12 +239,12 @@ export class RSAOperations {
 
       return {
         keySize: keyDetails?.modulusLength || 0,
-        valid: (keyDetails?.modulusLength || 0) >= 2048
+        valid: (keyDetails?.modulusLength || 0) >= 2048,
       };
     } catch (error) {
       return {
         keySize: 0,
-        valid: false
+        valid: false,
       };
     }
   }

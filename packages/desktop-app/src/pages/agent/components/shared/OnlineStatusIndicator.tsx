@@ -107,13 +107,9 @@ export function AgentStatusIndicator({
   }, [agentId]);
 
   // Show indicator when any remote feature is published and reachable
-  const hasRemoteFeature =
-    status?.remoteMcpEnabled ||
-    status?.remotePublicChatEnabled;
+  const hasRemoteFeature = status?.remoteMcpEnabled || status?.remotePublicChatEnabled;
   const hasRemoteEndpoint = Boolean(
-    status?.tunnelUrl ||
-      status?.remotePublicChatUrl ||
-      status?.remotePublicChatDomain
+    status?.tunnelUrl || status?.remotePublicChatUrl || status?.remotePublicChatDomain
   );
   const isPublished = Boolean(hasRemoteFeature && hasRemoteEndpoint);
 
@@ -122,8 +118,7 @@ export function AgentStatusIndicator({
   }
 
   const isOnline = Boolean(status?.isOnline);
-  const lastHeartbeat =
-    status?.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined;
+  const lastHeartbeat = status?.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined;
 
   return (
     <OnlineStatusIndicator

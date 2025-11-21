@@ -1,13 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { exportPerformanceData, getMemoryStats, getPerformanceStats } from '../utils/performanceMonitor';
+
+import {
+  exportPerformanceData,
+  getMemoryStats,
+  getPerformanceStats,
+} from '../utils/performanceMonitor';
 
 interface BackendMetrics {
-  stats: Record<string, {
-    count: number;
-    avgDuration: number;
-    maxDuration: number;
-    p95: number;
-  }>;
+  stats: Record<
+    string,
+    {
+      count: number;
+      avgDuration: number;
+      maxDuration: number;
+      p95: number;
+    }
+  >;
   memory: {
     current: {
       heapUsedMB: number;
@@ -75,24 +83,27 @@ export const PerformanceDashboard: React.FC = () => {
       <h2 style={{ marginBottom: '20px' }}>Performance Dashboard</h2>
 
       <div style={{ marginBottom: '20px', display: 'flex', gap: '10px', alignItems: 'center' }}>
-        <button onClick={() => { refreshFrontendStats(); fetchBackendMetrics(); }}>
+        <button
+          onClick={() => {
+            refreshFrontendStats();
+            fetchBackendMetrics();
+          }}
+        >
           Refresh
         </button>
-        <button onClick={downloadMetrics}>
-          Download Metrics
-        </button>
+        <button onClick={downloadMetrics}>Download Metrics</button>
         <label>
           <input
             type="checkbox"
             checked={autoRefresh}
-            onChange={(e) => setAutoRefresh(e.target.checked)}
+            onChange={e => setAutoRefresh(e.target.checked)}
           />
           Auto-refresh
         </label>
         {autoRefresh && (
           <select
             value={refreshInterval}
-            onChange={(e) => setRefreshInterval(Number(e.target.value))}
+            onChange={e => setRefreshInterval(Number(e.target.value))}
           >
             <option value={1000}>1s</option>
             <option value={5000}>5s</option>
@@ -108,12 +119,22 @@ export const PerformanceDashboard: React.FC = () => {
           <h3>Frontend Performance</h3>
 
           {frontendStats?.memory && (
-            <div style={{ marginBottom: '15px', padding: '10px', background: '#f5f5f5', borderRadius: '4px' }}>
+            <div
+              style={{
+                marginBottom: '15px',
+                padding: '10px',
+                background: '#f5f5f5',
+                borderRadius: '4px',
+              }}
+            >
               <h4>Memory Usage</h4>
               <div>Used: {frontendStats.memory.current.usedMB} MB</div>
               <div>Total: {frontendStats.memory.current.totalMB} MB</div>
               <div>Utilization: {frontendStats.memory.current.utilization}</div>
-              <div>Growth: +{frontendStats.memory.growth.usedMB} MB over {frontendStats.memory.growth.timespan}</div>
+              <div>
+                Growth: +{frontendStats.memory.growth.usedMB} MB over{' '}
+                {frontendStats.memory.growth.timespan}
+              </div>
             </div>
           )}
 
@@ -138,7 +159,13 @@ export const PerformanceDashboard: React.FC = () => {
                           <td style={{ padding: '5px' }}>{component}</td>
                           <td style={{ padding: '5px', textAlign: 'right' }}>{stats.count}</td>
                           <td style={{ padding: '5px', textAlign: 'right' }}>{stats.avgTime}</td>
-                          <td style={{ padding: '5px', textAlign: 'right', color: stats.maxTime > 16 ? 'red' : 'inherit' }}>
+                          <td
+                            style={{
+                              padding: '5px',
+                              textAlign: 'right',
+                              color: stats.maxTime > 16 ? 'red' : 'inherit',
+                            }}
+                          >
                             {stats.maxTime}
                           </td>
                         </tr>
@@ -155,7 +182,14 @@ export const PerformanceDashboard: React.FC = () => {
           <h3>Backend Performance</h3>
 
           {backendMetrics?.memory && (
-            <div style={{ marginBottom: '15px', padding: '10px', background: '#f5f5f5', borderRadius: '4px' }}>
+            <div
+              style={{
+                marginBottom: '15px',
+                padding: '10px',
+                background: '#f5f5f5',
+                borderRadius: '4px',
+              }}
+            >
               <h4>Memory Usage</h4>
               <div>Heap Used: {backendMetrics.memory.current.heapUsedMB} MB</div>
               <div>Heap Total: {backendMetrics.memory.current.heapTotalMB} MB</div>
@@ -185,9 +219,19 @@ export const PerformanceDashboard: React.FC = () => {
                         <tr key={method} style={{ borderBottom: '1px solid #ddd' }}>
                           <td style={{ padding: '5px', fontSize: '10px' }}>{method}</td>
                           <td style={{ padding: '5px', textAlign: 'right' }}>{stats.count}</td>
-                          <td style={{ padding: '5px', textAlign: 'right' }}>{stats.avgDuration.toFixed(2)}</td>
-                          <td style={{ padding: '5px', textAlign: 'right' }}>{stats.p95.toFixed(2)}</td>
-                          <td style={{ padding: '5px', textAlign: 'right', color: stats.maxDuration > 100 ? 'red' : 'inherit' }}>
+                          <td style={{ padding: '5px', textAlign: 'right' }}>
+                            {stats.avgDuration.toFixed(2)}
+                          </td>
+                          <td style={{ padding: '5px', textAlign: 'right' }}>
+                            {stats.p95.toFixed(2)}
+                          </td>
+                          <td
+                            style={{
+                              padding: '5px',
+                              textAlign: 'right',
+                              color: stats.maxDuration > 100 ? 'red' : 'inherit',
+                            }}
+                          >
                             {stats.maxDuration.toFixed(2)}
                           </td>
                         </tr>
@@ -230,10 +274,16 @@ export const PerformanceDashboard: React.FC = () => {
         </div>
       </div>
 
-      <div style={{ marginTop: '20px', padding: '10px', background: '#fff3cd', borderRadius: '4px' }}>
+      <div
+        style={{ marginTop: '20px', padding: '10px', background: '#fff3cd', borderRadius: '4px' }}
+      >
         <strong>Console Access:</strong>
-        <div>Frontend: <code>window.__performanceMonitor.export()</code></div>
-        <div>Backend: <code>GET http://localhost:49117/api/performance/export</code></div>
+        <div>
+          Frontend: <code>window.__performanceMonitor.export()</code>
+        </div>
+        <div>
+          Backend: <code>GET http://localhost:49117/api/performance/export</code>
+        </div>
       </div>
     </div>
   );

@@ -417,9 +417,9 @@ export function ListSidebar<T extends BaseListItem>({
                 })}
               </div>
             )}
+          </div>
+        )}
       </div>
-    )}
-  </div>
 
       {footerActions.length > 0 && (
         <div className="px-4 pb-5 pt-3 border-t border-primary-200/30 dark:border-primary-700/20 flex flex-col gap-2">

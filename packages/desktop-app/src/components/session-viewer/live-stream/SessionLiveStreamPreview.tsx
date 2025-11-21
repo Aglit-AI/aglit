@@ -215,7 +215,8 @@ export function SessionLiveStreamPreview({
     (effectiveMedia && 'metadata' in effectiveMedia
       ? (effectiveMedia.metadata as Record<string, unknown> | null)
       : null) ?? null;
-  const isAnnotation = displayCard.kind === 'image' && Boolean(imageMedia) && Boolean(mediaMetadata?.annotationId);
+  const isAnnotation =
+    displayCard.kind === 'image' && Boolean(imageMedia) && Boolean(mediaMetadata?.annotationId);
   const filePreviewUri = useMemo(() => {
     if (displayCard.kind !== 'file' || !mediaMetadata) {
       return null;

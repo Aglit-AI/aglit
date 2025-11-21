@@ -4,8 +4,8 @@
  * Allows users to launch Aglit in a virtual machine.
  * When launched, the host app closes and Aglit runs in an isolated UTM VM.
  */
-import api from '@/hooks/api';
 import { LOCAL_EXECUTION_ID } from '@/constants/vm';
+import api from '@/hooks/api';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -131,8 +131,7 @@ export function VMSettings() {
 
       if (configResponse.success) {
         const storedVmId = configResponse.data?.selectedVmId ?? null;
-        const remoteCandidate =
-          storedVmId && storedVmId !== LOCAL_EXECUTION_ID ? storedVmId : null;
+        const remoteCandidate = storedVmId && storedVmId !== LOCAL_EXECUTION_ID ? storedVmId : null;
 
         if (remoteCandidate) {
           setSelectedVmId(remoteCandidate);
@@ -512,13 +511,15 @@ export function VMSettings() {
 
     setSavingWorkerMode(true);
     try {
-      await api.call({
-        method: 'POST',
-        path: '/system/vm-execution/deactivate',
-        headers: { 'x-aglit-vm-proxy': '0' },
-      }).catch(() => {
-        /* ignore */
-      });
+      await api
+        .call({
+          method: 'POST',
+          path: '/system/vm-execution/deactivate',
+          headers: { 'x-aglit-vm-proxy': '0' },
+        })
+        .catch(() => {
+          /* ignore */
+        });
 
       await api.call({
         method: 'PUT',
@@ -622,7 +623,8 @@ export function VMSettings() {
               <div className="space-y-0.5">
                 <p className="font-medium text-blue-100">Worker Mode</p>
                 <p className="text-[10px] text-blue-100/70">
-                  This computer is registered as a worker and will accept queued jobs from other devices.
+                  This computer is registered as a worker and will accept queued jobs from other
+                  devices.
                 </p>
               </div>
               <label className="inline-flex cursor-pointer items-center gap-2">
@@ -645,7 +647,9 @@ export function VMSettings() {
               <div className="space-y-1">
                 <p className="font-medium text-amber-100">Convert this computer into a worker</p>
                 <p className="text-[10px] text-amber-200/80">
-                  Worker mode erases local Aglit configuration and repurposes the device for remote jobs only. Do not enable this on machines where you keep tools, agents, or active sessions.
+                  Worker mode erases local Aglit configuration and repurposes the device for remote
+                  jobs only. Do not enable this on machines where you keep tools, agents, or active
+                  sessions.
                 </p>
               </div>
               <button

@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AlertTriangle, Key } from 'lucide-react';
 
-import { Dialog } from './Dialog';
 import {
   clearPublicChatApiKey,
   getPublicChatApiKey,
   getRemoteUserAuthHeaders,
   setPublicChatApiKey,
 } from '../config/api';
+import { Dialog } from './Dialog';
 
 interface ApiKeyLoginDialogProps {
   isOpen: boolean;
@@ -71,9 +71,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
         }
 
         const messageFromServer =
-          responseBody && typeof responseBody.message === 'string'
-            ? responseBody.message
-            : null;
+          responseBody && typeof responseBody.message === 'string' ? responseBody.message : null;
 
         if (response.status === 401) {
           setError(messageFromServer ?? 'Invalid API key. Please check and try again.');

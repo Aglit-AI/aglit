@@ -42,9 +42,7 @@ const isBoundingBoxCorner = (value: unknown): value is BoundingBoxCorner => {
   return typeof candidate.x === 'number' && typeof candidate.y === 'number';
 };
 
-export const isNormalizedBoundingBox = (
-  value: unknown
-): value is NormalizedBoundingBoxRecord => {
+export const isNormalizedBoundingBox = (value: unknown): value is NormalizedBoundingBoxRecord => {
   if (!isRecord(value)) {
     return false;
   }
@@ -57,9 +55,7 @@ export const isNormalizedBoundingBox = (
   );
 };
 
-export const extractAnnotationMetadata = (
-  value: unknown
-): AnnotationMetadataRecord | null => {
+export const extractAnnotationMetadata = (value: unknown): AnnotationMetadataRecord | null => {
   if (!isRecord(value)) {
     return null;
   }

@@ -1,12 +1,12 @@
 /**
  * Chats Sidebar - Slide-out panel showing user's conversation history
  */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { API_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from './icons';
+import { AlertCircle, Clock, Hash, Loader2, MessageSquare, X } from './icons';
 
 interface ConversationSummary {
   id: string;
@@ -247,10 +247,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             <MessageSquare className="w-5 h-5 text-blue-400" />
             <h2 className="text-xl font-bold text-white">Your Conversations</h2>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-800 rounded-lg transition-colors"
-          >
+          <button onClick={onClose} className="p-2 hover:bg-gray-800 rounded-lg transition-colors">
             <X className="w-5 h-5 text-gray-400" />
           </button>
         </div>
@@ -281,7 +278,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             </div>
           ) : (
             <div className="space-y-3">
-              {conversations.map((conversation) => (
+              {conversations.map(conversation => (
                 <button
                   key={conversation.id}
                   onClick={() => handleConversationClick(conversation)}
@@ -299,7 +296,9 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                   </div>
 
                   {conversation.preview && (
-                    <p className="text-sm text-gray-500 line-clamp-2 mb-2">{conversation.preview}</p>
+                    <p className="text-sm text-gray-500 line-clamp-2 mb-2">
+                      {conversation.preview}
+                    </p>
                   )}
 
                   <div className="flex items-center space-x-4 text-xs text-gray-500">
@@ -311,9 +310,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                       <Hash className="w-3 h-3" />
                       <span>{conversation.toolExecutionCount} tools</span>
                     </div>
-                    {conversation.hasErrors && (
-                      <span className="text-red-400">⚠ Errors</span>
-                    )}
+                    {conversation.hasErrors && <span className="text-red-400">⚠ Errors</span>}
                     {conversation.hasPendingApproval && (
                       <span className="text-amber-400">⏸ Pending</span>
                     )}

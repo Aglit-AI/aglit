@@ -3,9 +3,8 @@ import type { AgentConfig } from '@aglit-ai/types';
 import type { DelegationRecord } from '../../stores/delegationStore';
 import type { MCPTool } from '../../types/toolTypes';
 import type { BuilderHighlight } from '../LiveTestPanel';
-import type { SessionScreenCard } from '../ToolActivityPanel';
-
 import { LiveTestPanel } from '../LiveTestPanel';
+import type { SessionScreenCard } from '../ToolActivityPanel';
 import { SessionLiveStreamPreview } from './live-stream/SessionLiveStreamPreview';
 
 interface SessionViewerSidebarProps {

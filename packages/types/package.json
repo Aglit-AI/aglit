@@ -15,7 +15,9 @@
     "watch": "tsc --watch",
     "clean": "rm -rf dist",
     "pretype-check": "npm run generate:interfaces",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\""
   },
   "keywords": [
     "typescript",

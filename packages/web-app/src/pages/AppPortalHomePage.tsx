@@ -4,10 +4,11 @@ import { useNavigate } from 'react-router-dom';
 
 import {
   BUILDER_SHORTCUT_COPY,
-  DEFAULT_BUILD_SHORTCUT_ORDER,
   type BuilderShortcutKey,
+  DEFAULT_BUILD_SHORTCUT_ORDER,
   type RootAgentContextId,
 } from '@aglit-ai/types';
+
 import { LogoBadge } from '../components/LogoBadge';
 import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilderModal';
 import {
@@ -24,13 +25,6 @@ import {
   X,
 } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
-import { buildUserChatPath } from '../utils/chatPaths';
-import {
-  BUILDER_AGENT_IDS,
-  getBuilderContextForAgentId,
-  ROOT_AGENT_CONTEXT_IDS,
-  resolveRootAgentContext,
-} from '../utils/rootAgentContext';
 import {
   consumeOAuthState,
   ensureHostSessionCookies,
@@ -38,6 +32,13 @@ import {
   redirectToLogin,
   useAuth,
 } from '../hooks/useAuth';
+import { buildUserChatPath } from '../utils/chatPaths';
+import {
+  BUILDER_AGENT_IDS,
+  ROOT_AGENT_CONTEXT_IDS,
+  getBuilderContextForAgentId,
+  resolveRootAgentContext,
+} from '../utils/rootAgentContext';
 
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Aglit Assistant';
@@ -132,7 +133,6 @@ export function AppPortalHomePage() {
     }),
     []
   );
-
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
@@ -277,8 +277,7 @@ export function AppPortalHomePage() {
     }
     return chats.length >= chatFetchLimit;
   }, [chatFetchLimit, chats.length, totalChatCount]);
-  const reachedLastLoadedPage =
-    chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
+  const reachedLastLoadedPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
   const isOnLastChatPage = reachedLastLoadedPage && !hasMoreChatsAvailable;
 
   const handleAgentsPrev = useCallback(() => {
@@ -294,10 +293,7 @@ export function AppPortalHomePage() {
   }, []);
 
   const loadChats = useCallback(
-    async (
-      limit?: number,
-      options: { incremental?: boolean; reset?: boolean } = {}
-    ) => {
+    async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
       if (!user) {
         setChats([]);
         setTotalChatCount(0);
@@ -332,16 +328,13 @@ export function AppPortalHomePage() {
       }
 
       try {
-        const response = await fetch(
-          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
-          {
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            credentials: 'include',
-          }
-        );
+        const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          credentials: 'include',
+        });
 
         if (!response.ok) {
           if (response.status === 404) {
@@ -546,9 +539,7 @@ export function AppPortalHomePage() {
 
       const filtered = listCandidates.filter(
         (agent: AgentSummary) =>
-          agent &&
-          typeof agent.id === 'string' &&
-          !builderAgentIds.has(agent.id)
+          agent && typeof agent.id === 'string' && !builderAgentIds.has(agent.id)
       );
 
       setAgents(filtered);
@@ -728,21 +719,18 @@ export function AppPortalHomePage() {
 
             // Sync session to chat subdomain if needed
             await fetch(
-              isAppHost
-                ? USER_SESSION_SYNC_PATH
-                : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+              isAppHost ? USER_SESSION_SYNC_PATH : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
               {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
                 body: JSON.stringify(syncPayload),
-              },
+              }
             );
           } catch (syncError) {
             console.warn('Failed to sync session cookie:', syncError);
           }
         }
-
 
         navigate('/', { replace: true });
 
@@ -863,9 +851,7 @@ export function AppPortalHomePage() {
                     Conversations
                   </p>
                   {displayedChatTotal > 0 ? (
-                    <p className="mt-1 text-xs text-slate-500">
-                      {displayedChatTotal} total
-                    </p>
+                    <p className="mt-1 text-xs text-slate-500">{displayedChatTotal} total</p>
                   ) : null}
                 </div>
                 <button
@@ -1063,9 +1049,7 @@ export function AppPortalHomePage() {
             <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
               <div className="flex items-center gap-3 text-sm">
                 <Sparkles className="h-4 w-4 text-sky-300" />
-                <span>
-                  Install the Aglit AI Desktop app to get started with building agents
-                </span>
+                <span>Install the Aglit AI Desktop app to get started with building agents</span>
               </div>
               <button
                 type="button"
@@ -1147,127 +1131,127 @@ export function AppPortalHomePage() {
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 sm:px-6">
             {user && (
               <section className="space-y-12">
-              <div className="space-y-6">
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
-                    Builder
-                  </p>
-                  <h2 className="text-3xl font-semibold text-slate-50">Build something new</h2>
-                  <p className="text-sm text-slate-400">
-                    Spin up agents, automations, or tools in seconds. Everything syncs instantly
-                    across desktop, web, and mobile.
-                  </p>
-                </div>
-                <div className="grid gap-4 md:grid-cols-3">
-                  {homeBuildShortcuts.map(item => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => item.onPress()}
-                        className="group flex h-full flex-col justify-between rounded-3xl border border-sky-400/25 bg-slate-950/70 p-6 text-left shadow-lg shadow-sky-950/40 transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                      >
-                        <div className="flex flex-1 flex-col gap-4">
-                          <div className="flex items-center gap-3">
-                            <span className="inline-flex items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/15 p-2 text-sky-200">
-                              <Icon className="h-4 w-4" />
-                            </span>
-                            <h3 className="text-lg font-semibold text-slate-50">{item.title}</h3>
-                          </div>
-                          <p className="text-sm leading-relaxed text-slate-300">
-                            {item.description}
-                          </p>
-                        </div>
-                        <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-sky-400/35 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition group-hover:border-sky-300 group-hover:bg-sky-500/30">
-                          Build
-                          <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1.5" />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-6">
-                <div className="flex flex-col gap-2">
-                  <h2 className="text-3xl font-semibold text-slate-50">Your Agents</h2>
-                  <p className="text-sm text-slate-400">
-                    Tap an agent to use it. This runs the agent on your computer.
-                  </p>
-                </div>
-
-                {agentsLoading ? (
-                  <div className="flex items-center gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-slate-300">
-                    <Bot className="h-4 w-4 animate-pulse text-sky-300" />
-                    <span className="text-sm">Loading agents…</span>
+                <div className="space-y-6">
+                  <div className="flex flex-col gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
+                      Builder
+                    </p>
+                    <h2 className="text-3xl font-semibold text-slate-50">Build something new</h2>
+                    <p className="text-sm text-slate-400">
+                      Spin up agents, automations, or tools in seconds. Everything syncs instantly
+                      across desktop, web, and mobile.
+                    </p>
                   </div>
-                ) : agentsError ? (
-                  <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-6 text-sm text-red-200">
-                    {agentsError}
-                  </div>
-                ) : agents.length === 0 ? (
-                  <div className="rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-sm text-slate-400">
-                    Publish an agent from your desktop app and it will appear here automatically.
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid gap-4 md:grid-cols-2">
-                      {chunkedAgents.flat().map(agent => (
-                        <div
-                          key={agent.id}
-                          className="flex h-full flex-col justify-between rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 transition hover:border-sky-400/30 hover:bg-slate-900"
+                  <div className="grid gap-4 md:grid-cols-3">
+                    {homeBuildShortcuts.map(item => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => item.onPress()}
+                          className="group flex h-full flex-col justify-between rounded-3xl border border-sky-400/25 bg-slate-950/70 p-6 text-left shadow-lg shadow-sky-950/40 transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                         >
-                          <div className="space-y-3">
-                            <h3 className="text-lg font-semibold text-slate-50 line-clamp-1">
-                              {agent.name}
-                            </h3>
-                            <p className="text-sm text-slate-300 line-clamp-3">
-                              {agent.shortDescription ||
-                                agent.description ||
-                                'Ready to help anywhere you need it.'}
+                          <div className="flex flex-1 flex-col gap-4">
+                            <div className="flex items-center gap-3">
+                              <span className="inline-flex items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/15 p-2 text-sky-200">
+                                <Icon className="h-4 w-4" />
+                              </span>
+                              <h3 className="text-lg font-semibold text-slate-50">{item.title}</h3>
+                            </div>
+                            <p className="text-sm leading-relaxed text-slate-300">
+                              {item.description}
                             </p>
                           </div>
+                          <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-sky-400/35 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition group-hover:border-sky-300 group-hover:bg-sky-500/30">
+                            Build
+                            <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1.5" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-6">
+                  <div className="flex flex-col gap-2">
+                    <h2 className="text-3xl font-semibold text-slate-50">Your Agents</h2>
+                    <p className="text-sm text-slate-400">
+                      Tap an agent to use it. This runs the agent on your computer.
+                    </p>
+                  </div>
+
+                  {agentsLoading ? (
+                    <div className="flex items-center gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-slate-300">
+                      <Bot className="h-4 w-4 animate-pulse text-sky-300" />
+                      <span className="text-sm">Loading agents…</span>
+                    </div>
+                  ) : agentsError ? (
+                    <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-6 text-sm text-red-200">
+                      {agentsError}
+                    </div>
+                  ) : agents.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-sm text-slate-400">
+                      Publish an agent from your desktop app and it will appear here automatically.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid gap-4 md:grid-cols-2">
+                        {chunkedAgents.flat().map(agent => (
+                          <div
+                            key={agent.id}
+                            className="flex h-full flex-col justify-between rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 transition hover:border-sky-400/30 hover:bg-slate-900"
+                          >
+                            <div className="space-y-3">
+                              <h3 className="text-lg font-semibold text-slate-50 line-clamp-1">
+                                {agent.name}
+                              </h3>
+                              <p className="text-sm text-slate-300 line-clamp-3">
+                                {agent.shortDescription ||
+                                  agent.description ||
+                                  'Ready to help anywhere you need it.'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => openAgentChat(agent)}
+                              className="mt-5 inline-flex items-center justify-center gap-2 rounded-2xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
+                            >
+                              Launch
+                              <Sparkles className="h-4 w-4" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      {totalAgentPages > 1 && (
+                        <div className="flex items-center justify-center gap-4">
                           <button
                             type="button"
-                            onClick={() => openAgentChat(agent)}
-                            className="mt-5 inline-flex items-center justify-center gap-2 rounded-2xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
+                            onClick={handleAgentsPrev}
+                            disabled={agentsPage === 0}
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 transition enabled:hover:border-sky-300 enabled:hover:text-sky-200 disabled:opacity-40"
+                            aria-label="Previous agents page"
                           >
-                            Launch
-                            <Sparkles className="h-4 w-4" />
+                            <ArrowRight className="h-4 w-4 rotate-180" />
+                          </button>
+                          <span className="text-sm text-slate-400">
+                            Page {agentsPage + 1} of {totalAgentPages}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleAgentsNext}
+                            disabled={agentsPage >= totalAgentPages - 1}
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 transition enabled:hover:border-sky-300 enabled:hover:text-sky-200 disabled:opacity-40"
+                            aria-label="Next agents page"
+                          >
+                            <ArrowRight className="h-4 w-4" />
                           </button>
                         </div>
-                      ))}
-                    </div>
-
-                    {totalAgentPages > 1 && (
-                      <div className="flex items-center justify-center gap-4">
-                        <button
-                          type="button"
-                          onClick={handleAgentsPrev}
-                          disabled={agentsPage === 0}
-                          className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 transition enabled:hover:border-sky-300 enabled:hover:text-sky-200 disabled:opacity-40"
-                          aria-label="Previous agents page"
-                        >
-                          <ArrowRight className="h-4 w-4 rotate-180" />
-                        </button>
-                        <span className="text-sm text-slate-400">
-                          Page {agentsPage + 1} of {totalAgentPages}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleAgentsNext}
-                          disabled={agentsPage >= totalAgentPages - 1}
-                          className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 transition enabled:hover:border-sky-300 enabled:hover:text-sky-200 disabled:opacity-40"
-                          aria-label="Next agents page"
-                        >
-                          <ArrowRight className="h-4 w-4" />
-                        </button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
+                      )}
+                    </>
+                  )}
+                </div>
               </section>
             )}
           </div>

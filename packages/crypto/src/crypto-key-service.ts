@@ -60,7 +60,6 @@ export class CryptoKeyService {
     }
   }
 
-
   /**
    * Create challenge data string (subdomainHash:timestamp)
    */

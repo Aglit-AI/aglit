@@ -27,7 +27,9 @@ export function CategoryPills({
     }
 
     return (
-      <div className={`${className} text-xs text-neutral-500 dark:text-neutral-400`}>{emptyLabel}</div>
+      <div className={`${className} text-xs text-neutral-500 dark:text-neutral-400`}>
+        {emptyLabel}
+      </div>
     );
   }
 

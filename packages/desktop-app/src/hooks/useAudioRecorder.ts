@@ -43,7 +43,7 @@ export function useAudioRecorder(): UseAudioRecorderResult {
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
-        }
+        },
       });
 
       streamRef.current = stream;
@@ -57,7 +57,7 @@ export function useAudioRecorder(): UseAudioRecorderResult {
 
       mediaRecorderRef.current = mediaRecorder;
 
-      mediaRecorder.ondataavailable = (event) => {
+      mediaRecorder.ondataavailable = event => {
         if (event.data.size > 0) {
           chunksRef.current.push(event.data);
         }
@@ -75,7 +75,7 @@ export function useAudioRecorder(): UseAudioRecorderResult {
   }, []);
 
   const stopRecording = useCallback(async (): Promise<Blob | null> => {
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       const mediaRecorder = mediaRecorderRef.current;
 
       if (!mediaRecorder || mediaRecorder.state === 'inactive') {

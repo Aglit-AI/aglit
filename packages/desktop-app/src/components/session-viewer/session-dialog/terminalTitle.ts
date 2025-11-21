@@ -18,7 +18,5 @@ export const resolveTerminalTitle = (
       ? metadataTerminalStreamId.trim()
       : null;
 
-  return (
-    persistedStreamTitle ?? normalizedSuffix ?? normalizedMetadataId ?? 'Terminal'
-  );
+  return persistedStreamTitle ?? normalizedSuffix ?? normalizedMetadataId ?? 'Terminal';
 };

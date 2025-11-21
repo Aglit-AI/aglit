@@ -62,8 +62,8 @@ import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
 import { VersionsTab } from './tabs/VersionsTab';
-import { CustomToolType, ToolFormErrors, ToolFormState, ToolListItem, ToolMetaInfo } from './types';
 import { CustomToolApiModel, ToolBuilderService } from './tool-builder-service';
+import { CustomToolType, ToolFormErrors, ToolFormState, ToolListItem, ToolMetaInfo } from './types';
 
 type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -2287,7 +2287,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     };
 
     // Validate and get schemas
-    const { inputSchema, outputSchema, testCases, maxTimeout } = ToolBuilderService.validateFormState(clonedForm);
+    const { inputSchema, outputSchema, testCases, maxTimeout } =
+      ToolBuilderService.validateFormState(clonedForm);
 
     const payload = buildSavePayload(
       clonedForm,
@@ -2426,7 +2427,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       );
 
       setTools(prev =>
-        prev.map(tool => (tool.id === selectedTool.id ? extendedSavedTool : tool)).sort(ToolBuilderService.sortTools)
+        prev
+          .map(tool => (tool.id === selectedTool.id ? extendedSavedTool : tool))
+          .sort(ToolBuilderService.sortTools)
       );
       setSelectedToolId(extendedSavedTool.id);
 

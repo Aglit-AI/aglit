@@ -23,8 +23,7 @@ const getInjectedBaseUrl = (): string | null => {
   return null;
 };
 
-const fallbackBaseUrl =
-  import.meta.env.VITE_API_BASE_URL ?? resolveDefaultBaseUrl();
+const fallbackBaseUrl = import.meta.env.VITE_API_BASE_URL ?? resolveDefaultBaseUrl();
 
 const getApiBaseUrlInternal = (): string => {
   const injected = getInjectedBaseUrl();
@@ -251,7 +250,9 @@ export const getRemoteSessionClientId = (): string => {
   }
 
   const normalized =
-    typeof stored === 'string' && stored.trim().length > 0 ? stored.trim() : generateClientInstanceId();
+    typeof stored === 'string' && stored.trim().length > 0
+      ? stored.trim()
+      : generateClientInstanceId();
 
   (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
 

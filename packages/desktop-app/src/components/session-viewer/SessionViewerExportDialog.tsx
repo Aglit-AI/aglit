@@ -1,5 +1,6 @@
-import { Dialog } from '../Dialog';
 import { Check, Copy, Download } from 'lucide-react';
+
+import { Dialog } from '../Dialog';
 
 interface SessionViewerExportDialogProps {
   isOpen: boolean;
@@ -25,7 +26,9 @@ export function SessionViewerExportDialog({
     <Dialog isOpen={isOpen} onClose={onClose} title="Export Session" maxWidth="4xl">
       <div className="flex flex-col gap-4">
         <div>
-          <p className="text-sm text-blue-100/80">Copy the session ID or download a JSON snapshot.</p>
+          <p className="text-sm text-blue-100/80">
+            Copy the session ID or download a JSON snapshot.
+          </p>
         </div>
         <div className="flex flex-col gap-2">
           <span className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-200/70">
@@ -33,7 +36,9 @@ export function SessionViewerExportDialog({
           </span>
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex-1 rounded-lg border border-blue-400/20 bg-slate-950/60 px-3 py-2">
-              <code className="block truncate font-mono text-sm text-blue-100/90">{displaySessionId}</code>
+              <code className="block truncate font-mono text-sm text-blue-100/90">
+                {displaySessionId}
+              </code>
             </div>
             <button
               type="button"

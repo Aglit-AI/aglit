@@ -12,7 +12,7 @@ import {
   SubdomainUnregistrationRequest,
   SubdomainStatus,
   SignatureVerificationRequest,
-  SignatureVerificationResponse
+  SignatureVerificationResponse,
 } from '@aglit-ai/types';
 
 export interface ManagementServiceConfig {
@@ -47,7 +47,7 @@ export class SubdomainManagementService {
       rateLimitWindowMinutes: config.rateLimitWindowMinutes ?? 15,
       maxRequestsPerWindow: config.maxRequestsPerWindow ?? 100,
       debug: config.debug ?? false,
-      challengeExpiryMinutes: config.challengeExpiryMinutes ?? 5
+      challengeExpiryMinutes: config.challengeExpiryMinutes ?? 5,
     };
   }
 
@@ -59,8 +59,17 @@ export class SubdomainManagementService {
       this.log(`Registering subdomain for public key fingerprint: ${request.fingerprint}`);
 
       // Validate required fields
-      if (!request.publicKey || !request.fingerprint || !request.signature || !request.timestamp || !request.agentId) {
-        return this.createErrorResponse('Missing required fields (publicKey, fingerprint, agentId, signature, timestamp)', 400);
+      if (
+        !request.publicKey ||
+        !request.fingerprint ||
+        !request.signature ||
+        !request.timestamp ||
+        !request.agentId
+      ) {
+        return this.createErrorResponse(
+          'Missing required fields (publicKey, fingerprint, agentId, signature, timestamp)',
+          400
+        );
       }
 
       // Validate public key format
@@ -84,7 +93,10 @@ export class SubdomainManagementService {
       const subdomainHash = await this.generateSubdomainHash(request.publicKey, request.agentId);
 
       // Check if subdomain already exists - if so, we'll update it instead of creating new
-      const existing = await this.storage.get<SubdomainRegistration>('subdomain-registry', subdomainHash);
+      const existing = await this.storage.get<SubdomainRegistration>(
+        'subdomain-registry',
+        subdomainHash
+      );
       const isUpdate = existing && existing.status === 'active';
 
       if (isUpdate) {
@@ -118,12 +130,17 @@ export class SubdomainManagementService {
           tunnelUrl: request.mcpServerInfo?.tunnelUrl || '',
           tunnelStartedAt: request.mcpServerInfo?.tunnelStartedAt || new Date().toISOString(),
           lastHeartbeat: new Date().toISOString(),
-          tunnelStatus: request.mcpServerInfo?.tunnelStatus || 'active'
-        }
+          tunnelStatus: request.mcpServerInfo?.tunnelStatus || 'active',
+        },
       };
 
       // Store registration with 7-day TTL to prevent overpopulation
-      await this.storage.put('subdomain-registry', subdomainHash, registration, SubdomainManagementService.SUBDOMAIN_TTL_SECONDS);
+      await this.storage.put(
+        'subdomain-registry',
+        subdomainHash,
+        registration,
+        SubdomainManagementService.SUBDOMAIN_TTL_SECONDS
+      );
 
       this.log(`✅ ${isUpdate ? 'Updated' : 'Registered'} and verified: ${subdomainHash}.aglit.ai`);
 
@@ -132,30 +149,34 @@ export class SubdomainManagementService {
         subdomainHash,
         subdomain: `${subdomainHash}.aglit.ai`,
         status: isUpdate ? 'updated' : 'verified',
-        method: 'rsa-sha256'
+        method: 'rsa-sha256',
       });
-
     } catch (error) {
       this.log(`❌ Registration error: ${error}`);
       return this.createErrorResponse('Internal server error', 500);
     }
   }
 
-
-
   /**
    * Verify ownership via direct RSA signature verification.
    */
-  async verifyOwnership(request: { subdomainHash: string; signature: string; timestamp: number }): Promise<SignatureVerificationResponse> {
+  async verifyOwnership(request: {
+    subdomainHash: string;
+    signature: string;
+    timestamp: number;
+  }): Promise<SignatureVerificationResponse> {
     try {
       this.log(`Verifying ownership for subdomain: ${request.subdomainHash}`);
 
       // Get subdomain registration
-      const registration = await this.storage.get<SubdomainRegistration>('subdomain-registry', request.subdomainHash);
+      const registration = await this.storage.get<SubdomainRegistration>(
+        'subdomain-registry',
+        request.subdomainHash
+      );
       if (!registration) {
         return {
           verified: false,
-          error: 'Subdomain not found'
+          error: 'Subdomain not found',
         };
       }
 
@@ -167,7 +188,7 @@ export class SubdomainManagementService {
       if (timestampAge > 5 * 60 * 1000 || timestampAge < 0) {
         return {
           verified: false,
-          error: 'Request timestamp is invalid or too old'
+          error: 'Request timestamp is invalid or too old',
         };
       }
 
@@ -184,39 +205,45 @@ export class SubdomainManagementService {
       if (!isValid) {
         return {
           verified: false,
-          error: 'Invalid signature'
+          error: 'Invalid signature',
         };
       }
 
       // Update registration stats and refresh TTL
       registration.lastVerified = new Date().toISOString();
       registration.accessCount++;
-      await this.storage.put('subdomain-registry', registration.subdomainHash, registration, SubdomainManagementService.SUBDOMAIN_TTL_SECONDS);
+      await this.storage.put(
+        'subdomain-registry',
+        registration.subdomainHash,
+        registration,
+        SubdomainManagementService.SUBDOMAIN_TTL_SECONDS
+      );
 
       this.log(`✅ Ownership verified for: ${request.subdomainHash}`);
 
       return {
         verified: true,
         subdomainHash: request.subdomainHash,
-        verifiedAt: new Date().toISOString()
+        verifiedAt: new Date().toISOString(),
       };
-
     } catch (error) {
       this.log(`❌ Ownership verification error: ${error}`);
       return {
         verified: false,
-        error: 'Verification failed'
+        error: 'Verification failed',
       };
     }
   }
-
 
   /**
    * Get subdomain status
    */
   async getStatus(subdomainHash: string): Promise<SubdomainStatus> {
     try {
-      const registration = await this.storage.get<SubdomainRegistration>('subdomain-registry', subdomainHash);
+      const registration = await this.storage.get<SubdomainRegistration>(
+        'subdomain-registry',
+        subdomainHash
+      );
 
       if (!registration) {
         return { exists: false };
@@ -227,9 +254,8 @@ export class SubdomainManagementService {
         status: registration.status,
         registeredAt: registration.registeredAt,
         lastVerified: registration.lastVerified,
-        accessCount: registration.accessCount
+        accessCount: registration.accessCount,
       };
-
     } catch (error) {
       this.log(`❌ Status check error: ${error}`);
       return { exists: false };
@@ -241,7 +267,10 @@ export class SubdomainManagementService {
    */
   async revoke(subdomainHash: string): Promise<APIResponse> {
     try {
-      const registration = await this.storage.get<SubdomainRegistration>('subdomain-registry', subdomainHash);
+      const registration = await this.storage.get<SubdomainRegistration>(
+        'subdomain-registry',
+        subdomainHash
+      );
 
       if (!registration) {
         return this.createErrorResponse('Subdomain not found', 404);
@@ -258,9 +287,8 @@ export class SubdomainManagementService {
       return this.createSuccessResponse({
         subdomainHash,
         status: 'revoked',
-        revokedAt: new Date().toISOString()
+        revokedAt: new Date().toISOString(),
       });
-
     } catch (error) {
       this.log(`❌ Revocation error: ${error}`);
       return this.createErrorResponse('Internal server error', 500);
@@ -273,7 +301,14 @@ export class SubdomainManagementService {
   async unregister(request: SubdomainUnregistrationRequest): Promise<APIResponse> {
     try {
       // Validate required fields
-      if (!request.publicKey || !request.fingerprint || !request.signature || !request.timestamp || !request.subdomainHash || !request.agentId) {
+      if (
+        !request.publicKey ||
+        !request.fingerprint ||
+        !request.signature ||
+        !request.timestamp ||
+        !request.subdomainHash ||
+        !request.agentId
+      ) {
         return this.createErrorResponse('Missing required fields for unregistration', 400);
       }
 
@@ -288,7 +323,10 @@ export class SubdomainManagementService {
       }
 
       // Check if subdomain exists
-      const registration = await this.storage.get<SubdomainRegistration>('subdomain-registry', request.subdomainHash);
+      const registration = await this.storage.get<SubdomainRegistration>(
+        'subdomain-registry',
+        request.subdomainHash
+      );
       if (!registration) {
         return this.createErrorResponse('Subdomain not found', 404);
       }
@@ -323,9 +361,8 @@ export class SubdomainManagementService {
         subdomainHash: request.subdomainHash,
         agentId: request.agentId,
         status: 'unregistered',
-        unregisteredAt: new Date().toISOString()
+        unregisteredAt: new Date().toISOString(),
       });
-
     } catch (error) {
       this.log(`❌ Unregistration error: ${error}`);
       return this.createErrorResponse('Internal server error', 500);
@@ -347,7 +384,6 @@ export class SubdomainManagementService {
     hash.update(combinedData, 'utf8');
     return hash.digest('hex').substring(0, 40);
   }
-
 
   /**
    * Validate RSA public key strength (must be at least 2048 bits)
@@ -377,7 +413,11 @@ export class SubdomainManagementService {
   /**
    * Verify signature of (publicKey + timestamp) - UPDATED to match crypto package format
    */
-  private async verifySignature(publicKey: string, signature: string, timestamp: number): Promise<boolean> {
+  private async verifySignature(
+    publicKey: string,
+    signature: string,
+    timestamp: number
+  ): Promise<boolean> {
     try {
       // Normalize public key format to match client signing (consistent with crypto package)
       const normalizedPublicKey = publicKey.replace(/\r\n/g, '\n').trim();
@@ -396,7 +436,7 @@ export class SubdomainManagementService {
         signatureStart: signature.substring(0, 50) + '...',
         signedDataPreview: signedData.substring(0, 200) + '...',
         originalPublicKeyPreview: publicKey.substring(0, 100) + '...',
-        normalizedPublicKeyPreview: normalizedPublicKey.substring(0, 100) + '...'
+        normalizedPublicKeyPreview: normalizedPublicKey.substring(0, 100) + '...',
       });
 
       const result = await this.verifyRSASignature(signedData, signature, normalizedPublicKey);
@@ -414,14 +454,21 @@ export class SubdomainManagementService {
   /**
    * Verify RSA signature using Web Crypto API (Cloudflare Workers compatible)
    */
-  private async verifyRSASignature(data: string, signature: string, publicKey: string): Promise<boolean> {
+  private async verifyRSASignature(
+    data: string,
+    signature: string,
+    publicKey: string
+  ): Promise<boolean> {
     try {
       console.log(`🔍 [DEBUG] Using Web Crypto API for RSA verification`);
 
       // Convert PEM public key to CryptoKey
       const pemHeader = '-----BEGIN PUBLIC KEY-----';
       const pemFooter = '-----END PUBLIC KEY-----';
-      const pemContents = publicKey.replace(pemHeader, '').replace(pemFooter, '').replace(/\s/g, '');
+      const pemContents = publicKey
+        .replace(pemHeader, '')
+        .replace(pemFooter, '')
+        .replace(/\s/g, '');
 
       // Decode base64 to ArrayBuffer
       const binaryDer = Uint8Array.from(atob(pemContents), c => c.charCodeAt(0));
@@ -432,7 +479,7 @@ export class SubdomainManagementService {
         binaryDer,
         {
           name: 'RSASSA-PKCS1-v1_5',
-          hash: 'SHA-256'
+          hash: 'SHA-256',
         },
         false,
         ['verify']
@@ -442,7 +489,9 @@ export class SubdomainManagementService {
 
       // Convert data and signature to ArrayBuffer
       const dataBuffer = new TextEncoder().encode(data);
-      const signatureBuffer = new Uint8Array(signature.match(/.{1,2}/g)!.map(byte => parseInt(byte, 16)));
+      const signatureBuffer = new Uint8Array(
+        signature.match(/.{1,2}/g)!.map(byte => parseInt(byte, 16))
+      );
 
       console.log(`🔍 [DEBUG] Verifying with RSASSA-PKCS1-v1_5...`);
 
@@ -456,7 +505,6 @@ export class SubdomainManagementService {
 
       console.log(`🔍 [DEBUG] Web Crypto verification result: ${isValid}`);
       return isValid;
-
     } catch (error) {
       console.error(`❌ [DEBUG] Web Crypto RSA verification error:`, error);
       this.log(`❌ RSA verification error: ${error}`);
@@ -472,7 +520,7 @@ export class SubdomainManagementService {
       success: true,
       data,
       timestamp: new Date().toISOString(),
-      version: '1.0.0'
+      version: '1.0.0',
     };
   }
 
@@ -484,7 +532,7 @@ export class SubdomainManagementService {
       success: false,
       error,
       timestamp: new Date().toISOString(),
-      version: '1.0.0'
+      version: '1.0.0',
     };
   }
 

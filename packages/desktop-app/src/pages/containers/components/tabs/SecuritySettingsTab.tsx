@@ -80,7 +80,6 @@ const stringifyPortMappings = (
 
 const DEFAULT_PORT_MAPPINGS_TEXT = stringifyPortMappings(DEFAULT_PORT_MAPPINGS);
 
-
 export function SecuritySettingsTab({
   item,
   onUpdateSecurity,
@@ -187,7 +186,10 @@ export function SecuritySettingsTab({
   const parsePortMappings = useCallback(
     (
       value: string
-    ): { mappings?: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }>; error?: string } => {
+    ): {
+      mappings?: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }>;
+      error?: string;
+    } => {
       const lines = value
         .split('\n')
         .map(line => line.trim())
@@ -197,7 +199,8 @@ export function SecuritySettingsTab({
         return { mappings: [] };
       }
 
-      const mappings: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }> = [];
+      const mappings: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }> =
+        [];
 
       for (const line of lines) {
         const match = line.match(/^(\d+)\s*:\s*(\d+)(?:\s*\/\s*(tcp|udp))?$/i);
@@ -523,7 +526,9 @@ export function SecuritySettingsTab({
                   <option value="none">Isolated network (no external access)</option>
                 </select>
                 <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Choose how this container connects to the network. Proxy reuses the host’s connectivity, host exposes all host interfaces, and isolated disables external access entirely.
+                  Choose how this container connects to the network. Proxy reuses the host’s
+                  connectivity, host exposes all host interfaces, and isolated disables external
+                  access entirely.
                 </p>
 
                 <label className="mt-4 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
@@ -542,7 +547,9 @@ export function SecuritySettingsTab({
                   disabled={disabled}
                 />
                 <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Map development ports from the container to the host (for example <code>5173:5173</code>). Add <code>/udp</code> to forward UDP traffic. Leave blank to skip port forwarding.
+                  Map development ports from the container to the host (for example{' '}
+                  <code>5173:5173</code>). Add <code>/udp</code> to forward UDP traffic. Leave blank
+                  to skip port forwarding.
                 </p>
 
                 <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
@@ -561,7 +568,8 @@ export function SecuritySettingsTab({
                   disabled={disabled}
                 />
                 <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Leave blank to keep the default safe commands and list additional binaries to expand the allowlist.
+                  Leave blank to keep the default safe commands and list additional binaries to
+                  expand the allowlist.
                 </p>
               </div>
 

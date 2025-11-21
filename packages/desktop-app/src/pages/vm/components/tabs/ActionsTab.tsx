@@ -1,4 +1,3 @@
-
 import { Copy, Pause, Play, Square, Trash2 } from 'lucide-react';
 
 import { typography } from '../../../../components/layouts';

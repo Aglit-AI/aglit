@@ -4,8 +4,8 @@ import { History as HistoryIcon, Terminal, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import { SessionLiveStreamPreview } from '../../../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import type { SessionScreenCard } from '../../../../components/ToolActivityPanel';
+import { SessionLiveStreamPreview } from '../../../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import api from '../../../../hooks/api';
 
 interface ContainerProfile {
@@ -103,7 +103,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           if (response.sessions) {
             const sessionEntries: SessionHistoryEntry[] = response.sessions
               .map((session: any) => {
-                const createdAt = session.createdAt || session.startTime || new Date().toISOString();
+                const createdAt =
+                  session.createdAt || session.startTime || new Date().toISOString();
                 const lastActivity = session.lastActivity || createdAt;
                 const commandHistory = Array.isArray(session.commandHistory)
                   ? session.commandHistory
@@ -112,7 +113,9 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                   ? commandHistory[commandHistory.length - 1]
                   : null;
 
-                const status: SessionHistoryEntry['status'] = session.isActive ? 'active' : 'completed';
+                const status: SessionHistoryEntry['status'] = session.isActive
+                  ? 'active'
+                  : 'completed';
 
                 return {
                   id: session.sessionId || session.id,
@@ -348,45 +351,42 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     }
   }, [activeClosableSessions, loadSessionHistory]);
 
-  const handleViewHistory = useCallback(
-    async (sessionId: string) => {
-      if (!sessionId) {
-        return;
-      }
+  const handleViewHistory = useCallback(async (sessionId: string) => {
+    if (!sessionId) {
+      return;
+    }
 
-      setHistorySessionId(sessionId);
-      setShowHistoryDialog(true);
-      setHistoryError(null);
+    setHistorySessionId(sessionId);
+    setShowHistoryDialog(true);
+    setHistoryError(null);
 
-      const cached = commandHistoryCache.current.get(sessionId) ?? null;
-      if (cached) {
-        setHistoryEntries(cached);
-        setHistoryLoading(false);
-        return;
-      }
+    const cached = commandHistoryCache.current.get(sessionId) ?? null;
+    if (cached) {
+      setHistoryEntries(cached);
+      setHistoryLoading(false);
+      return;
+    }
 
-      setHistoryEntries([]);
-      setHistoryLoading(true);
+    setHistoryEntries([]);
+    setHistoryLoading(true);
 
-      try {
-        const response = await api.call<{ history?: TerminalCommandHistoryEntry[] } | null>({
-          method: 'GET',
-          path: '/terminal/sessions/:sessionId/history',
-          params: { sessionId },
-        });
+    try {
+      const response = await api.call<{ history?: TerminalCommandHistoryEntry[] } | null>({
+        method: 'GET',
+        path: '/terminal/sessions/:sessionId/history',
+        params: { sessionId },
+      });
 
-        const entries = Array.isArray(response?.history) ? response!.history : [];
-        commandHistoryCache.current.set(sessionId, entries);
-        setHistoryEntries(entries);
-      } catch (error) {
-        console.error(`Failed to load command history for ${sessionId}:`, error);
-        setHistoryError('Failed to load session history.');
-      } finally {
-        setHistoryLoading(false);
-      }
-    },
-    []
-  );
+      const entries = Array.isArray(response?.history) ? response!.history : [];
+      commandHistoryCache.current.set(sessionId, entries);
+      setHistoryEntries(entries);
+    } catch (error) {
+      console.error(`Failed to load command history for ${sessionId}:`, error);
+      setHistoryError('Failed to load session history.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
 
   const indexOfLastSession = currentPage * sessionsPerPage;
   const indexOfFirstSession = indexOfLastSession - sessionsPerPage;
@@ -432,188 +432,190 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       >
         <div className="min-h-[450px]">
           {loading ? (
-          <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
-            <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
-            Loading sessions…
-          </div>
-          ) : sessions.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
-            <Terminal size={28} />
-            <div>
-              <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
-                No sessions yet
-              </div>
-              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                Launch this profile to start tracking container history.
-              </p>
+            <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+              Loading sessions…
             </div>
-          </div>
+          ) : sessions.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
+              <Terminal size={28} />
+              <div>
+                <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                  No sessions yet
+                </div>
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  Launch this profile to start tracking container history.
+                </p>
+              </div>
+            </div>
           ) : (
-          <div className="space-y-6">
-            {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
-              <div key={folder} className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                    📁
-                  </span>
-                  <span className="text-sm font-medium normal-case text-neutral-700 dark:text-neutral-200">
-                    {folder}
-                  </span>
-                </div>
+            <div className="space-y-6">
+              {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
+                <div key={folder} className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                      📁
+                    </span>
+                    <span className="text-sm font-medium normal-case text-neutral-700 dark:text-neutral-200">
+                      {folder}
+                    </span>
+                  </div>
 
-                <div className="space-y-3">
-                  {folderSessions.map(session => {
-                    const isHistoryInteractive = session.historyAvailable;
-                    const summaryText =
-                      commandSummaries[session.id] ?? session.command ?? 'Terminal session';
-                    const streamCard: SessionScreenCard = {
-                      id: `${session.id}-terminal-preview`,
-                      title:
-                        session.status === 'active'
-                          ? 'Active Terminal Session'
-                          : 'Terminal Session Replay',
-                      subtitle: session.folder ?? '~',
-                      kind: 'terminal',
-                      status: session.status === 'active' ? 'running' : 'done',
-                      timestamp: new Date(session.startTime || Date.now()),
-                      description: session.duration,
-                      media: {
-                        kind: 'text',
-                        text: summaryText,
-                        format: 'ansi',
-                        metadata: {
-                          sessionId: session.id,
-                          terminalSessionId: session.id,
+                  <div className="space-y-3">
+                    {folderSessions.map(session => {
+                      const isHistoryInteractive = session.historyAvailable;
+                      const summaryText =
+                        commandSummaries[session.id] ?? session.command ?? 'Terminal session';
+                      const streamCard: SessionScreenCard = {
+                        id: `${session.id}-terminal-preview`,
+                        title:
+                          session.status === 'active'
+                            ? 'Active Terminal Session'
+                            : 'Terminal Session Replay',
+                        subtitle: session.folder ?? '~',
+                        kind: 'terminal',
+                        status: session.status === 'active' ? 'running' : 'done',
+                        timestamp: new Date(session.startTime || Date.now()),
+                        description: session.duration,
+                        media: {
+                          kind: 'text',
+                          text: summaryText,
+                          format: 'ansi',
+                          metadata: {
+                            sessionId: session.id,
+                            terminalSessionId: session.id,
+                          },
                         },
-                      },
-                      streamId: `${session.id}:terminal`,
-                      sessionId: session.id,
-                      lastUpdatedAt: session.lastActivity
-                        ? new Date(session.lastActivity).getTime()
-                        : undefined,
-                      isLive: session.status === 'active',
-                    };
+                        streamId: `${session.id}:terminal`,
+                        sessionId: session.id,
+                        lastUpdatedAt: session.lastActivity
+                          ? new Date(session.lastActivity).getTime()
+                          : undefined,
+                        isLive: session.status === 'active',
+                      };
 
-                    return (
-                      <article
-                        key={session.id}
-                        role={isHistoryInteractive ? 'button' : undefined}
-                        tabIndex={isHistoryInteractive ? 0 : -1}
-                        onClick={() => {
-                          if (isHistoryInteractive) {
-                            void handleViewHistory(session.id);
-                          }
-                        }}
-                        onKeyDown={event => {
-                          if (!isHistoryInteractive) return;
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            void handleViewHistory(session.id);
-                          }
-                        }}
-                        className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-neutral-700/70 dark:bg-neutral-900/70 sm:flex-row sm:items-center sm:justify-between ${isHistoryInteractive ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
-                      >
-                        <div className="flex flex-1 items-start gap-3">
-                          <div
-                            className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-                              session.status === 'active'
-                                ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
-                            }`}
-                          >
-                            <Terminal className="h-5 w-5" />
+                      return (
+                        <article
+                          key={session.id}
+                          role={isHistoryInteractive ? 'button' : undefined}
+                          tabIndex={isHistoryInteractive ? 0 : -1}
+                          onClick={() => {
+                            if (isHistoryInteractive) {
+                              void handleViewHistory(session.id);
+                            }
+                          }}
+                          onKeyDown={event => {
+                            if (!isHistoryInteractive) return;
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              void handleViewHistory(session.id);
+                            }
+                          }}
+                          className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-neutral-700/70 dark:bg-neutral-900/70 sm:flex-row sm:items-center sm:justify-between ${isHistoryInteractive ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
+                        >
+                          <div className="flex flex-1 items-start gap-3">
+                            <div
+                              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                                session.status === 'active'
+                                  ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
+                                  : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+                              }`}
+                            >
+                              <Terminal className="h-5 w-5" />
+                            </div>
+
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
+                                {session.status === 'active'
+                                  ? 'Active session'
+                                  : 'Previous session'}
+                              </div>
+                              <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                                Started {formatRelativeTime(session.startTime)}
+                              </div>
+                              <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
+                                {session.command}
+                              </div>
+                            </div>
                           </div>
 
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
-                              {session.status === 'active' ? 'Active session' : 'Previous session'}
-                            </div>
-                            <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                              Started {formatRelativeTime(session.startTime)}
-                            </div>
-                            <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
-                              {session.command}
+                          <div className="flex flex-col items-start gap-1 text-sm text-neutral-600 dark:text-neutral-300 sm:items-end">
+                            <span className="font-medium text-neutral-800 dark:text-neutral-100">
+                              {session.duration}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
+                              <Timer size={12} />
+                              {session.status === 'active'
+                                ? 'Tracking live usage'
+                                : 'Session archived'}
+                            </span>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {session.historyAvailable ? (
+                                <button
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    void handleViewHistory(session.id);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-300/60 px-2.5 py-1 text-xs font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 dark:border-sky-500/40 dark:text-sky-200 dark:hover:border-sky-400/60 dark:hover:bg-sky-900/20"
+                                >
+                                  <HistoryIcon size={12} />
+                                  View history
+                                </button>
+                              ) : null}
+                              {session.status === 'active' && session.closable ? (
+                                <button
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    void handleCloseSession(session.id);
+                                  }}
+                                  disabled={closingSessions.has(session.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-950/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
+                                >
+                                  <X size={12} />
+                                  {closingSessions.has(session.id) ? 'Closing…' : 'Close session'}
+                                </button>
+                              ) : null}
                             </div>
                           </div>
-                        </div>
 
-                        <div className="flex flex-col items-start gap-1 text-sm text-neutral-600 dark:text-neutral-300 sm:items-end">
-                          <span className="font-medium text-neutral-800 dark:text-neutral-100">
-                            {session.duration}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
-                            <Timer size={12} />
-                            {session.status === 'active'
-                              ? 'Tracking live usage'
-                              : 'Session archived'}
-                          </span>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {session.historyAvailable ? (
-                              <button
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  void handleViewHistory(session.id);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-sky-300/60 px-2.5 py-1 text-xs font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 dark:border-sky-500/40 dark:text-sky-200 dark:hover:border-sky-400/60 dark:hover:bg-sky-900/20"
-                              >
-                                <HistoryIcon size={12} />
-                                View history
-                              </button>
-                            ) : null}
-                            {session.status === 'active' && session.closable ? (
-                              <button
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  void handleCloseSession(session.id);
-                                }}
-                                disabled={closingSessions.has(session.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-950/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
-                              >
-                                <X size={12} />
-                                {closingSessions.has(session.id) ? 'Closing…' : 'Close session'}
-                              </button>
-                            ) : null}
+                          <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
+                            <SessionLiveStreamPreview
+                              sessionId={streamCard.sessionId ?? session.id}
+                              streamId={streamCard.streamId ?? streamCard.id}
+                              initialCard={streamCard}
+                              appearance="compact"
+                              skipStoreUpdate
+                            />
                           </div>
-                        </div>
-
-                        <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
-                          <SessionLiveStreamPreview
-                            sessionId={streamCard.sessionId ?? session.id}
-                            streamId={streamCard.streamId ?? streamCard.id}
-                            initialCard={streamCard}
-                            appearance="compact"
-                            skipStoreUpdate
-                          />
-                        </div>
-                      </article>
-                    );
-                  })}
+                        </article>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
 
-            {sessions.length > sessionsPerPage ? (
-              <div className="flex items-center justify-between gap-3 text-sm text-neutral-500 dark:text-neutral-400">
-                <button
-                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-                  disabled={currentPage === 1}
-                  className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                >
-                  Previous
-                </button>
-                <span className="text-xs">
-                  Page {currentPage} of {Math.max(totalPages, 1)}
-                </span>
-                <button
-                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-                  disabled={currentPage === totalPages}
-                  className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                >
-                  Next
-                </button>
-              </div>
-            ) : null}
-          </div>
+              {sessions.length > sessionsPerPage ? (
+                <div className="flex items-center justify-between gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+                  <button
+                    onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                    disabled={currentPage === 1}
+                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    Previous
+                  </button>
+                  <span className="text-xs">
+                    Page {currentPage} of {Math.max(totalPages, 1)}
+                  </span>
+                  <button
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+                    disabled={currentPage === totalPages}
+                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    Next
+                  </button>
+                </div>
+              ) : null}
+            </div>
           )}
         </div>
       </DetailSectionCard>
@@ -655,7 +657,10 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         <div className="space-y-5">
           {historySessionId ? (
             <div className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Session ID: <span className="font-mono text-neutral-700 dark:text-neutral-200">{historySessionId}</span>
+              Session ID:{' '}
+              <span className="font-mono text-neutral-700 dark:text-neutral-200">
+                {historySessionId}
+              </span>
             </div>
           ) : null}
 
@@ -689,7 +694,9 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                     className="rounded-xl border border-neutral-200/70 bg-white/90 p-4 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70"
                   >
                     <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-                      <span className="font-medium text-neutral-700 dark:text-neutral-200">{timestampLabel}</span>
+                      <span className="font-medium text-neutral-700 dark:text-neutral-200">
+                        {timestampLabel}
+                      </span>
                       <span className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
                         {entry.workingDirectory}
                       </span>

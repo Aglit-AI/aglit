@@ -4,8 +4,8 @@ import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import { SessionLiveStreamPreview } from '../../../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import type { SessionScreenCard } from '../../../../components/ToolActivityPanel';
+import { SessionLiveStreamPreview } from '../../../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import api from '../../../../hooks/api';
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 
@@ -118,9 +118,11 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
   const [isClosingAll, setIsClosingAll] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const sessionsPerPage = 3;
-  const [recordingDialog, setRecordingDialog] = useState<
-    { sessionId: string; url: string; thumbnail?: string | null } | null
-  >(null);
+  const [recordingDialog, setRecordingDialog] = useState<{
+    sessionId: string;
+    url: string;
+    thumbnail?: string | null;
+  } | null>(null);
   const [recordingError, setRecordingError] = useState<string | null>(null);
   const totalSessionsCount = item.usageStats?.totalSessions ?? sessions.length;
 
@@ -312,43 +314,40 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
     }
   };
 
-  const handleViewRecording = useCallback(
-    (session: SessionHistoryEntry) => {
-      const resolvedThumbnail = session.thumbnailPath
-        ? resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath
-        : null;
+  const handleViewRecording = useCallback((session: SessionHistoryEntry) => {
+    const resolvedThumbnail = session.thumbnailPath
+      ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
+      : null;
 
-      if (!session.recordingPath) {
-        setRecordingDialog({
-          sessionId: session.id,
-          url: '',
-          thumbnail: resolvedThumbnail,
-        });
-        setRecordingError('No recording is available for this session.');
-        return;
-      }
-
-      const resolvedUrl = resolveSessionAssetSrc([session.recordingPath]) ?? session.recordingPath;
-
-      if (!resolvedUrl) {
-        setRecordingDialog({
-          sessionId: session.id,
-          url: '',
-          thumbnail: resolvedThumbnail,
-        });
-        setRecordingError('Recording path could not be resolved.');
-        return;
-      }
-
-      setRecordingError(null);
+    if (!session.recordingPath) {
       setRecordingDialog({
         sessionId: session.id,
-        url: resolvedUrl,
+        url: '',
         thumbnail: resolvedThumbnail,
       });
-    },
-    []
-  );
+      setRecordingError('No recording is available for this session.');
+      return;
+    }
+
+    const resolvedUrl = resolveSessionAssetSrc([session.recordingPath]) ?? session.recordingPath;
+
+    if (!resolvedUrl) {
+      setRecordingDialog({
+        sessionId: session.id,
+        url: '',
+        thumbnail: resolvedThumbnail,
+      });
+      setRecordingError('Recording path could not be resolved.');
+      return;
+    }
+
+    setRecordingError(null);
+    setRecordingDialog({
+      sessionId: session.id,
+      url: resolvedUrl,
+      thumbnail: resolvedThumbnail,
+    });
+  }, []);
 
   const indexOfLastSession = currentPage * sessionsPerPage;
   const indexOfFirstSession = indexOfLastSession - sessionsPerPage;
@@ -394,195 +393,197 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
       >
         <div className="min-h-[450px]">
           {loading ? (
-          <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
-            <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
-            Loading sessions…
-          </div>
-          ) : sessions.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
-            <Clock size={28} />
-            <div>
-              <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
-                No sessions yet
-              </div>
-              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                Launch this profile to start tracking browsing sessions.
-              </p>
+            <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+              Loading sessions…
             </div>
-          </div>
+          ) : sessions.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
+              <Clock size={28} />
+              <div>
+                <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                  No sessions yet
+                </div>
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  Launch this profile to start tracking browsing sessions.
+                </p>
+              </div>
+            </div>
           ) : (
-          <div className="space-y-6">
-            {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
-              <div key={folder} className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                    📁
-                  </span>
-                  <span className="text-sm font-medium normal-case text-neutral-700 dark:text-neutral-200">
-                    {folder}
-                  </span>
-                </div>
+            <div className="space-y-6">
+              {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
+                <div key={folder} className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                      📁
+                    </span>
+                    <span className="text-sm font-medium normal-case text-neutral-700 dark:text-neutral-200">
+                      {folder}
+                    </span>
+                  </div>
 
-                <div className="space-y-3">
-                  {folderSessions.map(session => {
-                    const thumbnailUrl = session.thumbnailPath
-                      ? resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath
-                      : null;
-                    const hasRecording = Boolean(session.recordingPath);
-                    const derivedStreamId =
-                      session.streamId ??
-                      extractLiveStreamIdFromPath(session.recordingPath) ??
-                      extractLiveStreamIdFromPath(session.thumbnailPath) ??
-                      `${session.id}-browser`;
-                    const streamCard: SessionScreenCard | null = hasRecording
-                      ? {
-                          id: `${session.id}-browser-preview`,
-                          title:
-                            session.status === 'active'
-                              ? 'Active Browser Session'
-                              : 'Browser Session Replay',
-                          subtitle: session.url,
-                          kind: 'browser',
-                          status: session.status === 'active' ? 'running' : 'done',
-                          timestamp: new Date(session.startTime || Date.now()),
-                          description: session.duration,
-                          media: thumbnailUrl
-                            ? {
-                                kind: 'image',
-                                src: thumbnailUrl,
-                                mimeType: 'image/png',
-                                label: session.url,
-                              }
-                            : undefined,
-                          streamId: derivedStreamId,
-                          sessionId: session.id,
-                          recordingPath: session.recordingPath ?? undefined,
-                          thumbnailPath: session.thumbnailPath ?? undefined,
-                          lastUpdatedAt: session.endTime
-                            ? new Date(session.endTime).getTime()
-                            : Date.now(),
-                          isLive: session.status === 'active',
-                        }
-                      : null;
-
-                    return (
-                      <article
-                        key={session.id}
-                        role={hasRecording ? 'button' : undefined}
-                        tabIndex={hasRecording ? 0 : -1}
-                        onClick={() => {
-                          if (hasRecording) {
-                            handleViewRecording(session);
-                          }
-                        }}
-                        onKeyDown={event => {
-                          if (!hasRecording) return;
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            handleViewRecording(session);
-                          }
-                        }}
-                        className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-neutral-700/70 dark:bg-neutral-900/70 sm:flex-row sm:items-center sm:justify-between ${hasRecording ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
-                      >
-                        <div className="flex flex-1 items-start gap-3">
-                          <div
-                            className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                  <div className="space-y-3">
+                    {folderSessions.map(session => {
+                      const thumbnailUrl = session.thumbnailPath
+                        ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
+                        : null;
+                      const hasRecording = Boolean(session.recordingPath);
+                      const derivedStreamId =
+                        session.streamId ??
+                        extractLiveStreamIdFromPath(session.recordingPath) ??
+                        extractLiveStreamIdFromPath(session.thumbnailPath) ??
+                        `${session.id}-browser`;
+                      const streamCard: SessionScreenCard | null = hasRecording
+                        ? {
+                            id: `${session.id}-browser-preview`,
+                            title:
                               session.status === 'active'
-                                ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
-                            }`}
-                          >
-                            <Globe className="h-5 w-5" />
-                          </div>
+                                ? 'Active Browser Session'
+                                : 'Browser Session Replay',
+                            subtitle: session.url,
+                            kind: 'browser',
+                            status: session.status === 'active' ? 'running' : 'done',
+                            timestamp: new Date(session.startTime || Date.now()),
+                            description: session.duration,
+                            media: thumbnailUrl
+                              ? {
+                                  kind: 'image',
+                                  src: thumbnailUrl,
+                                  mimeType: 'image/png',
+                                  label: session.url,
+                                }
+                              : undefined,
+                            streamId: derivedStreamId,
+                            sessionId: session.id,
+                            recordingPath: session.recordingPath ?? undefined,
+                            thumbnailPath: session.thumbnailPath ?? undefined,
+                            lastUpdatedAt: session.endTime
+                              ? new Date(session.endTime).getTime()
+                              : Date.now(),
+                            isLive: session.status === 'active',
+                          }
+                        : null;
 
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
-                              {session.status === 'active' ? 'Active session' : 'Previous session'}
+                      return (
+                        <article
+                          key={session.id}
+                          role={hasRecording ? 'button' : undefined}
+                          tabIndex={hasRecording ? 0 : -1}
+                          onClick={() => {
+                            if (hasRecording) {
+                              handleViewRecording(session);
+                            }
+                          }}
+                          onKeyDown={event => {
+                            if (!hasRecording) return;
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              handleViewRecording(session);
+                            }
+                          }}
+                          className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-neutral-700/70 dark:bg-neutral-900/70 sm:flex-row sm:items-center sm:justify-between ${hasRecording ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
+                        >
+                          <div className="flex flex-1 items-start gap-3">
+                            <div
+                              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                                session.status === 'active'
+                                  ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
+                                  : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+                              }`}
+                            >
+                              <Globe className="h-5 w-5" />
                             </div>
-                            <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                              Started {formatRelativeTime(session.startTime)}
-                            </div>
-                            <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
-                              {session.url}
-                            </div>
-                            {thumbnailUrl ? (
-                              <div className="pt-2">
-                                <div className="flex h-20 w-36 items-center justify-center rounded-lg border border-neutral-200/70 bg-black/70 p-1 dark:border-neutral-700/70">
-                                  <img
-                                    src={thumbnailUrl}
-                                    alt="Session thumbnail"
-                                    className="max-h-full max-w-full object-contain"
-                                    loading="lazy"
-                                  />
-                                </div>
+
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
+                                {session.status === 'active'
+                                  ? 'Active session'
+                                  : 'Previous session'}
                               </div>
-                            ) : null}
+                              <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                                Started {formatRelativeTime(session.startTime)}
+                              </div>
+                              <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
+                                {session.url}
+                              </div>
+                              {thumbnailUrl ? (
+                                <div className="pt-2">
+                                  <div className="flex h-20 w-36 items-center justify-center rounded-lg border border-neutral-200/70 bg-black/70 p-1 dark:border-neutral-700/70">
+                                    <img
+                                      src={thumbnailUrl}
+                                      alt="Session thumbnail"
+                                      className="max-h-full max-w-full object-contain"
+                                      loading="lazy"
+                                    />
+                                  </div>
+                                </div>
+                              ) : null}
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="flex flex-col items-start gap-1 text-sm text-neutral-600 dark:text-neutral-300 sm:items-end">
-                          <span className="font-medium text-neutral-800 dark:text-neutral-100">
-                            {session.duration}
-                          </span>
-                          {session.runtime ? (
-                            <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
-                              <Timer size={12} /> runtime {session.runtime}
+                          <div className="flex flex-col items-start gap-1 text-sm text-neutral-600 dark:text-neutral-300 sm:items-end">
+                            <span className="font-medium text-neutral-800 dark:text-neutral-100">
+                              {session.duration}
                             </span>
-                          ) : null}
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {session.recordingPath ? (
-                              <button
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  handleViewRecording(session);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-sky-300/60 px-2.5 py-1 text-xs font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 dark:border-sky-500/40 dark:text-sky-200 dark:hover:border-sky-400/60 dark:hover:bg-sky-900/20"
-                              >
-                                <PlayCircle size={12} />
-                                View recording
-                              </button>
+                            {session.runtime ? (
+                              <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
+                                <Timer size={12} /> runtime {session.runtime}
+                              </span>
                             ) : null}
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {session.recordingPath ? (
+                                <button
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    handleViewRecording(session);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-300/60 px-2.5 py-1 text-xs font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 dark:border-sky-500/40 dark:text-sky-200 dark:hover:border-sky-400/60 dark:hover:bg-sky-900/20"
+                                >
+                                  <PlayCircle size={12} />
+                                  View recording
+                                </button>
+                              ) : null}
+                            </div>
                           </div>
-                        </div>
-                        {streamCard ? (
-                          <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
-                            <SessionLiveStreamPreview
-                              sessionId={streamCard.sessionId ?? session.id}
-                              streamId={streamCard.streamId ?? streamCard.id}
-                              initialCard={streamCard}
-                              appearance="compact"
-                            />
-                          </div>
-                        ) : null}
-                      </article>
-                    );
-                  })}
+                          {streamCard ? (
+                            <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
+                              <SessionLiveStreamPreview
+                                sessionId={streamCard.sessionId ?? session.id}
+                                streamId={streamCard.streamId ?? streamCard.id}
+                                initialCard={streamCard}
+                                appearance="compact"
+                              />
+                            </div>
+                          ) : null}
+                        </article>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
 
-            {totalPages > 1 ? (
-              <div className="flex items-center justify-between gap-3 text-sm text-neutral-500 dark:text-neutral-400">
-                <button
-                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-                  disabled={currentPage === 1}
-                  className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                >
-                  Previous
-                </button>
-                <span className="text-xs">
-                  Page {currentPage} of {Math.max(totalPages, 1)}
-                </span>
-                <button
-                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-                  disabled={currentPage === totalPages}
-                  className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                >
-                  Next
-                </button>
-              </div>
-            ) : null}
-          </div>
+              {totalPages > 1 ? (
+                <div className="flex items-center justify-between gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+                  <button
+                    onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                    disabled={currentPage === 1}
+                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    Previous
+                  </button>
+                  <span className="text-xs">
+                    Page {currentPage} of {Math.max(totalPages, 1)}
+                  </span>
+                  <button
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+                    disabled={currentPage === totalPages}
+                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    Next
+                  </button>
+                </div>
+              ) : null}
+            </div>
           )}
         </div>
       </DetailSectionCard>
@@ -631,7 +632,10 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
         <div className="space-y-5">
           {recordingDialog?.sessionId ? (
             <div className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Session ID: <span className="font-mono text-neutral-700 dark:text-neutral-200">{recordingDialog.sessionId}</span>
+              Session ID:{' '}
+              <span className="font-mono text-neutral-700 dark:text-neutral-200">
+                {recordingDialog.sessionId}
+              </span>
             </div>
           ) : null}
 

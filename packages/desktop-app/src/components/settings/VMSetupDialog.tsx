@@ -9,7 +9,10 @@
  */
 import { Dialog } from '@/components/Dialog';
 import { Step, Stepper } from '@/components/Stepper';
-import { InteractiveTerminal, type TerminalStreamStatus } from '@/components/terminal/InteractiveTerminal';
+import {
+  InteractiveTerminal,
+  type TerminalStreamStatus,
+} from '@/components/terminal/InteractiveTerminal';
 import api from '@/hooks/api';
 
 import { useCallback, useEffect, useState } from 'react';
@@ -67,9 +70,9 @@ export function VMSetupDialog({
   const [installSuccessful, setInstallSuccessful] = useState(false);
   const [installDetails, setInstallDetails] = useState<any>(null);
   const [isSwitching, setIsSwitching] = useState(false);
-  const [healthCheckStatus, setHealthCheckStatus] = useState<'idle' | 'checking' | 'passed' | 'failed'>(
-    'idle'
-  );
+  const [healthCheckStatus, setHealthCheckStatus] = useState<
+    'idle' | 'checking' | 'passed' | 'failed'
+  >('idle');
   const [healthCheckDetails, setHealthCheckDetails] = useState<HealthCheckDetails | null>(null);
   const [healthCheckError, setHealthCheckError] = useState<string | null>(null);
   const [verifyTerminalStatus, setVerifyTerminalStatus] = useState<TerminalStreamStatus | 'idle'>(
@@ -422,7 +425,8 @@ export function VMSetupDialog({
             }
           : {
               tone: 'info',
-              message: 'Interact with the terminal below. Type `exit` when you are finished testing.',
+              message:
+                'Interact with the terminal below. Type `exit` when you are finished testing.',
             };
 
     return (
@@ -508,7 +512,8 @@ export function VMSetupDialog({
         </ol>
       </div>
 
-      {!isInstalling && !installError &&
+      {!isInstalling &&
+        !installError &&
         (!installSuccessful ? (
           <div className="rounded-lg border border-green-400/40 bg-green-900/20 p-3 text-xs text-green-100/80">
             <p className="font-medium mb-1">Ready to install</p>
@@ -524,12 +529,14 @@ export function VMSetupDialog({
                 Installation complete - finish inside the VM 🎉
               </p>
               <p className="mt-1">
-                Aglit AI launched inside the VM and responded to health probes. Before switching this
-                desktop to the VM agent, finish the remaining steps inside the VM window:
+                Aglit AI launched inside the VM and responded to health probes. Before switching
+                this desktop to the VM agent, finish the remaining steps inside the VM window:
               </p>
             </div>
             <ul className="list-disc list-inside space-y-1">
-              <li>Open the VM display and confirm Aglit AI shows the sign-in screen or dashboard</li>
+              <li>
+                Open the VM display and confirm Aglit AI shows the sign-in screen or dashboard
+              </li>
               <li>Complete provider selection / dependency prompts if they appear</li>
               <li>Verify you can interact with the VM app normally</li>
             </ul>
@@ -537,7 +544,8 @@ export function VMSetupDialog({
               <div>
                 <p className="font-medium text-amber-100">Run a fresh VM health check</p>
                 <p className="text-amber-200/80">
-                  After completing the steps above, verify the VM desktop app responds before switching.
+                  After completing the steps above, verify the VM desktop app responds before
+                  switching.
                 </p>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
@@ -574,20 +582,23 @@ export function VMSetupDialog({
                   <span className="text-amber-200/80">Health check not run yet.</span>
                 )}
               </div>
-              {healthCheckError && (
-                <p className="text-xs text-red-200/90">{healthCheckError}</p>
-              )}
+              {healthCheckError && <p className="text-xs text-red-200/90">{healthCheckError}</p>}
             </div>
             <p className="mt-1">
               When the health check passes, click{' '}
-              <span className="font-medium">Verify &amp; Switch to VM</span> to route this desktop app
-              through the VM. You can rerun installation to refresh the VM setup at any time.
+              <span className="font-medium">Verify &amp; Switch to VM</span> to route this desktop
+              app through the VM. You can rerun installation to refresh the VM setup at any time.
             </p>
             {installDetails?.tunnel && (
               <p className="mt-2 text-blue-200/70">
-                Tunnel forwarding: <code className="bg-blue-900/60 px-1 py-0.5 rounded">localhost:{installDetails.tunnel.localPort}</code>
-                {' '}→{' '}
-                <code className="bg-blue-900/60 px-1 py-0.5 rounded">127.0.0.1:{installDetails.tunnel.remotePort}</code>
+                Tunnel forwarding:{' '}
+                <code className="bg-blue-900/60 px-1 py-0.5 rounded">
+                  localhost:{installDetails.tunnel.localPort}
+                </code>{' '}
+                →{' '}
+                <code className="bg-blue-900/60 px-1 py-0.5 rounded">
+                  127.0.0.1:{installDetails.tunnel.remotePort}
+                </code>
               </p>
             )}
           </div>

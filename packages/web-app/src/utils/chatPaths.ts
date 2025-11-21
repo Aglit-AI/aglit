@@ -4,9 +4,7 @@ type ChatPathOptions = {
   examplePhraseFilter?: string | string[] | null;
 };
 
-const normalizeChatOptions = (
-  sessionIdOrOptions?: string | ChatPathOptions
-): ChatPathOptions => {
+const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
   if (!sessionIdOrOptions) {
     return {};
   }
@@ -24,9 +22,7 @@ const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) 
   if (!examplePhraseFilter) {
     return;
   }
-  const filters = Array.isArray(examplePhraseFilter)
-    ? examplePhraseFilter
-    : [examplePhraseFilter];
+  const filters = Array.isArray(examplePhraseFilter) ? examplePhraseFilter : [examplePhraseFilter];
   filters
     .map(filter => (typeof filter === 'string' ? filter.trim() : ''))
     .filter(Boolean)

@@ -275,7 +275,9 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
               </label>
               <input
                 value={createForm.siteUrl}
-                onChange={event => setCreateForm(prev => ({ ...prev, siteUrl: event.target.value }))}
+                onChange={event =>
+                  setCreateForm(prev => ({ ...prev, siteUrl: event.target.value }))
+                }
                 className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                 placeholder="https://app.example.com/login"
                 disabled={createSubmitting}
@@ -288,7 +290,9 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
                 </label>
                 <input
                   value={createForm.username}
-                  onChange={event => setCreateForm(prev => ({ ...prev, username: event.target.value }))}
+                  onChange={event =>
+                    setCreateForm(prev => ({ ...prev, username: event.target.value }))
+                  }
                   className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                   placeholder="allen@aglit.ai"
                   disabled={createSubmitting}
@@ -301,7 +305,9 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
                 <input
                   type="password"
                   value={createForm.password}
-                  onChange={event => setCreateForm(prev => ({ ...prev, password: event.target.value }))}
+                  onChange={event =>
+                    setCreateForm(prev => ({ ...prev, password: event.target.value }))
+                  }
                   className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                   placeholder="••••••••"
                   disabled={createSubmitting}
@@ -340,7 +346,8 @@ export function PasswordsTab({ profileId, profileName, disabled = false }: Passw
           )}
           {!loading && !error && sortedCredentials.length === 0 && (
             <div className="text-sm text-neutral-500">
-              No credentials stored yet. Add one to let the assistant log in without seeing your secrets.
+              No credentials stored yet. Add one to let the assistant log in without seeing your
+              secrets.
             </div>
           )}
           {!loading &&

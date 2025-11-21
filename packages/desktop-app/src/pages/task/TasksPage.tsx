@@ -410,8 +410,8 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                 placeholder="Summarise the latest context and draft a concise update for the team..."
               />
               <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-                Use handlebars-style variables such as {'{{last_run_summary}}'} to reference data from
-                previous steps.
+                Use handlebars-style variables such as {'{{last_run_summary}}'} to reference data
+                from previous steps.
               </p>
             </div>
           </div>
@@ -536,11 +536,11 @@ const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ nodes, edges, onChange 
     (updater: (current: AskLLMActionNode) => AskLLMActionNode) => {
       if (!askNode) return;
       const nextNodes = nodes.map(node =>
-        node.id === askNode.id ? updater(node as AskLLMActionNode) : node,
+        node.id === askNode.id ? updater(node as AskLLMActionNode) : node
       );
       onChange({ nodes: nextNodes, edges });
     },
-    [askNode, nodes, edges, onChange],
+    [askNode, nodes, edges, onChange]
   );
 
   const handleMetaChange = useCallback(
@@ -550,7 +550,7 @@ const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ nodes, edges, onChange 
         ...updates,
       }));
     },
-    [handleUpdateAskNode],
+    [handleUpdateAskNode]
   );
 
   const handleConfigChange = useCallback(
@@ -563,7 +563,7 @@ const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ nodes, edges, onChange 
         },
       }));
     },
-    [handleUpdateAskNode],
+    [handleUpdateAskNode]
   );
 
   const hasHiddenNodes = useMemo(() => nodes.some(node => node.type !== 'ask-llm'), [nodes]);
@@ -620,28 +620,28 @@ const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ nodes, edges, onChange 
           </div>
 
           <div>
-          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-            Agent ID
-          </label>
-          <input
-            value={askConfig.agentId}
-            onChange={e => handleConfigChange({ agentId: e.target.value })}
-            placeholder="sandbox-text-agent"
-            className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-          />
+            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Agent ID
+            </label>
+            <input
+              value={askConfig.agentId}
+              onChange={e => handleConfigChange({ agentId: e.target.value })}
+              placeholder="sandbox-text-agent"
+              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+            />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Prompt template
             </label>
-          <textarea
-            value={askConfig.promptTemplate}
-            onChange={e => handleConfigChange({ promptTemplate: e.target.value })}
-            rows={8}
-            placeholder="Provide the drafting guidance the sandbox agent should follow."
-            className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-          />
+            <textarea
+              value={askConfig.promptTemplate}
+              onChange={e => handleConfigChange({ promptTemplate: e.target.value })}
+              rows={8}
+              placeholder="Provide the drafting guidance the sandbox agent should follow."
+              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+            />
           </div>
 
           <div>
@@ -952,9 +952,7 @@ function cloneWorkflowFromTask(task: Task | null): WorkflowFormState {
     return createDefaultWorkflowForm();
   }
 
-  const nodes = task.sequence.nodes.map(node =>
-    JSON.parse(JSON.stringify(node)) as TaskActionNode,
-  );
+  const nodes = task.sequence.nodes.map(node => JSON.parse(JSON.stringify(node)) as TaskActionNode);
   const edges = (task.sequence.edges ?? []).map(edge => ({ ...edge }));
   return { nodes, edges };
 }
@@ -1255,9 +1253,7 @@ export function TasksPage() {
   const handleCloneTask = useCallback(async () => {
     if (!currentTask) return;
     try {
-      const existingNames = new Set(
-        tasks.map(task => (task.name || '').trim()).filter(Boolean)
-      );
+      const existingNames = new Set(tasks.map(task => (task.name || '').trim()).filter(Boolean));
       const baseName = (currentTask.name || 'Task').trim() || 'Task';
       let candidate = `${baseName} (Copy)`;
       let counter = 2;
@@ -1266,9 +1262,7 @@ export function TasksPage() {
         counter += 1;
       }
 
-      const triggerClone = JSON.parse(
-        JSON.stringify(currentTask.trigger ?? getDefaultTrigger())
-      );
+      const triggerClone = JSON.parse(JSON.stringify(currentTask.trigger ?? getDefaultTrigger()));
       const sequenceClone = JSON.parse(
         JSON.stringify(
           currentTask.sequence ?? {

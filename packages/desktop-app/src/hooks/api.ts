@@ -23,7 +23,6 @@ interface APIRequest {
   isFormData?: boolean; // Flag to indicate FormData body
 }
 
-
 /**
  * Unified API service that automatically chooses between IPC (Electron) and REST (web)
  * based on the environment, without the calling code needing to know.
@@ -107,7 +106,9 @@ class UnifiedAPIService {
         const is404Error = this.is404Error(ipcError);
 
         if (isOptionalFeature && is404Error) {
-          console.warn(`⚠️ [API] Optional feature not available (IPC): ${request.method} ${request.path}`);
+          console.warn(
+            `⚠️ [API] Optional feature not available (IPC): ${request.method} ${request.path}`
+          );
         } else {
           console.error(`❌ [API] ${request.method} ${request.path} IPC failed:`, ipcError);
         }
@@ -198,12 +199,13 @@ class UnifiedAPIService {
           try {
             const textBody = await response.text();
             // Check if this is an HTML error page (tunnel/proxy error)
-            const isHtmlError = textBody &&
+            const isHtmlError =
+              textBody &&
               (textBody.trim().toLowerCase().startsWith('<!doctype') ||
-               textBody.trim().startsWith('<html') ||
-               textBody.includes('502 Bad Gateway') ||
-               textBody.includes('504 Gateway Timeout') ||
-               textBody.includes('Connecting to desktop agent'));
+                textBody.trim().startsWith('<html') ||
+                textBody.includes('502 Bad Gateway') ||
+                textBody.includes('504 Gateway Timeout') ||
+                textBody.includes('Connecting to desktop agent'));
 
             // Only capture non-HTML responses as error context
             if (!isHtmlError && textBody) {
@@ -221,7 +223,9 @@ class UnifiedAPIService {
 
         const errorMessage =
           (errorBody && typeof errorBody === 'object' && errorBody.error?.message) ||
-          (typeof errorBody === 'string' && errorBody.trim().length > 0 ? errorBody.trim() : null) ||
+          (typeof errorBody === 'string' && errorBody.trim().length > 0
+            ? errorBody.trim()
+            : null) ||
           `REST API error: ${response.status} ${response.statusText}`;
 
         const error = new Error(errorMessage);
@@ -394,7 +398,6 @@ class UnifiedAPIService {
     }
   }
 
-
   async openExternal(url: string): Promise<void> {
     if (this.isElectron()) {
       const electronAPI = window.electronAPI as any;
@@ -483,7 +486,6 @@ class UnifiedAPIService {
       body,
     });
   }
-
 }
 
 // Export singleton instance
