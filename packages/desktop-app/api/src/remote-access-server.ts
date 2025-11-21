@@ -480,7 +480,9 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         })
       );
 
-      const sanitized = agentMapEntries.filter((entry): entry is NonNullable<typeof entry> => !!entry);
+      const sanitized = agentMapEntries.filter(
+        (entry): entry is NonNullable<typeof entry> => !!entry
+      );
       res.json({ success: true, agents: sanitized });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to load user agents:', error);
@@ -514,7 +516,9 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       };
 
       const result = await sessionsService.getRecentConversations({ limit });
-      const conversations = result.conversations.map(conversation => {
+      const conversations = (
+        result.conversations as Array<SessionConversation | ConversationSummary>
+      ).map(conversation => {
         const messages = isSessionConversation(conversation) ? conversation.messages : [];
         const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
         const preview =
@@ -526,7 +530,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
         const messageCount = isSessionConversation(conversation)
           ? messages.length
-          : (conversation as ConversationSummary).messageCount ?? 0;
+          : ((conversation as ConversationSummary).messageCount ?? 0);
 
         const normalizedLastActivity =
           conversation.lastActivity instanceof Date
@@ -549,7 +553,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       res.json({
         success: true,
         conversations,
-        totalCount: typeof result.totalCount === 'number' ? result.totalCount : conversations.length,
+        totalCount:
+          typeof result.totalCount === 'number' ? result.totalCount : conversations.length,
       });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to load recent chats:', error);

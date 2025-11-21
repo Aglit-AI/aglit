@@ -64,6 +64,16 @@ node simple-mcp-server.js
 npm run dev
 ```
 
+### Windows prerequisites (WSL)
+
+Windows builds need to run inside WSL so native Node modules can compile:
+
+1. From an elevated PowerShell prompt run `wsl --install` (enables WSL + installs Ubuntu) and reboot if asked.
+2. Open Ubuntu, create your Linux user, then run `sudo apt update && sudo apt install -y build-essential python3 make g++ pkg-config` to get the toolchain (`node-pty` and similar packages call `make` during `npm install`).
+3. Keep this repo inside the Linux filesystem (e.g., `/home/<you>/projects/monorepo`), then install Node via `nvm` and run `npm install` from the WSL terminal.
+
+With those prerequisites in place the standard dependency/install steps work the same as on macOS/Linux.
+
 ## 🔄 Development & Hot Module Replacement (HMR)
 
 The app supports Hot Module Replacement for both the React frontend and Electron main process:
