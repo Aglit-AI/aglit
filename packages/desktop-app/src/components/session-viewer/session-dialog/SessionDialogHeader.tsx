@@ -63,7 +63,7 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
             <button
               type="button"
               onClick={onBack!}
-              className="inline-flex items-center justify-center text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 text-2xl leading-none -ml-1"
+              className="inline-flex items-center justify-center text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 text-2xl leading-none -ml-1 px-4 py-2"
               aria-label="Go back"
             >
               ‹
