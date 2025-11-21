@@ -332,7 +332,7 @@ export const AgentConfigHelpers = {
   },
 };
 
-export type { AgentConfigReference, AgentExamplePhrase, AgentToolSettings };
+export type { AgentConfigReference, AgentExamplePhrase, AgentToolSettings, ToolId };
 
 export interface AgentMetadata {
   id: string;

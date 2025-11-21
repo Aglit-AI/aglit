@@ -85,7 +85,10 @@ export * from './storage-types';
 export * from './html-templates';
 
 // Shared defaults
-export * from './defaults/profile-ids';
+export * from './defaults/agent-profiles';
+export * from './defaults/browser-profiles';
+export * from './defaults/container-profiles';
+export * from './defaults/terminal-profiles';
 export * from './defaults/builder-copy';
 export * from './root-agent-contexts';
 

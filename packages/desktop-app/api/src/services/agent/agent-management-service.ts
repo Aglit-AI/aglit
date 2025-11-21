@@ -260,14 +260,14 @@ export class AgentManagementService {
       );
     }
     verboseLog(
-      `✅ [AgentManagement] Initialization complete. DEFAULT_AGENTS: ${DEFAULT_AGENTS.length}, userCreatedAgents: ${this.userCreatedAgents.size}`
+      `✅ [AgentManagement] Initialization complete. DefaultAgentService.getAllAgents(): ${DefaultAgentService.getAllAgents().length}, userCreatedAgents: ${this.userCreatedAgents.size}`
     );
   }
 
   private async ensureDefaultAgentVersionsUpToDate(): Promise<void> {
     let updatedCount = 0;
 
-    for (const agent of DEFAULT_AGENTS) {
+    for (const agent of DefaultAgentService.getAllAgents()) {
       if (!agent.id) {
         continue;
       }
@@ -650,7 +650,7 @@ export class AgentManagementService {
 
   private async initializeDefaultAgentVersions(): Promise<void> {
     // Initialize version history for each default agent if not already exists
-    DEFAULT_AGENTS.forEach(agent => {
+    DefaultAgentService.getAllAgents().forEach(agent => {
       if (!this.agentVersions.has(agent.id)) {
         const initialVersion: AgentVersion = {
           version: 1,
@@ -700,7 +700,7 @@ export class AgentManagementService {
 
   getAllAgentIds(): string[] {
     const ids = new Set<string>();
-    for (const agent of DEFAULT_AGENTS) {
+    for (const agent of DefaultAgentService.getAllAgents()) {
       ids.add(agent.id);
     }
     for (const agent of this.userCreatedAgents.values()) {
@@ -719,10 +719,10 @@ export class AgentManagementService {
     const agentMap = new Map<string, AgentConfig>();
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
       console.debug(
-        `📋 [AgentManagement] getAllAgents called - DEFAULT_AGENTS count: ${DEFAULT_AGENTS.length}, userCreatedAgents count: ${this.userCreatedAgents.size}`
+        `📋 [AgentManagement] getAllAgents called - DefaultAgentService.getAllAgents() count: ${DefaultAgentService.getAllAgents().length}, userCreatedAgents count: ${this.userCreatedAgents.size}`
       );
     }
-    DEFAULT_AGENTS.forEach(agent => {
+    DefaultAgentService.getAllAgents().forEach(agent => {
       agentMap.set(agent.id, agent);
     });
     Array.from(this.userCreatedAgents.values()).forEach(agent => {
