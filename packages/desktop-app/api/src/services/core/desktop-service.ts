@@ -296,9 +296,6 @@ export class DesktopService {
       return;
     }
     const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
-    if (!this.activeDesktopStreams.has(key)) {
-      return;
-    }
     this.activeDesktopStreams.delete(key);
     this.desktopStreamCaptureTargets.delete(key);
     await this.stopDesktopCaptureForStream(key);
@@ -493,6 +490,11 @@ export class DesktopService {
       });
     } catch (error) {
       console.warn('⚠️  [DesktopService] Failed to capture live stream frame:', error);
+    }
+
+    if (!this.desktopStreamCaptureTargets.has(key)) {
+      this.desktopStreamCaptureLoopHandles.delete(key);
+      return;
     }
 
     const timeout = setTimeout(() => {

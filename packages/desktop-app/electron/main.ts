@@ -10,6 +10,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import 'reflect-metadata';
+import type { RemoteAccessServerConfig } from '../api/src/remote-access-server';
 import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
@@ -340,6 +341,7 @@ import {
   SessionOrchestratorService,
   SessionsService,
   setupCSRFMiddleware,
+  startRemoteAccessServer,
   StorageManager,
   StreamStateRepository,
   SubscriptionService,
@@ -3366,6 +3368,31 @@ async function initializeServices() {
       });
 
       console.log('✅ MCP Service and Express Server started successfully');
+
+      // Start the Remote Access Server (separate server for published agents)
+      console.log('\n🔧 Starting Remote Access Server...');
+      try {
+        let remoteAccessServerConfig: RemoteAccessServerConfig = {};
+        try {
+          const tunnelService = container.resolve(RemoteTunnelService);
+          const backendPort = tunnelService?.getBackendPort?.();
+          if (typeof backendPort === 'number' && Number.isFinite(backendPort)) {
+            remoteAccessServerConfig = { port: backendPort };
+          }
+        } catch (configError) {
+          console.warn(
+            '⚠️  [RemoteAccess] Unable to determine backend port for remote access server:',
+            configError instanceof Error ? configError.message : configError
+          );
+        }
+
+        await startRemoteAccessServer(remoteAccessServerConfig);
+        console.log('✅ Remote Access Server started successfully');
+      } catch (remoteServerError) {
+        console.error('❌ Failed to start Remote Access Server:', remoteServerError);
+        console.error('⚠️  Published agents (MCP/Chat) will not be accessible');
+        // Don't fail startup if remote access server fails
+      }
 
       console.log('Available integrations:');
 

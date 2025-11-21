@@ -5691,7 +5691,6 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessUserId = null;
     this.userRemoteAccessRegistrationAt = null;
     this.userRemoteAccessMonitorRunning = false;
-    void this.cleanupUserRemoteAccessTunnel();
     this.shutdownRemoteChatServer();
 
     // Clean up all agent tunnels

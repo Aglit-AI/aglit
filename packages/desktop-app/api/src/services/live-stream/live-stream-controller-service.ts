@@ -1571,7 +1571,7 @@ export class LiveStreamControllerService {
     }
 
     // Finalize all remaining streams (terminals, desktop, app, etc.)
-    await this.finalizeResidualStreams(agentId, sessionId, terminalService);
+    await this.finalizeResidualStreams(agentId, sessionId, terminalService, desktopService);
 
     // Flush all pending state writes to ensure persistence before session ends
     console.log(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);
@@ -1913,7 +1913,8 @@ export class LiveStreamControllerService {
   private async finalizeResidualStreams(
     agentId: string,
     sessionId: string,
-    terminalService?: TerminalService
+    terminalService?: TerminalService,
+    desktopService?: DesktopService
   ): Promise<void> {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
 
@@ -2002,6 +2003,24 @@ export class LiveStreamControllerService {
 
       // Handle desktop/app streams - clean up metadata
       if (streamType === 'desktop' || streamType === 'app') {
+        if (desktopService) {
+          try {
+            await desktopService.stopDesktopStream(
+              agentId,
+              sessionId,
+              streamId,
+              'cancelled',
+              title,
+              streamType
+            );
+          } catch (error) {
+            console.warn(
+              `⚠️ [LiveStreamControllerService] Failed to stop desktop stream ${streamId}:`,
+              error
+            );
+          }
+        }
+
         const existingMedia = entry.media as Record<string, unknown> | null | undefined;
         const hasExistingMedia =
           existingMedia && typeof existingMedia === 'object' && existingMedia !== null;
