@@ -263,7 +263,7 @@ function showHelp() {
   console.log(`
 📱 iOS Deployment
 
-Usage: npm run deploy:ios [version-type] [options]
+Usage: pnpm run deploy:ios [version-type] [options]
 
 Version Types:
   patch (default) - Increment patch version (0.1.0 → 0.1.1)
@@ -276,10 +276,10 @@ Options:
   --upload-only      - Upload latest build without building
 
 Examples:
-  npm run deploy:ios                 # Build and upload to App Store
-  npm run deploy:ios minor           # Minor version bump
-  npm run deploy:ios -- --build-only # Build IPA without uploading
-  npm run deploy:ios -- --dry-run    # Test without changes
+  pnpm run deploy:ios                 # Build and upload to App Store
+  pnpm run deploy:ios minor           # Minor version bump
+  pnpm run deploy:ios -- --build-only # Build IPA without uploading
+  pnpm run deploy:ios -- --dry-run    # Test without changes
 
 This command will:
 1. Bump the version in package.json and app.json

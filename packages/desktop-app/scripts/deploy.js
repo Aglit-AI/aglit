@@ -101,7 +101,7 @@ function buildApp() {
   log('Building application...');
 
   // Build desktop app
-  run('npm run build');
+  run('pnpm run build');
 
   success('Application built successfully');
 }
@@ -126,7 +126,7 @@ function packageInstallers({ noSign = false } = {}) {
     env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
   }
 
-  run(`npm run package -- ${targets.join(' ')}`, { env });
+  run(`pnpm run package -- ${targets.join(' ')}`, { env });
 
   success('Installers packaged successfully');
 
@@ -213,7 +213,7 @@ function showHelp() {
   console.log(`
 🚀 Desktop App Deployment
 
-Usage: npm run deploy [version-type] [options]
+Usage: pnpm run deploy [version-type] [options]
 
 Version Types:
   patch (default) - Increment patch version (0.1.0 → 0.1.1)
@@ -225,11 +225,11 @@ Options:
   --no-sign       - Skip codesign + notarization (fast local build)
 
 Examples:
-  npm run deploy                    # Patch version bump
-  npm run deploy minor              # Minor version bump
-  npm run deploy major              # Major version bump
-  npm run deploy --dry-run          # Test without changes
-  npm run deploy minor --dry-run    # Test minor bump
+  pnpm run deploy                    # Patch version bump
+  pnpm run deploy minor              # Minor version bump
+  pnpm run deploy major              # Major version bump
+  pnpm run deploy --dry-run          # Test without changes
+  pnpm run deploy minor --dry-run    # Test minor bump
 
 This command will:
 1. Bump the version in package.json
@@ -317,7 +317,7 @@ function main() {
     // 1. Bump version
     const newVersion = bumpVersion(versionType);
 
-    // 2. Package installers (this also builds the app via npm run package)
+    // 2. Package installers (this also builds the app via pnpm run package)
     packageInstallers({ noSign });
 
     // 4. Create GitHub release

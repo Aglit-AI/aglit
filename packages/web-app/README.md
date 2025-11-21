@@ -9,18 +9,18 @@ This package contains two separate React applications:
 
 ```bash
 # Landing page (aglit.ai) - Port 5173
-npm run dev
+pnpm run dev
 
 # Authenticated app (app.aglit.ai) - Port 6173
-npm run dev:app
+pnpm run dev:app
 
 # Build for production
-npm run build       # Landing page → dist/
-npm run build:app   # Authenticated app → dist-app/
+pnpm run build       # Landing page → dist/
+pnpm run build:app   # Authenticated app → dist-app/
 
 # Preview production builds
-npm run preview
-npm run preview:app
+pnpm run preview
+pnpm run preview:app
 ```
 
 ## Deployment
@@ -31,17 +31,17 @@ The website is deployed to Cloudflare Pages using local commands.
 
 ```bash
 # Build and deploy to Cloudflare Pages
-npm run deploy
+pnpm run deploy
 
 # Full production release (version bump + push + deploy)
-npm run deploy:production
+pnpm run deploy:production
 ```
 
 ### Manual Deployment Steps
 
 1. **Build the application**:
    ```bash
-   npm run build
+   pnpm run build
    ```
 
 2. **Deploy to Cloudflare Pages**:
@@ -52,10 +52,10 @@ npm run deploy:production
 3. **Version Management** (optional):
    ```bash
    # Bump version and create git tag
-   npm run release:patch  # or release:minor, release:major
+   pnpm run release:patch  # or release:minor, release:major
 
    # Push changes to remote
-   npm run release:push
+   pnpm run release:push
    ```
 
 ## Security

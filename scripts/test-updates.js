@@ -143,8 +143,8 @@ const passedTests = Math.floor((passed / total) + buildFilesFound / buildFiles.l
 if (passedTests >= 4) {
   console.log('✅ Auto-updater configuration looks good!');
   console.log('\n🚀 Next steps:');
-  console.log('1. Test in development: npm run dev');
-  console.log('2. Create a test release: npm run release:patch');
+  console.log('1. Test in development: pnpm run dev');
+  console.log('2. Create a test release: pnpm run release:patch');
   console.log('3. Set up code signing certificates for production');
 } else {
   console.log('❌ Auto-updater configuration needs attention');

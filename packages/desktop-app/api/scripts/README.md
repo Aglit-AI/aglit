@@ -62,7 +62,7 @@ To pre-install all Python environments (recommended for bundling):
 node packages/desktop-app/api/scripts/setup-python-deps.js
 ```
 
-This is automatically run during `npm run build` for the @aglit-ai/api package.
+This is automatically run during `pnpm run build` for the @aglit-ai/api package.
 
 ## Environment Structure
 

@@ -113,7 +113,7 @@ main() {
     # Test 1: Verify application is running
     log_info "Test 1: Checking if Enterprise Desktop is running..."
     if ! test_endpoint "$BASE_URL/health" 200 "Application health check"; then
-        log_error "Application is not running. Please start with: npm run dev"
+        log_error "Application is not running. Please start with: pnpm run dev"
         exit 1
     fi
     echo ""

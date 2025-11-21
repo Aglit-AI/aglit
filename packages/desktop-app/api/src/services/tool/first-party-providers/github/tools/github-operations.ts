@@ -50,59 +50,68 @@ export class GitHubOperationsTool {
     return {
       id: this.id,
       name: 'GitHub Operations',
-      description: 'Execute GitHub CLI operations including PR/issue creation with automatic media compression and GitHub release asset upload',
+      description:
+        'Execute GitHub CLI operations including PR/issue creation with automatic media compression and GitHub release asset upload',
       category: 'GitHub',
       inputSchema: {
         type: 'object',
         properties: {
           operation: {
             type: 'string',
-            enum: ['create_pr', 'edit_pr', 'create_issue', 'edit_issue', 'list_prs', 'repo_info', 'check_auth'],
-            description: 'The GitHub operation to perform'
+            enum: [
+              'create_pr',
+              'edit_pr',
+              'create_issue',
+              'edit_issue',
+              'list_prs',
+              'repo_info',
+              'check_auth',
+            ],
+            description: 'The GitHub operation to perform',
           },
           title: {
             type: 'string',
-            description: 'Title for PR or issue (required for create operations)'
+            description: 'Title for PR or issue (required for create operations)',
           },
           body: {
             type: 'string',
-            description: 'Body/description for PR or issue'
+            description: 'Body/description for PR or issue',
           },
           base: {
             type: 'string',
-            description: 'Base branch for PR (defaults to default branch)'
+            description: 'Base branch for PR (defaults to default branch)',
           },
           head: {
             type: 'string',
-            description: 'Head branch for PR (defaults to current branch)'
+            description: 'Head branch for PR (defaults to current branch)',
           },
           draft: {
             type: 'boolean',
             description: 'Create PR as draft',
-            default: false
+            default: false,
           },
           assignees: {
             type: 'array',
             items: { type: 'string' },
-            description: 'GitHub usernames to assign'
+            description: 'GitHub usernames to assign',
           },
           labels: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Labels to add'
+            description: 'Labels to add',
           },
           reviewers: {
             type: 'array',
             items: { type: 'string' },
-            description: 'GitHub usernames to request review from'
+            description: 'GitHub usernames to request review from',
           },
           prNumber: {
             type: 'string',
-            description: 'PR number for edit operations'
+            description: 'PR number for edit operations',
           },
           issueNumber: {
             type: 'string',
-            description: 'Issue number for edit operations'
+            description: 'Issue number for edit operations',
           },
           mediaFiles: {
             type: 'array',
@@ -112,23 +121,23 @@ export class GitHubOperationsTool {
                 path: { type: 'string', description: 'File path to image or video' },
                 type: { type: 'string', enum: ['image', 'video'], description: 'Media type' },
                 maxSize: { type: 'number', description: 'Maximum size in bytes after compression' },
-                quality: { type: 'number', description: 'Compression quality (0-100 for images)' }
+                quality: { type: 'number', description: 'Compression quality (0-100 for images)' },
               },
-              required: ['path', 'type']
+              required: ['path', 'type'],
             },
-            description: 'Media files to compress and upload to GitHub release assets'
+            description: 'Media files to compress and upload to GitHub release assets',
           },
           releaseTag: {
             type: 'string',
-            description: 'GitHub release tag to upload assets to (auto-generated if not provided)'
+            description: 'GitHub release tag to upload assets to (auto-generated if not provided)',
           },
           workingDirectory: {
             type: 'string',
             description: 'Working directory for git operations',
-            default: process.cwd()
-          }
+            default: process.cwd(),
+          },
         },
-        required: ['operation']
+        required: ['operation'],
       },
       outputSchema: {
         type: 'object',
@@ -144,13 +153,13 @@ export class GitHubOperationsTool {
                 originalPath: { type: 'string' },
                 uploadUrl: { type: 'string' },
                 compressionRatio: { type: 'number' },
-                error: { type: 'string' }
-              }
+                error: { type: 'string' },
+              },
             },
-            description: 'Results of media processing and upload'
-          }
-        }
-      }
+            description: 'Results of media processing and upload',
+          },
+        },
+      },
     };
   }
 
@@ -172,7 +181,7 @@ export class GitHubOperationsTool {
       issueNumber,
       mediaFiles = [],
       releaseTag,
-      workingDirectory = process.cwd()
+      workingDirectory = process.cwd(),
     } = args;
 
     try {
@@ -200,9 +209,10 @@ gh auth login --web
 This will open your browser to complete authentication. If the browser doesn't open automatically, the command will provide a URL and code for manual authentication.`;
 
           return {
-            content: [{
-              type: 'text',
-              text: `❌ **GitHub CLI Setup Required**
+            content: [
+              {
+                type: 'text',
+                text: `❌ **GitHub CLI Setup Required**
 
 ${availability.error}
 
@@ -212,16 +222,17 @@ ${setupInstructions}
 You can run these commands using terminal tools (open_terminal, then terminal_type):
 ${setupCommands.map((cmd, i) => `${i + 1}. Run command: \`${cmd}\``).join('\n')}
 
-After setup is complete, try running the GitHub operation again.`
-            }],
+After setup is complete, try running the GitHub operation again.`,
+              },
+            ],
             isError: true,
             _meta: {
               toolName: this.id,
               operation,
               error: availability.error,
               setupRequired: true,
-              setupCommands
-            }
+              setupCommands,
+            },
           };
         }
       }
@@ -238,14 +249,17 @@ After setup is complete, try running the GitHub operation again.`
           type: file.type,
           originalSize: 0, // Will be set during compression
           maxSize: file.maxSize,
-          quality: file.quality
+          quality: file.quality,
         }));
 
         // Compress media files
         const compressedMedia = await this.compressor.compressFiles(mediaFileObjects);
 
         // Upload compressed files to GitHub release
-        processedMediaResults = await this.assetManager.uploadFiles(compressedMedia, workingDirectory);
+        processedMediaResults = await this.assetManager.uploadFiles(
+          compressedMedia,
+          workingDirectory
+        );
 
         // Add media to body
         const mediaMarkdown = processedMediaResults
@@ -281,7 +295,7 @@ After setup is complete, try running the GitHub operation again.`
             assignees,
             labels,
             reviewers,
-            workingDirectory
+            workingDirectory,
           });
           break;
 
@@ -295,7 +309,7 @@ After setup is complete, try running the GitHub operation again.`
             addAssignees: assignees,
             addLabels: labels,
             addReviewers: reviewers,
-            workingDirectory
+            workingDirectory,
           });
           break;
 
@@ -308,7 +322,7 @@ After setup is complete, try running the GitHub operation again.`
             body: enhancedBody,
             assignees,
             labels,
-            workingDirectory
+            workingDirectory,
           });
           break;
 
@@ -321,7 +335,7 @@ After setup is complete, try running the GitHub operation again.`
             body: enhancedBody,
             addAssignees: assignees,
             addLabels: labels,
-            workingDirectory
+            workingDirectory,
           });
           break;
 
@@ -344,11 +358,12 @@ After setup is complete, try running the GitHub operation again.`
       const formattedOutput = this.formatOperationResult(operation, result, processedMediaResults);
 
       return {
-        content: [{
-          type: 'text',
-          text: formattedOutput,
-          mimeType: 'text/markdown'
-        }],
+        content: [
+          {
+            type: 'text',
+            text: formattedOutput,
+          },
+        ],
         isError: !result.success,
         _meta: {
           toolName: this.id,
@@ -356,24 +371,25 @@ After setup is complete, try running the GitHub operation again.`
           success: result.success,
           url,
           mediaCount: processedMediaResults.length,
-          command: result.command
-        }
+          command: result.command,
+        },
       };
-
     } catch (error: any) {
       console.error(`❌ [GITHUB] Operation failed:`, error);
 
       return {
-        content: [{
-          type: 'text',
-          text: `**GitHub Operation Failed**\n\n**Operation:** ${operation}\n**Error:** ${error.message}\n\n**Troubleshooting:**\n- Ensure you're in a Git repository\n- Check your GitHub CLI authentication\n- Verify file paths for media uploads\n- Ensure you have permissions for the repository`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `**GitHub Operation Failed**\n\n**Operation:** ${operation}\n**Error:** ${error.message}\n\n**Troubleshooting:**\n- Ensure you're in a Git repository\n- Check your GitHub CLI authentication\n- Verify file paths for media uploads\n- Ensure you have permissions for the repository`,
+          },
+        ],
         isError: true,
         _meta: {
           toolName: this.id,
           operation,
-          error: error.message
-        }
+          error: error.message,
+        },
       };
     }
   }
@@ -385,21 +401,27 @@ After setup is complete, try running the GitHub operation again.`
     const status = availability.authenticated ? 'Authenticated' : 'Not Authenticated';
 
     return {
-      content: [{
-        type: 'text',
-        text: `**GitHub CLI Status**\n\n**Available:** ${availability.available ? '✅' : '❌'}\n**Authentication:** ${statusIcon} ${status}\n\n${availability.error ? `**Issue:** ${availability.error}\n\n**Solution:** Run \`gh auth login\` to authenticate` : '**Ready:** GitHub CLI is properly configured'}`
-      }],
+      content: [
+        {
+          type: 'text',
+          text: `**GitHub CLI Status**\n\n**Available:** ${availability.available ? '✅' : '❌'}\n**Authentication:** ${statusIcon} ${status}\n\n${availability.error ? `**Issue:** ${availability.error}\n\n**Solution:** Run \`gh auth login\` to authenticate` : '**Ready:** GitHub CLI is properly configured'}`,
+        },
+      ],
       isError: !availability.authenticated,
       _meta: {
         toolName: this.id,
         operation: 'check_auth',
         available: availability.available,
-        authenticated: availability.authenticated
-      }
+        authenticated: availability.authenticated,
+      },
     };
   }
 
-  private formatOperationResult(operation: string, result: GitHubCommandResult, mediaResults: CompressedMedia[]): string {
+  private formatOperationResult(
+    operation: string,
+    result: GitHubCommandResult,
+    mediaResults: CompressedMedia[]
+  ): string {
     const statusIcon = result.success ? '✅' : '❌';
     const status = result.success ? 'Success' : 'Failed';
 
@@ -441,11 +463,12 @@ After setup is complete, try running the GitHub operation again.`
     // Add error information if the command failed
     if (!result.success && result.stderr) {
       // Check for authentication errors and provide setup instructions
-      if (result.stderr.includes('HTTP 401') ||
-          result.stderr.includes('Bad credentials') ||
-          result.stderr.includes('authentication required') ||
-          result.stderr.includes('authentication failed')) {
-
+      if (
+        result.stderr.includes('HTTP 401') ||
+        result.stderr.includes('Bad credentials') ||
+        result.stderr.includes('authentication required') ||
+        result.stderr.includes('authentication failed')
+      ) {
         output += `\n**Authentication Error Detected**\n\n`;
         output += `${result.stderr}\n\n`;
         output += `**Setup Required:** GitHub CLI authentication has expired or is invalid.\n\n`;

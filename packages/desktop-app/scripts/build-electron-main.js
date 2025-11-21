@@ -52,8 +52,9 @@ async function build() {
         'playwright',
         'ws',
         'fluent-ffmpeg',
-        'node-pty'
-      ]
+        'node-pty',
+        'sharp',
+      ],
     });
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);

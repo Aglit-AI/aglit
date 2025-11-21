@@ -294,7 +294,7 @@ export function VMSettings() {
         bundleCopied
           ? '• Packaged desktop bundle copied for installation inside the VM.'
           : userDataCopiedFlag
-            ? '• User data synced. Package the desktop bundle with `npm run package` if you need it inside the VM.'
+            ? '• User data synced. Package the desktop bundle with `pnpm run package` if you need it inside the VM.'
             : undefined,
         vmFound
           ? sharedFolderConfigured

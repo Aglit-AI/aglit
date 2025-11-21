@@ -39,11 +39,11 @@ Production infrastructure is managed with **CDK for Terraform (CDKTF)**. The CDK
 
 1. Cloudflare account with API token granting access to Workers, KV namespaces, and DNS for the target zone.
 2. `npm install` completed in the monorepo (CDKTF dependencies are declared in `package.json`).
-3. Latest TypeScript bundles produced with `npm run build`.
+3. Latest TypeScript bundles produced with `pnpm run build`.
 
 ### Required environment variables
 
-Set the following variables before running `npm run deploy`. The deploy script automatically loads values from `packages/public-api/.env.local` if they are present, so you can keep a local, untracked copy populated with your secrets. (CI environments should export the same variables explicitly.)
+Set the following variables before running `pnpm run deploy`. The deploy script automatically loads values from `packages/public-api/.env.local` if they are present, so you can keep a local, untracked copy populated with your secrets. (CI environments should export the same variables explicitly.)
 
 | Variable | Purpose |
 | --- | --- |
@@ -66,15 +66,15 @@ Additional overrides (worker names, compatibility dates, etc.) are documented in
 cd packages/public-api
 
 # Synthesise and deploy the Cloudflare resources defined in infra/main.ts
-npm run deploy
+pnpm run deploy
 
 # Useful helpers
-npm run infra:synth   # inspect the generated Terraform plan
-npm run infra:get     # refresh provider bindings after upgrades
-npm run infra:destroy # tear down the deployed stack
+pnpm run infra:synth   # inspect the generated Terraform plan
+pnpm run infra:get     # refresh provider bindings after upgrades
+pnpm run infra:destroy # tear down the deployed stack
 ```
 
-The deploy script runs `npm run build` to ensure the worker bundles under `dist/worker/*.js` are up to date, then executes `cdktf deploy --auto-approve`, keeping the Cloudflare configuration in sync with the CDKTF definitions.
+The deploy script runs `pnpm run build` to ensure the worker bundles under `dist/worker/*.js` are up to date, then executes `cdktf deploy --auto-approve`, keeping the Cloudflare configuration in sync with the CDKTF definitions.
 
 ## API Endpoints
 

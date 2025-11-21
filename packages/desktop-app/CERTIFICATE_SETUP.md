@@ -84,7 +84,7 @@ CSC_NAME="Developer ID Application: Aglit AI (8DVJD3J343)"
 Once you have the Developer ID Application certificate:
 
 ```bash
-npm run deploy:local
+pnpm run deploy:local
 ```
 
 The build will now:

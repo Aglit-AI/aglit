@@ -3,6 +3,8 @@ export const DEFAULT_BROWSER_PROFILE_IDS = {
   AGLIT_DEV_LOCALHOST: 'browser-profile-aglit-dev-localhost',
   NO_SANDBOX: 'browser-profile-no-sandbox',
   BLOCKCHAIN_SANDBOX: 'browser-profile-blockchain-sandbox',
+  GOOGLE: 'browser-profile-google',
+  LINKEDIN_GMAIL: 'browser-profile-linkedin-gmail',
 } as const;
 
 export type DefaultBrowserProfileId =
@@ -78,6 +80,70 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
         categories: ['Default'],
       },
       sessionOptions: {},
+    },
+  },
+  {
+    id: DEFAULT_BROWSER_PROFILE_IDS.GOOGLE,
+    slug: 'google',
+    name: 'Google Services',
+    description:
+      'Access to Google services including Gmail, Calendar, Drive, and other Google applications.',
+    version: 1,
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'https://*.google.com/*',
+          'https://*.googleapis.com/*',
+          'https://accounts.google.com/*',
+        ],
+      },
+      metadata: {
+        categories: ['Default', 'Productivity'],
+        managed: true,
+      },
+      networkAccessControls: {
+        allowAllByDefault: false,
+        allowedDomains: [
+          'google.com',
+          'gmail.com',
+          'calendar.google.com',
+          'drive.google.com',
+          'docs.google.com',
+          'sheets.google.com',
+          'slides.google.com',
+        ],
+      },
+    },
+  },
+  {
+    id: DEFAULT_BROWSER_PROFILE_IDS.LINKEDIN_GMAIL,
+    slug: 'linkedin-gmail',
+    name: 'LinkedIn and Gmail',
+    description: 'Access to LinkedIn and Gmail for outreach and communication tasks.',
+    version: 1,
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'https://*.linkedin.com/*',
+          'https://*.google.com/*',
+          'https://*.gmail.com/*',
+        ],
+      },
+      metadata: {
+        categories: ['Default', 'Communication'],
+        managed: true,
+      },
+      networkAccessControls: {
+        allowAllByDefault: false,
+        allowedDomains: [
+          'linkedin.com',
+          'linkedin.cn',
+          'www.linkedin.com',
+          'gmail.com',
+          'mail.google.com',
+          'inbox.google.com',
+        ],
+      },
     },
   },
 ] as const;

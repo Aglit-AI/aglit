@@ -922,7 +922,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         {
           type: 'text',
           text: message,
-          mimeType: 'text/markdown',
         },
       ],
       isError: false,
@@ -940,7 +939,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         {
           type: 'text',
           text: `❌ **Error**: ${error}`,
-          mimeType: 'text/markdown',
         },
       ],
       isError: true,

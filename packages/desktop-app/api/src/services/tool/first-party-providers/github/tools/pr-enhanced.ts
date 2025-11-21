@@ -42,70 +42,72 @@ export class EnhancedPRTool {
     return {
       id: this.id,
       name: 'Create GitHub PR with Media',
-      description: 'Create a GitHub pull request with automatic image/video compression and upload. Perfect for PRs that need screenshots, demos, or documentation images.',
+      description:
+        'Create a GitHub pull request with automatic image/video compression and upload. Perfect for PRs that need screenshots, demos, or documentation images.',
       category: 'GitHub',
       inputSchema: {
         type: 'object',
         properties: {
           title: {
             type: 'string',
-            description: 'Pull request title'
+            description: 'Pull request title',
           },
           description: {
             type: 'string',
-            description: 'Pull request description/body'
+            description: 'Pull request description/body',
           },
           baseBranch: {
             type: 'string',
-            description: 'Target branch (e.g., main, develop). Defaults to repository default branch.'
+            description:
+              'Target branch (e.g., main, develop). Defaults to repository default branch.',
           },
           headBranch: {
             type: 'string',
-            description: 'Source branch. Defaults to current branch.'
+            description: 'Source branch. Defaults to current branch.',
           },
           isDraft: {
             type: 'boolean',
             description: 'Create as draft PR',
-            default: false
+            default: false,
           },
           assignees: {
             type: 'array',
             items: { type: 'string' },
-            description: 'GitHub usernames to assign to this PR'
+            description: 'GitHub usernames to assign to this PR',
           },
           labels: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Labels to add to the PR'
+            description: 'Labels to add to the PR',
           },
           reviewers: {
             type: 'array',
             items: { type: 'string' },
-            description: 'GitHub usernames to request review from'
+            description: 'GitHub usernames to request review from',
           },
           screenshots: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Paths to screenshot/image files to include in PR description'
+            description: 'Paths to screenshot/image files to include in PR description',
           },
           videos: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Paths to video files to include in PR description'
+            description: 'Paths to video files to include in PR description',
           },
           autoOptimize: {
             type: 'boolean',
             description: 'Automatically optimize media files for web viewing',
-            default: true
+            default: true,
           },
           uploadService: {
             type: 'string',
             description: 'Service to use for media uploads',
             enum: ['file.io', '0x0.st', 'transfer.sh'],
-            default: 'file.io'
-          }
+            default: 'file.io',
+          },
         },
-        required: ['title']
+        required: ['title'],
       },
       outputSchema: {
         type: 'object',
@@ -114,9 +116,9 @@ export class EnhancedPRTool {
           prUrl: { type: 'string', description: 'URL to the created pull request' },
           prNumber: { type: 'string', description: 'Pull request number' },
           mediaUploaded: { type: 'number', description: 'Number of media files uploaded' },
-          totalSavings: { type: 'string', description: 'Total file size savings from compression' }
-        }
-      }
+          totalSavings: { type: 'string', description: 'Total file size savings from compression' },
+        },
+      },
     };
   }
 
@@ -136,7 +138,7 @@ export class EnhancedPRTool {
       screenshots = [],
       videos = [],
       autoOptimize = true,
-      uploadService = 'file.io'
+      uploadService = 'file.io',
     } = args;
 
     try {
@@ -145,7 +147,7 @@ export class EnhancedPRTool {
       // Combine screenshots and videos into mediaFiles array
       const mediaFiles = [
         ...screenshots.map((path: string) => ({ path, type: 'image' as const })),
-        ...videos.map((path: string) => ({ path, type: 'video' as const }))
+        ...videos.map((path: string) => ({ path, type: 'video' as const })),
       ];
 
       // Set compression options if auto-optimize is enabled
@@ -168,7 +170,8 @@ export class EnhancedPRTool {
 
         if (screenshots.length > 0) {
           enhancedDescription += '## Screenshots\n\n';
-          enhancedDescription += '*Images will be automatically compressed and embedded below:*\n\n';
+          enhancedDescription +=
+            '*Images will be automatically compressed and embedded below:*\n\n';
         }
 
         if (videos.length > 0) {
@@ -178,19 +181,22 @@ export class EnhancedPRTool {
       }
 
       // Use the GitHub operations tool to create the PR
-      const result = await this.githubOps.execute({
-        operation: 'create_pr',
-        title,
-        body: enhancedDescription,
-        base: baseBranch,
-        head: headBranch,
-        draft: isDraft,
-        assignees,
-        labels,
-        reviewers,
-        mediaFiles,
-        uploadService
-      }, context);
+      const result = await this.githubOps.execute(
+        {
+          operation: 'create_pr',
+          title,
+          body: enhancedDescription,
+          base: baseBranch,
+          head: headBranch,
+          draft: isDraft,
+          assignees,
+          labels,
+          reviewers,
+          mediaFiles,
+          uploadService,
+        },
+        context
+      );
 
       // Extract additional information for enhanced response
       const prUrl = (result._meta as any)?.url;
@@ -200,10 +206,16 @@ export class EnhancedPRTool {
       let totalSavings = 'Not calculated';
       if (result._meta && typeof result._meta === 'object' && 'mediaResults' in result._meta) {
         const mediaResults = (result._meta as any).mediaResults || [];
-        const totalOriginal = mediaResults.reduce((sum: number, media: any) => sum + (media.originalSize || 0), 0);
-        const totalFinal = mediaResults.reduce((sum: number, media: any) => sum + (media.finalSize || 0), 0);
+        const totalOriginal = mediaResults.reduce(
+          (sum: number, media: any) => sum + (media.originalSize || 0),
+          0
+        );
+        const totalFinal = mediaResults.reduce(
+          (sum: number, media: any) => sum + (media.finalSize || 0),
+          0
+        );
         if (totalOriginal > 0) {
-          const savingsPercent = ((totalOriginal - totalFinal) / totalOriginal * 100).toFixed(1);
+          const savingsPercent = (((totalOriginal - totalFinal) / totalOriginal) * 100).toFixed(1);
           totalSavings = `${savingsPercent}% (${this.formatBytes(totalOriginal - totalFinal)} saved)`;
         }
       }
@@ -225,15 +237,16 @@ export class EnhancedPRTool {
         prNumber,
         mediaCount,
         totalSavings,
-        originalOutput: (result.content[0] as any)?.text || ''
+        originalOutput: (result.content[0] as any)?.text || '',
       });
 
       return {
-        content: [{
-          type: 'text',
-          text: enhancedContent,
-          mimeType: 'text/markdown'
-        }],
+        content: [
+          {
+            type: 'text',
+            text: enhancedContent,
+          },
+        ],
         isError: result.isError,
         _meta: {
           toolName: this.id,
@@ -242,23 +255,24 @@ export class EnhancedPRTool {
           prNumber,
           mediaUploaded: mediaCount,
           totalSavings,
-          ...result._meta
-        }
+          ...result._meta,
+        },
       };
-
     } catch (error: any) {
       console.error(`❌ [GITHUB-PR] Enhanced PR creation failed:`, error);
 
       return {
-        content: [{
-          type: 'text',
-          text: `**Enhanced PR Creation Failed**\n\n**Error:** ${error.message}\n\n**Suggestions:**\n- Ensure you're in a Git repository\n- Check that GitHub CLI is authenticated (\`gh auth status\`)\n- Verify media file paths exist\n- Make sure you have push permissions to the repository`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `**Enhanced PR Creation Failed**\n\n**Error:** ${error.message}\n\n**Suggestions:**\n- Ensure you're in a Git repository\n- Check that GitHub CLI is authenticated (\`gh auth status\`)\n- Verify media file paths exist\n- Make sure you have push permissions to the repository`,
+          },
+        ],
         isError: true,
         _meta: {
           toolName: this.id,
-          error: error.message
-        }
+          error: error.message,
+        },
       };
     }
   }

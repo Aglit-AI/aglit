@@ -176,7 +176,6 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
         {
           type: 'text',
           text: markdown,
-          mimeType: 'text/markdown',
         },
       ],
       isError: false,
@@ -210,7 +209,6 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
         {
           type: 'text',
           text: `❌ ${message}`,
-          mimeType: 'text/markdown',
         },
       ],
       isError: true,

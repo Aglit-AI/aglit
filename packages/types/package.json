@@ -5,16 +5,17 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
+    "preinstall": "node ../../scripts/ensure-pnpm.js",
     "generate:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-tool-interface.js && node ../../scripts/sync-task-interface.js",
-    "prebuild": "npm run generate:interfaces",
+    "prebuild": "pnpm run generate:interfaces",
     "build": "tsc",
     "dev": "tsc",
-    "prebuild:watch": "npm run generate:interfaces",
+    "prebuild:watch": "pnpm run generate:interfaces",
     "build:watch": "tsc --watch",
-    "prewatch": "npm run generate:interfaces",
+    "prewatch": "pnpm run generate:interfaces",
     "watch": "tsc --watch",
     "clean": "rm -rf dist",
-    "pretype-check": "npm run generate:interfaces",
+    "pretype-check": "pnpm run generate:interfaces",
     "type-check": "tsc --noEmit",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\""
@@ -48,6 +49,7 @@
     "src"
   ],
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.22.0",
     "@types/multer": "^2.0.0",
     "commitlint": "^20.1.0",
     "multer": "^2.0.2"

@@ -53,14 +53,14 @@ This package is designed to be used by:
 
 ```bash
 # Build the package
-npm run build
+pnpm run build
 
 # Run type checking
-npm run type-check
+pnpm run type-check
 
 # Run linting
-npm run lint
+pnpm run lint
 
 # Run tests
-npm run test
+pnpm run test
 ```

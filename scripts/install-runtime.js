@@ -314,6 +314,14 @@ class RuntimeInstaller {
       if (entry.isSymbolicLink()) {
         try {
           const linkTarget = fs.readlinkSync(srcPath);
+          try {
+            const existing = fs.lstatSync(destPath);
+            if (existing) {
+              fs.rmSync(destPath, { recursive: true, force: true });
+            }
+          } catch {
+            // destination missing, nothing to remove
+          }
           fs.symlinkSync(linkTarget, destPath);
         } catch (linkError) {
           this.warn(

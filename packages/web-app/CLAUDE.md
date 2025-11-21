@@ -294,13 +294,13 @@ The web app uses Vite for development and building:
 
 ```bash
 # Development server
-npm run dev:web          # Start on port 5173
+pnpm run dev:web          # Start on port 5173
 
 # Build for production
-npm run build:web
+pnpm run build:web
 
 # Preview production build
-npm run preview:web
+pnpm run preview:web
 ```
 
 ### Environment Variables
@@ -358,7 +358,7 @@ tail -f logs/backend.log logs/frontend.log
 2. **IPC vs REST Issues**: Verify environment detection in unified API
 3. **Variable Substitution**: Ensure `useVariableSubstitution` is applied to components
 4. **State Sync Issues**: Check SSE connection for real-time updates
-5. **Build Issues**: Run `npm run type-check` for TypeScript errors
+5. **Build Issues**: Run `pnpm run type-check` for TypeScript errors
 
 ### Environment Detection
 The unified API automatically detects environment:

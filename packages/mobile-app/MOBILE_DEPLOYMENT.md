@@ -11,17 +11,17 @@
 cd packages/mobile-app
 
 # Deploy iOS (builds locally with Xcode)
-npm run deploy:ios
+pnpm run deploy:ios
 
 # Deploy Android (uses EAS cloud)
-npm run deploy:android
+pnpm run deploy:android
 
 # Deploy both platforms
-npm run deploy
+pnpm run deploy
 
 # Version bumps (works with any command above)
-npm run deploy:ios minor   # 0.1.0 → 0.2.0
-npm run deploy:ios major   # 0.1.0 → 1.0.0
+pnpm run deploy:ios minor   # 0.1.0 → 0.2.0
+pnpm run deploy:ios major   # 0.1.0 → 1.0.0
 ```
 
 ## Prerequisites
@@ -145,63 +145,63 @@ EXPO_TOKEN=your-expo-token-here
 
 ```bash
 # Full deployment (build + upload to App Store)
-npm run deploy:ios
+pnpm run deploy:ios
 
 # Version bumps
-npm run deploy:ios patch   # 0.1.0 → 0.1.1 (default)
-npm run deploy:ios minor   # 0.1.0 → 0.2.0
-npm run deploy:ios major   # 0.1.0 → 1.0.0
+pnpm run deploy:ios patch   # 0.1.0 → 0.1.1 (default)
+pnpm run deploy:ios minor   # 0.1.0 → 0.2.0
+pnpm run deploy:ios major   # 0.1.0 → 1.0.0
 
 # Build only (skip App Store upload)
-npm run deploy:ios -- --build-only
+pnpm run deploy:ios -- --build-only
 
 # Upload only (use existing IPA)
-npm run deploy:ios -- --upload-only
+pnpm run deploy:ios -- --upload-only
 
 # Dry run (test without changes)
-npm run deploy:ios -- --dry-run
+pnpm run deploy:ios -- --dry-run
 ```
 
 ### Android Deployment (EAS Cloud Build)
 
 ```bash
 # Full deployment (build + upload to Google Play)
-npm run deploy:android
+pnpm run deploy:android
 
 # Version bumps
-npm run deploy:android patch
-npm run deploy:android minor
-npm run deploy:android major
+pnpm run deploy:android patch
+pnpm run deploy:android minor
+pnpm run deploy:android major
 ```
 
 ### Deploy Both Platforms
 
 ```bash
 # iOS (local) + Android (EAS cloud)
-npm run deploy
+pnpm run deploy
 
 # With version bumps
-npm run deploy minor
-npm run deploy major
+pnpm run deploy minor
+pnpm run deploy major
 ```
 
 ### Advanced Options
 
 ```bash
 # Build only (no store upload)
-npm run deploy:ios -- --build-only
-npm run deploy:android -- --build-only
+pnpm run deploy:ios -- --build-only
+pnpm run deploy:android -- --build-only
 
 # Upload only (use existing build)
-npm run deploy:ios -- --upload-only
+pnpm run deploy:ios -- --upload-only
 
 # Dry run (test without changes)
-npm run deploy:ios -- --dry-run
+pnpm run deploy:ios -- --dry-run
 ```
 
 ## Deployment Process
 
-### iOS Deployment (`npm run deploy:ios`)
+### iOS Deployment (`pnpm run deploy:ios`)
 
 **Method**: Local Xcode build
 
@@ -218,7 +218,7 @@ npm run deploy:ios -- --dry-run
 - 🔧 Full control over build process
 - 💻 Works offline (except upload)
 
-### Android Deployment (`npm run deploy:android`)
+### Android Deployment (`pnpm run deploy:android`)
 
 **Method**: EAS cloud build (15 builds/month free)
 
@@ -232,7 +232,7 @@ npm run deploy:ios -- --dry-run
 - ☁️ Consistent build environment
 - 🔄 Automated dependency management
 
-### Both Platforms (`npm run deploy`)
+### Both Platforms (`pnpm run deploy`)
 
 Runs both iOS (local) + Android (EAS) deployments sequentially.
 
@@ -358,8 +358,8 @@ cat app.json | grep version
 - [ ] Download google-play-key.json
 - [ ] Grant service account access in Play Console
 - [ ] Fill in all values in `.env.local`
-- [ ] Test build: `npm run build:ios` or `npm run build:android`
-- [ ] Test deploy: `npm run deploy:ios -- --dry-run`
+- [ ] Test build: `pnpm run build:ios` or `pnpm run build:android`
+- [ ] Test deploy: `pnpm run deploy:ios -- --dry-run`
 
 ## Resources
 

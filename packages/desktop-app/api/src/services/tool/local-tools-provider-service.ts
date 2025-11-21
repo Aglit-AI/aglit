@@ -452,7 +452,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         ? ensureObjectSchema(record.tool.outputSchema)
         : undefined,
       requiresAuth: false,
-      autoExecute: typeof record.tool.autoExecute === 'boolean' ? record.tool.autoExecute : false,
       security,
     };
   }
@@ -530,7 +529,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         {
           type: 'text',
           text: `Unknown custom tool type: ${customTool.tool.type}`,
-          mimeType: 'text/markdown',
         },
       ],
       isError: true,
@@ -609,7 +607,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           {
             type: 'text',
             text: result.output || result.error || 'Command executed with no output',
-            mimeType: 'text/plain',
           },
         ],
         isError: result.exitCode !== 0,
@@ -641,7 +638,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           {
             type: 'text',
             text: `Failed to execute custom tool command: ${error instanceof Error ? error.message : String(error)}`,
-            mimeType: 'text/markdown',
           },
         ],
         isError: true,
@@ -773,7 +769,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         {
           type: 'text',
           text: `Unknown custom tool type: ${customTool.tool.type}`,
-          mimeType: 'text/markdown',
         },
       ],
       isError: true,
@@ -794,7 +789,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           {
             type: 'text',
             text: `Custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
-            mimeType: 'text/markdown',
           },
         ],
         isError: true,
@@ -835,7 +829,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           {
             type: 'text',
             text: `Custom tool "${customTool.tool.name}" is missing an executable entry script. Checked: ${options}`,
-            mimeType: 'text/markdown',
           },
         ],
         isError: true,
@@ -922,7 +915,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           {
             type: 'text',
             text: `Browser custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
-            mimeType: 'text/markdown',
           },
         ],
         isError: true,
@@ -953,7 +945,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           {
             type: 'text',
             text: `Browser custom tool "${customTool.tool.name}" is missing an entry script. Expected one of: ${candidateScripts.map(script => `\`${path.relative(toolDirectory, script)}\``).join(', ')}.`,
-            mimeType: 'text/markdown',
           },
         ],
         isError: true,
@@ -966,7 +957,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           {
             type: 'text',
             text: `Browser custom tool "${customTool.tool.name}" defines its flow in \`main.actions\`. Replay these declarative steps with the browser automation toolkit, using history[index].output.* to chain results.`,
-            mimeType: 'text/markdown',
           },
         ],
         isError: false,
@@ -987,7 +977,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           {
             type: 'text',
             text: `Browser custom tool "${customTool.tool.name}" requires a 'url' argument or a startUrl defined in the tool configuration.`,
-            mimeType: 'text/markdown',
           },
         ],
         isError: true,

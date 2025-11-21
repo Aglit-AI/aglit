@@ -23,7 +23,7 @@ function showUsage() {
   console.log(`
 🎯 Desktop App Release Helper
 
-Usage: npm run release:help OR node scripts/release.js [command]
+Usage: pnpm run release:help OR node scripts/release.js [command]
 
 Available Commands:
   patch              - Increment patch version and create git tag
@@ -37,28 +37,28 @@ Available Commands:
   status             - Show git and release status
 
 Deploy Commands (same as release):
-  npm run deploy          # Deploy with patch increment (default)
-  npm run deploy:minor    # Deploy with minor increment
-  npm run deploy:major    # Deploy with major increment
-  npm run deploy:manual   # Manual deploy trigger
+  pnpm run deploy          # Deploy with patch increment (default)
+  pnpm run deploy:minor    # Deploy with minor increment
+  pnpm run deploy:major    # Deploy with major increment
+  pnpm run deploy:manual   # Manual deploy trigger
 
 Examples:
-  npm run deploy               # Quick patch deployment
-  npm run release:patch:push   # Same as deploy
-  npm run release:manual       # Manual release with current version
+  pnpm run deploy               # Quick patch deployment
+  pnpm run release:patch:push   # Same as deploy
+  pnpm run release:manual       # Manual release with current version
   node scripts/release.js manual v1.2.3  # Manual release with specific version
 
 Workflow:
-1. npm run release:patch:push  - Creates version, tags, and triggers CI
+1. pnpm run release:patch:push  - Creates version, tags, and triggers CI
 2. Monitor: gh run list --workflow="master-release.yml" --limit=3
 3. Check: https://github.com/Aglit-AI/desktop-app-release/releases
 `);
 }
 
 function getCurrentVersion() {
-  const packagePath = path.join(__dirname, '..', 'package.json');
-  const package = require(packagePath);
-  return package.version;
+  const pkgPath = path.join(__dirname, '..', 'package.json');
+  const pkg = require(pkgPath);
+  return pkg.version;
 }
 
 function main() {
@@ -84,32 +84,40 @@ function main() {
       break;
 
     case 'patch-push':
-      runCommand('npm run release:patch:push', 'Creating patch release and pushing');
+      runCommand('pnpm run release:patch:push', 'Creating patch release and pushing');
       break;
 
     case 'minor-push':
-      runCommand('npm run release:minor:push', 'Creating minor release and pushing');
+      runCommand('pnpm run release:minor:push', 'Creating minor release and pushing');
       break;
 
     case 'major-push':
-      runCommand('npm run release:major:push', 'Creating major release and pushing');
+      runCommand('pnpm run release:major:push', 'Creating major release and pushing');
       break;
 
-    case 'manual':
+    case 'manual': {
       const version = args[1];
       if (version) {
-        runCommand(`gh workflow run manual-release.yml --field version=${version} --field draft=true`, `Triggering manual release ${version}`);
+        runCommand(
+          `gh workflow run manual-release.yml --field version=${version} --field draft=true`,
+          `Triggering manual release ${version}`
+        );
       } else {
         const currentVersion = getCurrentVersion();
-        runCommand(`gh workflow run manual-release.yml --field version=v${currentVersion} --field draft=true`, `Triggering manual release v${currentVersion}`);
+        runCommand(
+          `gh workflow run manual-release.yml --field version=v${currentVersion} --field draft=true`,
+          `Triggering manual release v${currentVersion}`
+        );
       }
       console.log('🔍 Monitor progress: gh run list --workflow="manual-release.yml" --limit=3');
       break;
+    }
 
-    case 'current':
+    case 'current': {
       const currentVersion = getCurrentVersion();
       console.log(`📦 Current version: ${currentVersion}`);
       break;
+    }
 
     case 'status':
       console.log('📊 Release Status:');

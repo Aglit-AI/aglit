@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "preinstall": "node ../../scripts/ensure-pnpm.js",
     "dev": "vite & vite --config vite.config.app.ts",
     "dev:local": "VITE_PUBLIC_API_BASE_URL=http://localhost:8787/api VITE_PUBLIC_CHAT_BASE_URL=http://localhost:8787 vite & VITE_PUBLIC_API_BASE_URL=http://localhost:8787/api VITE_PUBLIC_CHAT_BASE_URL=http://localhost:8787 vite --config vite.config.app.ts",
     "dev:landing": "vite",
@@ -23,10 +24,11 @@
     "release:minor": "node ../../scripts/web-release.js minor",
     "release:major": "node ../../scripts/web-release.js major",
     "release:push": "git push origin master && git push origin --tags",
-    "deploy": "npm run build && npm run build:app && wrangler pages deploy dist --project-name=aglit-home --branch=main --commit-dirty && wrangler pages deploy dist-app --project-name=aglit-app --branch=main --commit-dirty",
-    "deploy:production": "npm run release:patch && npm run release:push && npm run deploy"
+    "deploy": "pnpm run build && pnpm run build:app && wrangler pages deploy dist --project-name=aglit-home --branch=main --commit-dirty && wrangler pages deploy dist-app --project-name=aglit-app --branch=main --commit-dirty",
+    "deploy:production": "pnpm run release:patch && pnpm run release:push && pnpm run deploy"
   },
   "dependencies": {
+    "@aglit-ai/types": "workspace:*",
     "@types/multer": "^2.0.0",
     "commitlint": "^20.1.0",
     "lucide-react": "^0.454.0",

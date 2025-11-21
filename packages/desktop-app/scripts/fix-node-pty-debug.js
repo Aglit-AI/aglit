@@ -12,21 +12,49 @@
 const fs = require('fs');
 const path = require('path');
 
-const nodePtyPath = path.join(__dirname, '../../../node_modules/node-pty/build');
-const debugPath = path.join(nodePtyPath, 'Debug');
-const releasePath = path.join(nodePtyPath, 'Release');
+function resolveNodePtyBuildPath() {
+  const searchPaths = [
+    path.join(__dirname, '..'), // packages/desktop-app
+    path.join(__dirname, '../../../'), // monorepo root (legacy location)
+  ];
+
+  try {
+    const pkgPath = require.resolve('node-pty/package.json', { paths: searchPaths });
+    return path.join(path.dirname(pkgPath), 'build');
+  } catch (error) {
+    // Fallback to manual locations in case require.resolve fails (shouldn't happen in pnpm)
+    for (const basePath of searchPaths) {
+      const manualPath = path.join(basePath, 'node_modules', 'node-pty', 'build');
+      if (fs.existsSync(manualPath)) {
+        return manualPath;
+      }
+    }
+  }
+
+  return null;
+}
+
+const nodePtyBuildPath = resolveNodePtyBuildPath();
+
+if (!nodePtyBuildPath) {
+  console.log('ℹ️  [fix-node-pty] node-pty not found; skipping Debug symlink setup');
+  process.exit(0);
+}
+
+const debugPath = path.join(nodePtyBuildPath, 'Debug');
+const releasePath = path.join(nodePtyBuildPath, 'Release');
 const ptyNodePath = path.join(releasePath, 'pty.node');
 
 try {
   // Check if Release directory exists
   if (!fs.existsSync(releasePath)) {
-    console.log('⚠️  [fix-node-pty] Release directory not found, run npm run rebuild');
+    console.log('⚠️  [fix-node-pty] Release directory not found, run pnpm run rebuild');
     process.exit(0);
   }
 
   // Check if pty.node exists
   if (!fs.existsSync(ptyNodePath)) {
-    console.log('⚠️  [fix-node-pty] pty.node not found, run npm run rebuild');
+    console.log('⚠️  [fix-node-pty] pty.node not found, run pnpm run rebuild');
     process.exit(0);
   }
 

@@ -696,7 +696,6 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           requiresAuth: tool.requiresAuth,
           maxTimeout: (tool as any).maxTimeout,
           defaultTimeout: (tool as any).defaultTimeout,
-          autoExecute: autoExecuteFlag,
         });
 
         this.toolExecutionMap.set(canonicalName, {

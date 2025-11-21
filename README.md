@@ -43,7 +43,7 @@ node simple-mcp-server.js
 
 - **IPC Harness (fast unit-level checks)**  
   ```
-  npm run test --workspace=@aglit-ai/desktop-app -- --runTestsByPath tests/ipc/tools-provider.test.ts tests/ipc/agent-management.test.ts
+  pnpm run test --workspace=@aglit-ai/desktop-app -- --runTestsByPath tests/ipc/tools-provider.test.ts tests/ipc/agent-management.test.ts
   ```
 
 - **Electron Playwright scenario (debuggable)**  
@@ -61,7 +61,7 @@ node simple-mcp-server.js
   3. `1p_browser_electron_logs` – stream Electron main-process stdout/stderr back into the agent conversation.
 
 # Start the app (in another terminal)
-npm run dev
+pnpm run dev
 ```
 
 ### Windows prerequisites (WSL)
@@ -82,16 +82,16 @@ The app supports Hot Module Replacement for both the React frontend and Electron
 
 ```bash
 # Standard development (recommended)
-npm run dev
+pnpm run dev
 
 # Enhanced HMR for Electron main process
-npm run dev:hmr
+pnpm run dev:hmr
 
 # Separate Vite and Electron processes (for debugging)
-npm run dev:separate
+pnpm run dev:separate
 
 # Electron-only development (for main process changes)
-npm run dev:electron
+pnpm run dev:electron
 ```
 
 ### HMR Behavior
@@ -107,7 +107,7 @@ If HMR isn't working:
 
 1. **Check TypeScript compilation**: Ensure `tsc -p tsconfig.electron.json --watch` is running
 2. **Verify nodemon**: Check that nodemon is watching the correct directories
-3. **Restart processes**: Use `Ctrl+C` to stop all processes and restart with `npm run dev`
+3. **Restart processes**: Use `Ctrl+C` to stop all processes and restart with `pnpm run dev`
 4. **Clear cache**: Delete `dist-electron/` and restart
 
 ## 🔐 Security
@@ -360,8 +360,8 @@ class SecureToolExecution {
 ## 🛠️ Build
 
 ```bash
-npm run build
-npm run package
+pnpm run build
+pnpm run package
 ```
 
 This is how desktop applications should work - no complex setup, just install and use!
