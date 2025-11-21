@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => ({
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
   plugins: [
     react(),
-    // ESLint disabled during dev for faster HMR - run separately with npm run lint
+    // ESLint disabled during dev for faster HMR - run separately with pnpm run lint
   ],
   esbuild: {
     sourcemap: false, // Disable sourcemaps for faster dev builds
@@ -31,12 +31,7 @@ export default defineConfig(({ mode }) => ({
     watch: {
       // Use native file watching for better performance
       usePolling: false,
-      ignored: [
-        '**/__tests__/**',
-        '**/*.test.*',
-        '**/*.spec.*',
-        '**/tests/**',
-      ],
+      ignored: ['**/__tests__/**', '**/*.test.*', '**/*.spec.*', '**/tests/**'],
     },
     fs: {
       allow: [path.resolve(__dirname, '..')],

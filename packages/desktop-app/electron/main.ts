@@ -859,40 +859,12 @@ if (runtimeMode === 'bundled') {
 
 const ensureMcpStandaloneServerStaged = () => {
   try {
-    const resourcesRoot = PathManager.getAppInstallationPath();
-    const candidateSources = [
-      path.join(resourcesRoot, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
-      path.join(resourcesRoot, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-      path.join(resourcesRoot, 'dist/standalone/mcp-stdio-server.js'),
-      path.join(resourcesRoot, 'app/dist/standalone/mcp-stdio-server.js'),
-      path.join(resourcesRoot, 'app.asar/dist/standalone/mcp-stdio-server.js'),
-      path.join(resourcesRoot, 'app.asar.unpacked/dist/standalone/mcp-stdio-server.js'),
-      path.join(
-        resourcesRoot,
-        'app.asar.unpacked/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
-      ),
-      path.join(resourcesRoot, '../Resources/app.asar/dist/standalone/mcp-stdio-server.js'),
-      path.join(
-        resourcesRoot,
-        '../Resources/app.asar.unpacked/dist/standalone/mcp-stdio-server.js'
-      ),
-      path.join(
-        resourcesRoot,
-        '../Resources/app.asar.unpacked/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
-      ),
-    ]
-      .map(candidate => path.resolve(candidate))
-      .filter((candidate, index, array) => array.indexOf(candidate) === index);
-
-    if (runtimeMode === 'development') {
-      candidateSources.push(
-        path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
-        path.resolve(
-          'packages/desktop-app/dist-electron/desktop-app/standalone/mcp-stdio-server.js'
-        ),
-        path.resolve('api/dist/standalone/mcp-stdio-server.js')
-      );
-    }
+    const candidateSources = PathManager.getBundledResourceCandidates([
+      'dist-electron',
+      'desktop-app',
+      'standalone',
+      'mcp-stdio-server.js',
+    ]);
 
     const sourcePath = candidateSources.find(candidate => fs.existsSync(candidate));
     if (!sourcePath) {
@@ -908,6 +880,29 @@ const ensureMcpStandaloneServerStaged = () => {
     const targetUtilsDir = path.join(runtimeDesktopDir, 'utils');
     const stagedShimPath = path.join(runtimeDir, 'mcp-stdio-server.js');
     const stagedExecutablePath = path.join(targetStandaloneDir, 'mcp-stdio-server.js');
+
+    const stageRuntimeHelper = (
+      filename: string,
+      relativeSources: Array<string | string[]>
+    ): void => {
+      try {
+        const helperCandidates = PathManager.getBundledResourceCandidates(relativeSources);
+        const helperSource = helperCandidates.find(candidate => fs.existsSync(candidate));
+        if (!helperSource) {
+          console.warn(
+            `⚠️ [Runtime] Could not locate ${filename} to stage into user data directory`
+          );
+          return;
+        }
+        const helperTargetDir = path.join(runtimeDir, 'dist-electron', 'runtime');
+        fs.mkdirSync(helperTargetDir, { recursive: true });
+        const helperTargetPath = path.join(helperTargetDir, filename);
+        fs.copyFileSync(helperSource, helperTargetPath);
+        console.log(`✅ [Runtime] Staged ${filename} to ${helperTargetPath}`);
+      } catch (helperError) {
+        console.warn(`⚠️ [Runtime] Failed to stage ${filename}:`, helperError);
+      }
+    };
 
     fs.mkdirSync(runtimeDesktopDir, { recursive: true });
 
@@ -931,6 +926,12 @@ const ensureMcpStandaloneServerStaged = () => {
     fs.writeFileSync(stagedShimPath, shimContent, { mode: 0o755 });
 
     console.log(`✅ [Runtime] Staged MCP standalone server to ${stagedExecutablePath}`);
+    stageRuntimeHelper('remote-tunnel-proxy.js', [
+      ['dist-electron', 'runtime', 'remote-tunnel-proxy.js'],
+    ]);
+    stageRuntimeHelper('remote-access-gateway.js', [
+      ['dist-electron', 'runtime', 'remote-access-gateway.js'],
+    ]);
   } catch (error) {
     console.warn(
       '⚠️ [Runtime] Failed to stage MCP standalone server in user data directory:',

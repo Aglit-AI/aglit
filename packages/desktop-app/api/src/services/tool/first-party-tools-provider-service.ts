@@ -173,10 +173,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         browserStreamLabel: (tool as any).browserStreamLabel,
         requiresAuth: tool.requiresAuth ?? provider.requiresAuth,
         categories,
-        metadata: {
-          ...(tool.metadata ?? {}),
-          firstPartyProvider: providerKey,
-        },
         execute: async (args: Record<string, any>, context: ToolExecutionContext) => {
           let finalArgs = args;
 
@@ -379,7 +375,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     const categories = new Set<string>();
 
     if (Array.isArray(tool.categories)) {
-      tool.categories.forEach(category => {
+      tool.categories.forEach((category: unknown) => {
         if (typeof category === 'string' && category.trim()) {
           categories.add(category.trim());
         }

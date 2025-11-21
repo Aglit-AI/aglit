@@ -14,7 +14,7 @@ const LOGS_DIR = path.join(__dirname, '..', 'logs');
 
 function findLogFiles() {
   if (!fs.existsSync(LOGS_DIR)) {
-    console.log('❌ No logs directory found. Run npm run dev first to generate logs.');
+    console.log('❌ No logs directory found. Run pnpm run dev first to generate logs.');
     return [];
   }
 
@@ -120,7 +120,7 @@ function listLogs() {
   const logFiles = findLogFiles();
 
   if (logFiles.length === 0) {
-    console.log('❌ No log files found. Run npm run dev first to generate logs.');
+    console.log('❌ No log files found. Run pnpm run dev first to generate logs.');
     return;
   }
 

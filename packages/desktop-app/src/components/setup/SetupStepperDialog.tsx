@@ -650,7 +650,7 @@ function ProviderStep({
   }, [activeProvider, allProviderCards, currentPage, providersPerPage]);
 
   return (
-    <div className="flex flex-col w-full h-full">
+    <div className="flex h-full min-h-0 w-full flex-col">
       <header className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-semibold text-blue-100">Choose your AI provider</h3>
@@ -672,10 +672,10 @@ function ProviderStep({
       </header>
 
       {/* Two-column layout stays side-by-side even at narrow widths */}
-      <div className="grid grid-cols-[minmax(260px,1fr)_minmax(360px,2fr)] gap-6 flex-grow pt-2">
+      <div className="grid flex-1 min-h-0 grid-cols-[minmax(260px,1fr)_minmax(360px,2fr)] gap-6 pt-2">
         {/* Left column: Provider selection and model */}
-        <div className="flex flex-col space-y-4">
-          <div className="space-y-3">
+        <div className="flex min-h-0 flex-col space-y-4">
+          <div className="space-y-3 overflow-y-auto pr-1 flex-1 min-h-0">
             <div className="grid grid-cols-1 gap-2">
               {allProviderCards.map(card => {
                 const isSelected = activeProvider === card.id;
@@ -731,8 +731,8 @@ function ProviderStep({
         </div>
 
         {/* Right column: Terminal */}
-        <div className="flex flex-col">
-          {providerSelection && <div className="flex-grow">{terminal}</div>}
+        <div className="flex min-h-0 flex-col overflow-hidden">
+          {providerSelection && <div className="flex flex-1 min-h-0">{terminal}</div>}
         </div>
       </div>
     </div>
@@ -752,8 +752,8 @@ function DependencyStep({ status, terminal, onRefresh, errorMessage }: Dependenc
   const allDependencies = status?.dependencies ?? [];
 
   return (
-    <div className="space-y-4">
-      <header className="flex items-center justify-between gap-3">
+    <div className="flex h-full min-h-0 flex-col space-y-4">
+      <header className="flex items-center justify-between gap-3 shrink-0">
         <div className="space-y-1">
           <h3 className="text-sm font-semibold text-blue-100">Install dependencies</h3>
           <p className="text-xs text-blue-200/70">
@@ -764,9 +764,9 @@ function DependencyStep({ status, terminal, onRefresh, errorMessage }: Dependenc
         <DependencySummary summary={status?.summary} />
       </header>
 
-      <div className="grid grid-cols-[minmax(240px,1fr)_minmax(360px,2fr)] gap-6">
-        <div className="space-y-3">
-          <div className="space-y-3 rounded-lg border border-blue-400/20 bg-slate-900/50 max-h-[360px] overflow-y-auto pr-2">
+      <div className="grid flex-1 min-h-0 grid-cols-[minmax(240px,1fr)_minmax(360px,2fr)] gap-6">
+        <div className="flex min-h-0 flex-col space-y-3">
+          <div className="space-y-3 rounded-lg border border-blue-400/20 bg-slate-900/50 max-h-[360px] overflow-y-auto pr-2 flex-1 min-h-0">
             <DependencyTable title="Required" items={requiredDependencies} highlightRequired />
             {optionalDependencies.length > 0 && (
               <DependencyTable title="Recommended" items={optionalDependencies} />
@@ -778,7 +778,7 @@ function DependencyStep({ status, terminal, onRefresh, errorMessage }: Dependenc
               </div>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => void onRefresh()}
@@ -794,7 +794,9 @@ function DependencyStep({ status, terminal, onRefresh, errorMessage }: Dependenc
             )}
           </div>
         </div>
-        <div className="flex flex-col">{terminal}</div>
+        <div className="flex min-h-0 flex-col overflow-hidden">
+          <div className="flex flex-1 min-h-0">{terminal}</div>
+        </div>
       </div>
     </div>
   );

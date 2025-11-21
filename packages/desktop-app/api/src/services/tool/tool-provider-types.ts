@@ -9,6 +9,7 @@ export type ProviderTool = MCPTool & {
   providerId: string;
   providerName: string;
   providerType: string;
+  normalizedName?: string;
   /** Normalized tool name (lowercase alphanumeric)./
   name?: string;
   /** Human friendly display name */
@@ -62,8 +63,8 @@ const normalizeValue = (value: string): string => {
   const normalized = value
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '_')
-    .replace(/_+/g, '_')  // Replace multiple underscores with single
-    .replace(/^_|_$/g, '');  // Remove leading/trailing underscores
+    .replace(/_+/g, '_') // Replace multiple underscores with single
+    .replace(/^_|_$/g, ''); // Remove leading/trailing underscores
 
   if (!normalized.length) {
     throw new Error('Tool names must include at least one alphanumeric character.');
@@ -77,16 +78,16 @@ const normalizeValue = (value: string): string => {
  * Provider IDs cannot contain underscores or hyphens to ensure clean separation in tool IDs.
  */
 export const normalizeProviderId = (providerId: string): string => {
-  const normalized = providerId
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');  // Remove all non-alphanumeric characters
+  const normalized = providerId.toLowerCase().replace(/[^a-z0-9]/g, ''); // Remove all non-alphanumeric characters
 
   if (!normalized.length) {
     throw new Error('Provider IDs must include at least one alphanumeric character.');
   }
 
   if (!PROVIDER_ID_PATTERN.test(normalized)) {
-    throw new Error('Provider IDs must only contain lowercase alphanumeric characters (no underscores or hyphens).');
+    throw new Error(
+      'Provider IDs must only contain lowercase alphanumeric characters (no underscores or hyphens).'
+    );
   }
 
   return normalized;
@@ -104,7 +105,11 @@ export const normalizeToolName = (name: string): string => normalizeValue(name);
  * @param normalizedName - The normalized tool name
  * @param firstPartyProviderId - Optional: For first-party tools, the actual provider name (not '1p')
  */
-export const buildToolId = (providerId: string, normalizedName: string, firstPartyProviderId?: string): string => {
+export const buildToolId = (
+  providerId: string,
+  normalizedName: string,
+  firstPartyProviderId?: string
+): string => {
   if (!NORMALIZED_PATTERN.test(normalizedName)) {
     throw new Error('Normalized tool names may only contain lowercase alphanumeric characters.');
   }
@@ -114,7 +119,9 @@ export const buildToolId = (providerId: string, normalizedName: string, firstPar
   // Detect provider type and use appropriate prefix
   if (normalizedProvider === '1p') {
     if (!firstPartyProviderId) {
-      throw new Error('First-party tools must include a provider ID (e.g., browser, apple, system)');
+      throw new Error(
+        'First-party tools must include a provider ID (e.g., browser, apple, system)'
+      );
     }
     const normalizedFirstPartyProvider = normalizeProviderId(firstPartyProviderId);
     return `1p_${normalizedFirstPartyProvider}_${normalizedName}`;
@@ -122,7 +129,9 @@ export const buildToolId = (providerId: string, normalizedName: string, firstPar
     return `local_${normalizedName}`;
   } else {
     // Third-party MCP tools: extract clean provider name from mcp__ prefix if present
-    const cleanProvider = normalizedProvider.startsWith('mcp') ? normalizedProvider.substring(3) : normalizedProvider;
+    const cleanProvider = normalizedProvider.startsWith('mcp')
+      ? normalizedProvider.substring(3)
+      : normalizedProvider;
     return `3p_${cleanProvider}_${normalizedName}`;
   }
 };
@@ -135,7 +144,9 @@ export const buildToolId = (providerId: string, normalizedName: string, firstPar
  *   - providerId is always '1p' (the unified first-party provider)
  *   - originalId contains the actual provider name (apple, browser, system, etc.) for routing
  */
-export const parseToolId = (toolId: string): {
+export const parseToolId = (
+  toolId: string
+): {
   prefix: '1p' | 'local' | '3p';
   providerId: string;
   toolName: string;
@@ -145,15 +156,17 @@ export const parseToolId = (toolId: string): {
     // Format: 1p_<provider_id>_<tool_name>
     const parts = toolId.substring(3).split('_');
     if (parts.length < 2) {
-      throw new Error(`Invalid 1p tool ID format: ${toolId}. Expected format: 1p_<provider_id>_<tool_name>`);
+      throw new Error(
+        `Invalid 1p tool ID format: ${toolId}. Expected format: 1p_<provider_id>_<tool_name>`
+      );
     }
-    const actualProvider = parts[0];  // e.g., 'apple', 'browser', 'system'
+    const actualProvider = parts[0]; // e.g., 'apple', 'browser', 'system'
     const toolName = parts.slice(1).join('_');
     return {
       prefix: '1p',
-      providerId: '1p',  // All first-party tools use the unified '1p' provider
+      providerId: '1p', // All first-party tools use the unified '1p' provider
       toolName,
-      originalId: actualProvider  // Store actual provider name for routing within first-party service
+      originalId: actualProvider, // Store actual provider name for routing within first-party service
     };
   } else if (toolId.startsWith('local_')) {
     const toolName = toolId.substring(6);
@@ -161,7 +174,7 @@ export const parseToolId = (toolId: string): {
       prefix: 'local',
       providerId: 'local',
       toolName,
-      originalId: 'local'
+      originalId: 'local',
     };
   } else if (toolId.startsWith('3p_')) {
     // Format: 3p_<provider>_<tool_name>
@@ -175,7 +188,7 @@ export const parseToolId = (toolId: string): {
       prefix: '3p',
       providerId: `3p_${providerId}`,
       toolName,
-      originalId: `3p_${providerId}`
+      originalId: `3p_${providerId}`,
     };
   }
 
@@ -228,6 +241,11 @@ export type ProviderDescriptor = {
 export interface ToolProviderAdapter {
   getProviderDescriptors(): Promise<ProviderDescriptor[]>;
   listTools(): Promise<ProviderTool[]>;
-  executeTool(providerId: string, toolName: string, args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult>;
+  executeTool(
+    providerId: string,
+    toolName: string,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult>;
   getOAuthProviderIdForTool?(toolName: string): string | undefined;
 }

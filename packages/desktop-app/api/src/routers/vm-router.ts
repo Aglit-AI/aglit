@@ -68,8 +68,8 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           const message = distribution
             ? distribution.bundleCopied
               ? 'Latest packaged build and user data copied to the shared folder.'
-              : 'User data synced to the shared folder. No packaged desktop bundle was found; run `npm run package` to generate it if needed.'
-            : 'No packaged build or user data found to sync. Add assets to ~/.aglit-ai or run `npm run package`, then try again.';
+              : 'User data synced to the shared folder. No packaged desktop bundle was found; run `pnpm run package` to generate it if needed.'
+            : 'No packaged build or user data found to sync. Add assets to ~/.aglit-ai or run `pnpm run package`, then try again.';
           let sharedFolderConfigured = false;
           let vmFound = false;
           let poweredOn = false;
@@ -83,7 +83,9 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               await vmService.setupSharedFolder(vmInstance.id);
               sharedFolderConfigured = true;
             } else {
-              console.info('[VM Sync] Dedicated VM not found; bringing UTM to the front for manual setup.');
+              console.info(
+                '[VM Sync] Dedicated VM not found; bringing UTM to the front for manual setup.'
+              );
               try {
                 await vmService.openUTMApp();
               } catch (openError) {
@@ -99,7 +101,10 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               await vmService.startVM(vmInstance.id, 'gui');
               poweredOn = true;
             } catch (startError) {
-              console.warn('[VM Sync] Unable to restart VM after configuring shared folder:', startError);
+              console.warn(
+                '[VM Sync] Unable to restart VM after configuring shared folder:',
+                startError
+              );
             }
           }
 
@@ -157,7 +162,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           if (!installStatus.isInstalled && installStatus.canAutoInstall) {
             console.log('🔄 UTM not found, installing automatically during VM creation...');
 
-            const installResult = await VirtualBoxInstaller.installVirtualBox((progress) => {
+            const installResult = await VirtualBoxInstaller.installVirtualBox(progress => {
               console.log(`[UTM Install] ${progress.stage}: ${progress.message}`);
             });
 
@@ -165,7 +170,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               return res.status(500).json({
                 success: false,
                 error: `Failed to install VM runtime: ${installResult.error}`,
-                installationRequired: true
+                installationRequired: true,
               });
             }
 
@@ -173,9 +178,10 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           } else if (!installStatus.isInstalled && !installStatus.canAutoInstall) {
             return res.status(500).json({
               success: false,
-              error: 'VM runtime (UTM) is required but cannot be installed automatically. Please install UTM manually and try again.',
+              error:
+                'VM runtime (UTM) is required but cannot be installed automatically. Please install UTM manually and try again.',
               installationRequired: true,
-              downloadUrl: installStatus.downloadUrl
+              downloadUrl: installStatus.downloadUrl,
             });
           }
 
@@ -230,7 +236,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           if (!installStatus.isInstalled && installStatus.canAutoInstall) {
             console.log('🔄 UTM not found, installing automatically during VM start...');
 
-            const installResult = await VirtualBoxInstaller.installVirtualBox((progress) => {
+            const installResult = await VirtualBoxInstaller.installVirtualBox(progress => {
               console.log(`[UTM Install] ${progress.stage}: ${progress.message}`);
             });
 
@@ -238,7 +244,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               return res.status(500).json({
                 success: false,
                 error: `Failed to install VM runtime: ${installResult.error}`,
-                installationRequired: true
+                installationRequired: true,
               });
             }
 
@@ -246,9 +252,10 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           } else if (!installStatus.isInstalled && !installStatus.canAutoInstall) {
             return res.status(500).json({
               success: false,
-              error: 'VM runtime (UTM) is required but cannot be installed automatically. Please install UTM manually and try again.',
+              error:
+                'VM runtime (UTM) is required but cannot be installed automatically. Please install UTM manually and try again.',
               installationRequired: true,
-              downloadUrl: installStatus.downloadUrl
+              downloadUrl: installStatus.downloadUrl,
             });
           }
 
@@ -418,7 +425,8 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           const windowsTemplateHint = isAppleSilicon ? '"Windows"' : '"PC"';
           const linuxTemplateHint = isAppleSilicon ? '"Linux"' : '"Other" -> "Linux"';
 
-          let sharedFolderInfo: Awaited<ReturnType<VMService['prepareDistributionArtifacts']>> = null;
+          let sharedFolderInfo: Awaited<ReturnType<VMService['prepareDistributionArtifacts']>> =
+            null;
           let sharedFolderPath: string | null = null;
           try {
             sharedFolderInfo = await vmService.prepareDistributionArtifacts();
@@ -430,7 +438,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           const sharedFolderInstruction = sharedFolderPath
             ? sharedFolderInfo?.bundleCopied
               ? 'The latest Aglit builds are copied to ~/.aglit-ai/vm-distribution on the host and appear in the VM at ~/aglit-ai via the "aglit-ai" shared folder.'
-              : 'User data has been copied to ~/.aglit-ai/vm-distribution on the host. Install a packaged desktop bundle with `npm run package` if you need it inside the VM.'
+              : 'User data has been copied to ~/.aglit-ai/vm-distribution on the host. Install a packaged desktop bundle with `pnpm run package` if you need it inside the VM.'
             : undefined;
 
           const instructionsFor = (target: VMOSType): string[] => {
@@ -483,7 +491,8 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               return res.json({
                 success: false,
                 needsSetup: true,
-                message: 'macOS virtual machines require an Apple Silicon (ARM64) Mac. Please choose Windows or Linux, or run this on an Apple Silicon host.',
+                message:
+                  'macOS virtual machines require an Apple Silicon (ARM64) Mac. Please choose Windows or Linux, or run this on an Apple Silicon host.',
                 instructions: instructionsFor(osType),
                 data: {
                   vmName: macVmName,
@@ -496,11 +505,14 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
 
             const virtualizationSupported = await vmService.isMacVirtualizationSupported();
             if (!virtualizationSupported) {
-              console.warn('[VM Launch] macOS hypervisor support check failed (hv_support=0 or unavailable)');
+              console.warn(
+                '[VM Launch] macOS hypervisor support check failed (hv_support=0 or unavailable)'
+              );
               return res.json({
                 success: false,
                 needsSetup: true,
-                message: 'macOS virtualization is currently disabled on this Mac. Enable virtualisation by going to System Settings → Privacy & Security → Developer Tools and turning on “Allow virtualization”, then reboot before trying again.',
+                message:
+                  'macOS virtualization is currently disabled on this Mac. Enable virtualisation by going to System Settings → Privacy & Security → Developer Tools and turning on “Allow virtualization”, then reboot before trying again.',
                 instructions: instructionsFor(osType),
                 data: {
                   vmName: macVmName,
@@ -513,11 +525,14 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
 
             const virtualizationPermission = await vmService.isMacVirtualizationPermissionEnabled();
             if (virtualizationPermission === false) {
-              console.warn('[VM Launch] macOS virtualization permission explicitly disabled (AllowVirtualization defaults value = 0)');
+              console.warn(
+                '[VM Launch] macOS virtualization permission explicitly disabled (AllowVirtualization defaults value = 0)'
+              );
               return res.json({
                 success: false,
                 needsSetup: true,
-                message: 'macOS virtualization permission is disabled. Open System Settings → Privacy & Security → Developer Tools, enable “Allow virtualization”, then reboot and try again.',
+                message:
+                  'macOS virtualization permission is disabled. Open System Settings → Privacy & Security → Developer Tools, enable “Allow virtualization”, then reboot and try again.',
                 instructions: instructionsFor(osType),
                 data: {
                   vmName: macVmName,
@@ -528,13 +543,14 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               });
             }
             if (virtualizationPermission === undefined) {
-              console.info('[VM Launch] Virtualization permission toggle not detected; proceeding (may not be required on this macOS version)');
+              console.info(
+                '[VM Launch] Virtualization permission toggle not detected; proceeding (may not be required on this macOS version)'
+              );
             }
 
             // Step 1: Get or create dedicated VM (prompts user for manual creation if missing)
-            let vmResult: Awaited<
-              ReturnType<typeof vmService.getOrCreateDedicatedVM>
-            > | null = null;
+            let vmResult: Awaited<ReturnType<typeof vmService.getOrCreateDedicatedVM>> | null =
+              null;
             try {
               vmResult = await vmService.getOrCreateDedicatedVM();
             } catch (creationError: any) {
@@ -542,7 +558,9 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
                 return res.json({
                   success: false,
                   needsSetup: true,
-                  message: creationError.message || 'Create the "aglit-ai-mac" VM in UTM using Virtualize → macOS, then press Launch again.',
+                  message:
+                    creationError.message ||
+                    'Create the "aglit-ai-mac" VM in UTM using Virtualize → macOS, then press Launch again.',
                   instructions: instructionsFor(osType),
                   data: {
                     vmName: creationError?.vmName || macVmName,
@@ -618,11 +636,15 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
                 const message = String(startError?.message || '').toLowerCase();
                 if (message.includes('cannot run on the current host machine')) {
                   const hvSupported = await vmService.isMacVirtualizationSupported();
-                  const virtualizationPermission = await vmService.isMacVirtualizationPermissionEnabled();
-                  console.warn('[VM Launch] UTM reported host incompatibility when starting macOS VM', {
-                    hvSupported,
-                    virtualizationPermission,
-                  });
+                  const virtualizationPermission =
+                    await vmService.isMacVirtualizationPermissionEnabled();
+                  console.warn(
+                    '[VM Launch] UTM reported host incompatibility when starting macOS VM',
+                    {
+                      hvSupported,
+                      virtualizationPermission,
+                    }
+                  );
                   return res.json({
                     success: false,
                     needsSetup: true,
@@ -701,7 +723,10 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             try {
               await vmService.setupSharedFolder(vm.id);
             } catch (shareError) {
-              console.warn(`[VM Launch] Failed to configure shared folder for ${vm.name}:`, shareError);
+              console.warn(
+                `[VM Launch] Failed to configure shared folder for ${vm.name}:`,
+                shareError
+              );
             }
           }
 
@@ -757,7 +782,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           return res.status(500).json({
             success: false,
             error: error.message || 'Failed to launch VM',
-            details: error.stack
+            details: error.stack,
           });
         }
       },
@@ -781,12 +806,14 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           const sanitizedVmIP =
             typeof vmIP === 'string' && vmIP.trim().length > 0 ? vmIP.trim() : undefined;
           const sanitizedUsername =
-            typeof username === 'string' && username.trim().length > 0 ? username.trim() : undefined;
+            typeof username === 'string' && username.trim().length > 0
+              ? username.trim()
+              : undefined;
 
           if (!sanitizedVmIP || !sanitizedUsername) {
             return res.status(400).json({
               success: false,
-              error: 'VM IP address and username are required'
+              error: 'VM IP address and username are required',
             });
           }
 
@@ -805,7 +832,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           );
           res.json({
             success: true,
-            message: 'VM setup complete with bundled app and autostart configured'
+            message: 'VM setup complete with bundled app and autostart configured',
           });
         } catch (error: any) {
           res.status(500).json({ success: false, error: error.message });
@@ -822,8 +849,8 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             success: true,
             data: {
               found: bundledApp !== null,
-              path: bundledApp
-            }
+              path: bundledApp,
+            },
           });
         } catch (error: any) {
           res.status(500).json({ success: false, error: error.message });
@@ -843,7 +870,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           if (!username || !password) {
             return res.status(400).json({
               success: false,
-              error: 'Guest username and password are required'
+              error: 'Guest username and password are required',
             });
           }
 
@@ -867,7 +894,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           if (!username || !password || !command) {
             return res.status(400).json({
               success: false,
-              error: 'Username, password, and command are required'
+              error: 'Username, password, and command are required',
             });
           }
 
@@ -889,7 +916,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           if (!username || !password || !hostPath || !guestPath) {
             return res.status(400).json({
               success: false,
-              error: 'Username, password, hostPath, and guestPath are required'
+              error: 'Username, password, hostPath, and guestPath are required',
             });
           }
 
@@ -911,7 +938,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           if (!username || !password || !guestPath || !hostPath) {
             return res.status(400).json({
               success: false,
-              error: 'Username, password, guestPath, and hostPath are required'
+              error: 'Username, password, guestPath, and hostPath are required',
             });
           }
 
@@ -921,7 +948,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           res.status(500).json({ success: false, error: error.message });
         }
       },
-    }
+    },
   ]);
 
   return baseRouter.getRouter();
@@ -932,7 +959,7 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
   const { vmProfileService } = deps || createVMRouterDependencies();
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'vm-profiles'
+    prefix: 'vm-profiles',
   });
 
   baseRouter.registerRoutes([
@@ -961,7 +988,7 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
             return res.status(400).json({
               success: false,
               error: 'Validation failed',
-              details: validationErrors
+              details: validationErrors,
             });
           }
 
@@ -1067,7 +1094,7 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
           res.status(500).json({ success: false, error: error.message });
         }
       },
-    }
+    },
   ]);
 
   return baseRouter.getRouter();
@@ -1077,7 +1104,7 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
 export function createVMInstallationRouter(config?: BaseRouterConfig) {
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'vm-installation'
+    prefix: 'vm-installation',
   });
 
   baseRouter.registerRoutes([
@@ -1104,7 +1131,7 @@ export function createVMInstallationRouter(config?: BaseRouterConfig) {
             return res.json({
               success: true,
               message: `VirtualBox ${status.version} is already installed`,
-              alreadyInstalled: true
+              alreadyInstalled: true,
             });
           }
 
@@ -1114,7 +1141,7 @@ export function createVMInstallationRouter(config?: BaseRouterConfig) {
               success: false,
               error: 'Auto-installation not supported on this platform',
               manualInstallRequired: true,
-              downloadUrl: status.downloadUrl
+              downloadUrl: status.downloadUrl,
             });
           }
 
@@ -1122,30 +1149,34 @@ export function createVMInstallationRouter(config?: BaseRouterConfig) {
           res.writeHead(200, {
             'Content-Type': 'text/event-stream',
             'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive',
+            Connection: 'keep-alive',
             'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Headers': 'Cache-Control'
+            'Access-Control-Allow-Headers': 'Cache-Control',
           });
 
           // Install with progress updates
-          const result = await VirtualBoxInstaller.installVirtualBox((progress) => {
+          const result = await VirtualBoxInstaller.installVirtualBox(progress => {
             res.write(`data: ${JSON.stringify(progress)}\n\n`);
           });
 
           // Send final result
-          res.write(`data: ${JSON.stringify({
-            stage: result.success ? 'complete' : 'error',
-            message: result.success ? 'Installation completed successfully' : 'Installation failed',
-            error: result.error,
-            success: result.success
-          })}\n\n`);
+          res.write(
+            `data: ${JSON.stringify({
+              stage: result.success ? 'complete' : 'error',
+              message: result.success
+                ? 'Installation completed successfully'
+                : 'Installation failed',
+              error: result.error,
+              success: result.success,
+            })}\n\n`
+          );
 
           res.end();
         } catch (error: any) {
           res.status(500).json({ success: false, error: error.message });
         }
       },
-    }
+    },
   ]);
 
   return baseRouter.getRouter();

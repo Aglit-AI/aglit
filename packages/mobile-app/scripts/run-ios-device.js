@@ -66,7 +66,7 @@ const NODE_MAX_EXCLUSIVE = 21;
 if (!Number.isFinite(NODE_MAJOR) || NODE_MAJOR < NODE_MIN || NODE_MAJOR >= NODE_MAX_EXCLUSIVE) {
   console.error(
     `[mobile-app] Unsupported Node version detected (${NODE_VERSION}). Please run ` +
-      '`nvm use` (the workspace pins Node 20.16.0) before running `npm run ios:device`.'
+      '`nvm use` (the workspace pins Node 20.16.0) before running `pnpm run ios:device`.'
   );
   process.exit(1);
 }
@@ -225,17 +225,18 @@ async function resolveTargetDevice() {
         const readline = require('readline');
         const rl = readline.createInterface({
           input: process.stdin,
-          output: process.stdout
+          output: process.stdout,
         });
 
-        return new Promise((resolve) => {
-          rl.question(`[mobile-app] Select device (1-${iosDevices.length}): `, (answer) => {
+        return new Promise(resolve => {
+          rl.question(`[mobile-app] Select device (1-${iosDevices.length}): `, answer => {
             rl.close();
             const index = parseInt(answer) - 1;
             if (index >= 0 && index < iosDevices.length) {
               const device = iosDevices[index];
               const udid = device.hardwareProperties?.udid ?? device.identifier;
-              const name = device.deviceProperties?.name ?? device.hardwareProperties?.marketingName;
+              const name =
+                device.deviceProperties?.name ?? device.hardwareProperties?.marketingName;
               console.log(`[mobile-app] Targeting iOS device ${name ?? 'unknown'} (${udid}).`);
               resolve(`id=${udid}`);
             } else {

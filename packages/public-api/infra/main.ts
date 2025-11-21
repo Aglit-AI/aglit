@@ -24,7 +24,7 @@ function resolveWorkerAsset(relativePath: string): string {
   const absPath = path.resolve(__dirname, '..', 'dist', 'bundle', relativePath);
   if (!fs.existsSync(absPath)) {
     throw new Error(
-      `Expected worker bundle at ${absPath}. Run "npm run build" in packages/public-api before deploying.`
+      `Expected worker bundle at ${absPath}. Run "pnpm run build" in packages/public-api before deploying.`
     );
   }
   return absPath;

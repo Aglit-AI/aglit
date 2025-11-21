@@ -5,7 +5,7 @@
 To deploy the public API workers to Cloudflare:
 
 ```bash
-npm run deploy
+pnpm run deploy
 ```
 
 This will:
@@ -17,7 +17,7 @@ This will:
 
 ### Hybrid Deployment (Default)
 
-The default `npm run deploy` uses a hybrid approach that works around Cloudflare Terraform provider bugs:
+The default `pnpm run deploy` uses a hybrid approach that works around Cloudflare Terraform provider bugs:
 
 1. **Workers**: Deployed using Wrangler CLI (reliable, no provider bugs)
 2. **Routes**: Managed by Wrangler configuration files (in `wrangler.toml` files)
@@ -34,7 +34,7 @@ You can also deploy directly with Wrangler:
 
 ```bash
 # Deploy both workers
-npm run deploy:wrangler
+pnpm run deploy:wrangler
 
 # Or deploy individually
 wrangler deploy
@@ -74,7 +74,7 @@ Make sure these environment variables are set (via `.env.local` or environment):
 This is a known Cloudflare provider bug. Use Wrangler instead:
 
 ```bash
-npm run deploy:wrangler
+pnpm run deploy:wrangler
 ```
 
 ### Workers not updating after deployment

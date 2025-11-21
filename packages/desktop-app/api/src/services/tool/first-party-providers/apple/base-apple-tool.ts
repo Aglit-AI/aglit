@@ -62,22 +62,30 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
           // Check for errors in stderr (app not found, etc.)
           if (stderr && stderr.trim()) {
             const stderrLower = stderr.toLowerCase();
-            if (stderrLower.includes('unable to find application') ||
-                stderrLower.includes('does not exist') ||
-                stderrLower.includes('no such file')) {
+            if (
+              stderrLower.includes('unable to find application') ||
+              stderrLower.includes('does not exist') ||
+              stderrLower.includes('no such file')
+            ) {
               console.error(`❌ [${this.name}] Application not found: ${bundleId}`);
-              throw new Error(`The application "${bundleId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`);
+              throw new Error(
+                `The application "${bundleId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`
+              );
             }
             console.warn(`⚠️ [${this.name}] Warning from 'open' command:`, stderr);
           }
         } catch (openError: any) {
           // Check if this is an "app not found" error
           const errorMsg = openError.message || String(openError);
-          if (errorMsg.toLowerCase().includes('unable to find application') ||
-              errorMsg.toLowerCase().includes('does not exist') ||
-              errorMsg.toLowerCase().includes('no such file')) {
+          if (
+            errorMsg.toLowerCase().includes('unable to find application') ||
+            errorMsg.toLowerCase().includes('does not exist') ||
+            errorMsg.toLowerCase().includes('no such file')
+          ) {
             console.error(`❌ [${this.name}] Application not found: ${bundleId}`);
-            throw new Error(`The application "${bundleId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`);
+            throw new Error(
+              `The application "${bundleId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`
+            );
           }
           // Re-throw other errors
           throw openError;
@@ -86,21 +94,29 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
         // Poll for app to be running (with timeout)
         const maxAttempts = 20; // 10 seconds max
         const pollInterval = 500; // Check every 500ms
-        console.log(`⏳ [${this.name}] Polling for app startup (max ${maxAttempts * pollInterval}ms)...`);
+        console.log(
+          `⏳ [${this.name}] Polling for app startup (max ${maxAttempts * pollInterval}ms)...`
+        );
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           await new Promise(resolve => setTimeout(resolve, pollInterval));
           const isNowRunning = await this.checkAppRunningByBundleId(bundleId);
 
-          console.log(`🔄 [${this.name}] Poll attempt ${attempt + 1}/${maxAttempts}: ${isNowRunning ? 'RUNNING' : 'not running'}`);
+          console.log(
+            `🔄 [${this.name}] Poll attempt ${attempt + 1}/${maxAttempts}: ${isNowRunning ? 'RUNNING' : 'not running'}`
+          );
 
           if (isNowRunning) {
-            console.log(`✅ [${this.name}] ${bundleId} is now running (took ${(attempt + 1) * pollInterval}ms)`);
+            console.log(
+              `✅ [${this.name}] ${bundleId} is now running (took ${(attempt + 1) * pollInterval}ms)`
+            );
             return;
           }
         }
 
-        console.warn(`⚠️ [${this.name}] ${bundleId} did not start within ${maxAttempts * pollInterval}ms timeout period`);
+        console.warn(
+          `⚠️ [${this.name}] ${bundleId} did not start within ${maxAttempts * pollInterval}ms timeout period`
+        );
         // Note: We don't throw here because the app might be starting but not fully initialized
         // The actual AppleScript execution will fail with a clearer error if the app isn't ready
       } else {
@@ -164,7 +180,10 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
       // Execute the script using osascript
       const command = `osascript -e ${this.escapeForShell(context.script)}`;
       console.log(`⚙️ [${this.name}] Executing osascript with timeout ${timeout}ms...`);
-      console.log(`📝 [${this.name}] Script content (first 200 chars):`, context.script.substring(0, 200));
+      console.log(
+        `📝 [${this.name}] Script content (first 200 chars):`,
+        context.script.substring(0, 200)
+      );
 
       const executionPromise = execAsync(command);
       const timeoutPromise = new Promise<never>((_, reject) =>
@@ -174,9 +193,10 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
         }, timeout)
       );
 
-      const { stdout, stderr } = timeout > 0
-        ? await Promise.race([executionPromise, timeoutPromise])
-        : await executionPromise;
+      const { stdout, stderr } =
+        timeout > 0
+          ? await Promise.race([executionPromise, timeoutPromise])
+          : await executionPromise;
 
       const executionTime = Date.now() - startTime;
       console.log(`⏱️ [${this.name}] Script execution completed in ${executionTime}ms`);
@@ -187,15 +207,16 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
 
       // Parse result based on expected return type
       const output = this.parseScriptOutput(stdout, context.returnType);
-      console.log(`✅ [${this.name}] Script executed successfully, output length: ${output?.length ?? 0}`);
+      console.log(
+        `✅ [${this.name}] Script executed successfully, output length: ${output?.length ?? 0}`
+      );
 
       return {
         success: true,
         output,
         executionTime,
-        exitCode: 0
+        exitCode: 0,
       };
-
     } catch (error: any) {
       const executionTime = Date.now() - startTime;
 
@@ -215,7 +236,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
         success: false,
         error: errorMessage,
         executionTime,
-        exitCode: error.code || 1
+        exitCode: error.code || 1,
       };
     }
   }
@@ -244,12 +265,14 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
       { pattern: /\bchown\b/, description: 'chown' },
       { pattern: /\bcurl\b/, description: 'curl' },
       { pattern: /\bwget\b/, description: 'wget' },
-      { pattern: /\beval\b/, description: 'eval' }
+      { pattern: /\beval\b/, description: 'eval' },
     ];
 
     for (const { pattern, description } of dangerousPatterns) {
       if (pattern.test(normalizedScript)) {
-        throw new Error(`Security violation: Script contains restricted operation '${description}'`);
+        throw new Error(
+          `Security violation: Script contains restricted operation '${description}'`
+        );
       }
     }
 
@@ -302,19 +325,21 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
           throw new Error('Script did not return valid JSON');
         }
 
-      case 'boolean':
+      case 'boolean': {
         const lowerOutput = trimmedOutput.toLowerCase();
         if (lowerOutput === 'true' || lowerOutput === 'false') {
           return lowerOutput;
         }
         throw new Error('Script did not return a boolean value');
+      }
 
-      case 'number':
+      case 'number': {
         const numValue = parseFloat(trimmedOutput);
         if (!isNaN(numValue)) {
           return numValue.toString();
         }
         throw new Error('Script did not return a numeric value');
+      }
 
       case 'string':
       default:
@@ -330,40 +355,44 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     const errorPatterns = [
       {
         pattern: /not installed or could not be found/i,
-        message: error // Pass through our custom "app not found" error message
+        message: error, // Pass through our custom "app not found" error message
       },
       {
         pattern: /Application isn't running/i,
-        message: 'The target application is not running. Please open the application and try again.'
+        message:
+          'The target application is not running. Please open the application and try again.',
       },
       {
         pattern: /Can't get application|Application not found/i,
-        message: 'The target application could not be found or accessed. Please ensure the application is installed.'
+        message:
+          'The target application could not be found or accessed. Please ensure the application is installed.',
       },
       {
         pattern: /no list named|Can't get list|doesn't have any lists/i,
-        message: 'The specified list does not exist in the application. Please check the list name or create the list first.'
+        message:
+          'The specified list does not exist in the application. Please check the list name or create the list first.',
       },
       {
         pattern: /not set up|not configured|no accounts/i,
-        message: 'The application is not set up or configured. Please open the application and complete the initial setup.'
+        message:
+          'The application is not set up or configured. Please open the application and complete the initial setup.',
       },
       {
         pattern: /User canceled/i,
-        message: 'Operation was canceled by the user.'
+        message: 'Operation was canceled by the user.',
       },
       {
         pattern: /Permission denied|not authorized/i,
-        message: ERROR_MESSAGES.PERMISSION_DENIED
+        message: ERROR_MESSAGES.PERMISSION_DENIED,
       },
       {
         pattern: /Timeout/i,
-        message: ERROR_MESSAGES.TIMEOUT
+        message: ERROR_MESSAGES.TIMEOUT,
       },
       {
         pattern: /Syntax error/i,
-        message: ERROR_MESSAGES.INVALID_SCRIPT
-      }
+        message: ERROR_MESSAGES.INVALID_SCRIPT,
+      },
     ];
 
     for (const { pattern, message } of errorPatterns) {
@@ -381,13 +410,14 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
    */
   protected formatSuccessResult(message: string, data?: any): CallToolResult {
     return {
-      content: [{
-        type: 'text',
-        text: message,
-        mimeType: 'text/markdown'
-      }],
+      content: [
+        {
+          type: 'text',
+          text: message,
+        },
+      ],
       isError: false,
-      _meta: data ? { data } : undefined
+      _meta: data ? { data } : undefined,
     };
   }
 
@@ -396,13 +426,14 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
    */
   protected formatErrorResult(error: string, details?: any): CallToolResult {
     return {
-      content: [{
-        type: 'text',
-        text: `❌ **Error**: ${error}`,
-        mimeType: 'text/markdown'
-      }],
+      content: [
+        {
+          type: 'text',
+          text: `❌ **Error**: ${error}`,
+        },
+      ],
       isError: true,
-      _meta: details ? { error: details } : undefined
+      _meta: details ? { error: details } : undefined,
     };
   }
 
@@ -449,9 +480,11 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
     // Check if it's a reasonable contact name (letters, spaces, some punctuation)
     const namePattern = /^[a-zA-Z\s\-\.\']+$/;
 
-    if (!phonePattern.test(trimmedRecipient) &&
-        !emailPattern.test(trimmedRecipient) &&
-        !namePattern.test(trimmedRecipient)) {
+    if (
+      !phonePattern.test(trimmedRecipient) &&
+      !emailPattern.test(trimmedRecipient) &&
+      !namePattern.test(trimmedRecipient)
+    ) {
       throw new Error(ERROR_MESSAGES.INVALID_RECIPIENT);
     }
   }

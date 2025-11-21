@@ -64,7 +64,6 @@ export class GoogleProvider {
         inputSchema: toolDefinition.inputSchema,
         outputSchema: toolDefinition.outputSchema,
         requiresAuth: true,
-        autoExecute: toolDefinition.autoExecute,
       });
     }
 

@@ -98,10 +98,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
   const providerId = (providerEnv?.toLowerCase() as RemoteInfraProviderId) || 'cloudflare';
 
   const domainRoot =
-    process.env.AGLIT_REMOTE_DOMAIN ||
-    process.env.DOMAIN ||
-    process.env.AGLIT_DOMAIN ||
-    'aglit.ai';
+    process.env.AGLIT_REMOTE_DOMAIN || process.env.DOMAIN || process.env.AGLIT_DOMAIN || 'aglit.ai';
 
   const defaultAppHostname = `app.${domainRoot}`;
   const appHostname =
@@ -120,7 +117,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
   const publicApiUrlEnv = process.env.AGLIT_PUBLIC_API_URL || process.env.PUBLIC_API_URL;
   const publicApiUrl = publicApiUrlEnv ? normalizeBaseUrl(publicApiUrlEnv) : undefined;
 
-  const masterSwitch = parseBooleanEnv(process.env.AGLIT_REMOTE_ACCESS_ENABLED, true);
+  const masterSwitch = parseBooleanEnv(process.env.AGLIT_REMOTE_ACCESS_ENABLED, false);
 
   const tunnelsEnabledFallback = providerId === 'cloudflare';
   const tunnelsEnabled = masterSwitch

@@ -100,7 +100,7 @@ function copyFile(source, target) {
 }
 
 function copyDirectory(source, target) {
-  fs.cpSync(source, target, { recursive: true });
+  fs.cpSync(source, target, { recursive: true, force: true, errorOnExist: false });
 }
 
 function main() {

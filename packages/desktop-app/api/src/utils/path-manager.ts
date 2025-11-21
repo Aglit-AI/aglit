@@ -9,6 +9,9 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
+const RUNTIME_RECOVERY_HINT =
+  'Run "pnpm run sync:runtime-scripts" inside packages/desktop-app and rerun "node scripts/install-runtime.js", then restart the desktop app.';
+
 function isUsableNodeBinary(candidatePath: string): boolean {
   try {
     const stats = fs.statSync(candidatePath);
@@ -147,6 +150,23 @@ export class PathManager {
     return basePath;
   }
 
+  private static getRuntimeRootDirectory(): string {
+    const runtimeDir = path.join(this.getUserDataPath(), 'runtime');
+    if (!fs.existsSync(runtimeDir)) {
+      throw new Error(`Runtime assets not found at ${runtimeDir}. ${RUNTIME_RECOVERY_HINT}`);
+    }
+    return runtimeDir;
+  }
+
+  private static resolveRuntimeAsset(relativeSegments: string[], description: string): string {
+    const runtimeRoot = this.getRuntimeRootDirectory();
+    const resolvedPath = path.join(runtimeRoot, ...relativeSegments);
+    if (!fs.existsSync(resolvedPath)) {
+      throw new Error(`Missing ${description} at ${resolvedPath}. ${RUNTIME_RECOVERY_HINT}`);
+    }
+    return resolvedPath;
+  }
+
   static normalizeSelfAutomationAppId(value?: string | null): string {
     const raw = (value ?? '').trim().toLowerCase();
     if (!raw) {
@@ -179,84 +199,37 @@ export class PathManager {
   }
 
   static getDesktopResourcesPath(...segments: string[]): string {
-    const baseCandidates = [
-      path.join(this.getAppInstallationPath(), 'packages', 'desktop-app', 'resources'),
-      path.join(this.getAppInstallationPath(), 'resources'),
-    ];
-
-    let base = baseCandidates.find(candidate => fs.existsSync(candidate));
-    if (!base) {
-      base = baseCandidates[0];
-    }
-
-    return segments && segments.length > 0 ? path.join(base, ...segments) : base;
-  }
-
-  private static appendProviderModuleCandidates(
-    candidates: string[],
-    packageSegments: string[],
-    entrypoints: string[]
-  ): void {
-    const baseRoots = new Set<string>();
-    const workspaceRoot = this.findWorkspaceRoot();
-    if (workspaceRoot) {
-      baseRoots.add(workspaceRoot);
-    }
-    baseRoots.add(this.getAppInstallationPath());
-
-    for (const root of baseRoots) {
-      const moduleBase = path.join(root, 'node_modules', ...packageSegments);
-      for (const entry of entrypoints) {
-        candidates.push(path.join(moduleBase, entry));
-      }
-    }
+    const relativeSegments = ['resources', ...segments];
+    return this.resolveRuntimeAsset(relativeSegments, 'desktop resources');
   }
 
   static getMCPStandalonePath(): string {
-    const userDataRuntimeDir = path.join(this.getUserDataPath(), 'runtime');
-    const shimPath = path.join(userDataRuntimeDir, 'mcp-stdio-server.js');
-    const stagedExecutablePath = path.join(
-      userDataRuntimeDir,
-      'dist-electron',
-      'desktop-app',
-      'standalone',
-      'mcp-stdio-server.js'
+    // Prefer the staged executable inside the dist-electron tree for deterministic behavior
+    const runtimeExecutablePath = this.resolveRuntimeAsset(
+      ['dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
+      'MCP standalone server'
     );
 
-    if (fs.existsSync(shimPath)) {
-      return shimPath;
+    // Keep supporting the legacy shim path for existing installs, but always return the canonical path
+    const legacyShimPath = path.join(this.getRuntimeRootDirectory(), 'mcp-stdio-server.js');
+    if (fs.existsSync(legacyShimPath) && legacyShimPath !== runtimeExecutablePath) {
+      verboseLog(
+        `[PathManager] Legacy MCP shim present at ${legacyShimPath}; canonical path is ${runtimeExecutablePath}`
+      );
     }
 
-    if (fs.existsSync(stagedExecutablePath)) {
-      return stagedExecutablePath;
-    }
-
-    console.warn(
-      `⚠️ [PathManager] MCP standalone server not found in user runtime directory. Expected at ${stagedExecutablePath}`
-    );
-
-    return stagedExecutablePath;
+    return runtimeExecutablePath;
   }
 
   static getMCPStandaloneRelativePath(): string {
-    const cwd = process.cwd();
-
-    if (process.env.NODE_ENV === 'development' || this.findWorkspaceRoot() !== null) {
-      if (cwd.includes('/packages/desktop-app')) {
-        return 'api/dist/standalone/mcp-stdio-server.js';
-      }
-      return 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
-    }
-
-    return 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
+    // Reference relative to the staged runtime so logs/configs look the same in dev and prod
+    return path.join('dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js');
   }
 
   static getNodeExecutablePath(): string {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-    const userDataPath = this.getUserDataPath();
     const stableNodePath = path.join(
-      userDataPath,
-      'runtime',
+      this.getRuntimeRootDirectory(),
       'dist-electron',
       'runtime',
       executableName
@@ -333,19 +306,11 @@ export class PathManager {
   }
 
   static getGeminiCliPath(): string {
-    const candidatePaths: string[] = [];
-
-    this.appendProviderModuleCandidates(
-      candidatePaths,
-      ['@google', 'gemini-cli'],
-      ['cli.js', path.join('dist', 'index.js'), path.join('bin', 'gemini')]
-    );
-
     const userDataPath = this.getUserDataPath();
-    candidatePaths.push(
+    const candidatePaths = [
       path.join(userDataPath, 'provider-modules', 'gemini', 'cli.js'),
-      path.join(userDataPath, 'provider-modules', 'gemini', 'bin', 'gemini')
-    );
+      path.join(userDataPath, 'provider-modules', 'gemini', 'bin', 'gemini'),
+    ];
 
     for (const candidatePath of candidatePaths) {
       if (fs.existsSync(candidatePath)) {
@@ -360,21 +325,13 @@ export class PathManager {
   }
 
   static getQwenCliPath(): string {
-    const candidatePaths: string[] = [];
-
-    this.appendProviderModuleCandidates(
-      candidatePaths,
-      ['@qwen-code', 'qwen-code'],
-      ['cli.js', path.join('dist', 'cli.js'), 'index.js']
-    );
-
     const userDataPath = this.getUserDataPath();
-    candidatePaths.push(
+    const candidatePaths = [
       path.join(userDataPath, 'provider-modules', 'qwen', 'cli.js'),
       path.join(userDataPath, 'provider-modules', 'qwen', 'bin', 'qwen'),
       path.join(userDataPath, 'provider-modules', 'qwen', 'index.js'),
-      path.join(userDataPath, 'provider-modules', 'qwen', 'dist', 'cli.js')
-    );
+      path.join(userDataPath, 'provider-modules', 'qwen', 'dist', 'cli.js'),
+    ];
 
     for (const candidatePath of candidatePaths) {
       if (fs.existsSync(candidatePath)) {
@@ -396,100 +353,75 @@ export class PathManager {
   }
 
   static getRemoteTunnelProxyPath(): string {
-    const userDataPath = this.getUserDataPath();
-    const helperDir = path.join(userDataPath, 'runtime', 'dist-electron', 'runtime');
-    const helperPath = path.join(helperDir, 'remote-tunnel-proxy.js');
-
-    if (fs.existsSync(helperPath)) {
-      return helperPath;
-    }
-
-    const sourceCandidates = [
-      path.join(
-        this.getAppInstallationPath(),
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'runtime',
-        'remote-tunnel-proxy.js'
-      ),
-      path.join(
-        this.getAppInstallationPath(),
-        'dist-electron',
-        'runtime',
-        'remote-tunnel-proxy.js'
-      ),
-      path.join(this.getAppInstallationPath(), 'remote-tunnel-proxy.js'),
-    ];
-
-    for (const candidate of sourceCandidates) {
-      if (fs.existsSync(candidate)) {
-        try {
-          fs.mkdirSync(helperDir, { recursive: true });
-          fs.copyFileSync(candidate, helperPath);
-          console.log(`📦 [PathManager] Installed remote tunnel proxy helper from ${candidate}`);
-          return helperPath;
-        } catch (error) {
-          console.warn(
-            `⚠️ [PathManager] Failed to copy remote tunnel helper from ${candidate}: ${
-              error instanceof Error ? error.message : error
-            }`
-          );
-        }
-      }
-    }
-
-    throw new Error(
-      `Remote tunnel proxy helper missing at ${helperPath}. Run "npm run sync:runtime-scripts" and restart the desktop app.`
+    return this.resolveRuntimeAsset(
+      ['dist-electron', 'runtime', 'remote-tunnel-proxy.js'],
+      'remote tunnel proxy helper'
     );
   }
 
   static getRemoteAccessGatewayPath(): string {
-    const userDataPath = this.getUserDataPath();
-    const helperDir = path.join(userDataPath, 'runtime', 'dist-electron', 'runtime');
-    const helperPath = path.join(helperDir, 'remote-access-gateway.js');
+    return this.resolveRuntimeAsset(
+      ['dist-electron', 'runtime', 'remote-access-gateway.js'],
+      'remote access gateway helper'
+    );
+  }
 
-    if (fs.existsSync(helperPath)) {
-      return helperPath;
+  private static getInstallationSearchRoots(): string[] {
+    const candidates = new Set<string>();
+    const installPath = this.getAppInstallationPath();
+    if (installPath) {
+      candidates.add(path.resolve(installPath));
+    }
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      candidates.add(path.resolve(workspaceRoot));
+    }
+    candidates.add(path.resolve(process.cwd()));
+    if (process.resourcesPath) {
+      candidates.add(path.resolve(process.resourcesPath));
     }
 
-    const sourceCandidates = [
-      path.join(
-        this.getAppInstallationPath(),
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'runtime',
-        'remote-access-gateway.js'
-      ),
-      path.join(
-        this.getAppInstallationPath(),
-        'dist-electron',
-        'runtime',
-        'remote-access-gateway.js'
-      ),
-      path.join(this.getAppInstallationPath(), 'remote-access-gateway.js'),
-    ];
+    const expanded = new Set<string>();
+    const pushCandidate = (value: string | null | undefined) => {
+      if (value) {
+        expanded.add(path.resolve(value));
+      }
+    };
 
-    for (const candidate of sourceCandidates) {
-      if (fs.existsSync(candidate)) {
-        try {
-          fs.mkdirSync(helperDir, { recursive: true });
-          fs.copyFileSync(candidate, helperPath);
-          console.log(`📦 [PathManager] Installed remote access gateway helper from ${candidate}`);
-          return helperPath;
-        } catch (error) {
-          console.warn(
-            `⚠️ [PathManager] Failed to copy remote access gateway helper from ${candidate}: ${
-              error instanceof Error ? error.message : error
-            }`
-          );
-        }
+    for (const base of candidates) {
+      pushCandidate(base);
+      pushCandidate(path.join(base, 'app'));
+      pushCandidate(path.join(base, 'app.asar'));
+      pushCandidate(path.join(base, 'app.asar.unpacked'));
+      pushCandidate(path.join(base, '..'));
+      pushCandidate(path.join(base, '..', 'Resources'));
+      pushCandidate(path.join(base, '..', '..', 'Resources'));
+      pushCandidate(path.join(base, 'Contents', 'Resources'));
+    }
+
+    return Array.from(expanded).filter(
+      (candidate, index, array) => array.indexOf(candidate) === index
+    );
+  }
+
+  static getBundledResourceCandidates(relatives: Array<string | string[]> | string): string[] {
+    const roots = this.getInstallationSearchRoots();
+    const relativeList = Array.isArray(relatives) ? relatives : [relatives];
+    const normalizedRelatives = relativeList.map(relative => {
+      if (Array.isArray(relative)) {
+        return relative;
+      }
+      return relative.split(/[\\/]+/).filter(segment => segment.length > 0);
+    });
+
+    const candidates = new Set<string>();
+    for (const root of roots) {
+      for (const relativeSegments of normalizedRelatives) {
+        const candidate = path.join(root, ...relativeSegments);
+        candidates.add(candidate);
       }
     }
 
-    throw new Error(
-      `Remote access gateway helper missing at ${helperPath}. Run "npm run sync:runtime-scripts" and restart the desktop app.`
-    );
+    return Array.from(candidates);
   }
 }

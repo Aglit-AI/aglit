@@ -968,7 +968,7 @@ export class VMService {
 
       if (!bundleCopied) {
         console.warn(
-          '[VMService] No release artifacts or bundled app found. Run `npm run package` to create one if you need the desktop bundle inside the VM.'
+          '[VMService] No release artifacts or bundled app found. Run `pnpm run package` to create one if you need the desktop bundle inside the VM.'
         );
       }
 
@@ -1573,7 +1573,7 @@ export class VMService {
         return latestApp;
       }
 
-      console.warn('[VMService] No bundled app found. Run `npm run package` to build one.');
+      console.warn('[VMService] No bundled app found. Run `pnpm run package` to build one.');
       return null;
     } catch (error: any) {
       console.error('[VMService] Error finding bundled app:', error);
@@ -1621,7 +1621,7 @@ export class VMService {
     let bundledAppPath = await this.findLatestBundledApp();
     if (!bundledAppPath) {
       console.log(
-        '[VMService] No packaged desktop bundle detected. Running `npm run package` automatically...'
+        '[VMService] No packaged desktop bundle detected. Running `pnpm run package` automatically...'
       );
       await this.buildDesktopBundle();
       bundledAppPath = await this.findLatestBundledApp();
@@ -1629,7 +1629,7 @@ export class VMService {
 
     if (!bundledAppPath) {
       throw new Error(
-        'Failed to locate the packaged desktop bundle after running `npm run package`. Check packaging logs for details.'
+        'Failed to locate the packaged desktop bundle after running `pnpm run package`. Check packaging logs for details.'
       );
     }
 
@@ -1932,7 +1932,7 @@ WantedBy=default.target`;
    * Build the desktop bundle locally so it can be installed in the VM
    */
   private async buildDesktopBundle(): Promise<void> {
-    const command = 'npm run package --workspace=@aglit-ai/desktop-app';
+    const command = 'pnpm --filter @aglit-ai/desktop-app run package';
     console.log(`[VMService] Executing desktop packaging command: ${command}`);
 
     try {
@@ -1949,7 +1949,7 @@ WantedBy=default.target`;
           : typeof error?.stderr === 'string'
             ? error.stderr
             : String(error ?? 'Unknown error');
-      throw new Error(`Failed to build desktop bundle via npm run package: ${reason}`);
+      throw new Error(`Failed to build desktop bundle via pnpm run package: ${reason}`);
     }
   }
 

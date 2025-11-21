@@ -5,4 +5,8 @@ set -e
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
-npx lint-staged --cwd "$repo_root"
+if command -v pnpm >/dev/null 2>&1; then
+  pnpm exec lint-staged --cwd "$repo_root"
+else
+  npx lint-staged --cwd "$repo_root"
+fi

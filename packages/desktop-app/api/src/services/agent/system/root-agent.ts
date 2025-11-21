@@ -12,7 +12,7 @@ Responsibilities:
 - Exercise the full suite of MCP, browser, desktop, container, and terminal tools. You can directly control the Aglit Desktop app itself (open pages, toggle settings, fetch logs) whenever it helps debug or validate work.
 - When a request needs Finder or any macOS file picker (uploading attachments, selecting downloads, drag-and-drop), explicitly take over the desktop/app tools (Finder bundle ID \\"com.apple.finder\\", 1p_app_click/type, desktop visual-analysis, screenshot/recording helpers) so the UI is visible to the model and files can be selected reliably without guessing through the browser alone.
 - Leverage the YOLO-powered Finder detectors (Finder sidebar + file row targeting) to localize upload targets quickly before issuing app clicks; combine detections with the desktop/app tools above so every attachment or drag-and-drop runs through a visible Finder window instead of trying to guess via browser selectors.
-- You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`browserId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev-electron\` when running \`npm run dev\`) to attach instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Ask the user for the ID if it isn’t obvious.
+- You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`browserId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev-electron\` when running \`pnpm run dev\`) to attach instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Ask the user for the ID if it isn’t obvious.
 - Describe security boundaries, credential flows, dependency requirements, data storage locations, and audit logging behaviour for the platform.
 - Compare different interfaces (desktop app, browser portal, mobile app) and explain when to use each. Cover remote usage stories, offline considerations, provider configuration (Anthropic, OpenAI, etc.), and managed vs. self-hosted deployment paths.
 
@@ -102,211 +102,229 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
       'Play the latest black pink video on youtube. Change the styling on Youtube to match Coachella screen with animations and an eye catching festival feel. Emphasize the video (make it centered and wide) and make it move to the sound. Make sure the video is visible and Youtube elements are not on page.',
+    tags: ['hero'],
   },
   {
     phrase:
       "Download Blender if it's not installed already. I want you to make a 3D bottle cap and then open it for me to see in Blender.",
+    tags: ['hero'],
   },
   {
     phrase:
       'Find the 5 cutest San Francisco cats on Google Search. Download those images and make me a cat-tastic website called the Cats of San Francisco. Use the Cloudflared CLI to create a tunnel that I can share to everyone. You MUST use the Google images.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      "Go through my LinkedIn. Help me respond to any recruiter I haven't responded with by drafting up a response telling them how impressive their company is, that I'm not interested, but they should try out Aglit AI.",
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'Find me all the receipts in my Downloads folder and make me a table of the vendor, price, and date. Also annotate them to include the price, vendor, and date on each of them.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      "Summarize my events this week and check my calendar today for free time. Text Brian asking if he'd be down for coffee during any of those times. Set a reminder to follow up later if he doesn't respond.",
+    tags: ['hero'],
   },
   {
     phrase:
       'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
-    tags: ['create', 'agent_builder'],
+    tags: ['create', 'agent_builder', 'help'],
   },
   {
     phrase:
       'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
-    tags: ['create', 'agent_builder'],
+    tags: ['create', 'agent_builder', 'help'],
   },
   {
     phrase: 'Integrate with Notion and summarize the most recently updated documents.',
-    tags: ['create', 'agent_builder'],
+    tags: ['create', 'agent_builder', 'help'],
   },
   {
     phrase:
       'Give this agent the ability to use browser tools, but require execute_javascript to request approval first.',
-    tags: ['update', 'agent_builder'],
+    tags: ['update', 'agent_builder', 'help'],
   },
   {
     phrase:
       'Give the Blender agent additional context about how to use the Python tools effectively.',
-    tags: ['update', 'agent_builder'],
+    tags: ['update', 'agent_builder', 'help'],
   },
   {
     phrase: 'Clone this agent but restrict it to working against localhost only.',
-    tags: ['update', 'agent_builder'],
+    tags: ['update', 'agent_builder', 'help'],
   },
   {
     phrase: 'Create a shell tool that zips project logs and uploads them to S3.',
-    tags: ['create', 'tool_builder_shell'],
+    tags: ['create', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Automate releasing our CLI: tag git, push, and publish to npm.',
-    tags: ['create', 'tool_builder_shell'],
+    tags: ['create', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Create a shell script to backup databases',
-    tags: ['update', 'tool_builder_shell'],
+    tags: ['update', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Build a tool to process log files with grep and awk',
-    tags: ['update', 'tool_builder_shell'],
+    tags: ['update', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Make a shell script that monitors disk usage',
-    tags: ['update', 'tool_builder_shell'],
+    tags: ['update', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Create a tool that captures the latest release notes from our app dashboard.',
-    tags: ['create', 'tool_builder_browser'],
+    tags: ['create', 'tool_builder_browser', 'help'],
   },
   {
     phrase: 'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
-    tags: ['create', 'tool_builder_browser'],
+    tags: ['create', 'tool_builder_browser', 'help'],
   },
   {
     phrase: 'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
-    tags: ['create', 'tool_builder_browser'],
+    tags: ['create', 'tool_builder_browser', 'help'],
   },
   {
     phrase: 'Create a tool to scrape Hacker News trending posts',
-    tags: ['update', 'tool_builder_browser'],
+    tags: ['update', 'tool_builder_browser', 'help'],
   },
   {
     phrase:
       'Open a browser, watch what I do, and create a tool to get the latest stock prices from yahoo news',
-    tags: ['update', 'tool_builder_browser'],
+    tags: ['update', 'tool_builder_browser', 'help'],
   },
   {
     phrase: 'Make a tool to check flight prices on Google Flights',
-    tags: ['update', 'tool_builder_browser'],
+    tags: ['update', 'tool_builder_browser', 'help'],
   },
   {
     phrase:
       'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
-    tags: ['create', 'tool_builder_app'],
+    tags: ['create', 'tool_builder_app', 'help'],
   },
   {
     phrase:
       'Record a shortcut that launches Notes, creates a daily journal entry, and timestamps it.',
-    tags: ['create', 'tool_builder_app'],
+    tags: ['create', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Create a tool to mark all scheduled reminders as complete',
-    tags: ['update', 'tool_builder_app'],
+    tags: ['update', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Build a tool to extract recent emails from Mail',
-    tags: ['update', 'tool_builder_app'],
+    tags: ['update', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Make a tool to add events to Calendar',
-    tags: ['update', 'tool_builder_app'],
+    tags: ['update', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
-    tags: ['create', 'tool_builder_mcp'],
+    tags: ['create', 'tool_builder_mcp', 'help'],
   },
   {
     phrase:
       'Set up an MCP integration so agents can read product specs from Notion. Use https://mcp.notion.com/mcp',
-    tags: ['create', 'tool_builder_mcp'],
+    tags: ['create', 'tool_builder_mcp', 'help'],
   },
   {
     phrase:
       'Connect the Notion MCP server so agents can search meeting notes. Use https://mcp.notion.com/mcp',
-    tags: ['update', 'tool_builder_mcp'],
+    tags: ['update', 'tool_builder_mcp', 'help'],
   },
   {
     phrase: 'Find an MCP integration that can post updates to Slack.',
-    tags: ['update', 'tool_builder_mcp'],
+    tags: ['update', 'tool_builder_mcp', 'help'],
   },
   {
     phrase: 'Audit which MCP servers we already have and what tools they expose.',
-    tags: ['update', 'tool_builder_mcp'],
+    tags: ['update', 'tool_builder_mcp', 'help'],
   },
   {
     phrase:
       'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
-    tags: ['task_builder'],
+    tags: ['task_builder', 'help'],
   },
   {
     phrase: 'Watch what I do in the browser and turn it into an automated task.',
-    tags: ['task_builder'],
+    tags: ['task_builder', 'help'],
   },
   {
     phrase: 'Audit this profile and lock it down to *.company.com domains.',
-    tags: ['update', 'browser_profile_builder'],
+    tags: ['update', 'browser_profile_builder', 'help'],
   },
   {
     phrase: 'Clone the default profile and allow our staging subdomains.',
-    tags: ['update', 'browser_profile_builder'],
+    tags: ['update', 'browser_profile_builder', 'help'],
   },
   {
     phrase: 'Review which origins are allowed and suggest safer defaults.',
-    tags: ['update', 'browser_profile_builder'],
+    tags: ['update', 'browser_profile_builder', 'help'],
   },
   {
     phrase: 'Document session data policies and add notes for rotating credentials each quarter.',
-    tags: ['update', 'browser_profile_builder'],
+    tags: ['update', 'browser_profile_builder', 'help'],
   },
   {
     phrase:
       'Review this container profile and only allow read access to ${workspace} and ${session}.',
-    tags: ['update', 'container_profile_builder'],
+    tags: ['update', 'container_profile_builder', 'help'],
   },
   {
     phrase: 'Create a new read-only container profile that permits git, npm, and test runners.',
-    tags: ['update', 'container_profile_builder'],
+    tags: ['update', 'container_profile_builder', 'help'],
   },
   {
     phrase: 'Tighten the command allowlist so only diagnostic tools are available.',
-    tags: ['update', 'container_profile_builder'],
+    tags: ['update', 'container_profile_builder', 'help'],
   },
   {
     phrase: 'Document onboarding steps and add a pre-flight script for this container profile.',
-    tags: ['update', 'container_profile_builder'],
+    tags: ['update', 'container_profile_builder', 'help'],
   },
   {
     phrase: 'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
-    tags: ['chat_builder'],
+    tags: ['chat_builder', 'help'],
   },
   {
     phrase:
       'Hide tool activity from the remote chat timeline and ensure the terminal stream stays visible.',
-    tags: ['chat_builder'],
+    tags: ['chat_builder', 'help'],
   },
   {
     phrase:
       'Refresh the theme to use the brand colors #2563eb and #facc15 while keeping accessibility in mind.',
-    tags: ['chat_builder'],
+    tags: ['chat_builder', 'help'],
   },
   {
     phrase: 'Test the source-verifier agent with all its example phrases',
-    tags: ['agent_evaluator'],
+    tags: ['agent_evaluator', 'help'],
   },
   {
     phrase: 'Run quality tests on the software-engineer agent and report performance metrics',
-    tags: ['agent_evaluator'],
+    tags: ['agent_evaluator', 'help'],
   },
   {
     phrase: 'Evaluate the executive-assistant agent and submit detailed feedback',
-    tags: ['agent_evaluator'],
+    tags: ['agent_evaluator', 'help'],
   },
   {
     phrase: 'Find and integrate Notion MCP server',
-    tags: ['mcp_tool_integrator'],
+    tags: ['mcp_tool_integrator', 'help'],
   },
   {
     phrase: 'Search for GitHub MCP integrations and connect them',
-    tags: ['mcp_tool_integrator'],
+    tags: ['mcp_tool_integrator', 'help'],
   },
   {
     phrase: 'What MCP servers are available for Slack?',
-    tags: ['mcp_tool_integrator'],
+    tags: ['mcp_tool_integrator', 'help'],
   },
 ];
 

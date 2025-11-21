@@ -172,7 +172,7 @@ export class SystemToolsProvider {
             message: { type: 'string', description: 'Confirmation message' },
           },
         },
-      },
+      } as any,
       this.toProviderTool(this.suggestFollowUpTool),
     ];
 
@@ -418,7 +418,7 @@ export class SystemToolsProvider {
       autoExecute: tool.autoExecute,
       inputSchema,
       outputSchema,
-    };
+    } as any;
   }
 
   private formatMemoriesForPrompt(memories: AgentMemorySummary[]): string {

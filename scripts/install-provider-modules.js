@@ -65,10 +65,9 @@ class ProviderModuleInstaller {
       this.log('No process.resourcesPath, trying development paths');
     }
 
-    // Development and fallback paths
-    // candidates.push(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
+    // Development workspace root path and desktop-app workspace node_modules
     candidates.push(path.join(__dirname, '..', 'node_modules'));
-    candidates.push(path.join(__dirname, '..', '..', 'node_modules'));
+    candidates.push(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
 
     const requiredModules = [
       ['@anthropic-ai', 'claude-code'],
@@ -78,16 +77,11 @@ class ProviderModuleInstaller {
     ];
 
     this.log(`Checking ${candidates.length} candidates for node_modules...`);
-    let fallbackCandidate = null;
     for (const candidate of candidates) {
       const exists = fs.existsSync(candidate);
       this.log(`  Checking: ${candidate} - exists: ${exists}`);
       if (!exists) {
         continue;
-      }
-
-      if (!fallbackCandidate) {
-        fallbackCandidate = candidate;
       }
 
       const hasAllProviders = requiredModules.every(([scope, pkg]) =>
@@ -100,15 +94,7 @@ class ProviderModuleInstaller {
       }
     }
 
-    if (fallbackCandidate) {
-      this.warn(
-        `Provider modules missing from preferred locations; falling back to ${fallbackCandidate}`
-      );
-      return fallbackCandidate;
-    }
-
-    this.warn('Could not find node_modules directory, provider modules may not be available');
-    return null;
+    throw new Error('Could not find node_modules directory for provider modules');
   }
 
   /**
@@ -553,10 +539,9 @@ class ProviderModuleInstaller {
    */
   async install() {
     if (!this.appRoot) {
-      this.error('Cannot install provider modules: app root not found');
-      return false;
+      throw new Error('Cannot install provider modules: app root not found');
     }
-
+  
     this.log('🚀 Installing provider modules...');
 
     // Create target directory
@@ -571,10 +556,9 @@ class ProviderModuleInstaller {
     if (claudeInstalled || codexInstalled || geminiInstalled || qwenInstalled) {
       this.log('🎉 Provider modules installation complete!');
       return true;
-    } else {
-      this.warn('No provider modules were installed');
-      return false;
     }
+
+    throw new Error('Required provider modules were not installed');
   }
 
   /**

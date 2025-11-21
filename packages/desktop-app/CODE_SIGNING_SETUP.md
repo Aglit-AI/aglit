@@ -65,7 +65,7 @@ echo ".env.local" >> .gitignore
 Build the app to test code signing:
 
 ```bash
-npm run package
+pnpm run package
 ```
 
 The build process will:

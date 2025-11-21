@@ -60,7 +60,7 @@ export function buildTerminalHistoryPaths(
     commandsDir: `${storageNamespace}/commands`,
     logsDir: `${storageNamespace}/logs`,
     snapshotsDir: `${storageNamespace}/snapshots`,
-    terminalBufferDir: `${storageNamespace}/terminalBuffer`
+    terminalBufferDir: `${storageNamespace}/terminalBuffer`,
   };
 }
 
@@ -99,17 +99,19 @@ export function augmentResultWithTerminalHistory(
     const terminalPathLabel = sharedTerminalJsonPath ?? paths.terminalJsonPath;
     const tipText = `\n\n**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${terminalPathLabel}\`\n- View command history: \`jq '."command-history"' ${terminalPathLabel}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${terminalPathLabel}\``;
 
-    const firstTextEntryIndex = content.findIndex(entry => entry?.type === 'text' && typeof entry.text === 'string');
+    const firstTextEntryIndex = content.findIndex(entry => entry?.type === 'text');
     if (firstTextEntryIndex >= 0) {
       const entry = content[firstTextEntryIndex];
-      content[firstTextEntryIndex] = {
-        ...entry,
-        text: `${entry.text}${tipText}`
-      };
+      if (entry.type === 'text') {
+        content[firstTextEntryIndex] = {
+          ...entry,
+          text: `${entry.text}${tipText}`,
+        };
+      }
     } else {
       content.push({
         type: 'text',
-        text: `**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${terminalPathLabel}\`\n- View command history: \`jq '."command-history"' ${terminalPathLabel}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${terminalPathLabel}\``
+        text: `**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${terminalPathLabel}\`\n- View command history: \`jq '."command-history"' ${terminalPathLabel}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${terminalPathLabel}\``,
       });
     }
   }
@@ -125,8 +127,8 @@ export function augmentResultWithTerminalHistory(
       terminal: {
         ...(result._meta?.terminal ?? {}),
         ...terminalMetadata,
-      }
-    }
+      },
+    },
   };
 
   if (!updatedResult.metadata || typeof updatedResult.metadata !== 'object') {

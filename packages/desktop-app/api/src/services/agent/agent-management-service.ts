@@ -38,7 +38,7 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
-import { DEFAULT_AGENTS, DefaultAgentService } from './default-agent-service';
+import { DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { UserInformationService } from '../user/user-information-service';
 import { SystemSettingsService } from '../system-settings-service';
@@ -95,7 +95,8 @@ export class AgentManagementService {
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: ToolApprovalService,
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
-    @inject(delay(() => SystemSettingsService)) private systemSettingsService?: SystemSettingsService
+    @inject(delay(() => SystemSettingsService))
+    private systemSettingsService?: SystemSettingsService
   ) {
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
@@ -747,12 +748,14 @@ export class AgentManagementService {
       );
     }
 
-    const normalizedAgents = filteredAgents.map(agent => ({
+    const normalizedAgents = filteredAgents.map((agent: AgentConfig) => ({
       ...agent,
       toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
     }));
 
-    const rootAgentIndex = normalizedAgents.findIndex(agent => agent.id === ROOT_AGENT_ID);
+    const rootAgentIndex = normalizedAgents.findIndex(
+      (agent: AgentConfig) => agent.id === ROOT_AGENT_ID
+    );
     if (rootAgentIndex > 0) {
       const [rootAgent] = normalizedAgents.splice(rootAgentIndex, 1);
       normalizedAgents.unshift(rootAgent);
@@ -2361,7 +2364,10 @@ export class AgentManagementService {
     }
   }
 
-  public cancelActiveToolExecutions(sessionId: string, reason = 'Tool execution cancelled'): number {
+  public cancelActiveToolExecutions(
+    sessionId: string,
+    reason = 'Tool execution cancelled'
+  ): number {
     const sessionMap = this.activeToolExecutions.get(sessionId);
     if (!sessionMap) {
       return 0;
@@ -2434,8 +2440,8 @@ export class AgentManagementService {
       return override.autoExecute === false;
     }
 
-    if (typeof tool.autoExecute === 'boolean') {
-      return tool.autoExecute === false;
+    if (typeof (tool as any).autoExecute === 'boolean') {
+      return !(tool as any).autoExecute;
     }
 
     return false;

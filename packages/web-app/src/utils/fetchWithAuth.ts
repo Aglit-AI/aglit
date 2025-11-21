@@ -65,6 +65,22 @@ export const clearAglitCookies = (): void => {
 };
 
 /**
+ * Determine whether we should automatically redirect on 401 responses.
+ * Only the authenticated app host (app.aglit.ai or localhost:6173) should force redirects.
+ */
+const shouldAutoRedirectOn401 = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const { hostname, port } = window.location;
+  const isProdAppHost = hostname === 'app.aglit.ai' || hostname.startsWith('app.');
+  const isLocalAppHost = (hostname === 'localhost' || hostname === '127.0.0.1') && port === '6173';
+
+  return isProdAppHost || isLocalAppHost;
+};
+
+/**
  * Custom fetch wrapper that intercepts 401 responses and redirects to login
  * Use this instead of raw fetch() for all authenticated API calls
  */
@@ -143,6 +159,15 @@ export function setupGlobalFetchInterceptor(): void {
 
     // Automatically redirect on 401 for any fetch call
     if (response.status === 401) {
+      const autoRedirect = shouldAutoRedirectOn401();
+
+      if (!autoRedirect) {
+        console.warn(
+          '[Global Fetch Interceptor] Received 401 on non-app host, skipping auto redirect'
+        );
+        return response;
+      }
+
       // Check if this is the /users/me endpoint (initial auth check)
       const url =
         typeof input === 'string'

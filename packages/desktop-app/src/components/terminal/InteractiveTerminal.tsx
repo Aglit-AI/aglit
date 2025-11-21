@@ -143,11 +143,10 @@ export function InteractiveTerminal({
     if (!inline) {
       return base;
     }
-    // Use flex-grow to allow maximum height when showWrapper is false
     if (!showWrapper) {
-      return `${base} flex-grow min-h-[300px]`;
+      return `${base} flex h-full min-h-[300px] flex-col`;
     }
-    return `${base} min-h-[220px] h-auto max-h-[400px]`;
+    return `${base} min-h-[220px] h-full max-h-[400px]`;
   }, [inline, showWrapper]);
 
   const placeholderClasses = inline
@@ -156,7 +155,7 @@ export function InteractiveTerminal({
 
   const terminalViewStyle =
     inline && !showWrapper
-      ? { minHeight: '300px', flex: 1 }
+      ? { minHeight: '300px', height: '100%' }
       : inline
         ? { minHeight: '220px', maxHeight: '400px' }
         : undefined;
@@ -224,5 +223,19 @@ export function InteractiveTerminal({
     </>
   );
 
-  return showWrapper ? <div className={wrapperClasses}>{content}</div> : content;
+  if (showWrapper) {
+    return <div className={wrapperClasses}>{content}</div>;
+  }
+
+  if (inline) {
+    const inlineBase = 'flex h-full min-h-0 w-full flex-col';
+    const inlineClasses = className ? `${inlineBase} ${className}` : inlineBase;
+    return <div className={inlineClasses}>{content}</div>;
+  }
+
+  if (className) {
+    return <div className={className}>{content}</div>;
+  }
+
+  return <>{content}</>;
 }

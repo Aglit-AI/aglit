@@ -105,7 +105,7 @@ export const launchDesktopApp = async (options: LaunchOptions = {}): Promise<Lau
     throw new Error(
       [
         'Desktop app main bundle not found.',
-        'Run `npm run build:electron --workspace=@aglit-ai/desktop-app` before executing this test.',
+        'Run `pnpm run build:electron --workspace=@aglit-ai/desktop-app` before executing this test.',
       ].join(' '),
     );
   }

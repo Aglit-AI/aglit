@@ -216,7 +216,6 @@ export class GetMenuStructureTool extends BaseDesktopTool {
       result.content?.push({
         type: 'text',
         text: JSON.stringify(payload, null, 2),
-        mimeType: 'application/json',
       });
 
       return result;

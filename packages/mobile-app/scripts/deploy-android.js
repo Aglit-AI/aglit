@@ -168,7 +168,7 @@ function showHelp() {
   console.log(`
 📱 Android Deployment
 
-Usage: npm run deploy:android [version-type] [options]
+Usage: pnpm run deploy:android [version-type] [options]
 
 Version Types:
   patch (default) - Increment patch version (0.1.0 → 0.1.1)
@@ -182,10 +182,10 @@ Options:
   --submit-only      - Submit latest builds without building
 
 Examples:
-  npm run deploy:android                # Build and submit to Google Play
-  npm run deploy:android minor          # Minor version bump
-  npm run deploy:android -- --build-only # Build without store submission
-  npm run deploy:android -- --dry-run   # Test without changes
+  pnpm run deploy:android                # Build and submit to Google Play
+  pnpm run deploy:android minor          # Minor version bump
+  pnpm run deploy:android -- --build-only # Build without store submission
+  pnpm run deploy:android -- --dry-run   # Test without changes
 
 This command will:
 1. Bump the version in package.json and app.json

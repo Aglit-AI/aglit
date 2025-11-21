@@ -39,12 +39,30 @@ import {
 import { RemoteTunnelService } from './services/remote/remote-tunnel-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
-let sessionsService: SessionsService | null = null;
-try {
-  sessionsService = container.resolve(SessionsService);
-} catch (error) {
-  console.warn('⚠️ [RemoteAccess] SessionsService unavailable:', error);
-  sessionsService = null;
+let cachedSessionsService: SessionsService | null = null;
+let sessionsServiceResolutionLogged = false;
+
+function setSessionsServiceInstance(instance: SessionsService | null): void {
+  cachedSessionsService = instance;
+  sessionsServiceResolutionLogged = false;
+}
+
+function getSessionsServiceInstance(): SessionsService | null {
+  if (cachedSessionsService) {
+    return cachedSessionsService;
+  }
+  try {
+    cachedSessionsService = container.resolve(SessionsService);
+    sessionsServiceResolutionLogged = false;
+    return cachedSessionsService;
+  } catch (error) {
+    if (!sessionsServiceResolutionLogged) {
+      console.warn('⚠️ [RemoteAccess] SessionsService unavailable:', error);
+      sessionsServiceResolutionLogged = true;
+    }
+    cachedSessionsService = null;
+    return null;
+  }
 }
 
 const extractSessionIdFromSegments = (segments: string[]): string | null => {
@@ -495,6 +513,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   });
 
   app.get('/api/users/me/chats', ensureAnywhereAccessEnabled, async (req, res) => {
+    const sessionsService = getSessionsServiceInstance();
     if (!sessionsService) {
       return res.status(503).json({
         success: false,
@@ -1875,6 +1894,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
   } catch {
     sessionsService = null;
   }
+  setSessionsServiceInstance(sessionsService);
 
   remoteAccessSvc?.markRemoteGatewayReady('initializing');
 

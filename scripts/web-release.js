@@ -128,13 +128,13 @@ Examples:
 🎉 Web app release prepared! Next steps:
 
 1. Deploy to Cloudflare Pages:
-   cd packages/web-app && npm run deploy
+   cd packages/web-app && pnpm run deploy
 
 2. Or push changes to remote first:
-   npm run web:release:push
+   pnpm run web:release:push
 
 3. For production release with version bump + deploy:
-   cd packages/web-app && npm run deploy:production
+   cd packages/web-app && pnpm run deploy:production
 
 This will:
    - Build the web application

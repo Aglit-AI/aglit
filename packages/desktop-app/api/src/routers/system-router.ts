@@ -1181,7 +1181,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           return res.status(500).json({
             success: false,
             error:
-              'Failed to install Aglit AI inside the VM. Ensure SSH key-based access is configured and a packaged build exists (run `npm run package`).\n\nDetails: ' +
+              'Failed to install Aglit AI inside the VM. Ensure SSH key-based access is configured and a packaged build exists (run `pnpm run package`).\n\nDetails: ' +
               message,
           });
         }

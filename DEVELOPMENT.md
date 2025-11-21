@@ -8,7 +8,7 @@ The Enterprise Desktop application now includes a comprehensive development watc
 
 ```bash
 # Start comprehensive development with all watchers
-npm run dev
+pnpm run dev
 ```
 
 ## Bundled Runtime Ports
@@ -94,7 +94,7 @@ The development watch script (`scripts/dev-watch.js`) follows this sequence:
 ### Standard Development
 ```bash
 # Start everything with comprehensive watching
-npm run dev
+pnpm run dev
 
 # Output:
 # 🚀 Starting Development Watch with Dependency Management
@@ -107,22 +107,22 @@ npm run dev
 ### Package-Specific Development
 ```bash
 # Work on specific packages
-npm run dev:desktop    # Desktop app only
-npm run dev:web        # Web app only
-npm run dev:cli        # CLI only
+pnpm run dev:desktop    # Desktop app only
+pnpm run dev:web        # Web app only
+pnpm run dev:cli        # CLI only
 ```
 
 ### Build Commands
 ```bash
 # Build all packages
-npm run build
+pnpm run build
 
 # Build specific packages
-npm run build:types
-npm run build:api
-npm run build:desktop
-npm run build:web
-npm run build:cli
+pnpm run build:types
+pnpm run build:api
+pnpm run build:desktop
+pnpm run build:web
+pnpm run build:cli
 ```
 
 ## Troubleshooting
@@ -132,8 +132,8 @@ npm run build:cli
 **Problem**: "Property 'X' does not exist on type 'Y'"
 **Solution**:
 1. Check if types package built successfully
-2. Run `npm run build --workspace=@aglit-ai/types`
-3. Restart development watch: `npm run dev`
+2. Run `pnpm run build --workspace=@aglit-ai/types`
+3. Restart development watch: `pnpm run dev`
 
 ### Port Conflicts
 
@@ -141,15 +141,15 @@ npm run build:cli
 **Solution**:
 1. Stop all development processes: `Ctrl+C`
 2. Kill any orphaned processes: `pkill -f "electron\|vite\|nodemon"`
-3. Restart: `npm run dev`
+3. Restart: `pnpm run dev`
 
 ### Stale Build Artifacts
 
 **Problem**: Changes not reflected despite watching
 **Solution**:
-1. Clean all build outputs: `npm run clean` (if available)
+1. Clean all build outputs: `pnpm run clean` (if available)
 2. Force rebuild: `rm -rf packages/*/dist*`
-3. Restart development: `npm run dev`
+3. Restart development: `pnpm run dev`
 
 ### File System Watching Limits
 
@@ -188,12 +188,12 @@ The watch system works seamlessly with VS Code:
 ### WebStorm/IntelliJ
 - Enable "Compile TypeScript to JavaScript" in File Watchers
 - Disable conflicting watchers to avoid double-compilation
-- Use "Run npm script" configurations for `npm run dev`
+- Use "Run npm script" configurations for `pnpm run dev`
 
 ## Best Practices
 
 ### Development Workflow
-1. **Start Development**: Always use `npm run dev` for full watching
+1. **Start Development**: Always use `pnpm run dev` for full watching
 2. **Make Changes**: Edit files normally - watchers handle rebuilds
 3. **Monitor Output**: Watch for TypeScript errors in terminal
 4. **Test Changes**: Use browser/Electron app to verify changes
@@ -201,7 +201,7 @@ The watch system works seamlessly with VS Code:
 
 ### Performance Tips
 - **Close Unused Apps**: Stop desktop app if only working on web
-- **Use Specific Commands**: Use `npm run dev:web` for frontend-only work
+- **Use Specific Commands**: Use `pnpm run dev:web` for frontend-only work
 - **Monitor Resources**: Watch CPU/memory usage with many watchers
 
 ### Code Quality

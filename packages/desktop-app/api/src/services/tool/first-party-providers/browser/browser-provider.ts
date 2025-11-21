@@ -196,28 +196,28 @@ export class BrowserProvider {
         }
 
         // Create tool instance with dependency injection
-        const tool = container.resolve<ProviderTool>(ToolClass);
+        const tool = container.resolve(ToolClass);
 
         // Validate that tool implements the required interface
         if (
-          !tool.name ||
-          !tool.description ||
-          !tool.inputSchema ||
-          typeof tool.execute !== 'function'
+          !(tool as any).name ||
+          !(tool as any).description ||
+          !(tool as any).inputSchema ||
+          typeof (tool as any).execute !== 'function'
         ) {
           throw new Error(
             `Tool ${ToolClass.name} does not implement required interface properly. Missing: ${[
-              !tool.name && 'name',
-              !tool.description && 'description',
-              !tool.inputSchema && 'inputSchema',
-              typeof tool.execute !== 'function' && 'execute method',
+              !(tool as any).name && 'name',
+              !(tool as any).description && 'description',
+              !(tool as any).inputSchema && 'inputSchema',
+              typeof (tool as any).execute !== 'function' && 'execute method',
             ]
               .filter(Boolean)
               .join(', ')}`
           );
         }
 
-        this.tools.set(tool.id, tool);
+        this.tools.set((tool as any).id, tool);
         // console.log(`✅ [BrowserProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
         console.error(`❌ [BrowserProvider] Failed to register tool ${ToolClass.name}:`, error);
@@ -329,7 +329,7 @@ export class BrowserProvider {
       // Check if should run in background
       if (executionOptions.run_in_background) {
         const executeFunction = async () => {
-          return await tool.execute(toolArgsWithContext, executionContext);
+          return await (tool as any).execute(toolArgsWithContext, executionContext);
         };
 
         const execution = await this.backgroundManager.startBackgroundExecution(
@@ -360,7 +360,7 @@ export class BrowserProvider {
       }
 
       // Synchronous execution
-      const result = await tool.execute(toolArgsWithContext, executionContext);
+      const result = await (tool as any).execute(toolArgsWithContext, executionContext);
 
       // Automatically trigger background capture after successful tool execution
       // This ensures screenshots and network dumps are captured for all browser interactions

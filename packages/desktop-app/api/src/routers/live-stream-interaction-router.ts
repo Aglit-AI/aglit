@@ -173,9 +173,10 @@ export function createLiveStreamInteractionRouter(
       );
 
       if (result?.isError) {
+        const firstContent = Array.isArray(result.content) ? result.content[0] : undefined;
         const message =
-          Array.isArray(result.content) && result.content[0]?.text
-            ? String(result.content[0].text)
+          firstContent && firstContent.type === 'text'
+            ? firstContent.text
             : 'Tool execution failed';
         res.status(500).json({ success: false, error: message });
         return false;
@@ -572,9 +573,14 @@ export function createLiveStreamInteractionRouter(
             }
           );
           if (result.isError) {
+            const firstContent = Array.isArray(result.content) ? result.content[0] : undefined;
+            const errorMessage =
+              firstContent && firstContent.type === 'text'
+                ? firstContent.text
+                : 'Desktop click rejected';
             return res.status(400).json({
               success: false,
-              error: result.content?.[0]?.text ?? 'Desktop click rejected',
+              error: errorMessage,
             });
           }
 
@@ -639,9 +645,14 @@ export function createLiveStreamInteractionRouter(
             }
           );
           if (result.isError) {
+            const firstContent = Array.isArray(result.content) ? result.content[0] : undefined;
+            const errorMessage =
+              firstContent && firstContent.type === 'text'
+                ? firstContent.text
+                : 'Desktop typing rejected';
             return res.status(400).json({
               success: false,
-              error: result.content?.[0]?.text ?? 'Desktop typing rejected',
+              error: errorMessage,
             });
           }
 
@@ -721,9 +732,14 @@ export function createLiveStreamInteractionRouter(
           );
 
           if (result.isError) {
+            const firstContent = Array.isArray(result.content) ? result.content[0] : undefined;
+            const errorMessage =
+              firstContent && firstContent.type === 'text'
+                ? firstContent.text
+                : 'Desktop scroll rejected';
             return res.status(400).json({
               success: false,
-              error: result.content?.[0]?.text ?? 'Desktop scroll rejected',
+              error: errorMessage,
             });
           }
 

@@ -19,7 +19,7 @@ Performance monitoring is enabled by default in development.
 **Production Mode:**
 Set environment variable to enable in production:
 ```bash
-VITE_ENABLE_PERFORMANCE_MONITORING=true npm run build
+VITE_ENABLE_PERFORMANCE_MONITORING=true pnpm run build
 ```
 
 ### Access Performance Data
@@ -415,7 +415,7 @@ curl http://localhost:49117/api/performance/export
 
 2. Enable in production:
 ```bash
-VITE_ENABLE_PERFORMANCE_MONITORING=true npm run build
+VITE_ENABLE_PERFORMANCE_MONITORING=true pnpm run build
 ```
 
 ### No backend metrics showing

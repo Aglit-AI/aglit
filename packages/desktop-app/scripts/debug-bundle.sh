@@ -42,7 +42,7 @@ fi
 
 # Step 1: Build unsigned DMG
 echo -e "${YELLOW}📦 Step 1: Building unsigned DMG (no signing/notarization)...${NC}"
-npm run package:dev
+pnpm run package:dev
 
 # Step 2: Find the latest DMG
 echo -e "\n${YELLOW}🔍 Step 2: Locating DMG...${NC}"
@@ -136,4 +136,4 @@ echo -e "${BLUE}📝 Debug tips:${NC}"
 echo -e "  • Logs: ~/Library/Logs/Aglit AI/"
 echo -e "  • Console: tail -f ~/Library/Logs/Aglit\ AI/main.log"
 echo -e "  • Quit app: pkill -f 'Aglit AI'"
-echo -e "  • Re-run this script: npm run debug:bundle\n"
+echo -e "  • Re-run this script: pnpm run debug:bundle\n"
