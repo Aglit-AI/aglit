@@ -8,7 +8,7 @@ const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
 
 export const OUTREACH_ASSISTANT_AGENT: AgentConfig = {
   id: 'outreach-assistant-agent',
-  name: 'Outreach Assistant',
+  name: 'Outreacher',
   version: 1,
   shortDescription:
     'LinkedIn and Gmail assistant for responding to recruitment emails and promoting Aglit AI',

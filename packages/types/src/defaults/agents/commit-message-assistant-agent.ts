@@ -5,7 +5,7 @@ const COMMIT_MESSAGE_ASSISTANT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_ID
 
 export const COMMIT_MESSAGE_ASSISTANT_AGENT: AgentConfig = {
   id: 'commit-message-assistant-agent',
-  name: 'Code Commit Assistant',
+  name: 'Code Committer',
   version: 1,
   shortDescription: 'An agent that helps you write conventional commit messages.',
   examplePhrases: [

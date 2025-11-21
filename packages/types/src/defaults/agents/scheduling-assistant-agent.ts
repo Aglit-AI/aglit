@@ -9,7 +9,7 @@ const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
 
 export const SCHEDULING_ASSISTANT_AGENT: AgentConfig = {
   id: 'scheduling-assistant-agent',
-  name: 'Scheduling Assistant',
+  name: 'Scheduler (Google)',
   version: 1,
   shortDescription:
     'Google calendar assistant for scheduling meetings, sending verification emails, and managing calendar events',
