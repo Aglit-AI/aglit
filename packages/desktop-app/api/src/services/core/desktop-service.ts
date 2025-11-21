@@ -588,7 +588,7 @@ export class DesktopService {
     numericId?: number | string;
     bundleId: string;
     appName?: string;
-    bounds?: { width: number; height: number };
+    bounds?: { x?: number; y?: number; width: number; height: number };
   } | null> {
     let windowId: number | null = null;
     if (typeof target.windowId === 'number') {
@@ -608,11 +608,13 @@ export class DesktopService {
     }
     const numericWindowId = windowId as number;
 
-    let bounds: { width: number; height: number } | undefined;
+    let bounds: { x?: number; y?: number; width: number; height: number } | undefined;
     try {
       const windowInfo = await this.getWindowById(numericWindowId, target.bundleId);
       if (windowInfo?.bounds) {
         bounds = {
+          x: windowInfo.bounds.x,
+          y: windowInfo.bounds.y,
           width: windowInfo.bounds.width,
           height: windowInfo.bounds.height,
         };

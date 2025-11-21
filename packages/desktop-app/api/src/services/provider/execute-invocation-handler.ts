@@ -747,6 +747,24 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             });
 
             let jsonLineBuffer = '';
+            const flushBufferedJsonEvent = (label: string) => {
+              const remaining = jsonLineBuffer.trim();
+              if (!remaining) {
+                jsonLineBuffer = '';
+                return;
+              }
+              try {
+                const event = JSON.parse(remaining);
+                handleInvocationEvent(event);
+              } catch (parseError) {
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] Failed to parse buffered provider event on ${label}:`,
+                  { buffer: remaining.slice(0, 500), error: parseError }
+                );
+              } finally {
+                jsonLineBuffer = '';
+              }
+            };
 
             const handleInvocationEvent = (event: any) => {
               if (!event || typeof event !== 'object') {
@@ -861,6 +879,10 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
                 newlineIndex = jsonLineBuffer.indexOf('\n');
               }
+            });
+
+            invocationHandle.stdout.on('close', () => {
+              flushBufferedJsonEvent('stdout close');
             });
 
             invocationHandle.stderr.on('data', (data: string | Buffer) => {

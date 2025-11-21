@@ -31,6 +31,8 @@ function ensureFileWithContent(target: string, content: string) {
   fs.writeFileSync(target, content, 'utf8');
 }
 
+const EMIT_PROVIDER_TOOL_EVENTS = false;
+
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
@@ -527,6 +529,9 @@ class CodexInvocationRuntime {
   }
 
   private emitCodexToolStart(toolState: CodexToolExecutionState): void {
+    if (!EMIT_PROVIDER_TOOL_EVENTS) {
+      return;
+    }
     const timestampIso = toolState.startedAtIso || new Date().toISOString();
     const startEvent = {
       type: 'tool_start',
@@ -578,6 +583,9 @@ class CodexInvocationRuntime {
   }
 
   private finalizeCodexTool(toolState: CodexToolExecutionState, rawResult: any): void {
+    if (!EMIT_PROVIDER_TOOL_EVENTS) {
+      return;
+    }
     const { safeWrite } = this.context;
     const normalizedResult = this.normalizeCodexResponse(rawResult, toolState.isError ?? false);
     const completedAtIso = toolState.completedAtIso || new Date().toISOString();
@@ -718,7 +726,7 @@ class CodexInvocationRuntime {
         return { handled: true };
       }
 
-      if (isMcpToolExecution) {
+      if (isMcpToolExecution && EMIT_PROVIDER_TOOL_EVENTS) {
         const toolId = (typeof item.id === 'string' && item.id) || crypto.randomUUID();
         const toolArguments = item.arguments || {};
         const argumentsHash = computeArgumentsHash(toolArguments);
@@ -739,11 +747,14 @@ class CodexInvocationRuntime {
         }
       }
 
-      if (isFileChange) {
+      if (isFileChange && EMIT_PROVIDER_TOOL_EVENTS) {
         this.handleFileChangeItem(item);
       }
 
       if (isMcpToolExecution || isFileChange) {
+        if (!EMIT_PROVIDER_TOOL_EVENTS) {
+          return { handled: true };
+        }
         const toolId = (typeof item.id === 'string' && item.id) || crypto.randomUUID();
         const toolName = isFileChange ? 'File Change' : item.tool_name || 'Unknown';
         const toolArguments = isFileChange
@@ -864,6 +875,9 @@ class CodexInvocationRuntime {
   }
 
   private handleFileChangeItem(item: any): void {
+    if (!EMIT_PROVIDER_TOOL_EVENTS) {
+      return;
+    }
     const { safeWrite, sessionId } = this.context;
     const toolId = (typeof item.id === 'string' && item.id) || crypto.randomUUID();
     const timestamp = new Date();

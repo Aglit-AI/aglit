@@ -2911,6 +2911,7 @@ export type SessionDialogController = {
   resetAndClose: () => void;
   clearErrorBanner: () => void;
   abortStreaming: () => Promise<void>;
+  isStreamActive: boolean;
   streamPreferences: StreamPreferences;
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
@@ -3022,12 +3023,14 @@ export function useSessionDialogController({
   const [queuedMessages, setQueuedMessages] = useState<SessionQueuedMessage[]>([]);
   const [queuedPendingCount, setQueuedPendingCount] = useState<number>(0);
   const [queueSubmitting, setQueueSubmitting] = useState(false);
+  const [isStreamActive, setIsStreamActive] = useState(false);
 
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
   const previousIsOpenRef = useRef(false);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
+  const activeStreamControllerRef = useRef<AbortController | null>(null);
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const forkHydratedRef = useRef(false);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
@@ -5049,7 +5052,9 @@ export function useSessionDialogController({
         return;
       }
 
-      const controller = new AbortController(); // For HTTP request cancellation only
+    const controller = new AbortController(); // For HTTP request cancellation only
+    activeStreamControllerRef.current = controller;
+    setIsStreamActive(true);
 
       const uiAttachments =
         attachments && attachments.length > 0
@@ -5201,6 +5206,11 @@ export function useSessionDialogController({
       } catch (error) {
         handleError(error);
         // Backend manages session completion via SSE
+      } finally {
+        if (activeStreamControllerRef.current === controller) {
+          activeStreamControllerRef.current = null;
+        }
+        setIsStreamActive(false);
       }
     },
     [
@@ -5741,6 +5751,16 @@ export function useSessionDialogController({
       return;
     }
 
+    const controller = activeStreamControllerRef.current;
+    if (controller) {
+      try {
+        controller.abort();
+      } catch (abortError) {
+        console.warn('⚠️ [abortStreaming] Failed to abort active stream controller:', abortError);
+      }
+      activeStreamControllerRef.current = null;
+    }
+
     // Just call backend API - backend will broadcast stop event via SSE
     let shouldPollForReplay = false;
     try {
@@ -5793,6 +5813,7 @@ export function useSessionDialogController({
     }
 
     markSessionStoppedLocally(targetSessionId);
+    setIsStreamActive(false);
 
     // Reset local UI state only
     setLoading(false);
@@ -5850,6 +5871,7 @@ export function useSessionDialogController({
     resetAndClose,
     clearErrorBanner,
     abortStreaming,
+    isStreamActive,
     streamPreferences,
     reconnectSession,
     handleQueueMessage,

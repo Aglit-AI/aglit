@@ -85,8 +85,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public spawnTunnel(options: TunnelSpawnOptions): ChildProcess {
     const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
-    const targetUrl =
-      options.targetHost ?? `http://localhost:${options.localPort ?? this.defaultLocalPort()}`;
+    const targetUrl = options.targetHost ?? `http://localhost:${this.resolveTargetPort(options)}`;
     const args = ['tunnel', '--url', targetUrl];
     console.log(
       `🌐 [TryCloudflare] Spawning tunnel via ${binaryPath} -> ${targetUrl} ${
@@ -106,8 +105,40 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     return rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
   }
 
-  private defaultLocalPort(): number {
-    return parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+  private resolveTargetPort(options: TunnelSpawnOptions): number {
+    const parsePort = (value?: string | null): number | null => {
+      if (!value) {
+        return null;
+      }
+      const parsed = parseInt(value.trim(), 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    };
+
+    if (options.metadata?.purpose === 'user-remote-access') {
+      const preferred =
+        parsePort(process.env.REMOTE_ACCESS_GATEWAY_PORT) ||
+        parsePort(process.env.REMOTE_ACCESS_BACKEND_PORT) ||
+        parsePort(process.env.REMOTE_ACCESS_TARGET_PORT);
+      if (preferred) {
+        return preferred;
+      }
+    }
+
+    if (typeof options.localPort === 'number' && Number.isFinite(options.localPort)) {
+      return options.localPort;
+    }
+
+    if (options.metadata?.purpose === 'user-remote-access') {
+      const fallback =
+        parsePort(process.env.REMOTE_ACCESS_PORT) ||
+        parsePort(process.env.REMOTE_CHAT_GATEWAY_PORT) ||
+        parsePort(process.env.REMOTE_CHAT_PORT);
+      if (fallback) {
+        return fallback;
+      }
+    }
+
+    return parsePort(process.env.REMOTE_ACCESS_PORT) ?? 49118;
   }
 
   private getDefaultBinaryPathCandidates(): string[] {

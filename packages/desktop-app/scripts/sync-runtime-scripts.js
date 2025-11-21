@@ -66,6 +66,20 @@ const runtimeHelperFiles = [
       'remote-tunnel-proxy.js'
     ),
   },
+  {
+    source: path.join(packageDir, 'api', 'dist', 'runtime', 'remote-access-gateway.js'),
+    target: path.join(packageDir, 'dist-electron', 'runtime', 'remote-access-gateway.js'),
+  },
+  {
+    source: path.join(packageDir, 'api', 'dist', 'runtime', 'remote-access-gateway.js'),
+    target: path.join(
+      packageDir,
+      'dist-electron',
+      'desktop-app',
+      'runtime',
+      'remote-access-gateway.js'
+    ),
+  },
 ];
 
 const directoriesToCopy = [

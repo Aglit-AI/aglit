@@ -45,6 +45,8 @@ export type ToolExecutionContext = {
   codexSessionConfig?: any;
   /** Optional timeout (ms) for tooling that supports early cancellation */
   timeoutMs?: number;
+  /** Optional abort signal for cooperative cancellation */
+  abortSignal?: AbortSignal;
 };
 
 export interface ToolExecutionParams {

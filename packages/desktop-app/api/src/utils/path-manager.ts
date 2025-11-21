@@ -443,4 +443,53 @@ export class PathManager {
       `Remote tunnel proxy helper missing at ${helperPath}. Run "npm run sync:runtime-scripts" and restart the desktop app.`
     );
   }
+
+  static getRemoteAccessGatewayPath(): string {
+    const userDataPath = this.getUserDataPath();
+    const helperDir = path.join(userDataPath, 'runtime', 'dist-electron', 'runtime');
+    const helperPath = path.join(helperDir, 'remote-access-gateway.js');
+
+    if (fs.existsSync(helperPath)) {
+      return helperPath;
+    }
+
+    const sourceCandidates = [
+      path.join(
+        this.getAppInstallationPath(),
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'runtime',
+        'remote-access-gateway.js'
+      ),
+      path.join(
+        this.getAppInstallationPath(),
+        'dist-electron',
+        'runtime',
+        'remote-access-gateway.js'
+      ),
+      path.join(this.getAppInstallationPath(), 'remote-access-gateway.js'),
+    ];
+
+    for (const candidate of sourceCandidates) {
+      if (fs.existsSync(candidate)) {
+        try {
+          fs.mkdirSync(helperDir, { recursive: true });
+          fs.copyFileSync(candidate, helperPath);
+          console.log(`📦 [PathManager] Installed remote access gateway helper from ${candidate}`);
+          return helperPath;
+        } catch (error) {
+          console.warn(
+            `⚠️ [PathManager] Failed to copy remote access gateway helper from ${candidate}: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+      }
+    }
+
+    throw new Error(
+      `Remote access gateway helper missing at ${helperPath}. Run "npm run sync:runtime-scripts" and restart the desktop app.`
+    );
+  }
 }

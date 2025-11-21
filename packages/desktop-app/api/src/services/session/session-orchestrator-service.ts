@@ -444,7 +444,8 @@ export function killProviderInvocation(
     return false;
   }
 
-  const { process, agentId, terminate } = entry;
+  const { process: processHandle, agentId, terminate } = entry;
+  const pid = entry.pid;
 
   try {
     console.log(
@@ -502,15 +503,30 @@ export function killProviderInvocation(
       terminate(signal);
     }
 
-    if (process && typeof process.kill === 'function') {
-      process.kill(signal);
+    if (processHandle && typeof processHandle.kill === 'function') {
+      processHandle.kill(signal);
+    }
+
+    if (pid && pid > 0) {
+      const target = process.platform !== 'win32' ? -pid : pid;
+      try {
+        console.log(`🧨 [ProviderInvocationRegistry] Sending ${signal} to PID ${pid}`);
+        process.kill(target, signal);
+      } catch (groupError) {
+        console.warn(
+          `⚠️ [ProviderInvocationRegistry] Failed to send ${signal} to PID ${pid}:`,
+          groupError
+        );
+      }
+
       setTimeout(() => {
         if (activeProviderInvocations.has(streamId)) {
-          console.log(
-            `⚠️ [ProviderInvocationRegistry] Force killing process for streamId: ${streamId}`
-          );
           try {
-            process.kill('SIGKILL');
+            console.log(
+              `⚠️ [ProviderInvocationRegistry] Force killing PID ${pid} for streamId: ${streamId}`
+            );
+            const killTarget = process.platform !== 'win32' ? -pid : pid;
+            process.kill(killTarget, 'SIGKILL');
           } catch (killError) {
             console.warn(
               '⚠️ [ProviderInvocationRegistry] Failed to force kill process:',
@@ -735,10 +751,12 @@ export async function waitForSessionCompletion(
   const describeActiveInvocations = () => {
     const matches: string[] = [];
     for (const [streamId, entry] of activeProviderInvocations.entries()) {
-      if (entry.sessionId === sessionId && entry.status !== 'stopped') {
-        matches.push(
-          `${streamId}${entry.provider ? ` (${entry.provider})` : ''}${entry.pid ? ` pid=${entry.pid}` : ''}`
-        );
+      if (entry.sessionId === sessionId) {
+        const statusLabel =
+          entry.status && entry.status.length > 0 ? ` status=${entry.status}` : '';
+        const providerLabel = entry.provider ? ` (${entry.provider})` : '';
+        const pidLabel = entry.pid ? ` pid=${entry.pid}` : '';
+        matches.push(`${streamId}${providerLabel}${statusLabel}${pidLabel}`);
       }
     }
     return matches;
@@ -755,9 +773,19 @@ export async function waitForSessionCompletion(
 
   const hasActiveInvocation = () => {
     for (const entry of activeProviderInvocations.values()) {
-      if (entry.sessionId === sessionId && entry.status !== 'stopped') {
-        return true;
+      if (entry.sessionId !== sessionId) {
+        continue;
       }
+
+      if (entry.status === 'ended') {
+        continue;
+      }
+
+      if (entry.pid && !isProcessAlive(entry.pid)) {
+        continue;
+      }
+
+      return true;
     }
     return false;
   };

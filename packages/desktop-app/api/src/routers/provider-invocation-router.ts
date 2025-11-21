@@ -21,6 +21,7 @@ import {
   addSubscriber,
   emitEventToSession,
   getActiveProviderInvocations,
+  waitForSessionCompletion,
   killProcessBySessionId,
   killProviderInvocation,
   removePersistedInvocationsForSession,
@@ -478,32 +479,61 @@ export function createProviderInvocationRouter(
         const agentIdParam =
           typeof req.query?.agentId === 'string' ? (req.query.agentId as string).trim() : undefined;
 
-        const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
+    const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
 
-        // Finalize BEFORE killing to ensure backlog/frames are captured while sessions are still active
-        try {
-          await liveStreamControllerService.finalizeSessionBeforeCancel({
-            sessionId,
-            agentId: resolvedAgentId ?? undefined,
-            browserService,
-            desktopService,
-            desktopCapturerService,
-            terminalService,
-            storageManager,
-          });
-        } catch (error) {
+    // Finalize BEFORE killing to ensure backlog/frames are captured while sessions are still active
+    try {
+      await liveStreamControllerService.finalizeSessionBeforeCancel({
+        sessionId,
+        agentId: resolvedAgentId ?? undefined,
+        browserService,
+        desktopService,
+        desktopCapturerService,
+        terminalService,
+        storageManager,
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} before cancel:`,
+        error
+      );
+    }
+
+    const killed = killProcessBySessionId(sessionId, 'SIGTERM');
+    const cancelledTools = agentManagementService.cancelActiveToolExecutions(
+      sessionId,
+      'Tool execution cancelled due to session stop'
+    );
+    if (cancelledTools > 0) {
+      console.log(
+        `🛑 [ProviderInvocationRouter] Cancelled ${cancelledTools} active tool execution(s) for session ${sessionId}`
+      );
+    }
+
+    const waitForExitPromise = (async () => {
+      try {
+        const finished = await waitForSessionCompletion(sessionId, 10000);
+        if (!finished) {
           console.warn(
-            `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} before cancel:`,
-            error
+            `⚠️ [ProviderInvocationRouter] Session ${sessionId} still active after SIGTERM; forcing SIGKILL`
           );
+          killProcessBySessionId(sessionId, 'SIGKILL');
+          await waitForSessionCompletion(sessionId, 2000);
         }
+      } catch (waitError) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed while waiting for session ${sessionId} to exit:`,
+          waitError
+        );
+      }
+    })();
 
-        const killed = killProcessBySessionId(sessionId, 'SIGTERM');
-        res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
+    res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
 
-        setImmediate(() => {
-          const stopTimestamp = Date.now();
-          const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
+    setImmediate(async () => {
+      await waitForExitPromise;
+      const stopTimestamp = Date.now();
+      const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
 
           if (resolvedStopAgentId) {
             const stopEvent: LiveStreamEvent = {
@@ -532,19 +562,19 @@ export function createProviderInvocationRouter(
             sessionId,
           });
 
-          try {
-            removePersistedInvocationsForSession(sessionId);
-            console.log(
-              `✅ [ProviderInvocationRouter] Session ${sessionId} stopped and finalized for replay`
-            );
-          } catch (cleanupError) {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Failed to remove invocation state for ${sessionId}:`,
-              cleanupError
-            );
-          }
-        });
-      },
+      try {
+        removePersistedInvocationsForSession(sessionId);
+        console.log(
+          `✅ [ProviderInvocationRouter] Session ${sessionId} stopped and finalized for replay`
+        );
+      } catch (cleanupError) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed to remove invocation state for ${sessionId}:`,
+          cleanupError
+        );
+      }
+    });
+  },
     },
   ]);
 

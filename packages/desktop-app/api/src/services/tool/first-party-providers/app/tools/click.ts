@@ -78,8 +78,7 @@ export class AppClickTool extends BaseDesktopTool {
         },
         windowId: {
           type: 'number',
-          description:
-            'Optional window ID. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
+          description: 'Window ID to scope the click (use App View to enumerate available windows).',
         },
         coordinateSystem: {
           type: 'string',
@@ -89,7 +88,7 @@ export class AppClickTool extends BaseDesktopTool {
           default: 'screen',
         },
       },
-      required: ['bundleId', 'x', 'y'],
+      required: ['bundleId', 'windowId', 'x', 'y'],
     };
   }
 
@@ -110,13 +109,9 @@ export class AppClickTool extends BaseDesktopTool {
       throw new Error('clickType must be one of: left, right, double, touchpad_expand');
     }
 
-    if (args.windowId !== undefined) {
-      const normalized = this.normalizeWindowId(args.windowId);
-      if (normalized === undefined) {
-        throw new Error(
-          'windowId must be a positive identifier (number or "window:<id>") when provided'
-        );
-      }
+    const normalizedWindow = this.normalizeWindowId(args.windowId);
+    if (normalizedWindow === undefined) {
+      throw new Error('windowId is required and must be a valid window identifier');
     }
 
     if (args.coordinateSystem && !['screen', 'window'].includes(args.coordinateSystem)) {
@@ -146,7 +141,7 @@ export class AppClickTool extends BaseDesktopTool {
 
       const bundleId: string = args.bundleId;
       const originalWindowId = args.windowId;
-      const windowId = this.normalizeWindowId(originalWindowId);
+      const windowId = this.normalizeWindowId(originalWindowId)!;
       let coordinateSystem: 'screen' | 'window' =
         (args.coordinateSystem as 'screen' | 'window' | undefined) ??
         (windowId !== undefined ? 'window' : 'screen');
@@ -164,7 +159,7 @@ export class AppClickTool extends BaseDesktopTool {
       let targetWindow =
         windowId !== undefined ? await this.desktopService.getWindowById(windowId, bundleId) : null;
 
-      if (windowId !== undefined && !targetWindow) {
+      if (!targetWindow) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
           bundleId,
           appName,
@@ -476,32 +471,20 @@ export class AppClickTool extends BaseDesktopTool {
       // Annotate both app and desktop live streams with the click action
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
-          // If no windowId provided, get the frontmost window for this app
-          let finalWindowId = originalWindowId ?? windowId;
-          if (finalWindowId === undefined) {
-            const frontmost = await this.appService.getFrontmostWindow(bundleId);
-            if (frontmost) {
-              finalWindowId = frontmost.id;
-            }
-          }
+          const appStreamId = await this.appService.ensureAppStreamStarted({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            bundleId,
+            windowId,
+            appName: appName || undefined,
+          });
 
-          // Annotate the app stream - but only if we have a windowId
-          if (finalWindowId !== undefined) {
-            const appStreamId = await this.appService.ensureAppStreamStarted({
-              agentId: context.agentId,
-              sessionId: context.sessionId,
-              bundleId,
-              windowId: finalWindowId,
-              appName: appName || undefined,
-            });
-
-            await this.appService.annotateAppStream({
-              agentId: context.agentId,
-              sessionId: context.sessionId,
-              streamId: appStreamId,
-              toolResult: finalResult,
-            });
-          }
+          await this.appService.annotateAppStream({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            streamId: appStreamId,
+            toolResult: finalResult,
+          });
 
           // Also annotate the desktop stream (for desktop full screen view)
           try {

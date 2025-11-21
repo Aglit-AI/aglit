@@ -86,10 +86,10 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         windowId: {
           type: 'number',
           description:
-            'Optional window ID. Use this when the target app has multiple windows or dialogs (e.g., file pickers) to ensure the correct surface receives the keystrokes.',
+            'Window ID to target (required). Use the App View tool to enumerate windows and choose the desired dialog or surface.',
         },
       },
-      required: ['bundleId', 'text'],
+      required: ['bundleId', 'text', 'windowId'],
     };
   }
 
@@ -114,13 +114,9 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       }
     }
 
-    if (args.windowId !== undefined) {
-      const normalized = this.normalizeWindowId(args.windowId);
-      if (normalized === undefined) {
-        throw new Error(
-          'windowId must be a positive identifier (number or "window:<id>") when provided'
-        );
-      }
+    const normalizedWindowId = this.normalizeWindowId(args.windowId);
+    if (normalizedWindowId === undefined) {
+      throw new Error('windowId is required and must be a valid window identifier');
     }
   }
 
@@ -143,7 +139,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       const delay = args.delay || 0;
       const dismissAutocomplete = args.dismissAutocomplete ?? false;
       const originalWindowId = args.windowId;
-      const windowId = this.normalizeWindowId(originalWindowId);
+      const windowId = this.normalizeWindowId(originalWindowId)!;
 
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(bundleId);
@@ -151,7 +147,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       let targetWindow =
         windowId !== undefined ? await this.desktopService.getWindowById(windowId, bundleId) : null;
 
-      if (windowId !== undefined && !targetWindow) {
+      if (!targetWindow) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
           bundleId,
           appName,
@@ -333,60 +329,36 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           );
           const streamControllerService = container.resolve(LiveStreamControllerService);
 
-          // If no windowId provided, get the frontmost window for this app
-          let finalWindowId = originalWindowId ?? windowId;
-          let targetWindow: any = null;
-          if (finalWindowId === undefined) {
-            try {
-              const windows = await this.desktopService.getWindows(bundleId);
-              const frontmost = windows.find(w => w.isFrontmost);
-              if (frontmost) {
-                finalWindowId = frontmost.id;
-                targetWindow = frontmost;
-                console.log(`✅ [AppType] Using frontmost window ${finalWindowId} for ${bundleId}`);
-              }
-            } catch (error) {
-              console.warn('⚠️  [AppType] Failed to get frontmost window:', error);
-            }
-          } else {
-            try {
-              targetWindow = await this.desktopService.getWindowById(finalWindowId, bundleId);
-            } catch (error) {
-              console.warn('⚠️  [AppType] Failed to get target window:', error);
-            }
+          let annotatedWindow: any = null;
+          try {
+            annotatedWindow = await this.desktopService.getWindowById(windowId, bundleId);
+          } catch (error) {
+            console.warn('⚠️  [AppType] Failed to get target window:', error);
           }
 
-          // Annotate the app stream - but only if we have a windowId
-          // Without a windowId, deriveDesktopStreamId creates a generic stream with no frames
-          if (finalWindowId !== undefined) {
-            const appStreamId = deriveDesktopStreamId(context.sessionId, {
-              bundleId,
-              windowId: finalWindowId,
-              metadata: successResult._meta,
-            });
-            await streamControllerService.annotateStreamAction({
-              agentId: context.agentId,
-              sessionId: context.sessionId,
-              streamId: appStreamId,
-              streamType: 'app',
-              toolResult: successResult,
-            });
-          } else {
-            console.warn(
-              `⚠️  [AppType] Skipping app stream annotation - no windowId available for ${bundleId}`
-            );
-          }
+          const appStreamId = deriveDesktopStreamId(context.sessionId, {
+            bundleId,
+            windowId,
+            metadata: successResult._meta,
+          });
+          await streamControllerService.annotateStreamAction({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            streamId: appStreamId,
+            streamType: 'app',
+            toolResult: successResult,
+          });
 
           // Also annotate the desktop stream (for desktop full screen view)
           // Find which display contains the window
-          if (targetWindow?.bounds) {
+          if (annotatedWindow?.bounds) {
             try {
               const displays = await this.desktopService.getDisplays();
               let targetDisplay: any = null;
 
               // Find the display that contains the window's center point
-              const centerX = targetWindow.bounds.x + targetWindow.bounds.width / 2;
-              const centerY = targetWindow.bounds.y + targetWindow.bounds.height / 2;
+              const centerX = annotatedWindow.bounds.x + annotatedWindow.bounds.width / 2;
+              const centerY = annotatedWindow.bounds.y + annotatedWindow.bounds.height / 2;
 
               for (const display of displays) {
                 const bounds = display.bounds;

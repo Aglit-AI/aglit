@@ -765,15 +765,32 @@ export class LiveStreamControllerService {
     }
 
     const state = this.streamStateRepository.loadState(agentId, sessionId);
-    let currentStream = state[streamId];
+    let resolvedStreamId = streamId;
+    let currentStream = state[resolvedStreamId];
+
+    if (!currentStream) {
+      const reusedStreamId = this.findMatchingStreamFromMetadata(
+        state,
+        fallbackStreamType,
+        toolResult._meta
+      );
+      if (reusedStreamId && state[reusedStreamId]) {
+        console.log(
+          `[LiveStreamControllerService] Reusing stream ${reusedStreamId} for ${streamId} annotation`
+        );
+        resolvedStreamId = reusedStreamId;
+        currentStream = state[reusedStreamId];
+      }
+    }
+
     const streamExisted = Boolean(currentStream);
 
     if (!currentStream) {
       console.log(
-        `[LiveStreamControllerService] Stream ${streamId} not found; creating metadata placeholder for annotation`
+        `[LiveStreamControllerService] Stream ${resolvedStreamId} not found; creating metadata placeholder for annotation`
       );
 
-      const inferredStreamType = fallbackStreamType ?? this.inferStreamType(streamId);
+      const inferredStreamType = fallbackStreamType ?? this.inferStreamType(resolvedStreamId);
       const windowTitle =
         typeof toolResult._meta?.windowTitle === 'string' && toolResult._meta.windowTitle.trim()
           ? toolResult._meta.windowTitle.trim()
@@ -786,7 +803,7 @@ export class LiveStreamControllerService {
         inferredStreamType === 'app';
 
       currentStream = {
-        streamId,
+        streamId: resolvedStreamId,
         streamType: inferredStreamType,
         title:
           windowTitle ||
@@ -831,7 +848,7 @@ export class LiveStreamControllerService {
     // Skip annotation entirely for user-initiated scrolls (from interactive mode)
     if (isScrollAction && isUserInitiated) {
       console.log(
-        `[LiveStreamControllerService] Skipping annotation for user-initiated scroll on ${streamId}`
+        `[LiveStreamControllerService] Skipping annotation for user-initiated scroll on ${resolvedStreamId}`
       );
       return;
     }
@@ -870,7 +887,7 @@ export class LiveStreamControllerService {
 
     // Update stream state with new annotation
     // Smart merge automatically preserves existing media paths and other metadata!
-    this.streamStateRepository.updateStream(agentId, sessionId, streamId, updatePayload);
+    this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, updatePayload);
 
     if (!streamExisted && !currentStream.media) {
       return;
@@ -879,13 +896,174 @@ export class LiveStreamControllerService {
     // Only broadcast annotation event for non-scroll actions
     // Scroll actions are too noisy and hide meaningful user actions
     if (!isScrollAction) {
-      await this.broadcastAnnotationEvent(agentId, sessionId, streamId, currentStream, {
+      await this.broadcastAnnotationEvent(agentId, sessionId, resolvedStreamId, currentStream, {
         statusMessage: actionDescription,
         lastAction: actionData,
         actionHistory,
         ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
       });
     }
+  }
+
+  private findMatchingStreamFromMetadata(
+    state: Record<string, any>,
+    fallbackStreamType: ManagedStreamType,
+    metadata?: Record<string, unknown>
+  ): string | null {
+    if (!metadata) {
+      return null;
+    }
+    if (fallbackStreamType !== 'app' && fallbackStreamType !== 'desktop') {
+      return null;
+    }
+
+    const bundleCandidates = this.extractBundleIdentifiers(metadata);
+    if (bundleCandidates.length === 0) {
+      return null;
+    }
+
+    const bundleSet = new Set(bundleCandidates);
+    const windowCandidates = this.extractWindowIdentifiers(metadata);
+    const windowSet = new Set(windowCandidates);
+    const requireWindowMatch = windowSet.size > 0;
+
+    let bestMatch: { streamId: string; score: number; updatedAt: number } | null = null;
+
+    for (const [candidateId, entry] of Object.entries(state)) {
+      if (!entry || entry.streamType !== fallbackStreamType) {
+        continue;
+      }
+
+      const entryMetadata = this.resolveStreamMetadata(entry);
+      if (!entryMetadata) {
+        continue;
+      }
+
+      const entryBundles = this.extractBundleIdentifiers(entryMetadata);
+      if (!entryBundles.some(bundle => bundleSet.has(bundle))) {
+        continue;
+      }
+
+      const entryWindows = this.extractWindowIdentifiers(entryMetadata);
+      const hasWindowMatch =
+        windowSet.size > 0 && entryWindows.some(windowId => windowSet.has(windowId));
+
+      if (requireWindowMatch && !hasWindowMatch) {
+        continue;
+      }
+
+      const score = hasWindowMatch ? 2 : 1;
+      const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : 0;
+
+      if (
+        !bestMatch ||
+        score > bestMatch.score ||
+        (score === bestMatch.score && updatedAt > bestMatch.updatedAt)
+      ) {
+        bestMatch = { streamId: candidateId, score, updatedAt };
+      }
+    }
+
+    return bestMatch?.streamId ?? null;
+  }
+
+  private resolveStreamMetadata(entry: Record<string, any> | null | undefined): Record<string, any> | null {
+    if (!entry || !entry.media || typeof entry.media !== 'object') {
+      return null;
+    }
+    const metadata =
+      entry.media.metadata && typeof entry.media.metadata === 'object'
+        ? (entry.media.metadata as Record<string, any>)
+        : null;
+    return metadata ?? null;
+  }
+
+  private extractBundleIdentifiers(record?: Record<string, unknown> | null): string[] {
+    if (!record) {
+      return [];
+    }
+    const candidateKeys = [
+      'desktopAppleBundleId',
+      'bundleId',
+      'bundleID',
+      'appBundleId',
+      'applicationBundleId',
+      'appIdentifier',
+      'applicationIdentifier',
+    ];
+    const bundles = new Set<string>();
+    for (const key of candidateKeys) {
+      const value = (record as Record<string, unknown>)[key];
+      const normalized = this.normalizeBundleId(value);
+      if (normalized) {
+        bundles.add(normalized);
+      }
+    }
+    return Array.from(bundles);
+  }
+
+  private normalizeBundleId(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed.toLowerCase() : null;
+  }
+
+  private extractWindowIdentifiers(record?: Record<string, unknown> | null): string[] {
+    if (!record) {
+      return [];
+    }
+
+    const values: unknown[] = [];
+    const directKeys = ['windowId', 'windowIdentifier', 'windowSessionId', 'windowName'];
+    for (const key of directKeys) {
+      if (key in record) {
+        values.push((record as Record<string, unknown>)[key]);
+      }
+    }
+
+    const windowField = (record as Record<string, unknown>).window;
+    if (typeof windowField === 'string' || typeof windowField === 'number') {
+      values.push(windowField);
+    } else if (windowField && typeof windowField === 'object') {
+      const windowRecord = windowField as Record<string, unknown>;
+      values.push(windowRecord.id, windowRecord.windowId);
+    }
+
+    const resolved = new Set<string>();
+    for (const candidate of values) {
+      for (const normalized of this.normalizeWindowIdentifier(candidate)) {
+        resolved.add(normalized);
+      }
+    }
+    return Array.from(resolved);
+  }
+
+  private normalizeWindowIdentifier(value: unknown): string[] {
+    const result = new Set<string>();
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      const normalized = String(Math.trunc(value));
+      result.add(normalized);
+      result.add(`window:${normalized}:0`);
+      return Array.from(result);
+    }
+
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return [];
+      }
+      result.add(trimmed);
+      const match = trimmed.match(/window:(\d+)/i);
+      if (match) {
+        result.add(match[1]);
+      } else if (/^\d+$/.test(trimmed)) {
+        result.add(`window:${trimmed}:0`);
+      }
+    }
+
+    return Array.from(result);
   }
 
   private inferStreamType(streamId: string): ManagedStreamType {

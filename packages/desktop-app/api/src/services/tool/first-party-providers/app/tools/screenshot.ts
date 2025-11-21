@@ -58,8 +58,13 @@ export class AppScreenshotTool extends BaseDesktopTool {
           description:
             'Optional custom filename without extension. A timestamped name is used when omitted.',
         },
+        windowId: {
+          type: 'number',
+          description:
+            'Window ID to capture. Use the App View tool to enumerate available windows.',
+        },
       },
-      required: ['bundleId'],
+      required: ['bundleId', 'windowId'],
     };
   }
 
@@ -74,6 +79,10 @@ export class AppScreenshotTool extends BaseDesktopTool {
     if (args.filename && typeof args.filename !== 'string') {
       throw new Error('filename must be a string when provided');
     }
+    const normalizedWindowId = this.normalizeWindowId(args.windowId);
+    if (normalizedWindowId === undefined) {
+      throw new Error('windowId is required and must be a valid window identifier');
+    }
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -85,11 +94,23 @@ export class AppScreenshotTool extends BaseDesktopTool {
       const format: 'png' | 'jpg' = args.format || 'png';
       const filename: string | undefined = args.filename;
       const appName = await this.getAppNameFromBundleId(bundleId);
+      const windowId = this.normalizeWindowId(args.windowId)!;
 
-      const capture = await this.captureApplicationScreenshot(bundleId, context, {
+      const targetWindow = await this.desktopService.getWindowById(windowId, bundleId);
+      if (!targetWindow) {
+        return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
+          bundleId,
+          windowId,
+          appName,
+        });
+      }
+
+      const capture = await this.captureWindowScreenshot(targetWindow, context, {
         appName,
+        bundleId,
         format,
         filename,
+        recordLatest: true,
       });
 
       if (!capture) {
@@ -98,6 +119,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
           {
             bundleId,
             appName,
+            windowId,
             desktopAppleBundleId: bundleId,
           }
         );
