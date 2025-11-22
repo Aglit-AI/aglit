@@ -3,35 +3,35 @@ import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
-  AgentExamplePhrase,
-  RootAgentContextId,
-  SessionConversation,
-  Provider as SessionProvider,
+    AgentExamplePhrase,
+    RootAgentContextId,
+    SessionConversation,
+    Provider as SessionProvider,
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types/src/defaults/builder-copy';
 import {
-  Code,
-  Copy,
-  FileText,
-  History,
-  MessageSquare,
-  Play,
-  Shield,
-  SlidersHorizontal,
-  Trash2,
+    Code,
+    Copy,
+    FileText,
+    History,
+    MessageSquare,
+    Play,
+    Shield,
+    SlidersHorizontal,
+    Trash2,
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { GradientButton } from '../../components/GradientButton';
 import {
-  ActionConfig,
-  BaseListItem,
-  DetailView,
-  FilterPill,
-  FooterAction,
-  ListSidebar,
-  TabConfig,
-  TwoPaneLayout,
+    ActionConfig,
+    BaseListItem,
+    DetailView,
+    FilterPill,
+    FooterAction,
+    ListSidebar,
+    TabConfig,
+    TwoPaneLayout,
 } from '../../components/layouts';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
@@ -44,10 +44,10 @@ import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import {
-  ExamplePhraseWithTags,
-  filterExamplePhrasesByTags,
-  normalizeExamplePhrase,
-  normalizeExamplePhraseList,
+    ExamplePhraseWithTags,
+    filterExamplePhrasesByTags,
+    normalizeExamplePhrase,
+    normalizeExamplePhraseList,
 } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
@@ -273,12 +273,12 @@ const getFirstPartyProviderKey = (tool: ToolListItem): string | null => {
   }
 
   const idSegments = (tool.id || '').toLowerCase().split('_');
-  if (idSegments.length >= 3 && idSegments[0] === '1p') {
+  if (idSegments.length >= 3 && idSegments[0] === 'p1') {
     return idSegments[1];
   }
 
   const nameSegments = (tool.name || '').toLowerCase().split('_');
-  if (nameSegments.length >= 3 && nameSegments[0] === '1p') {
+  if (nameSegments.length >= 3 && nameSegments[0] === 'p1') {
     return nameSegments[1];
   }
 
@@ -289,12 +289,12 @@ const isSystemTool = (tool: ToolListItem): boolean => {
   const providerType = (tool.providerType ?? '').toLowerCase();
   const providerName = (tool.providerName ?? '').toLowerCase();
 
-  if (providerType === '1p' && INTERNAL_PROVIDER_NAMES.has(providerName)) {
+  if (providerType === 'p1' && INTERNAL_PROVIDER_NAMES.has(providerName)) {
     return true;
   }
 
   const providerKey = getFirstPartyProviderKey(tool);
-  if (providerType === '1p' && providerKey && SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey)) {
+  if (providerType === 'p1' && providerKey && SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey)) {
     return true;
   }
 
@@ -970,7 +970,7 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
   );
 
   if (
-    providerType === '3p' ||
+    providerType === 'p3' ||
     providerId.startsWith('mcp-3p:') ||
     providerId.startsWith('mcp:') ||
     providerId.includes('mcp-provider') ||
@@ -1004,7 +1004,7 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
     }
   }
 
-  if (providerType === '1p') {
+  if (providerType === 'p1') {
     if (providerKey && FIRST_PARTY_BROWSER_PROVIDERS.has(providerKey)) {
       return 'Browser';
     }
@@ -1866,7 +1866,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       if (filter === 'custom') {
         filtered = filtered.filter(tool => tool.isCustom);
       } else if (filter === 'core') {
-        filtered = filtered.filter(tool => (tool.providerType ?? '').toLowerCase() === '1p');
+        filtered = filtered.filter(tool => (tool.providerType ?? '').toLowerCase() === 'p1');
       } else if (filter === 'apple') {
         filtered = filtered.filter(tool => {
           const providerName = (tool.providerName ?? '').toLowerCase();
@@ -1995,7 +1995,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const mcpTools = dedupedTools.filter(tool => getToolCategoryLabel(tool) === 'MCPs');
       const counts: Record<string, number> = {
         all: mcpTools.length,
-        core: mcpTools.filter(tool => (tool.providerType ?? '').toLowerCase() === '1p').length,
+        core: mcpTools.filter(tool => (tool.providerType ?? '').toLowerCase() === 'p1').length,
         custom: mcpTools.filter(tool => tool.isCustom).length,
       };
       return {
@@ -2010,7 +2010,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
       const counts: Record<string, number> = {
         all: inCategory.length,
-        core: inCategory.filter(tool => (tool.providerType ?? '').toLowerCase() === '1p').length,
+        core: inCategory.filter(tool => (tool.providerType ?? '').toLowerCase() === 'p1').length,
         custom: inCategory.filter(tool => tool.isCustom).length,
       };
 
@@ -2041,7 +2041,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     dedupedTools.forEach(tool => {
       const categoryLabel = getToolCategoryLabel(tool);
       counts[categoryLabel] = (counts[categoryLabel] ?? 0) + 1;
-      if ((tool.providerType ?? '').toLowerCase() === '1p') {
+      if ((tool.providerType ?? '').toLowerCase() === 'p1') {
         counts.core += 1;
       }
       if (tool.isCustom) {

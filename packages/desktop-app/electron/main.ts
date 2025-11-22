@@ -699,10 +699,13 @@ const tryLoadEnvFile = (envPath: string) => {
   try {
     if (fs.existsSync(envPath)) {
       dotenv.config({ path: envPath });
+      console.log(`🌱 [Env] Loaded ${envPath}`);
+      return true;
     }
   } catch (error) {
     console.warn(`⚠️ [Env] Failed to load ${envPath}:`, error);
   }
+  return false;
 };
 
 // Load environment variables from project root
@@ -723,21 +726,35 @@ while (currentDir !== path.dirname(currentDir)) {
 const envPreset = resolveEnvPreset();
 const presetFileName = envPreset === 'production' ? 'production.env' : 'development.env';
 
+const candidateDirs = new Set<string>();
 if (projectRoot) {
-  tryLoadEnvFile(path.join(projectRoot, '.env'));
-  tryLoadEnvFile(path.join(projectRoot, presetFileName));
-} else {
-  // Fallback to looking for env files in common locations
-  const possibleDirs = [
-    path.join(__dirname, '../../../../'),
-    path.join(__dirname, '../../../'),
-    process.cwd(),
-  ];
+  candidateDirs.add(projectRoot);
+}
 
-  for (const dir of possibleDirs) {
-    tryLoadEnvFile(path.join(dir, '.env'));
-    tryLoadEnvFile(path.join(dir, presetFileName));
+[
+  path.join(__dirname, '../../../../'),
+  path.join(__dirname, '../../../'),
+  process.cwd(),
+  process.resourcesPath || '',
+].forEach(dir => {
+  if (dir && fs.existsSync(dir)) {
+    candidateDirs.add(dir);
   }
+});
+
+const candidateFiles = new Set<string>();
+for (const dir of candidateDirs) {
+  candidateFiles.add(path.join(dir, '.env'));
+  candidateFiles.add(path.join(dir, presetFileName));
+}
+
+let envLoaded = false;
+for (const file of candidateFiles) {
+  envLoaded = tryLoadEnvFile(file) || envLoaded;
+}
+
+if (!envLoaded) {
+  console.warn('⚠️ [Env] No environment file could be loaded. Using defaults.');
 }
 
 async function destroyExistingWindow() {
@@ -1870,7 +1887,7 @@ async function initializeServices() {
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: file:; media-src 'self' data: blob: http://localhost:* https: file:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: file: aglit-session:; media-src 'self' data: blob: http://localhost:* https: file: aglit-session:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         if (DEBUG_LOGS) {
           console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
@@ -1883,12 +1900,18 @@ async function initializeServices() {
         helmet({
           contentSecurityPolicy: false, // Disable helmet CSP since we handle it dynamically
           frameguard: false, // Disable X-Frame-Options to allow our proxy content to be embedded in iframes
+          crossOriginResourcePolicy: { policy: 'cross-origin' }, // Allow cross-origin requests for assets
         })
+      );
+      const desktopAppPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
+      console.log(
+        `🔧 [CORS] Configuring CORS for desktop app on port: ${desktopAppPort} (from env: ${process.env.VITE_DESKTOP_APP_PORT})`
       );
       expressApp.use(
         cors({
           origin: [
-            `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
+            `http://localhost:${desktopAppPort}`,
+            'http://localhost:5174', // Explicit fallback for desktop app
             'http://localhost:3000',
             'https://playground.ai.cloudflare.com',
           ],

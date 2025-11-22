@@ -2,16 +2,16 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthManager } from './auth/oauth-manager';
+import {
+    ProviderDescriptor,
+    ProviderTool,
+    ToolExecutionContext,
+    ToolProviderAdapter,
+    deriveProviderMetadata,
+    normalizeProviderId,
+} from './tool-provider-types';
 type ProviderCtor = new (...args: any[]) => FirstPartyToolProvider;
 type ProviderLoader = () => Promise<ProviderCtor>;
-import {
-  ProviderDescriptor,
-  ProviderTool,
-  ToolExecutionContext,
-  ToolProviderAdapter,
-  normalizeProviderId,
-  deriveProviderMetadata,
-} from './tool-provider-types';
 
 /**
  * Contract implemented by first-party tool providers.
@@ -273,9 +273,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     // Return a single unified descriptor for all first-party tools
     return [
       {
-        id: '1p',
+        id: 'p1',
         displayName: 'First-Party Tools',
-        originalId: '1p',
+        originalId: 'p1',
         type: 'first-party',
         requiresAuth: false, // Individual tools may require auth, but not the provider itself
       },
@@ -306,7 +306,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     }
 
     const normalizedProviderId = normalizeProviderId(providerId);
-    if (normalizedProviderId !== '1p') {
+    if (normalizedProviderId !== 'p1') {
       throw new Error(`Unsupported provider ${providerId} for first-party tools`);
     }
 
@@ -335,13 +335,13 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
   private deriveDisplayName(toolId: string, providerName: string): string {
     const parts = toolId.split('_');
-    if (parts.length >= 3 && parts[0] === '1p') {
+    if (parts.length >= 3 && parts[0] === 'p1') {
       const providerPart = parts[1];
       const toolPart = parts.slice(2).join('_');
       return `${this.titleCase(toolPart)}`;
     }
 
-    if (parts.length >= 2 && parts[0] === '1p') {
+    if (parts.length >= 2 && parts[0] === 'p1') {
       return `${this.titleCase(parts[1])}`;
     }
 
@@ -394,7 +394,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
     if (providerName === 'apple') {
       categories.add('Apple');
-    } else if (providerType === '1p') {
+    } else if (providerType === 'p1') {
       categories.add('Core');
     }
 
@@ -430,7 +430,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       return undefined;
     }
 
-    if (parts[0] !== '1p') {
+    if (parts[0] !== 'p1') {
       return undefined;
     }
 

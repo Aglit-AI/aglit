@@ -242,6 +242,14 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "../../production.env",
+        "to": "production.env"
+      },
+      {
+        "from": "../../development.env",
+        "to": "development.env"
       }
     ],
     "files": [

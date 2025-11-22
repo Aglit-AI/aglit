@@ -1740,7 +1740,7 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return activeRecording.src;
   }, [activeRecording?.src, recordingCacheBust]);
-  const showFileHistoryTimeline = fileHistoryEntries.length > 0;
+  const showFileHistoryTimeline = stream.kind === 'file' && fileHistoryEntries.length > 0;
 
   const canInteract =
     isInteractiveStream &&

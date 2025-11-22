@@ -75,6 +75,17 @@ export class SystemSettingsService {
 
     const sanitizedUpdates = this.sanitizeUpdates(updates);
 
+    const providerChangeRequested = Object.prototype.hasOwnProperty.call(
+      sanitizedUpdates,
+      'provider'
+    );
+    const providerChanged =
+      providerChangeRequested && sanitizedUpdates.provider !== this.settings?.provider;
+
+    if (providerChanged && !Object.prototype.hasOwnProperty.call(sanitizedUpdates, 'model')) {
+      sanitizedUpdates.model = undefined;
+    }
+
     this.settings = {
       ...this.settings,
       ...sanitizedUpdates,
@@ -91,7 +102,9 @@ export class SystemSettingsService {
    */
   async isAnywhereAccessEnabled(): Promise<boolean> {
     const enabled = await this.getSetting<boolean>('enableAnywhereAccess');
-    return enabled === true;
+    // Default to enabled unless explicitly set to false so existing installs
+    // keep Anywhere Access without requiring a manual toggle.
+    return enabled !== false;
   }
 
   /**

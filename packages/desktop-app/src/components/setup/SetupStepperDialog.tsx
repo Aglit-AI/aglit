@@ -186,11 +186,17 @@ export function SetupStepperDialog({
   };
 
   const handleProviderSelection = (provider: Provider) => {
+    const providerChanged = providerSelection !== provider;
+
+    if (providerChanged) {
+      setProviderModelInput('');
+    }
+
     setProviderSelection(provider);
     setProviderStepError(null);
     void (async () => {
       try {
-        const trimmedModel = providerModelInput.trim();
+        const trimmedModel = providerChanged ? '' : providerModelInput.trim();
         await api.call({
           method: 'PUT',
           path: '/system/user-settings',

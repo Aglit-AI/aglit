@@ -138,13 +138,13 @@ export abstract class BaseTool {
         .replace(/\bId\b/g, 'ID');
     };
 
-    if (parts[0] === '1p' && parts.length >= 3) {
+    if (parts[0] === 'p1' && parts.length >= 3) {
       const provider = titleCase(parts[1]);
       const action = formatAction(parts.slice(2), parts[1]);
       return action || provider;
     }
 
-    if ((parts[0] === '3p' || parts[0] === '1p') && parts.length >= 2) {
+    if ((parts[0] === 'p3' || parts[0] === 'p1') && parts.length >= 2) {
       const provider = titleCase(parts[1]);
       const action = formatAction(parts.slice(2), parts[1]);
       return action || provider;

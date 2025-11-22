@@ -17,13 +17,13 @@ import { EvaluationStorageService } from '../../../agent/evaluation-storage-serv
 import { SessionManager } from '../../../core/session-manager';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import {
-  SessionOrchestratorService,
-  emitEventToSession,
+    SessionOrchestratorService,
+    emitEventToSession,
 } from '../../../session/session-orchestrator-service';
 import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
+    ProviderTool,
+    ToolExecutionContext,
+    deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { CreateChatTool } from './tools/create-chat-tool';
@@ -105,8 +105,8 @@ export class SystemToolsProvider {
         description: this.speakTool.description,
         shortDescription: this.speakTool.shortDescription,
         categories: this.speakTool.categories,
-        providerId: '1p',
-        providerType: '1p',
+        providerId: 'p1',
+        providerType: 'p1',
         providerName: 'system',
         requiresAuth: false,
         inputSchema: this.speakTool.inputSchema,
@@ -125,8 +125,8 @@ export class SystemToolsProvider {
           'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems. After using this tool, give your final response to the user.',
         shortDescription: 'Submit feedback',
         categories: ['System'],
-        providerId: '1p',
-        providerType: '1p',
+        providerId: 'p1',
+        providerType: 'p1',
         providerName: 'system',
         autoExecute: true,
         inputSchema: {

@@ -5329,22 +5329,53 @@ export function useSessionDialogController({
     };
 
     const deriveStreamKey = (entry: LiveStreamEntry): string => {
-      const metadata =
-        entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
-          ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-          : null;
+      // For terminal streams, try multiple ways to derive a consistent key
+      if (entry.streamType === 'terminal') {
+        const metadata =
+          entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
+            ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+            : null;
 
-      if (metadata && typeof metadata === 'object') {
-        const terminalId =
-          typeof metadata.terminalSessionId === 'string'
-            ? metadata.terminalSessionId
-            : typeof metadata.terminalStreamId === 'string'
-              ? metadata.terminalStreamId
-              : typeof metadata.terminalId === 'string'
-                ? metadata.terminalId
-                : null;
-        if (terminalId && terminalId.trim().length > 0) {
-          return `terminal:${terminalId.trim().toLowerCase()}`;
+        if (metadata && typeof metadata === 'object') {
+          const terminalId =
+            typeof metadata.terminalSessionId === 'string'
+              ? metadata.terminalSessionId
+              : typeof metadata.terminalStreamId === 'string'
+                ? metadata.terminalStreamId
+                : typeof metadata.terminalId === 'string'
+                  ? metadata.terminalId
+                  : null;
+          if (terminalId && terminalId.trim().length > 0) {
+            return `terminal:${terminalId.trim().toLowerCase()}`;
+          }
+        }
+
+        // Fallback: extract terminal ID from streamId pattern
+        // Patterns: "terminal-{uuid}", "{sessionId}:terminal_{id}", "{sessionId}:tool:terminal_{id}"
+        const streamId = entry.streamId;
+
+        // Handle tool streams: "{sessionId}:tool:terminal_{id}" -> extract terminal_{id}
+        if (streamId.includes(':tool:terminal_')) {
+          const match = streamId.match(/:tool:terminal_(.+)$/);
+          if (match && match[1]) {
+            return `terminal:${match[1].toLowerCase()}`;
+          }
+        }
+
+        // Handle regular streams: "{sessionId}:terminal_{id}"
+        if (streamId.includes(':terminal_')) {
+          const parts = streamId.split(':terminal_');
+          if (parts.length >= 2 && parts[parts.length - 1]) {
+            return `terminal:${parts[parts.length - 1].toLowerCase()}`;
+          }
+        }
+
+        // Handle standalone: "terminal-{uuid}"
+        if (streamId.startsWith('terminal-')) {
+          const termId = streamId.replace('terminal-', '');
+          if (termId) {
+            return `terminal:${termId.toLowerCase()}`;
+          }
         }
       }
 
@@ -5431,10 +5462,36 @@ export function useSessionDialogController({
         return;
       }
       const key = deriveStreamKey(entry);
+
+      if (entry.streamType === 'terminal') {
+        console.log('[Terminal Deduplication]', {
+          streamId: entry.streamId,
+          derivedKey: key,
+          status: entry.status,
+          hasMetadata: !!(
+            entry.media &&
+            typeof entry.media === 'object' &&
+            'metadata' in entry.media
+          ),
+          metadata:
+            entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
+              ? (entry.media as { metadata?: Record<string, unknown> }).metadata
+              : null,
+        });
+      }
+
       const existing = merged.get(key);
       if (!existing) {
         merged.set(key, entry);
         return;
+      }
+
+      if (entry.streamType === 'terminal') {
+        console.log('[Terminal Deduplication] Found existing entry, will merge:', {
+          existingStreamId: existing.streamId,
+          incomingStreamId: entry.streamId,
+          key,
+        });
       }
 
       if (shouldPreferIncomingEntry(existing, entry)) {

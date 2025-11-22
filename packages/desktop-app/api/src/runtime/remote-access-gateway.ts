@@ -115,6 +115,7 @@ const server = http.createServer((req, res) => {
       status: 'ok',
       server: 'remote-access-gateway',
       target: targetOrigin,
+      pid: process.pid,
       timestamp: new Date().toISOString(),
     });
     return;

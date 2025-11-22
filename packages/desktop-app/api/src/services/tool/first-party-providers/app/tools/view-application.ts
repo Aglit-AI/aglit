@@ -203,6 +203,27 @@ export class AppViewTool extends BaseDesktopTool {
             bounds: screenshot.bounds,
             screenshot,
           });
+
+          if (context?.agentId && context?.sessionId && Number.isFinite(screenshot.windowId)) {
+            const captureStreamId = deriveDesktopStreamId(context.sessionId, {
+              bundleId,
+              windowId: screenshot.windowId,
+            });
+
+            void this.desktopService
+              .captureAppFrame({
+                agentId: context.agentId,
+                sessionId: context.sessionId,
+                streamId: captureStreamId,
+                bundleId,
+                windowId: screenshot.windowId,
+                appName: screenshot.windowTitle || appName || bundleId,
+                label: screenshot.windowTitle || appName || bundleId || 'App',
+              })
+              .catch(err => {
+                console.warn('⚠️ [AppView] Failed to seed live stream frame:', err);
+              });
+          }
         } catch (error: any) {
           console.warn(
             `⚠️ [AppView] Failed to capture window ${window.id} for ${appName}:`,

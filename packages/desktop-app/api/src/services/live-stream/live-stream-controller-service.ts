@@ -239,13 +239,33 @@ export class LiveStreamControllerService {
       }
 
       // Persist based on stream type
-      if (streamType && visualStreamTypes.includes(streamType)) {
-        await this.persistVisualStreamFrameContinuously(
-          agentId,
-          sessionId,
-          event.streamId,
-          streamType as 'browser' | 'desktop' | 'app'
-        );
+      if (
+        streamType &&
+        visualStreamTypes.includes(streamType) &&
+        visualStreamTypes.includes(event.type as ManagedStreamType)
+      ) {
+        const hasImageMedia = event.media?.kind === 'image';
+        const frameLooksLikeAsset =
+          typeof event.frame === 'string' &&
+          event.frame.length > 0 &&
+          (event.frame.startsWith('aglit-session://') ||
+            event.frame.includes('/live-stream/') ||
+            /\.(png|jpe?g|webp)$/i.test(event.frame));
+        const isBrowserFrameEvent =
+          streamType === 'browser' &&
+          typeof event.frame === 'string' &&
+          event.frame.length === 0 &&
+          !event.media;
+        const shouldPersistFrame = hasImageMedia || frameLooksLikeAsset || isBrowserFrameEvent;
+
+        if (shouldPersistFrame) {
+          await this.persistVisualStreamFrameContinuously(
+            agentId,
+            sessionId,
+            event.streamId,
+            streamType as 'browser' | 'desktop' | 'app'
+          );
+        }
       } else if (streamType === 'terminal') {
         await this.persistTerminalBacklogContinuously(agentId, sessionId, event.streamId);
       }
@@ -828,6 +848,9 @@ export class LiveStreamControllerService {
         interaction: null,
         recording: null,
       } as any;
+
+      // Persist placeholder immediately so future updates have a streamType
+      this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, currentStream);
     }
 
     const currentStatusMessage = currentStream.media?.metadata?.statusMessage;
@@ -878,6 +901,9 @@ export class LiveStreamControllerService {
         },
       },
     };
+    if (!currentStream.streamType) {
+      updatePayload.streamType = fallbackStreamType ?? this.inferStreamType(resolvedStreamId);
+    }
 
     // Only update lastAction and statusMessage for non-scroll actions
     if (!isScrollAction) {

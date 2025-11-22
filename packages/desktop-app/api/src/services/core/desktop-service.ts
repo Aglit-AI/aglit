@@ -580,6 +580,10 @@ export class DesktopService {
       },
     });
 
+    console.log(
+      `📸 [DesktopService] Captured ${params.streamType} frame for ${params.streamId} → ${hostPath}`
+    );
+
     return { hostPath, timestamp };
   }
 

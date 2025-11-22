@@ -2,16 +2,16 @@ import { CallToolResult } from '@aglit-ai/types';
 import { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
 import { ToolApprovalService } from '../../packages/desktop-app/api/src/services/agent/tool-approval-service';
 import {
-  ProviderDescriptor,
-  ProviderTool,
-  ToolExecutionContext,
-  ToolProviderAdapter,
+    ProviderDescriptor,
+    ProviderTool,
+    ToolExecutionContext,
+    ToolProviderAdapter,
 } from '../../packages/desktop-app/api/src/services/tool/tool-provider-types';
 import { ToolsProviderService } from '../../packages/desktop-app/api/src/services/tool/tools-provider-service';
 import { InMemoryStorageManager } from './in-memory-storage-manager';
 import {
-  collectFirstPartyToolDefinitions,
-  FirstPartyToolDefinition,
+    collectFirstPartyToolDefinitions,
+    FirstPartyToolDefinition,
 } from './tool-manifest';
 
 type StubProviderTool = ProviderTool & {
@@ -28,9 +28,9 @@ class TestFirstPartyToolsProviderService implements ToolProviderAdapter {
       const tool: StubProviderTool = {
         id: definition.id,
         name: definition.id,
-        providerId: '1p',
+        providerId: 'p1',
         providerName: definition.provider,
-        providerType: '1p',
+        providerType: 'p1',
         displayName,
         description: `Test harness stub for ${definition.id}`,
         shortDescription: `Stub ${definition.id}`,
@@ -64,9 +64,9 @@ class TestFirstPartyToolsProviderService implements ToolProviderAdapter {
   async getProviderDescriptors(): Promise<ProviderDescriptor[]> {
     return [
       {
-        id: '1p',
+        id: 'p1',
         displayName: 'First-Party Tools',
-        originalId: '1p',
+        originalId: 'p1',
         type: 'first-party',
         requiresAuth: false,
       },
@@ -83,7 +83,7 @@ class TestFirstPartyToolsProviderService implements ToolProviderAdapter {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (providerId !== '1p') {
+    if (providerId !== 'p1') {
       throw new Error(`Unsupported provider ${providerId} in test harness`);
     }
 

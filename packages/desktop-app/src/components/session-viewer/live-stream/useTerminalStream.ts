@@ -433,8 +433,35 @@ export function useTerminalStream({
             ? 'ended'
             : 'running';
       setStatus(prev => (prev === nextStatus ? prev : nextStatus));
+
+      // For live sessions, read accumulated text from the store instead of using chunks
+      // But don't override if history has already been hydrated from API
+      if (
+        !historyHydratedRef.current &&
+        liveStreamEntry.media?.kind === 'text' &&
+        typeof liveStreamEntry.media.text === 'string'
+      ) {
+        const accumulatedText = liveStreamEntry.media.text;
+        if (accumulatedText !== lastAppliedContentRef.current) {
+          setContent(accumulatedText);
+          lastAppliedContentRef.current = accumulatedText;
+          hasRealtimeUpdatesRef.current = true;
+        }
+      }
+    } else {
+      // No live stream entry in store - use initialContent if available and not already applied
+      const fallbackContent = latestInitialContentRef.current;
+      if (
+        fallbackContent &&
+        fallbackContent.length > 0 &&
+        !hasRealtimeUpdatesRef.current &&
+        !historyHydratedRef.current
+      ) {
+        setContent(fallbackContent);
+        lastAppliedContentRef.current = fallbackContent;
+      }
     }
-  }, [enabled, liveStreamEntry]);
+  }, [enabled, liveStreamEntry, sessionId, streamId]);
 
   useEffect(() => {
     if (!enabled) {
