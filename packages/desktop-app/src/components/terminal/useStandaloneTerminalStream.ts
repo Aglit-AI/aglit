@@ -59,8 +59,10 @@ export function useStandaloneTerminalStream({
   const [status, setStatus] = useState<'running' | 'ended' | 'error'>('running');
   const [lastChunk, setLastChunk] = useState<string | null>(null);
   const [lastChunkRevision, setLastChunkRevision] = useState(0);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const eventSourceRef = useRef<EventSource | null>(null);
   const textDecoderRef = useRef<TextDecoder | null>(null);
+  const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const decodeChunk = useCallback((value: unknown, encoding?: string | null): string | null => {
     if (typeof value !== 'string' || value.length === 0) {
@@ -96,6 +98,37 @@ export function useStandaloneTerminalStream({
     }
   }, []);
 
+  const clearRetryTimeout = useCallback(() => {
+    if (retryTimeoutRef.current) {
+      clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = null;
+    }
+  }, []);
+
+  const scheduleRetry = useCallback(() => {
+    if (!enabled || !terminalId) {
+      return;
+    }
+
+    clearRetryTimeout();
+
+    const cappedAttempt = Math.min(retryAttempt, 5);
+    const delay = Math.min(30000, 1000 * 2 ** cappedAttempt);
+    retryTimeoutRef.current = setTimeout(() => {
+      setRetryAttempt(prev => prev + 1);
+    }, delay);
+  }, [clearRetryTimeout, enabled, retryAttempt, terminalId]);
+
+  useEffect(() => {
+    return () => {
+      clearRetryTimeout();
+    };
+  }, [clearRetryTimeout]);
+
+  useEffect(() => {
+    setRetryAttempt(0);
+  }, [terminalId]);
+
   // Connect to SSE stream
   useEffect(() => {
     if (!enabled || !terminalId) {
@@ -116,6 +149,10 @@ export function useStandaloneTerminalStream({
     eventSource.onopen = () => {
       console.log(`[useStandaloneTerminalStream] Connected to terminal ${terminalId}`);
       setStatus('running');
+      if (retryAttempt !== 0) {
+        setRetryAttempt(0);
+      }
+      clearRetryTimeout();
     };
 
     eventSource.onmessage = event => {
@@ -143,14 +180,16 @@ export function useStandaloneTerminalStream({
       console.error('[useStandaloneTerminalStream] SSE error:', error);
       setStatus('error');
       eventSource.close();
+      scheduleRetry();
     };
 
     return () => {
       console.log(`[useStandaloneTerminalStream] Disconnecting from terminal ${terminalId}`);
+      clearRetryTimeout();
       eventSource.close();
       eventSourceRef.current = null;
     };
-  }, [terminalId, enabled]);
+  }, [terminalId, enabled, decodeChunk, clearRetryTimeout, scheduleRetry, retryAttempt]);
 
   const sendInput = useCallback(
     (data: string) => {

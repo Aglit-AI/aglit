@@ -1,5 +1,7 @@
 import { autoUpdater } from 'electron-updater';
-import { dialog, shell, BrowserWindow } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, dialog, shell, BrowserWindow } from 'electron';
 import { EventEmitter } from 'events';
 
 export interface UpdateInfo {
@@ -20,6 +22,7 @@ export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
   private updateDownloaded = false;
   private isChecking = false;
+  private autoUpdaterEnabled = false;
   private readonly GITHUB_REPO_URL =
     process.env.GITHUB_REPO_URL || 'https://github.com/Aglit-AI/desktop-app-release/releases';
 
@@ -37,13 +40,23 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.autoDownload = false; // Don't auto-download by default, let user control via settings
     autoUpdater.autoInstallOnAppQuit = true;
 
-    // Set update server (GitHub releases)
-    if (process.env.NODE_ENV === 'development') {
-      // In development, use a local update server or disable updates
+    const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+    if (runningInDev) {
       autoUpdater.updateConfigPath = null;
-      console.log('🔧 Auto-updater disabled in development mode');
+      console.log('🔧 Auto-updater disabled in development / unpacked mode');
       return;
     }
+
+    const updateConfigPath = path.join(process.resourcesPath, 'app-update.yml');
+    if (!fs.existsSync(updateConfigPath)) {
+      console.warn(
+        `⚠️ Auto-updater disabled: missing update config at ${updateConfigPath}. Skipping update checks.`
+      );
+      return;
+    }
+
+    autoUpdater.updateConfigPath = updateConfigPath;
+    this.autoUpdaterEnabled = true;
 
     // Events
     autoUpdater.on('checking-for-update', () => {
@@ -102,8 +115,8 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async checkForUpdates(): Promise<void> {
-    if (process.env.NODE_ENV === 'development') {
-      console.log('🔧 Auto-updater disabled in development mode');
+    if (!this.autoUpdaterEnabled) {
+      console.log('🔧 Auto-updater not enabled; skipping check.');
       return;
     }
 
@@ -121,8 +134,8 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async downloadUpdate(): Promise<void> {
-    if (process.env.NODE_ENV === 'development') {
-      console.log('🔧 Auto-updater disabled in development mode');
+    if (!this.autoUpdaterEnabled) {
+      console.log('🔧 Auto-updater not enabled; skipping download.');
       return;
     }
 
@@ -136,8 +149,8 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public installUpdate(): void {
-    if (process.env.NODE_ENV === 'development') {
-      console.log('🔧 Auto-updater disabled in development mode');
+    if (!this.autoUpdaterEnabled) {
+      console.log('🔧 Auto-updater not enabled; skipping install.');
       return;
     }
 
@@ -225,15 +238,19 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async checkForUpdatesOnStartup(): Promise<void> {
+    if (!this.autoUpdaterEnabled) {
+      return;
+    }
+
     // Wait a bit after startup to check for updates
     setTimeout(() => {
-      this.checkForUpdates();
+      void this.checkForUpdates();
     }, 10000); // Check after 10 seconds
   }
 
   public enableAutoUpdater(): void {
-    if (process.env.NODE_ENV === 'development') {
-      console.log('🔧 Auto-updater disabled in development mode');
+    if (!this.autoUpdaterEnabled) {
+      console.log('🔧 Auto-updater not enabled; skipping scheduling.');
       return;
     }
 
@@ -243,7 +260,7 @@ export class AutoUpdaterService extends EventEmitter {
     // Check for updates every 4 hours
     setInterval(
       () => {
-        this.checkForUpdates();
+        void this.checkForUpdates();
       },
       4 * 60 * 60 * 1000
     );
