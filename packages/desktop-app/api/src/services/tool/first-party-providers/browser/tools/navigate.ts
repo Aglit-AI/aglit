@@ -14,11 +14,11 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_navigate';
+    return 'p1_browser_navigate';
   }
 
   get name(): string {
-    return '1p_browser_navigate';
+    return 'p1_browser_navigate';
   }
 
   get description(): string {
@@ -79,7 +79,7 @@ export class NavigateTool extends BaseBrowserTool {
         start_capture: {
           type: 'boolean',
           description:
-            'When true, automatically begin a manual capture after navigation. Call 1p_browser_stop_capture later to collect artifacts.',
+            'When true, automatically begin a manual capture after navigation. Call p1_browser_stop_capture later to collect artifacts.',
         },
       },
       required: ['url'],
@@ -221,7 +221,7 @@ export class NavigateTool extends BaseBrowserTool {
       let summaryMessage = summary.message;
       if (startCaptureRequested) {
         summaryMessage +=
-          '\n\n📸 Manual capture activated. Run 1p_browser_stop_capture when you want to collect the artifacts.';
+          '\n\n📸 Manual capture activated. Run p1_browser_stop_capture when you want to collect the artifacts.';
       }
 
       const navigationSummary =

@@ -30,7 +30,7 @@ test.describe('Terminal interactive typing', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: '1p_terminal_open_terminal',
+        toolName: 'p1_terminal_open_terminal',
         args: { headless: true },
       });
 
@@ -47,7 +47,7 @@ test.describe('Terminal interactive typing', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: '1p_terminal_terminal_type',
+        toolName: 'p1_terminal_terminal_type',
         args: {
           text_to_be_typed: typedText,
           terminal_id: terminalSessionId,
@@ -77,7 +77,7 @@ test.describe('Terminal interactive typing', () => {
           metadata: {
             source: 'user',
             action: 'terminal_type',
-            toolName: '1p_terminal_terminal_type',
+            toolName: 'p1_terminal_terminal_type',
             terminalSessionId,
             rawInput: typedText,
           },
@@ -114,7 +114,7 @@ test.describe('Terminal interactive typing', () => {
         ? conversation.toolExecutions
         : [];
       const typeExecution = toolExecutions.find(
-        execution => execution?.toolName === '1p_terminal_terminal_type',
+        execution => execution?.toolName === 'p1_terminal_terminal_type',
       );
       expect(typeExecution, 'terminal_type tool execution missing').toBeTruthy();
 

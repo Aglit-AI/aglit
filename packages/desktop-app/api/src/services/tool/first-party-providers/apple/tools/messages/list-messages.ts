@@ -35,11 +35,11 @@ const DEFAULT_LIMIT = 10;
 
 export class ListMessagesTool extends BaseMessageTool {
   get id(): string {
-    return '1p_apple_list_messages';
+    return 'p1_apple_list_messages';
   }
 
   get name(): string {
-    return '1p_apple_list_messages';
+    return 'p1_apple_list_messages';
   }
 
   get description(): string {
@@ -59,19 +59,20 @@ export class ListMessagesTool extends BaseMessageTool {
           description: `Maximum number of messages to return (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})`,
           default: DEFAULT_LIMIT,
           minimum: 1,
-          maximum: MAX_LIMIT
+          maximum: MAX_LIMIT,
         },
         cursor: {
           type: 'string',
-          description: 'Pagination cursor from a previous response (ISO timestamp). When provided, returns messages strictly older than this timestamp.'
+          description:
+            'Pagination cursor from a previous response (ISO timestamp). When provided, returns messages strictly older than this timestamp.',
         },
         includeOutgoing: {
           type: 'boolean',
           description: 'Whether to include messages sent by the current user (default: false).',
-          default: false
-        }
+          default: false,
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -91,7 +92,7 @@ export class ListMessagesTool extends BaseMessageTool {
             '**Troubleshooting**',
             '- Make sure you are signed into Messages on this Mac (Messages → Settings → iMessage).',
             '- If you use an iPhone, enable Text Message Forwarding for this Mac in iOS Settings → Messages.',
-            '- After enabling, send or receive a message to create the local database and then retry.'
+            '- After enabling, send or receive a message to create the local database and then retry.',
           ].join('\n')
         );
       }
@@ -115,48 +116,52 @@ export class ListMessagesTool extends BaseMessageTool {
           `
         );
 
-        const messages = rows.map(row => {
-          const unixMs = this.normalizeAppleTimestamp(row.dateMs ?? null, row.date);
-          const deliveredMs = this.normalizeAppleTimestamp(null, row.dateDelivered ?? null);
-          const readMs = this.normalizeAppleTimestamp(null, row.dateRead ?? null);
+        const messages = rows
+          .map(row => {
+            const unixMs = this.normalizeAppleTimestamp(row.dateMs ?? null, row.date);
+            const deliveredMs = this.normalizeAppleTimestamp(null, row.dateDelivered ?? null);
+            const readMs = this.normalizeAppleTimestamp(null, row.dateRead ?? null);
 
-          const participantRows = participantsStmt.all({ chatId: row.chatRowId }) as ParticipantRow[];
-          const participants = participantRows.map(participant => ({
-            identifier: participant?.identifier ?? null,
-            displayName: participant?.displayName ?? null
-          }));
+            const participantRows = participantsStmt.all({
+              chatId: row.chatRowId,
+            }) as ParticipantRow[];
+            const participants = participantRows.map(participant => ({
+              identifier: participant?.identifier ?? null,
+              displayName: participant?.displayName ?? null,
+            }));
 
-          const senderIdentifier = row.handleIdentifier ?? null;
-          const senderDisplay = senderIdentifier || row.chatDisplayName || row.chatIdentifier || 'Unknown sender';
+            const senderIdentifier = row.handleIdentifier ?? null;
+            const senderDisplay =
+              senderIdentifier || row.chatDisplayName || row.chatIdentifier || 'Unknown sender';
 
-          return {
-            id: row.messageGuid ?? `message-${row.messageRowId}`,
-            chatId: row.chatIdentifier ?? null,
-            chatDisplayName: row.chatDisplayName ?? null,
-            service: row.chatService ?? null,
-            senderIdentifier,
-            senderDisplayName: senderDisplay,
-            isFromSelf: row.isFromMe === 1,
-            text: this.normalizeMessageText(row),
-            hasAttachments: row.hasAttachments === 1,
-            timestamp: unixMs ? new Date(unixMs).toISOString() : null,
-            deliveredAt: deliveredMs ? new Date(deliveredMs).toISOString() : null,
-            readAt: readMs ? new Date(readMs).toISOString() : null,
-            participants,
-            raw: {
-              rowId: row.messageRowId,
-              date: row.date,
-              dateMs: row.dateMs,
-              dateRead: row.dateRead,
-              dateDelivered: row.dateDelivered
-            }
-          };
-        }).filter(msg => !!msg.text || msg.hasAttachments);
+            return {
+              id: row.messageGuid ?? `message-${row.messageRowId}`,
+              chatId: row.chatIdentifier ?? null,
+              chatDisplayName: row.chatDisplayName ?? null,
+              service: row.chatService ?? null,
+              senderIdentifier,
+              senderDisplayName: senderDisplay,
+              isFromSelf: row.isFromMe === 1,
+              text: this.normalizeMessageText(row),
+              hasAttachments: row.hasAttachments === 1,
+              timestamp: unixMs ? new Date(unixMs).toISOString() : null,
+              deliveredAt: deliveredMs ? new Date(deliveredMs).toISOString() : null,
+              readAt: readMs ? new Date(readMs).toISOString() : null,
+              participants,
+              raw: {
+                rowId: row.messageRowId,
+                date: row.date,
+                dateMs: row.dateMs,
+                dateRead: row.dateRead,
+                dateDelivered: row.dateDelivered,
+              },
+            };
+          })
+          .filter(msg => !!msg.text || msg.hasAttachments);
 
         const hasMore = messages.length === effectiveLimit;
-        const nextCursor = hasMore && messages.length > 0
-          ? messages[messages.length - 1].timestamp
-          : null;
+        const nextCursor =
+          hasMore && messages.length > 0 ? messages[messages.length - 1].timestamp : null;
 
         const summary = this.buildSummary(messages, effectiveLimit, includeOutgoing, !!cursor);
 
@@ -165,8 +170,8 @@ export class ListMessagesTool extends BaseMessageTool {
           pagination: {
             limit: effectiveLimit,
             hasMore,
-            nextCursor
-          }
+            nextCursor,
+          },
         });
       } finally {
         if (db) {
@@ -184,7 +189,7 @@ export class ListMessagesTool extends BaseMessageTool {
     const home = os.homedir();
     const candidates = [
       path.join(home, 'Library', 'Messages', 'chat.db'),
-      path.join(home, 'Library', 'Messages', 'chat.db-wal') // just in case WAL file is needed
+      path.join(home, 'Library', 'Messages', 'chat.db-wal'), // just in case WAL file is needed
     ];
 
     for (const candidate of candidates) {
@@ -235,13 +240,14 @@ export class ListMessagesTool extends BaseMessageTool {
             ELSE 0
           END`;
 
-    const cursorClause = appleCursorMs !== null
-      ? `
+    const cursorClause =
+      appleCursorMs !== null
+        ? `
         AND (
           ${timestampExpression}
         ) < :cursor
       `
-      : '';
+        : '';
 
     const directionClause = includeOutgoing ? '' : 'AND m.is_from_me = 0';
 
@@ -281,18 +287,20 @@ export class ListMessagesTool extends BaseMessageTool {
     const stmt = db.prepare(query);
     const rows = stmt.all({
       limit,
-      cursor: appleCursorMs ?? undefined
+      cursor: appleCursorMs ?? undefined,
     }) as MessageRow[];
     return rows;
   }
 
   private buildTroubleshootingHint(error: any): string {
-    const text = typeof error === 'string' ? error : error?.message ?? '';
+    const text = typeof error === 'string' ? error : (error?.message ?? '');
     const hints: string[] = [];
 
     const lower = text.toLowerCase();
     if (lower.includes('permission denied') || lower.includes('unable to open database file')) {
-      hints.push('Grant the desktop app **Full Disk Access** (System Settings → Privacy & Security) so it can read Messages data.');
+      hints.push(
+        'Grant the desktop app **Full Disk Access** (System Settings → Privacy & Security) so it can read Messages data.'
+      );
     }
     if (!lower) {
       return '';
@@ -341,7 +349,10 @@ export class ListMessagesTool extends BaseMessageTool {
 
     if (row.attributedBody && row.attributedBody.length > 0) {
       try {
-        const decoded = row.attributedBody.toString('utf8').replace(/\u0000/g, '').trim();
+        const decoded = row.attributedBody
+          .toString('utf8')
+          .replace(/\u0000/g, '')
+          .trim();
         if (decoded.length > 0) {
           return decoded;
         }
@@ -353,7 +364,12 @@ export class ListMessagesTool extends BaseMessageTool {
     return null;
   }
 
-  private buildSummary(messages: any[], limit: number, includeOutgoing: boolean, paginated: boolean): string {
+  private buildSummary(
+    messages: any[],
+    limit: number,
+    includeOutgoing: boolean,
+    paginated: boolean
+  ): string {
     if (messages.length === 0) {
       return includeOutgoing
         ? '💬 **Messages**\n\nNo messages found for the selected filters.'
@@ -366,16 +382,20 @@ export class ListMessagesTool extends BaseMessageTool {
 
     const bulletLines = messages.slice(0, Math.min(messages.length, 8)).map(msg => {
       const timestamp = msg.timestamp ? new Date(msg.timestamp).toLocaleString() : 'Unknown time';
-      const sender = msg.isFromSelf ? 'You' : (msg.senderDisplayName || 'Unknown sender');
+      const sender = msg.isFromSelf ? 'You' : msg.senderDisplayName || 'Unknown sender';
       const preview = msg.text
         ? msg.text.replace(/\s+/g, ' ').trim()
-        : (msg.hasAttachments ? '[Attachment]' : '(no text)');
+        : msg.hasAttachments
+          ? '[Attachment]'
+          : '(no text)';
       const clipped = preview.length > 120 ? `${preview.slice(0, 117)}…` : preview;
       return `- **${sender}** • ${timestamp}\n  ${clipped}`;
     });
 
     if (messages.length > bulletLines.length) {
-      bulletLines.push(`…and ${messages.length - bulletLines.length} more. Use the cursor to fetch older messages.`);
+      bulletLines.push(
+        `…and ${messages.length - bulletLines.length} more. Use the cursor to fetch older messages.`
+      );
     } else if (paginated && messages.length === limit) {
       bulletLines.push('Use the returned cursor to fetch older messages.');
     }

@@ -5,7 +5,7 @@ import { BaseChatBuilderTool } from '../base-chat-builder-tool';
 
 export class UpdateChatConfigTool extends BaseChatBuilderTool {
   get id(): string {
-    return '1p_chat_builder_update_chat_config';
+    return 'p1_chat_builder_update_chat_config';
   }
 
   get name(): string {
@@ -82,7 +82,10 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
     };
   }
 
-  async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const { agentId } = args ?? {};
     if (typeof agentId !== 'string' || agentId.trim().length === 0) {
       return this.createErrorResult('agentId is required to update chat configuration.');
@@ -121,8 +124,7 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
     }
 
     if (Object.prototype.hasOwnProperty.call(args, 'initialMessage')) {
-      updates.initialMessage =
-        typeof args.initialMessage === 'string' ? args.initialMessage : null;
+      updates.initialMessage = typeof args.initialMessage === 'string' ? args.initialMessage : null;
     }
 
     if (Object.prototype.hasOwnProperty.call(args, 'customThemeCss')) {
@@ -145,10 +147,7 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
     try {
       const remoteAccess = this.requireRemoteAccessService();
       const config = await remoteAccess.updateChatSettings(agentId, updates);
-      return this.createSuccessResult(
-        config,
-        `Updated chat configuration for agent ${agentId}.`
-      );
+      return this.createSuccessResult(config, `Updated chat configuration for agent ${agentId}.`);
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to update chat configuration.'

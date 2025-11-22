@@ -8,11 +8,11 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_system_integrate_with_mcp';
+    return 'p1_system_integrate_with_mcp';
   }
 
   get name(): string {
-    return '1p_system_integrate_with_mcp';
+    return 'p1_system_integrate_with_mcp';
   }
 
   get description(): string {
@@ -283,7 +283,7 @@ export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
           // Set a reasonable timeout for OAuth completion
           const oauthCompletionResult = await Promise.race([
             pollingPromise,
-            new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 180000)), // 3 minute timeout
+            new Promise<'timeout'>(resolve => setTimeout(() => resolve('timeout'), 180000)), // 3 minute timeout
           ]);
 
           if (oauthCompletionResult === 'timeout') {

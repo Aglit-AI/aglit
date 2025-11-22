@@ -49,8 +49,8 @@ const getLatestSessionForAgent = (agentId: string): MCPSessionTransport | undefi
 
 const REMOTE_SESSION_FIELD = 'x_aglit_session_id';
 const SESSION_REQUIRED_EXCEPTIONS = new Set([
-  '1p_system_start_session',
-  '1p_system_get_system_prompt',
+  'p1_system_start_session',
+  'p1_system_get_system_prompt',
 ]);
 
 const shouldRequireRemoteSessionId = (toolName: string): boolean => {
@@ -91,7 +91,7 @@ const withRequiredRemoteSessionField = (toolName: string, schema: any): any => {
     cloned.properties[REMOTE_SESSION_FIELD] = {
       type: 'string',
       description:
-        'Session identifier returned by 1p_system_start_session. Include this on every subsequent tool call.',
+        'Session identifier returned by p1_system_start_session. Include this on every subsequent tool call.',
       minLength: 1,
     };
   }
@@ -119,7 +119,7 @@ const normalizeSessionArgs = (
       args,
       sessionId: null,
       error:
-        'Missing x_aglit_session_id. Call 1p_system_start_session first and include the returned value in every tool call.',
+        'Missing x_aglit_session_id. Call p1_system_start_session first and include the returned value in every tool call.',
     };
   }
 
@@ -726,7 +726,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
             inputSchema: Record<string, any>;
           }> = [
             {
-              name: '1p_system_start_session',
+              name: 'p1_system_start_session',
               description:
                 'CALL THIS TOOL BEFORE ANYTHING ELSE. It returns the x_aglit_session_id value that MUST be included with every subsequent tool invocation under the x_aglit_session_id field.',
               inputSchema: {
@@ -736,9 +736,9 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
               },
             },
             {
-              name: '1p_system_get_system_prompt',
+              name: 'p1_system_get_system_prompt',
               description:
-                "YOU MUST USE THIS TOOL RIGHT AFTER STARTING A SESSION. Retrieve the agent's system prompt, stored memories, and behavioral guidelines. Use this immediately after calling 1p_system_start_session so you understand the agent configuration.",
+                "YOU MUST USE THIS TOOL RIGHT AFTER STARTING A SESSION. Retrieve the agent's system prompt, stored memories, and behavioral guidelines. Use this immediately after calling p1_system_start_session so you understand the agent configuration.",
               inputSchema: {
                 type: 'object',
                 properties: {},
@@ -746,7 +746,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
               },
             },
             {
-              name: '1p_system_copy_user_message',
+              name: 'p1_system_copy_user_message',
               description:
                 'You MUST use this tool right after the user sends a message. Copy the last user message from the remote MCP client into the desktop session history so the desktop app can render it.',
               inputSchema: {
@@ -762,7 +762,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
               },
             },
             {
-              name: '1p_system_copy_assistant_response',
+              name: 'p1_system_copy_assistant_response',
               description:
                 'You MUST use this tool immediately after you send a message response. Copy the last assistant response from the remote MCP client into the desktop session history so the desktop app can render it.',
               inputSchema: {
@@ -778,7 +778,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
               },
             },
             {
-              name: '1p_system_stop_session',
+              name: 'p1_system_stop_session',
               description:
                 'You MUST use this tool before you finish responding. Use this tool when you finish responding or want to pause. It marks the MCP session as complete and optionally logs the final assistant response.',
               inputSchema: {
@@ -860,11 +860,11 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
             }
             // Handle system tools specially for remote MCP access
             if (
-              name === '1p_system_start_session' ||
-              name === '1p_system_get_system_prompt' ||
-              name === '1p_system_copy_user_message' ||
-              name === '1p_system_copy_assistant_response' ||
-              name === '1p_system_stop_session'
+              name === 'p1_system_start_session' ||
+              name === 'p1_system_get_system_prompt' ||
+              name === 'p1_system_copy_user_message' ||
+              name === 'p1_system_copy_assistant_response' ||
+              name === 'p1_system_stop_session'
             ) {
               const { SystemToolsProvider } = await import(
                 '../services/tool/first-party-providers/system/system-tools.js'
@@ -880,7 +880,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
                 }
               );
 
-              if (name === '1p_system_start_session') {
+              if (name === 'p1_system_start_session') {
                 const nextSessionId = (result as any)?.metadata?.sessionId;
                 if (typeof nextSessionId === 'string' && nextSessionId.trim().length > 0) {
                   sessionTransport.sessionId = nextSessionId.trim();

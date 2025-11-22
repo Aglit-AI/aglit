@@ -65,7 +65,7 @@ describe('SendFollowUpChatTool', () => {
 
   describe('Tool Properties', () => {
     it('should have correct tool metadata', () => {
-      expect(tool.id).toBe('1p_system_send_follow_up_chat');
+      expect(tool.id).toBe('p1_system_send_follow_up_chat');
       expect(tool.description).toContain('Continue an existing chat session');
       expect(tool.shortDescription).toBe('Send chat follow-up');
     });

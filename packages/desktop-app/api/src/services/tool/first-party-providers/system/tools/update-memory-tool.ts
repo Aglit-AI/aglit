@@ -15,7 +15,7 @@ export class UpdateMemoryTool extends BaseTool {
   }
 
   get id(): string {
-    return '1p_system_update_memory';
+    return 'p1_system_update_memory';
   }
 
   get description(): string {

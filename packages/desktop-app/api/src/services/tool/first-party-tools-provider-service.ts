@@ -144,8 +144,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         throw new Error(`Tool from provider ${provider.name} is missing an id`);
       }
 
-      if (!toolId.startsWith('1p_')) {
-        throw new Error(`First-party tool ids must start with '1p_': ${toolId}`);
+      if (!toolId.startsWith('p1_')) {
+        throw new Error(`First-party tool ids must start with 'p1_': ${toolId}`);
       }
 
       if (this.tools.has(toolId)) {
@@ -296,7 +296,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   ): Promise<CallToolResult> {
     await this.ensureInitialized();
 
-    if (!toolName.startsWith('1p_')) {
+    if (!toolName.startsWith('p1_')) {
       throw new Error(`Unsupported first-party tool id: ${toolName}`);
     }
 

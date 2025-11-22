@@ -12,11 +12,11 @@ export class DragTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_drag';
+    return 'p1_desktop_drag';
   }
 
   get name(): string {
-    return '1p_desktop_drag';
+    return 'p1_desktop_drag';
   }
 
   get description(): string {

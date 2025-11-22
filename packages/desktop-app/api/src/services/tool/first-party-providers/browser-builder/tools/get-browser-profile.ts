@@ -4,11 +4,11 @@ import { BaseBrowserBuilderTool } from '../base-browser-builder-tool';
 
 export class GetBrowserProfileTool extends BaseBrowserBuilderTool {
   get id(): string {
-    return '1p_browser_builder_get_browser_profile';
+    return 'p1_browser_builder_get_browser_profile';
   }
 
   get name(): string {
-    return '1p_get_browser_profile';
+    return 'p1_get_browser_profile';
   }
 
   get description(): string {
@@ -33,10 +33,10 @@ export class GetBrowserProfileTool extends BaseBrowserBuilderTool {
       properties: {
         profileId: {
           type: 'string',
-          description: 'ID of the browser profile to inspect'
-        }
+          description: 'ID of the browser profile to inspect',
+        },
       },
-      required: ['profileId']
+      required: ['profileId'],
     };
     return schema;
   }
@@ -47,15 +47,18 @@ export class GetBrowserProfileTool extends BaseBrowserBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Serialized browser profile with ISO timestamps and version metadata'
-        }
+          description: 'Serialized browser profile with ISO timestamps and version metadata',
+        },
       },
-      required: ['profile']
+      required: ['profile'],
     };
     return schema;
   }
 
-  async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const { profileId } = args;
 
     if (!profileId || typeof profileId !== 'string') {

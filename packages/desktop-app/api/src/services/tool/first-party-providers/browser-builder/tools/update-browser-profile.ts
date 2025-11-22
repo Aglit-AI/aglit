@@ -15,11 +15,11 @@ interface UpdateArgs {
 
 export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
   get id(): string {
-    return '1p_browser_builder_update_browser_profile';
+    return 'p1_browser_builder_update_browser_profile';
   }
 
   get name(): string {
-    return '1p_browser_builder_update_browser_profile';
+    return 'p1_browser_builder_update_browser_profile';
   }
 
   get description(): string {
@@ -49,15 +49,15 @@ export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
       properties: {
         profileId: {
           type: 'string',
-          description: 'ID of the browser profile to update'
+          description: 'ID of the browser profile to update',
         },
         name: {
           type: 'string',
-          description: 'New display name for the profile'
+          description: 'New display name for the profile',
         },
         description: {
           type: 'string',
-          description: 'New description explaining the profile usage'
+          description: 'New description explaining the profile usage',
         },
         securitySettings: {
           type: 'object',
@@ -66,16 +66,16 @@ export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
             allowedOrigins: {
               type: 'array',
               items: { type: 'string' },
-              description: 'List of allowed origins (empty allows all)'
-            }
-          }
+              description: 'List of allowed origins (empty allows all)',
+            },
+          },
         },
         settings: {
           type: 'object',
-          description: 'Additional settings object merged into the existing profile settings'
-        }
+          description: 'Additional settings object merged into the existing profile settings',
+        },
       },
-      required: ['profileId']
+      required: ['profileId'],
     };
     return schema;
   }
@@ -86,15 +86,18 @@ export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Updated browser profile serialized with ISO timestamps'
-        }
+          description: 'Updated browser profile serialized with ISO timestamps',
+        },
       },
-      required: ['profile']
+      required: ['profile'],
     };
     return schema;
   }
 
-  async execute(rawArgs: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const { profileId, name, description, securitySettings, settings } = rawArgs as UpdateArgs;
 
     if (!profileId || typeof profileId !== 'string') {
@@ -107,11 +110,17 @@ export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
       securitySettings === undefined &&
       settings === undefined
     ) {
-      return this.createErrorResult('Provide at least one field (name, description, securitySettings, or settings) to update.');
+      return this.createErrorResult(
+        'Provide at least one field (name, description, securitySettings, or settings) to update.'
+      );
     }
 
     try {
-      this.logExecution('Updating browser profile', { profileId, name, hasSecuritySettings: Boolean(securitySettings) });
+      this.logExecution('Updating browser profile', {
+        profileId,
+        name,
+        hasSecuritySettings: Boolean(securitySettings),
+      });
 
       const service = this.ensureService();
 
@@ -134,7 +143,7 @@ export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
       if (securitySettings && typeof securitySettings === 'object') {
         mergedSettings.securitySettings = {
           ...(mergedSettings.securitySettings || {}),
-          ...securitySettings
+          ...securitySettings,
         };
       }
 

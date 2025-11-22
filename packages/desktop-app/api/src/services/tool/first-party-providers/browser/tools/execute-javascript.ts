@@ -16,11 +16,11 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_execute_javascript';
+    return 'p1_browser_execute_javascript';
   }
 
   get name(): string {
-    return '1p_browser_execute_javascript';
+    return 'p1_browser_execute_javascript';
   }
 
   get description(): string {
@@ -407,10 +407,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const resultPreviewBlock = formatResultPreview(resultPreview);
       const consoleHint = timedOut
-        ? 'Execution hit the timeout window. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
+        ? 'Execution hit the timeout window. Use `p1_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
         : executionTime >= EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS * 0.8
-          ? 'Execution neared the timeout. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
-          : 'Tip: Use `1p_browser_view_logs` to inspect the full console output when you need additional context.';
+          ? 'Execution neared the timeout. Use `p1_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
+          : 'Tip: Use `p1_browser_view_logs` to inspect the full console output when you need additional context.';
 
       const responseSegments = [
         summary.message,

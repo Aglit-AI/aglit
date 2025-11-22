@@ -14,11 +14,11 @@ export class FocusBrowserTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_focus_browser';
+    return 'p1_browser_focus_browser';
   }
 
   get name(): string {
-    return '1p_browser_focus_browser';
+    return 'p1_browser_focus_browser';
   }
 
   get description(): string {

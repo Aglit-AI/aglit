@@ -5,11 +5,11 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 
 export class AppCloseTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_app_close';
+    return 'p1_app_close';
   }
 
   get name(): string {
-    return '1p_app_close';
+    return 'p1_app_close';
   }
 
   get description(): string {
@@ -93,10 +93,7 @@ export class AppCloseTool extends BaseDesktopTool {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.formatErrorResult(
-        `Failed to close application: ${message}`,
-        { error: message }
-      );
+      return this.formatErrorResult(`Failed to close application: ${message}`, { error: message });
     }
   }
 }

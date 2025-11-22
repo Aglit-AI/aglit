@@ -13,11 +13,11 @@ export class GetDisplaysTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_get_displays';
+    return 'p1_desktop_get_displays';
   }
 
   get name(): string {
-    return '1p_desktop_get_displays';
+    return 'p1_desktop_get_displays';
   }
 
   get description(): string {

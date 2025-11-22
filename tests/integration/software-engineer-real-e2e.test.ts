@@ -61,7 +61,7 @@ const runCliCommand = async (
       logStream.write(text);
 
       // Extract tool names from output
-      const toolMatches = text.match(/1p_[a-z_]+/g);
+      const toolMatches = text.match(/p1_[a-z_]+/g);
       if (toolMatches) {
         toolMatches.forEach(tool => toolsUsed.add(tool));
       }
@@ -125,7 +125,7 @@ describe('Software Engineer Agent - Real E2E Tests', () => {
 
     // Verify terminal tools were used
     const hasTerminalTools = result.toolsUsed.some(tool =>
-      tool.startsWith('1p_terminal_')
+      tool.startsWith('p1_terminal_')
     );
 
     console.log(`✓ Terminal tools used: ${hasTerminalTools}`);
@@ -147,7 +147,7 @@ describe('Software Engineer Agent - Real E2E Tests', () => {
     expect(result.toolsUsed.length).toBeGreaterThan(0);
 
     const hasTerminalTools = result.toolsUsed.some(tool =>
-      tool.startsWith('1p_terminal_')
+      tool.startsWith('p1_terminal_')
     );
 
     console.log(`✓ Terminal tools used: ${hasTerminalTools}`);
@@ -171,7 +171,7 @@ describe('Software Engineer Agent - Real E2E Tests', () => {
 
     // Check if it mentions browser tools in the response
     const mentionsBrowser = result.output.toLowerCase().includes('browser') ||
-                           result.output.includes('1p_browser');
+                           result.output.includes('p1_browser');
 
     console.log(`✓ Mentions browser: ${mentionsBrowser}`);
     console.log(`✓ Output length: ${result.output.length} chars`);

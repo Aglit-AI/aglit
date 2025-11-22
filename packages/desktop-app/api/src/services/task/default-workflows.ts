@@ -31,9 +31,10 @@ function buildTextReplyWorkflow(timestamp: string): Task {
       id: 'list-text-messages',
       type: 'call-tool',
       label: 'List text messages',
-      description: 'Use the Apple Messages listing tool to surface SMS/iMessage threads that need a response.',
+      description:
+        'Use the Apple Messages listing tool to surface SMS/iMessage threads that need a response.',
       config: {
-        toolId: '1p_apple_list_messages',
+        toolId: 'p1_apple_list_messages',
         arguments: {
           limit: 12,
           includeOutgoing: false,
@@ -50,7 +51,8 @@ function buildTextReplyWorkflow(timestamp: string): Task {
       id: 'draft-text-replies',
       type: 'ask-llm',
       label: 'Draft text replies',
-      description: 'Generate friendly draft responses for the listed texts using the sandbox assistant.',
+      description:
+        'Generate friendly draft responses for the listed texts using the sandbox assistant.',
       config: {
         agentId: SANDBOX_AGENT_ID,
         promptTemplate: [
@@ -105,7 +107,7 @@ function buildPhoneCallFollowupWorkflow(timestamp: string): Task {
       label: 'List phone calls',
       description: 'Collect phone calls with their status (missed, answered, outgoing).',
       config: {
-        toolId: '1p_apple_phone_list_calls',
+        toolId: 'p1_apple_phone_list_calls',
         arguments: {
           limit: 20,
           includeAnswered: false,
@@ -163,7 +165,8 @@ function buildPhoneCallFollowupWorkflow(timestamp: string): Task {
   return {
     id: CALL_FOLLOWUP_WORKFLOW_ID,
     name: 'Draft follow-ups for missed calls',
-    description: 'Every hour gather phone calls and draft apology texts for missed calls from contacts.',
+    description:
+      'Every hour gather phone calls and draft apology texts for missed calls from contacts.',
     categories: ['Phone', 'Personal'],
     status: 'paused',
     trigger: hourlyTrigger(),

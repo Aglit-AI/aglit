@@ -9,11 +9,11 @@ import { searchContacts as searchContactsBridge, ContactRecord } from './contact
  */
 export class ContactsTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_contacts';
+    return 'p1_apple_contacts';
   }
 
   get name(): string {
-    return '1p_apple_contacts';
+    return 'p1_apple_contacts';
   }
 
   get description(): string {
@@ -33,7 +33,7 @@ export class ContactsTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Contacts";
+    return 'Contacts';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -47,11 +47,13 @@ export class ContactsTool extends BaseAppleTool {
         action: {
           type: 'string',
           enum: ['search', 'create', 'get_details', 'list_all'],
-          description: 'Action to perform: search for contacts, create new contact, get contact details, or list all contacts'
+          description:
+            'Action to perform: search for contacts, create new contact, get contact details, or list all contacts',
         },
         query: {
           type: 'string',
-          description: 'Search query for name, phone, email, or other contact fields (required for search and get_details actions)'
+          description:
+            'Search query for name, phone, email, or other contact fields (required for search and get_details actions)',
         },
         contact_data: {
           type: 'object',
@@ -62,18 +64,18 @@ export class ContactsTool extends BaseAppleTool {
             phone: { type: 'string', description: 'Phone number' },
             email: { type: 'string', description: 'Email address' },
             company: { type: 'string', description: 'Company name' },
-            notes: { type: 'string', description: 'Additional notes' }
-          }
+            notes: { type: 'string', description: 'Additional notes' },
+          },
         },
         limit: {
           type: 'number',
           description: 'Maximum number of results to return (default: 10)',
           default: 10,
           minimum: 1,
-          maximum: 100
-        }
+          maximum: 100,
+        },
       },
-      required: ['action']
+      required: ['action'],
     };
   }
 
@@ -100,7 +102,6 @@ export class ContactsTool extends BaseAppleTool {
         default:
           return this.formatErrorResult(`Unknown action: ${action}`);
       }
-
     } catch (error: any) {
       console.error(`❌ [ContactsTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to execute contacts operation');
@@ -126,7 +127,10 @@ export class ContactsTool extends BaseAppleTool {
         );
       }
 
-      const message = this.buildSummaryMarkdown('📇 **Contacts Search Results**', result.data.contacts);
+      const message = this.buildSummaryMarkdown(
+        '📇 **Contacts Search Results**',
+        result.data.contacts
+      );
       return this.formatSuccessResult(message, { results: result.data.contacts });
     } catch (error: any) {
       console.error('❌ [ContactsTool] Search failed:', error);
@@ -157,17 +161,25 @@ export class ContactsTool extends BaseAppleTool {
         ${company ? `set organization of newPerson to "${this.escapeAppleScriptString(company)}"` : ''}
         ${notes ? `set note of newPerson to "${this.escapeAppleScriptString(notes)}"` : ''}
 
-        ${phone ? `
+        ${
+          phone
+            ? `
         set newPhone to make new phone at end of phones of newPerson
         set value of newPhone to "${this.escapeAppleScriptString(phone)}"
         set label of newPhone to "mobile"
-        ` : ''}
+        `
+            : ''
+        }
 
-        ${email ? `
+        ${
+          email
+            ? `
         set newEmail to make new email at end of emails of newPerson
         set value of newEmail to "${this.escapeAppleScriptString(email)}"
         set label of newEmail to "home"
-        ` : ''}
+        `
+            : ''
+        }
 
         save
 
@@ -179,7 +191,7 @@ export class ContactsTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -230,7 +242,9 @@ export class ContactsTool extends BaseAppleTool {
       }
 
       if (!result.data || result.data.contacts.length === 0) {
-        return this.formatSuccessResult('📇 **All Contacts**\n\nNo contacts found.', { results: [] });
+        return this.formatSuccessResult('📇 **All Contacts**\n\nNo contacts found.', {
+          results: [],
+        });
       }
 
       const message = this.buildSummaryMarkdown('📇 **All Contacts**', result.data.contacts);
@@ -253,7 +267,8 @@ export class ContactsTool extends BaseAppleTool {
   }
 
   private buildSummaryLine(contact: ContactRecord): string {
-    const displayName = [contact.givenName, contact.familyName].filter(Boolean).join(' ') || 'Unnamed Contact';
+    const displayName =
+      [contact.givenName, contact.familyName].filter(Boolean).join(' ') || 'Unnamed Contact';
 
     const descriptorParts: string[] = [];
     if (contact.jobTitle) {
@@ -263,9 +278,10 @@ export class ContactsTool extends BaseAppleTool {
       descriptorParts.push(contact.organizationName);
     }
 
-    const header = descriptorParts.length > 0
-      ? `**${displayName}** — ${descriptorParts.join(', ')}`
-      : `**${displayName}**`;
+    const header =
+      descriptorParts.length > 0
+        ? `**${displayName}** — ${descriptorParts.join(', ')}`
+        : `**${displayName}**`;
 
     const detailParts: string[] = [];
     if (contact.phoneNumbers.length > 0) {
@@ -288,7 +304,8 @@ export class ContactsTool extends BaseAppleTool {
   private buildContactDetailsMarkdown(contact: ContactRecord): string {
     const lines: string[] = [];
 
-    const displayName = [contact.givenName, contact.familyName].filter(Boolean).join(' ') || 'Unnamed Contact';
+    const displayName =
+      [contact.givenName, contact.familyName].filter(Boolean).join(' ') || 'Unnamed Contact';
     lines.push(`**Name:** ${displayName}`);
 
     if (contact.jobTitle || contact.organizationName) {
@@ -330,7 +347,7 @@ export class ContactsTool extends BaseAppleTool {
           address.city,
           address.state,
           address.postalCode,
-          address.country
+          address.country,
         ]
           .map(part => part.trim())
           .filter(part => part.length > 0);
@@ -372,5 +389,4 @@ export class ContactsTool extends BaseAppleTool {
     }
     return Math.min(Math.max(Math.floor(parsed), 1), 100);
   }
-
 }

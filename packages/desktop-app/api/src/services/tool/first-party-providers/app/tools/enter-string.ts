@@ -14,17 +14,17 @@ export class AppEnterStringTool extends AppTypeTool {
   }
 
   get id(): string {
-    return '1p_app_enter';
+    return 'p1_app_enter';
   }
 
   get name(): string {
-    return '1p_app_enter';
+    return 'p1_app_enter';
   }
 
   get description(): string {
     return `Type a string into the focused application and automatically press Enter afterwards.
 
-This builds on \`1p_app_type\` but saves you from appending \\r manually — perfect for command prompts or search boxes that require confirmation.`;
+This builds on \`p1_app_type\` but saves you from appending \\r manually — perfect for command prompts or search boxes that require confirmation.`;
   }
 
   get shortDescription(): string {

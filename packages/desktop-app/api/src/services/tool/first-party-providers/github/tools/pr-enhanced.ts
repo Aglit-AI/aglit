@@ -15,11 +15,11 @@ export class EnhancedPRTool {
   }
 
   get name(): string {
-    return '1p_github_github_create_pr_with_media';
+    return 'p1_github_github_create_pr_with_media';
   }
 
   get id(): string {
-    return '1p_github_github_create_pr_with_media';
+    return 'p1_github_github_create_pr_with_media';
   }
 
   get description(): string {

@@ -14,11 +14,11 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_app_select_menu';
+    return 'p1_app_select_menu';
   }
 
   get name(): string {
-    return '1p_app_select_menu';
+    return 'p1_app_select_menu';
   }
 
   get description(): string {
@@ -77,8 +77,7 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         },
         windowId: {
           type: 'number',
-          description:
-            'Optional window ID to focus before selecting the menu item.',
+          description: 'Optional window ID to focus before selecting the menu item.',
         },
         includeHidden: {
           type: 'boolean',
@@ -224,7 +223,7 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         (menuBar ? `\n**Menu Bar:** ${String(menuBar)}` : '') +
         (windowId !== undefined ? `\n**Window ID:** ${windowId}` : '') +
         (includeHidden ? '\n**Include Hidden:** true' : '') +
-        (!exactMatch ? '\n**Exact Match:** false' : '')
+        (!exactMatch ? '\n**Exact Match:** false' : '');
 
       return this.formatSuccessResult(
         successSummary,

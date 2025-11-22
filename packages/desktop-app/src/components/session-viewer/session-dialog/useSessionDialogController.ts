@@ -1605,7 +1605,7 @@ const isMeaningfulLabel = (label: string | null | undefined): label is string =>
   if (GENERIC_STREAM_LABELS.has(lower)) {
     return false;
   }
-  return !lower.startsWith('1p_') && !lower.startsWith('first-party');
+  return !lower.startsWith('p1_') && !lower.startsWith('first-party');
 };
 
 const humanizeToolIdentifier = (value: unknown): string | null => {

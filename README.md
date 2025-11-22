@@ -56,9 +56,9 @@ node simple-mcp-server.js
 
 - **Automation toolchain**  
   Use the first-party browser tools to steer the packaged desktop app:
-  1. `1p_browser_open_electron` – launch the Electron bundle under Playwright control.
-  2. `1p_browser_execute_javascript`, `1p_browser_click`, `1p_browser_type` – drive the renderer UI.
-  3. `1p_browser_electron_logs` – stream Electron main-process stdout/stderr back into the agent conversation.
+  1. `p1_browser_open_electron` – launch the Electron bundle under Playwright control.
+  2. `p1_browser_execute_javascript`, `p1_browser_click`, `p1_browser_type` – drive the renderer UI.
+  3. `p1_browser_electron_logs` – stream Electron main-process stdout/stderr back into the agent conversation.
 
 # Start the app (in another terminal)
 pnpm run dev

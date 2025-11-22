@@ -34,7 +34,7 @@ const sanitizeSuggestions = (value: unknown): string[] => {
 
 export class SuggestFollowUpTool extends BaseTool {
   get id(): string {
-    return '1p_system_suggest_follow_up';
+    return 'p1_system_suggest_follow_up';
   }
 
   get description(): string {

@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class SearchMapsTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_search_maps';
+    return 'p1_apple_search_maps';
   }
 
   get name(): string {
-    return '1p_apple_search_maps';
+    return 'p1_apple_search_maps';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class SearchMapsTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Maps";
+    return 'Maps';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -45,15 +45,15 @@ export class SearchMapsTool extends BaseAppleTool {
       properties: {
         query: {
           type: 'string',
-          description: 'Search query for location, address, or business name'
+          description: 'Search query for location, address, or business name',
         },
         open_in_app: {
           type: 'boolean',
           description: 'Whether to open the result in Maps app (default: true)',
-          default: true
-        }
+          default: true,
+        },
       },
-      required: ['query']
+      required: ['query'],
     };
   }
 
@@ -93,7 +93,7 @@ export class SearchMapsTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
       };
 
       const result = await this.executeAppleScript(context);

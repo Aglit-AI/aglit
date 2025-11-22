@@ -9,11 +9,11 @@ interface PhoneEntry {
 
 export class GetMyNumberTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_get_my_number';
+    return 'p1_apple_get_my_number';
   }
 
   get name(): string {
-    return '1p_apple_get_my_number';
+    return 'p1_apple_get_my_number';
   }
 
   get description(): string {
@@ -40,7 +40,7 @@ export class GetMyNumberTool extends BaseAppleTool {
     return {
       type: 'object' as const,
       properties: {},
-      required: []
+      required: [],
     };
   }
 
@@ -65,7 +65,7 @@ export class GetMyNumberTool extends BaseAppleTool {
       const allNumbers: PhoneEntry[] = (meContact.phoneNumbers ?? [])
         .map(entry => ({
           label: entry.label ?? undefined,
-          number: entry.number.trim()
+          number: entry.number.trim(),
         }))
         .filter(entry => entry.number.length > 0);
 
@@ -85,12 +85,13 @@ export class GetMyNumberTool extends BaseAppleTool {
 
       const details = {
         primaryNumber: primary,
-        allNumbers: allNumbers
+        allNumbers: allNumbers,
       };
 
-      const fullMessage = secondaryLines.length > 0
-        ? `${message}\n\n**Other numbers**\n${secondaryLines.join('\n')}`
-        : message;
+      const fullMessage =
+        secondaryLines.length > 0
+          ? `${message}\n\n**Other numbers**\n${secondaryLines.join('\n')}`
+          : message;
 
       return this.formatSuccessResult(fullMessage, details);
     } catch (error: any) {
@@ -103,7 +104,7 @@ export class GetMyNumberTool extends BaseAppleTool {
     const preferredLabels = ['iphone', 'mobile', 'main'];
     const normalized = numbers.map(entry => ({
       entry,
-      label: entry.label ? entry.label.toLowerCase() : ''
+      label: entry.label ? entry.label.toLowerCase() : '',
     }));
 
     for (const keyword of preferredLabels) {
@@ -113,7 +114,9 @@ export class GetMyNumberTool extends BaseAppleTool {
       }
     }
 
-    const partial = normalized.find(item => item.label.includes('mobile') || item.label.includes('iphone'));
+    const partial = normalized.find(
+      item => item.label.includes('mobile') || item.label.includes('iphone')
+    );
     if (partial) {
       return partial.entry;
     }
@@ -122,15 +125,20 @@ export class GetMyNumberTool extends BaseAppleTool {
   }
 
   private buildTroubleshootingHint(rawError: unknown): string {
-    const message = typeof rawError === 'string' ? rawError : rawError instanceof Error ? rawError.message : '';
+    const message =
+      typeof rawError === 'string' ? rawError : rawError instanceof Error ? rawError.message : '';
     const lower = message.toLowerCase();
     const hints: string[] = [];
 
     if (lower.includes('enoent') || lower.includes('python')) {
-      hints.push('Run `PYTHON3=/usr/local/bin/python3.9 node packages/desktop-app/api/scripts/setup-python-deps.js --env eventkit` to install the Apple Contacts bridge dependencies.');
+      hints.push(
+        'Run `PYTHON3=/usr/local/bin/python3.9 node packages/desktop-app/api/scripts/setup-python-deps.js --env eventkit` to install the Apple Contacts bridge dependencies.'
+      );
     }
     if (lower.includes('permission') || lower.includes('access')) {
-      hints.push('Grant the desktop app **Contacts** access in System Settings → Privacy & Security → Contacts.');
+      hints.push(
+        'Grant the desktop app **Contacts** access in System Settings → Privacy & Security → Contacts.'
+      );
     }
 
     if (hints.length === 0) {

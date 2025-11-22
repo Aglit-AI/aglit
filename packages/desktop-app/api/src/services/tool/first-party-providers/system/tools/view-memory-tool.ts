@@ -11,7 +11,7 @@ export class ViewMemoryTool extends BaseTool {
   }
 
   get id(): string {
-    return '1p_system_view_memory';
+    return 'p1_system_view_memory';
   }
 
   get description(): string {
@@ -41,7 +41,8 @@ export class ViewMemoryTool extends BaseTool {
         },
         grouping: {
           type: 'string',
-          description: 'Grouping label used when the memory was stored (URL, path, or entity name).',
+          description:
+            'Grouping label used when the memory was stored (URL, path, or entity name).',
         },
       },
       required: ['name', 'type', 'grouping'],
@@ -72,10 +73,7 @@ export class ViewMemoryTool extends BaseTool {
         '```',
       ].join('\n');
 
-      return this.createSuccessResult(
-        { memory },
-        message
-      );
+      return this.createSuccessResult({ memory }, message);
     } catch (error: any) {
       return this.createErrorResult(error?.message || 'Failed to view memory');
     }

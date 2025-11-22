@@ -14,11 +14,11 @@ export class CloseTabTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_close_tab';
+    return 'p1_browser_close_tab';
   }
 
   get name(): string {
-    return '1p_browser_close_tab';
+    return 'p1_browser_close_tab';
   }
 
   get description(): string {

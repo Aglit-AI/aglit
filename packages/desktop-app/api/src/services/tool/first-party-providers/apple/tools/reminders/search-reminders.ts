@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class SearchRemindersTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_search_reminders';
+    return 'p1_apple_search_reminders';
   }
 
   get name(): string {
-    return '1p_apple_search_reminders';
+    return 'p1_apple_search_reminders';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class SearchRemindersTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Reminders";
+    return 'Reminders';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -45,22 +45,22 @@ export class SearchRemindersTool extends BaseAppleTool {
       properties: {
         query: {
           type: 'string',
-          description: 'Search query for reminder text or notes'
+          description: 'Search query for reminder text or notes',
         },
         show_completed: {
           type: 'boolean',
           description: 'Include completed reminders in results (default: false)',
-          default: false
+          default: false,
         },
         limit: {
           type: 'number',
           description: 'Maximum number of results to return (default: 20)',
           default: 20,
           minimum: 1,
-          maximum: 100
-        }
+          maximum: 100,
+        },
       },
-      required: ['query']
+      required: ['query'],
     };
   }
 
@@ -128,7 +128,7 @@ export class SearchRemindersTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
       };
 
       const result = await this.executeAppleScript(context);

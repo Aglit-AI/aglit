@@ -23,11 +23,11 @@ export class AppClickTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_app_click';
+    return 'p1_app_click';
   }
 
   get name(): string {
-    return '1p_app_click';
+    return 'p1_app_click';
   }
 
   get description(): string {
@@ -78,7 +78,8 @@ export class AppClickTool extends BaseDesktopTool {
         },
         windowId: {
           type: 'number',
-          description: 'Window ID to scope the click (use App View to enumerate available windows).',
+          description:
+            'Window ID to scope the click (use App View to enumerate available windows).',
         },
         coordinateSystem: {
           type: 'string',

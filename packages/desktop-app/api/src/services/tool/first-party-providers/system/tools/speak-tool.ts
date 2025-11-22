@@ -1,7 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { speak, speakAndPlay, getVoiceKey, AVAILABLE_VOICES, warmupPiperEnvironment } from './piper-bridge';
+import {
+  speak,
+  speakAndPlay,
+  getVoiceKey,
+  AVAILABLE_VOICES,
+  warmupPiperEnvironment,
+} from './piper-bridge';
 
 /**
  * Text-to-speech tool using Piper TTS
@@ -13,11 +19,11 @@ export class SpeakTool extends BaseTool {
   }
 
   get id(): string {
-    return '1p_system_speak';
+    return 'p1_system_speak';
   }
 
   get name(): string {
-    return '1p_system_speak';
+    return 'p1_system_speak';
   }
 
   get description(): string {
@@ -45,48 +51,50 @@ export class SpeakTool extends BaseTool {
       properties: {
         text: {
           type: 'string',
-          description: 'The text to convert to speech'
+          description: 'The text to convert to speech',
         },
         language: {
           type: 'string',
           enum: ['en', 'es', 'fr', 'de'],
           description: 'Language code: en=English, es=Spanish, fr=French, de=German (default: en)',
-          default: 'en'
+          default: 'en',
         },
         gender: {
           type: 'string',
           enum: ['male', 'female'],
-          description: 'Voice gender: male or female (default: male). Works with language/accent to select voice.',
-          default: 'male'
+          description:
+            'Voice gender: male or female (default: male). Works with language/accent to select voice.',
+          default: 'male',
         },
         accent: {
           type: 'string',
           enum: ['US', 'GB', 'ES', 'FR', 'DE'],
-          description: 'Regional accent: US/GB for English, ES for Spanish, FR for French, DE for German (default: auto-selected based on language). Example: language=en + accent=GB = British English.',
+          description:
+            'Regional accent: US/GB for English, ES for Spanish, FR for French, DE for German (default: auto-selected based on language). Example: language=en + accent=GB = British English.',
         },
         voice: {
           type: 'string',
           enum: voiceOptions,
-          description: `Direct voice selection (overrides language/gender/accent). Options: ${voiceOptions.join(', ')}. Format: language-accent-gender (e.g., en-US-male, fr-FR-female).`
+          description: `Direct voice selection (overrides language/gender/accent). Options: ${voiceOptions.join(', ')}. Format: language-accent-gender (e.g., en-US-male, fr-FR-female).`,
         },
         speed: {
           type: 'number',
           description: 'Speech speed multiplier (0.5 = slower, 2.0 = faster, default: 1.0)',
           minimum: 0.25,
           maximum: 4.0,
-          default: 1.0
+          default: 1.0,
         },
         save_to_file: {
           type: 'boolean',
           description: 'If true, save audio to file instead of playing it immediately',
-          default: false
+          default: false,
         },
         output_path: {
           type: 'string',
-          description: 'Path to save the audio file (only used if save_to_file is true)'
-        }
+          description: 'Path to save the audio file (only used if save_to_file is true)',
+        },
       },
-      required: ['text']
+      required: ['text'],
     };
   }
 
@@ -100,7 +108,7 @@ export class SpeakTool extends BaseTool {
         voice: explicitVoice,
         speed = 1.0,
         save_to_file = false,
-        output_path
+        output_path,
       } = args;
 
       if (!text || typeof text !== 'string') {
@@ -119,7 +127,7 @@ export class SpeakTool extends BaseTool {
           text,
           voice,
           speed,
-          outputPath: output_path
+          outputPath: output_path,
         });
 
         if (result.error) {

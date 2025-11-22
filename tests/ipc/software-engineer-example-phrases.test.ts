@@ -86,14 +86,14 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      '1p_terminal_open_terminal',
-      '1p_terminal_terminal_type',
-      '1p_terminal_file_write',
-      '1p_terminal_file_update',
-      '1p_terminal_view_terminal',
-      '1p_browser_open_browser',
-      '1p_browser_navigate',
-      '1p_browser_snapshot',
+      'p1_terminal_open_terminal',
+      'p1_terminal_terminal_type',
+      'p1_terminal_file_write',
+      'p1_terminal_file_update',
+      'p1_terminal_view_terminal',
+      'p1_browser_open_browser',
+      'p1_browser_navigate',
+      'p1_browser_snapshot',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -116,13 +116,13 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      '1p_desktop_list_applications',
-      '1p_app_open',
-      '1p_app_visual_analysis',
-      '1p_terminal_open_terminal',
-      '1p_terminal_terminal_type',
-      '1p_terminal_file_write',
-      '1p_terminal_file_update',
+      'p1_desktop_list_applications',
+      'p1_app_open',
+      'p1_app_visual_analysis',
+      'p1_terminal_open_terminal',
+      'p1_terminal_terminal_type',
+      'p1_terminal_file_write',
+      'p1_terminal_file_update',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -144,13 +144,13 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      '1p_desktop_list_applications',
-      '1p_app_open',
-      '1p_terminal_open_terminal',
-      '1p_terminal_terminal_type',
-      '1p_terminal_file_write',
-      '1p_terminal_file_update',
-      '1p_terminal_view_terminal',
+      'p1_desktop_list_applications',
+      'p1_app_open',
+      'p1_terminal_open_terminal',
+      'p1_terminal_terminal_type',
+      'p1_terminal_file_write',
+      'p1_terminal_file_update',
+      'p1_terminal_view_terminal',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -172,14 +172,14 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      '1p_app_open',
-      '1p_app_visual_analysis',
-      '1p_app_click',
-      '1p_app_type',
-      '1p_browser_open_electron',
-      '1p_browser_navigate',
-      '1p_browser_click',
-      '1p_browser_view_logs',
+      'p1_app_open',
+      'p1_app_visual_analysis',
+      'p1_app_click',
+      'p1_app_type',
+      'p1_browser_open_electron',
+      'p1_browser_navigate',
+      'p1_browser_click',
+      'p1_browser_view_logs',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -197,12 +197,12 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for potato website example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      '1p_terminal_open_terminal',
-      '1p_terminal_terminal_type',
-      '1p_terminal_view_terminal',
-      '1p_browser_open_browser',
-      '1p_browser_navigate',
-      '1p_browser_snapshot',
+      'p1_terminal_open_terminal',
+      'p1_terminal_terminal_type',
+      'p1_terminal_view_terminal',
+      'p1_browser_open_browser',
+      'p1_browser_navigate',
+      'p1_browser_snapshot',
     ];
 
     console.log('\n🥔 Executing tools for potato website:');
@@ -217,11 +217,11 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for FreeCad 3D rendering example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      '1p_desktop_list_applications',
-      '1p_app_open',
-      '1p_app_visual_analysis',
-      '1p_terminal_open_terminal',
-      '1p_terminal_terminal_type',
+      'p1_desktop_list_applications',
+      'p1_app_open',
+      'p1_app_visual_analysis',
+      'p1_terminal_open_terminal',
+      'p1_terminal_terminal_type',
     ];
 
     console.log('\n🌉 Executing tools for FreeCad 3D rendering:');
@@ -236,10 +236,10 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Unity game example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      '1p_desktop_list_applications',
-      '1p_app_open',
-      '1p_terminal_open_terminal',
-      '1p_terminal_terminal_type',
+      'p1_desktop_list_applications',
+      'p1_app_open',
+      'p1_terminal_open_terminal',
+      'p1_terminal_terminal_type',
     ];
 
     console.log('\n🎮 Executing tools for Unity game:');
@@ -254,12 +254,12 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Aglit AI app automation example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      '1p_app_open',
-      '1p_app_visual_analysis',
-      '1p_app_click',
-      '1p_app_type',
-      '1p_browser_open_electron',
-      '1p_browser_view_logs',
+      'p1_app_open',
+      'p1_app_visual_analysis',
+      'p1_app_click',
+      'p1_app_type',
+      'p1_browser_open_electron',
+      'p1_browser_view_logs',
     ];
 
     console.log('\n🚀 Executing tools for Aglit AI app automation:');
@@ -303,8 +303,8 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       });
 
     // Verify key categories are present
-    expect(agent && agent.toolIds.some((id: string) => id.startsWith('1p_browser_'))).toBe(true);
-    expect(agent && agent.toolIds.some((id: string) => id.startsWith('1p_terminal_'))).toBe(true);
-    expect(agent && agent.toolIds.some((id: string) => id.startsWith('1p_desktop_'))).toBe(true);
+    expect(agent && agent.toolIds.some((id: string) => id.startsWith('p1_browser_'))).toBe(true);
+    expect(agent && agent.toolIds.some((id: string) => id.startsWith('p1_terminal_'))).toBe(true);
+    expect(agent && agent.toolIds.some((id: string) => id.startsWith('p1_desktop_'))).toBe(true);
   });
 });

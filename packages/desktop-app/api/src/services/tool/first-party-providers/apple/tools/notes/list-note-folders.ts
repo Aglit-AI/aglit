@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class ListNoteFoldersTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_list_note_folders';
+    return 'p1_apple_list_note_folders';
   }
 
   get name(): string {
-    return '1p_apple_list_note_folders';
+    return 'p1_apple_list_note_folders';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class ListNoteFoldersTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Notes";
+    return 'Notes';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -42,7 +42,7 @@ export class ListNoteFoldersTool extends BaseAppleTool {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {}
+      properties: {},
     };
   }
 

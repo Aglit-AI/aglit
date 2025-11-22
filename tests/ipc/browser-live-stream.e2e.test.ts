@@ -340,7 +340,7 @@ describe('Browser live stream stop-and-replay flow', () => {
 
     expect(executeToolMock).toHaveBeenCalledTimes(1);
     let [toolId, args, context] = executeToolMock.mock.calls[0];
-    expect(toolId).toBe('1p_browser_navigate');
+    expect(toolId).toBe('p1_browser_navigate');
     expect(args).toMatchObject({
       url: `${testUrl}?via=router`,
       initiatedBy: 'user',
@@ -356,7 +356,7 @@ describe('Browser live stream stop-and-replay flow', () => {
 
     expect(executeToolMock).toHaveBeenCalledTimes(1);
     [toolId, args, context] = executeToolMock.mock.calls[0];
-    expect(toolId).toBe('1p_browser_click');
+    expect(toolId).toBe('p1_browser_click');
     expect(args).toMatchObject({ x: 120, y: 240, initiatedBy: 'user', sessionId });
     expect(context).toMatchObject({ agentId, sessionId });
 
@@ -368,7 +368,7 @@ describe('Browser live stream stop-and-replay flow', () => {
 
     expect(executeToolMock).toHaveBeenCalledTimes(1);
     [toolId, args, context] = executeToolMock.mock.calls[0];
-    expect(toolId).toBe('1p_browser_scroll');
+    expect(toolId).toBe('p1_browser_scroll');
     expect(args).toMatchObject({ deltaY: 180, initiatedBy: 'user', sessionId });
     expect(context).toMatchObject({ agentId, sessionId });
 
@@ -380,7 +380,7 @@ describe('Browser live stream stop-and-replay flow', () => {
 
     expect(executeToolMock).toHaveBeenCalledTimes(1);
     [toolId, args, context] = executeToolMock.mock.calls[0];
-    expect(toolId).toBe('1p_browser_type');
+    expect(toolId).toBe('p1_browser_type');
     expect(args).toMatchObject({
       text: 'hello team',
       pressEnter: true,

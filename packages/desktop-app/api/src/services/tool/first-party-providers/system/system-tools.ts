@@ -37,9 +37,9 @@ import { ViewMemoryTool } from './tools/view-memory-tool';
 /**
  * NOTE: The following tool IDs are used by the *remote MCP server only*:
  *
- *   - 1p_system_copy_user_message
- *   - 1p_system_copy_assistant_response
- *   - 1p_system_stop_session
+ *   - p1_system_copy_user_message
+ *   - p1_system_copy_assistant_response
+ *   - p1_system_stop_session
  *
  * They are:
  *   • NOT registered through getTools()
@@ -119,8 +119,8 @@ export class SystemToolsProvider {
         },
       },
       {
-        id: '1p_system_submit_evaluation',
-        name: '1p_system_submit_evaluation',
+        id: 'p1_system_submit_evaluation',
+        name: 'p1_system_submit_evaluation',
         description:
           'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems. After using this tool, give your final response to the user.',
         shortDescription: 'Submit feedback',
@@ -194,51 +194,51 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {
-      case '1p_system_get_system_prompt':
+      case 'p1_system_get_system_prompt':
         return this.getSystemPrompt(args, context);
 
-      case '1p_system_submit_evaluation':
+      case 'p1_system_submit_evaluation':
         return this.submitFeedback(args, context);
 
       case 'conversation_complete': // Legacy alias
       case 'submit_feedback': // Legacy alias
         return this.submitFeedback(args, context);
 
-      case '1p_system_list_memories':
+      case 'p1_system_list_memories':
         return this.listMemoriesTool.execute(args, context);
 
-      case '1p_system_view_memory':
+      case 'p1_system_view_memory':
         return this.viewMemoryTool.execute(args, context);
 
-      case '1p_system_update_memory':
+      case 'p1_system_update_memory':
         return this.updateMemoryTool.execute(args, context);
 
-      case '1p_system_delete_memory':
+      case 'p1_system_delete_memory':
         return this.deleteMemoryTool.execute(args, context);
 
-      case '1p_system_speak':
+      case 'p1_system_speak':
         return this.speakTool.execute(args, context);
 
-      case '1p_system_suggest_follow_up':
+      case 'p1_system_suggest_follow_up':
         return this.suggestFollowUpTool.execute(args, context);
 
-      case '1p_system_create_chat':
+      case 'p1_system_create_chat':
         return this.createChatTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // REMOTE MCP ONLY TOOLS
       // (Not exposed via getTools(), only called by MCP HTTP router)
       // ────────────────────────────────────────────
-      case '1p_system_start_session':
+      case 'p1_system_start_session':
         return this.mcpStartSession(args, context);
 
-      case '1p_system_copy_user_message':
+      case 'p1_system_copy_user_message':
         return this.mcpCopyMessage('user', args, context);
 
-      case '1p_system_copy_assistant_response':
+      case 'p1_system_copy_assistant_response':
         return this.mcpCopyMessage('assistant', args, context);
 
-      case '1p_system_stop_session':
+      case 'p1_system_stop_session':
         return this.mcpStopSession(args, context);
 
       default:
@@ -359,8 +359,8 @@ export class SystemToolsProvider {
         memorySection,
         '',
         memories.length > 0
-          ? 'Use `1p_system_view_memory` to read a memory and `1p_system_update_memory` to keep it current.'
-          : 'Use `1p_system_update_memory` to add durable context this agent should remember.',
+          ? 'Use `p1_system_view_memory` to read a memory and `p1_system_update_memory` to keep it current.'
+          : 'Use `p1_system_update_memory` to add durable context this agent should remember.',
         '',
         '**Session Storage:**',
         '',

@@ -13,11 +13,11 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_list_open_applications';
+    return 'p1_desktop_list_open_applications';
   }
 
   get name(): string {
-    return '1p_desktop_list_open_applications';
+    return 'p1_desktop_list_open_applications';
   }
 
   get description(): string {

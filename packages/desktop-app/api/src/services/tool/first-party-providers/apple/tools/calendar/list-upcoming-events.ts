@@ -7,7 +7,7 @@ import {
   CalendarDirectory,
   discoverCalendarDirectories,
   parseEventFromIcs,
-  resolveCalendars
+  resolveCalendars,
 } from './calendar-service';
 import { runEventKitListEvents } from './eventkit-bridge';
 
@@ -29,11 +29,11 @@ const MAX_NOTES_LENGTH = 400;
 
 export class ListUpcomingEventsTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_list_upcoming_events';
+    return 'p1_apple_list_upcoming_events';
   }
 
   get name(): string {
-    return '1p_apple_list_upcoming_events';
+    return 'p1_apple_list_upcoming_events';
   }
 
   get description(): string {
@@ -67,16 +67,16 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
         calendar_names: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional array of calendar names to include. Defaults to all calendars.'
+          description: 'Optional array of calendar names to include. Defaults to all calendars.',
         },
         days_ahead: {
           type: 'number',
           description: 'Number of days to look ahead (default: 7, max: 30)',
           minimum: 1,
           maximum: MAX_DAYS_AHEAD,
-          default: DEFAULT_DAYS_AHEAD
-        }
-      }
+          default: DEFAULT_DAYS_AHEAD,
+        },
+      },
     };
   }
 
@@ -95,8 +95,9 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
       const eventKitResult = await runEventKitListEvents({
         startIso,
         endIso,
-        calendars: Array.isArray(calendar_names) && calendar_names.length > 0 ? calendar_names : undefined,
-        limit: 500
+        calendars:
+          Array.isArray(calendar_names) && calendar_names.length > 0 ? calendar_names : undefined,
+        limit: 500,
       });
 
       let eventKitErrorNote: string | undefined;
@@ -105,7 +106,9 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
         eventKitErrorNote = eventKitResult.error;
         console.warn('⚠️ [ListUpcomingEventsTool] EventKit fallback failed:', eventKitResult.error);
       } else if (eventKitResult.data) {
-        const missingSet = new Set<string>((eventKitResult.data.missing ?? []).map(name => name.trim()).filter(Boolean));
+        const missingSet = new Set<string>(
+          (eventKitResult.data.missing ?? []).map(name => name.trim()).filter(Boolean)
+        );
 
         const eventsFromEventKit: CalendarEventRecord[] = (eventKitResult.data.events ?? [])
           .map(event => ({
@@ -117,25 +120,29 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
             url: event.url ?? '',
             notes: this.truncateNotes(event.notes ?? ''),
             allDay: Boolean(event.allDay),
-            timezone: event.timezone ?? undefined
+            timezone: event.timezone ?? undefined,
           }))
           .filter(event => event.startIso);
 
-        eventsFromEventKit.sort((a, b) => new Date(a.startIso).getTime() - new Date(b.startIso).getTime());
+        eventsFromEventKit.sort(
+          (a, b) => new Date(a.startIso).getTime() - new Date(b.startIso).getTime()
+        );
 
         if (eventsFromEventKit.length === 0) {
-          const missingNote = missingSet.size > 0
-            ? `\n\n⚠️ Calendars not found: ${Array.from(missingSet).join(', ')}`
-            : '';
+          const missingNote =
+            missingSet.size > 0
+              ? `\n\n⚠️ Calendars not found: ${Array.from(missingSet).join(', ')}`
+              : '';
           return this.formatSuccessResult(
             `📅 **No upcoming events in the next ${days} day${days === 1 ? '' : 's'}.**${missingNote}`
           );
         }
 
         const message = this.buildSummary(eventsFromEventKit, days);
-        const missingNote = missingSet.size > 0
-          ? `\n\n⚠️ Calendars not found: ${Array.from(missingSet).join(', ')}`
-          : '';
+        const missingNote =
+          missingSet.size > 0
+            ? `\n\n⚠️ Calendars not found: ${Array.from(missingSet).join(', ')}`
+            : '';
 
         return this.formatSuccessResult(`${message}${missingNote}`, { events: eventsFromEventKit });
       }
@@ -144,9 +151,10 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
       const { matched, missing } = resolveCalendars(calendars, calendar_names);
 
       if (matched.length === 0) {
-        const message = missing.length > 0
-          ? `No calendars matched the requested names: ${missing.join(', ')}`
-          : 'No calendars were found in the local Calendar directory.';
+        const message =
+          missing.length > 0
+            ? `No calendars matched the requested names: ${missing.join(', ')}`
+            : 'No calendars were found in the local Calendar directory.';
         const note = eventKitErrorNote ? `\n\nEventKit fallback error: ${eventKitErrorNote}` : '';
         return this.formatErrorResult(`${message}${note}`.trim());
       }
@@ -154,19 +162,19 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
       const events = await this.collectEvents(matched, windowStart, windowEnd);
 
       if (events.length === 0) {
-        const missingNote = missing.length > 0
-          ? `\n\n⚠️ Calendars not found: ${missing.join(', ')}`
+        const missingNote =
+          missing.length > 0 ? `\n\n⚠️ Calendars not found: ${missing.join(', ')}` : '';
+        const eventKitNote = eventKitErrorNote
+          ? `\n\n⚠️ EventKit fallback error: ${eventKitErrorNote}`
           : '';
-        const eventKitNote = eventKitErrorNote ? `\n\n⚠️ EventKit fallback error: ${eventKitErrorNote}` : '';
         return this.formatSuccessResult(
           `📅 **No upcoming events in the next ${days} day${days === 1 ? '' : 's'}.**${missingNote}${eventKitNote}`
         );
       }
 
       const message = this.buildSummary(events, days);
-      const missingNote = missing.length > 0
-        ? `\n\n⚠️ Calendars not found: ${missing.join(', ')}`
-        : '';
+      const missingNote =
+        missing.length > 0 ? `\n\n⚠️ Calendars not found: ${missing.join(', ')}` : '';
 
       return this.formatSuccessResult(`${message}${missingNote}`, { events });
     } catch (error: any) {
@@ -197,7 +205,10 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
         eventFiles = entries.filter(name => name.toLowerCase().endsWith('.ics'));
       } catch (error: any) {
         if (error?.code !== 'ENOENT') {
-          console.warn(`⚠️ [ListUpcomingEventsTool] Unable to read events for ${calendar.name}:`, error);
+          console.warn(
+            `⚠️ [ListUpcomingEventsTool] Unable to read events for ${calendar.name}:`,
+            error
+          );
         }
         continue;
       }
@@ -222,7 +233,7 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
             url: parsed.url,
             notes: this.truncateNotes(parsed.notes),
             allDay: parsed.allDay,
-            timezone: parsed.timezone
+            timezone: parsed.timezone,
           });
         } catch (error) {
           console.warn(`⚠️ [ListUpcomingEventsTool] Failed to parse ${filePath}:`, error);
@@ -241,13 +252,13 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
 
     const dateRangeFormatter = new Intl.DateTimeFormat(undefined, {
       month: 'short',
-      day: 'numeric'
+      day: 'numeric',
     });
 
     const dateFormatter = new Intl.DateTimeFormat(undefined, {
       weekday: 'short',
       month: 'short',
-      day: 'numeric'
+      day: 'numeric',
     });
 
     const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
@@ -256,11 +267,14 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
-      timeZoneName: 'short'
+      timeZoneName: 'short',
     });
 
     const rangeText = `${dateRangeFormatter.format(now)} → ${dateRangeFormatter.format(end)}`;
-    const lines: string[] = [`📅 **Upcoming events (next ${days} day${days === 1 ? '' : 's'}) — ${rangeText}**`, ''];
+    const lines: string[] = [
+      `📅 **Upcoming events (next ${days} day${days === 1 ? '' : 's'}) — ${rangeText}**`,
+      '',
+    ];
 
     events.forEach((event, index) => {
       const start = new Date(event.startIso);
@@ -281,9 +295,8 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
       }
 
       if (event.notes) {
-        const truncatedNotes = event.notes.length > 240
-          ? `${event.notes.slice(0, 240).trimEnd()}…`
-          : event.notes;
+        const truncatedNotes =
+          event.notes.length > 240 ? `${event.notes.slice(0, 240).trimEnd()}…` : event.notes;
         lines.push(`   📝 ${truncatedNotes}`);
       }
 

@@ -25,7 +25,7 @@ export const isBrowserToolEvent = (eventData: any): boolean => {
     return false;
   }
   // Check provider name first (most reliable)
-  if (identifier.startsWith('1p_browser_')) {
+  if (identifier.startsWith('p1_browser_')) {
     return true;
   }
   // Fallback to legacy pattern matching
@@ -46,7 +46,7 @@ export const isTerminalToolEvent = (eventData: any): boolean => {
     return false;
   }
   // Check provider name first (most reliable)
-  if (identifier.startsWith('1p_terminal_')) {
+  if (identifier.startsWith('p1_terminal_')) {
     return true;
   }
   // Fallback to legacy pattern matching
@@ -62,7 +62,7 @@ export const isAppToolEvent = (eventData: any): boolean => {
     return false;
   }
   // Check provider name (app provider tools)
-  return identifier.startsWith('1p_app_');
+  return identifier.startsWith('p1_app_');
 };
 
 export const isDesktopToolEvent = (eventData: any): boolean => {
@@ -75,11 +75,11 @@ export const isDesktopToolEvent = (eventData: any): boolean => {
     return false;
   }
 
-  if (identifier.startsWith('1p_desktop_')) {
+  if (identifier.startsWith('p1_desktop_')) {
     return true;
   }
 
-  if (identifier.startsWith('1p_app_')) {
+  if (identifier.startsWith('p1_app_')) {
     return true;
   }
 
@@ -95,7 +95,7 @@ export const deriveDesktopStreamId = (
       ? (payload.metadata as Record<string, unknown>)
       : undefined;
   const displayCandidate =
-    (metadata && metadata.display !== undefined
+    metadata && metadata.display !== undefined
       ? metadata.display
       : metadata && metadata.displayId !== undefined
         ? metadata.displayId
@@ -107,7 +107,7 @@ export const deriveDesktopStreamId = (
               ? payload.displayId
               : payload && payload.screenId !== undefined
                 ? payload.screenId
-                : undefined);
+                : undefined;
 
   if (
     displayCandidate !== undefined &&

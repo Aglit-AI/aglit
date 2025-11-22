@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../../constants';
  */
 export class RemindersTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_reminders';
+    return 'p1_apple_reminders';
   }
 
   get name(): string {
-    return '1p_apple_reminders';
+    return 'p1_apple_reminders';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class RemindersTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Reminders";
+    return 'Reminders';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -46,53 +46,56 @@ export class RemindersTool extends BaseAppleTool {
         action: {
           type: 'string',
           enum: ['create', 'list', 'search', 'complete', 'delete', 'list_lists', 'create_list'],
-          description: 'Action to perform: create reminder, list reminders, search reminders, complete reminder, delete reminder, list reminder lists, or create new list'
+          description:
+            'Action to perform: create reminder, list reminders, search reminders, complete reminder, delete reminder, list reminder lists, or create new list',
         },
         title: {
           type: 'string',
-          description: 'Reminder title/text (required for create action)'
+          description: 'Reminder title/text (required for create action)',
         },
         list_name: {
           type: 'string',
           description: 'Name of reminder list to use (optional, default: Reminders)',
-          default: 'Reminders'
+          default: 'Reminders',
         },
         due_date: {
           type: 'string',
-          description: 'Due date for reminder in format "YYYY-MM-DD" or "YYYY-MM-DD HH:MM" (optional for create action)'
+          description:
+            'Due date for reminder in format "YYYY-MM-DD" or "YYYY-MM-DD HH:MM" (optional for create action)',
         },
         notes: {
           type: 'string',
-          description: 'Additional notes for the reminder (optional for create action)'
+          description: 'Additional notes for the reminder (optional for create action)',
         },
         priority: {
           type: 'string',
           enum: ['none', 'low', 'medium', 'high'],
           description: 'Priority level for the reminder (optional for create action)',
-          default: 'none'
+          default: 'none',
         },
         query: {
           type: 'string',
-          description: 'Search query for reminder text or notes (required for search action)'
+          description: 'Search query for reminder text or notes (required for search action)',
         },
         reminder_name: {
           type: 'string',
-          description: 'Name/title of the reminder to complete or delete (required for complete, delete actions)'
+          description:
+            'Name/title of the reminder to complete or delete (required for complete, delete actions)',
         },
         show_completed: {
           type: 'boolean',
           description: 'Include completed reminders in results (default: false)',
-          default: false
+          default: false,
         },
         limit: {
           type: 'number',
           description: 'Maximum number of results to return (default: 20)',
           default: 20,
           minimum: 1,
-          maximum: 100
-        }
+          maximum: 100,
+        },
       },
-      required: ['action']
+      required: ['action'],
     };
   }
 
@@ -110,7 +113,7 @@ export class RemindersTool extends BaseAppleTool {
         query,
         reminder_name,
         show_completed = false,
-        limit = 20
+        limit = 20,
       } = args;
 
       if (!action) {
@@ -135,24 +138,29 @@ export class RemindersTool extends BaseAppleTool {
         default:
           return this.formatErrorResult(`Unknown action: ${action}`);
       }
-
     } catch (error: any) {
       console.error(`❌ [RemindersTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to execute reminders operation');
     }
   }
 
-  private async createReminder(title: string, listName: string, dueDate?: string, notes?: string, priority: string = 'none'): Promise<CallToolResult> {
+  private async createReminder(
+    title: string,
+    listName: string,
+    dueDate?: string,
+    notes?: string,
+    priority: string = 'none'
+  ): Promise<CallToolResult> {
     if (!title) {
       return this.formatErrorResult('Title is required for create action');
     }
 
     // Convert priority to Reminders app format
     const priorityMap: { [key: string]: number } = {
-      'none': 0,
-      'low': 1,
-      'medium': 5,
-      'high': 9
+      none: 0,
+      low: 1,
+      medium: 5,
+      high: 9,
     };
 
     const script = `
@@ -169,7 +177,9 @@ export class RemindersTool extends BaseAppleTool {
         ${notes ? `set body of newReminder to "${this.escapeAppleScriptString(notes)}"` : ''}
         ${priority !== 'none' ? `set priority of newReminder to ${priorityMap[priority]}` : ''}
 
-        ${dueDate ? `
+        ${
+          dueDate
+            ? `
         try
           set due date of newReminder to date "${this.escapeAppleScriptString(dueDate)}"
         on error
@@ -178,7 +188,9 @@ export class RemindersTool extends BaseAppleTool {
             set due date of newReminder to (current date) + (1 * days)
           end try
         end try
-        ` : ''}
+        `
+            : ''
+        }
 
         return "Reminder created: " & name of newReminder & " in list " & name of targetList
       end tell
@@ -187,7 +199,7 @@ export class RemindersTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -199,7 +211,11 @@ export class RemindersTool extends BaseAppleTool {
     return this.formatSuccessResult(`✅ **Reminder Created**\n\n${result.output}`);
   }
 
-  private async listReminders(listName: string, showCompleted: boolean, limit: number): Promise<CallToolResult> {
+  private async listReminders(
+    listName: string,
+    showCompleted: boolean,
+    limit: number
+  ): Promise<CallToolResult> {
     const script = `
       tell application "Reminders"
         try
@@ -264,7 +280,7 @@ export class RemindersTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -276,7 +292,11 @@ export class RemindersTool extends BaseAppleTool {
     return this.formatSuccessResult(`⏰ **Reminders in ${listName}**\n\n${result.output}`);
   }
 
-  private async searchReminders(query: string, showCompleted: boolean, limit: number): Promise<CallToolResult> {
+  private async searchReminders(
+    query: string,
+    showCompleted: boolean,
+    limit: number
+  ): Promise<CallToolResult> {
     if (!query || query.trim().length === 0) {
       return this.formatErrorResult('Search query is required for search action');
     }
@@ -331,7 +351,7 @@ export class RemindersTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script: script.replace(/\${query}/g, this.escapeAppleScriptString(query)),
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -372,7 +392,7 @@ export class RemindersTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -413,7 +433,7 @@ export class RemindersTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -462,7 +482,7 @@ export class RemindersTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -493,7 +513,7 @@ export class RemindersTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);

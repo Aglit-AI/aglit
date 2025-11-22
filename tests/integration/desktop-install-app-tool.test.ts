@@ -52,11 +52,11 @@ describe('InstallAppTool', () => {
 
   describe('Tool Properties', () => {
     it('should have correct tool metadata', () => {
-      expect(tool.id).toBe('1p_desktop_install_app');
-      expect(tool.name).toBe('1p_desktop_install_app');
+      expect(tool.id).toBe('p1_desktop_install_app');
+      expect(tool.name).toBe('p1_desktop_install_app');
       expect(tool.description).toContain('Install a macOS application from a DMG file');
       expect(tool.description).toContain('download URL');
-      expect(tool.description).toContain('1p_desktop_list_applications');
+      expect(tool.description).toContain('p1_desktop_list_applications');
       expect(Array.isArray(tool.categories)).toBe(true);
     });
 
@@ -396,7 +396,7 @@ describe('InstallAppTool', () => {
   describe('E2E Test Documentation', () => {
     it('should provide example usage for testing with real DMG', () => {
       const exampleUsage = {
-        toolName: '1p_desktop_install_app',
+        toolName: 'p1_desktop_install_app',
         examples: [
           {
             description: 'Install GIMP from Downloads',
@@ -435,7 +435,7 @@ describe('InstallAppTool', () => {
         {
           step: 1,
           description: 'Check if app is already installed',
-          tool: '1p_desktop_list_applications',
+          tool: 'p1_desktop_list_applications',
           args: {}
         },
         {
@@ -447,14 +447,14 @@ describe('InstallAppTool', () => {
         {
           step: 3,
           description: 'Install the downloaded DMG',
-          tool: '1p_desktop_install_app',
+          tool: 'p1_desktop_install_app',
           args: { dmgPath: '~/Downloads/app.dmg' }
         }
       ];
 
       expect(workflow.length).toBe(3);
-      expect(workflow[0].tool).toBe('1p_desktop_list_applications');
-      expect(workflow[2].tool).toBe('1p_desktop_install_app');
+      expect(workflow[0].tool).toBe('p1_desktop_list_applications');
+      expect(workflow[2].tool).toBe('p1_desktop_install_app');
 
       // Validate the final step args
       expect(() => tool.validateArgs(workflow[2].args)).not.toThrow();
@@ -550,7 +550,7 @@ describe('InstallAppTool', () => {
  *
  * Integration with Browser Tools:
  * 1. Use browser MCP to download GIMP DMG
- * 2. Use 1p_desktop_list_applications to check if GIMP exists
- * 3. If not installed, use 1p_desktop_install_app
- * 4. Verify installation with 1p_desktop_list_applications again
+ * 2. Use p1_desktop_list_applications to check if GIMP exists
+ * 3. If not installed, use p1_desktop_install_app
+ * 4. Verify installation with p1_desktop_list_applications again
  */

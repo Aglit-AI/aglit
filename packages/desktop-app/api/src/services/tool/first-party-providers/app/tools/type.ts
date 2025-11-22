@@ -19,11 +19,11 @@ export class AppTypeTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_app_type';
+    return 'p1_app_type';
   }
 
   get name(): string {
-    return '1p_app_type';
+    return 'p1_app_type';
   }
 
   get description(): string {

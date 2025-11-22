@@ -2933,7 +2933,7 @@ app.on('window-all-closed', () => {
   ): Promise<ManualCaptureArtifacts> {
     if (!this.manualCaptureSessions.has(sessionId)) {
       throw new Error(
-        'No manual capture is active for this browser session. Call 1p_browser_start_capture first.'
+        'No manual capture is active for this browser session. Call p1_browser_start_capture first.'
       );
     }
     const session = this.requireSession(sessionId);

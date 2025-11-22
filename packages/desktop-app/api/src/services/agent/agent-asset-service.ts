@@ -12,7 +12,7 @@ const UPDATE_MEMORY_TOOL_DESCRIPTION =
   'Create or update a memory for the current agent. Provide a concise name, the grouping key (e.g., URL, folder, or entity), the type (website, path, entity), and the raw text value to remember. You MUST use this when you discover or need to revise a reusable memory that can help in future situations.';
 
 const SUGGEST_FOLLOW_UP_TOOL_DESCRIPTION =
-  'Surface follow-up options whenever the user needs to choose a next step. Call 1p_system_suggest_follow_up with 1-6 concise, user-facing strings that summarize the best actions they can take right now (e.g., "Run the unit tests", "Open the docs for API authentication"). Favor short, actionable phrasing and include the most important option first.';
+  'Surface follow-up options whenever the user needs to choose a next step. Call p1_system_suggest_follow_up with 1-6 concise, user-facing strings that summarize the best actions they can take right now (e.g., "Run the unit tests", "Open the docs for API authentication"). Favor short, actionable phrasing and include the most important option first.';
 
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
@@ -68,10 +68,10 @@ function formatMemoriesForSystemPrompt(memories: AgentMemorySummary[]): string |
     const truncated = memoriesSection.slice(0, MAX_MEMORY_CHARS);
     const lastNewline = truncated.lastIndexOf('\n');
     memoriesSection = truncated.slice(0, lastNewline > 0 ? lastNewline : MAX_MEMORY_CHARS);
-    memoriesSection += '\n\n(More memories available — use 1p_system_list_memories to see all)';
+    memoriesSection += '\n\n(More memories available — use p1_system_list_memories to see all)';
   } else if (memories.length > 0) {
     memoriesSection +=
-      '\n\nUse 1p_system_view_memory to read a memory and 1p_system_update_memory to keep it current.';
+      '\n\nUse p1_system_view_memory to read a memory and p1_system_update_memory to keep it current.';
   }
 
   return memoriesSection;
@@ -86,26 +86,26 @@ export function buildSystemPromptWithAssets(
   const memoriesSection = memories ? formatMemoriesForSystemPrompt(memories) : null;
 
   // Check if evaluation tool is enabled
-  const EVALUATION_TOOL_ID = '1p_agent_builder_submit_evaluation';
+  const EVALUATION_TOOL_ID = 'p1_agent_builder_submit_evaluation';
   const hasEvaluationEnabled = agent.toolIds?.includes(EVALUATION_TOOL_ID) ?? false;
 
   // Check if memory tools are enabled
-  const MEMORY_TOOL_ID = '1p_system_update_memory';
+  const MEMORY_TOOL_ID = 'p1_system_update_memory';
   const hasMemoryEnabled = agent.toolIds?.includes(MEMORY_TOOL_ID) ?? false;
 
   // Check if follow-up suggestion tool is enabled
-  const FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
+  const FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId;
   const hasFollowUpEnabled = agent.toolIds?.includes(FOLLOW_UP_TOOL_ID) ?? false;
 
   const mcpOnlyInstruction =
     "IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. TaskPlan, ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.";
   const terminalWorkflowChecklist = [
     'Terminal Workflow (always follow these steps instead of calling `shell`):',
-    '1. Open a terminal with `1p_terminal_open_terminal` (one per task is OK).',
-    '2. Send commands via `1p_terminal_terminal_type`, remembering to include `\\n` to press Enter.',
-    '3. View output with `1p_terminal_view_terminal` and keep using the same terminal_id for follow-up commands.',
-    '4. Use `1p_terminal_file_write` / `file_update` for edits; never rely on direct shell redirections.',
-    '5. Close finished sessions with `1p_terminal_close_terminal` to keep things tidy.',
+    '1. Open a terminal with `p1_terminal_open_terminal` (one per task is OK).',
+    '2. Send commands via `p1_terminal_terminal_type`, remembering to include `\\n` to press Enter.',
+    '3. View output with `p1_terminal_view_terminal` and keep using the same terminal_id for follow-up commands.',
+    '4. Use `p1_terminal_file_write` / `file_update` for edits; never rely on direct shell redirections.',
+    '5. Close finished sessions with `p1_terminal_close_terminal` to keep things tidy.',
   ].join('\n');
   const communicationGuidance = [
     'You are running from the Aglit AI Desktop App.',

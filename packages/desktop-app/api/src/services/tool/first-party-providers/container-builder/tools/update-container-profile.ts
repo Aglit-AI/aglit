@@ -16,7 +16,7 @@ interface UpdateArgs {
 
 export class UpdateContainerProfileTool extends BaseContainerBuilderTool {
   get id(): string {
-    return '1p_container_builder_update_container_profile';
+    return 'p1_container_builder_update_container_profile';
   }
 
   get name(): string {
@@ -50,15 +50,15 @@ export class UpdateContainerProfileTool extends BaseContainerBuilderTool {
       properties: {
         profileId: {
           type: 'string',
-          description: 'ID of the container profile to update'
+          description: 'ID of the container profile to update',
         },
         name: {
           type: 'string',
-          description: 'New display name for the profile'
+          description: 'New display name for the profile',
         },
         description: {
           type: 'string',
-          description: 'New description that explains when to use this profile'
+          description: 'New description that explains when to use this profile',
         },
         securitySettings: {
           type: 'object',
@@ -68,32 +68,32 @@ export class UpdateContainerProfileTool extends BaseContainerBuilderTool {
             workingDirectory: { type: 'string' },
             allowedCommands: {
               type: 'array',
-              items: { type: 'string' }
+              items: { type: 'string' },
             },
             allowedReadDirectories: {
               type: 'array',
-              items: { type: 'string' }
+              items: { type: 'string' },
             },
             allowedWriteDirectories: {
               type: 'array',
-              items: { type: 'string' }
+              items: { type: 'string' },
             },
             environmentVariables: {
               type: 'object',
               // Codex CLI expects additionalProperties to be boolean; allow any keys here.
-              additionalProperties: true
+              additionalProperties: true,
             },
             timeoutSeconds: { type: 'number' },
             maxProcesses: { type: 'number' },
-            primaryProvider: { type: 'string', enum: ['claude', 'codex', 'default'] }
-          }
+            primaryProvider: { type: 'string', enum: ['claude', 'codex', 'default'] },
+          },
         },
         settings: {
           type: 'object',
-          description: 'Additional settings object merged into the profile settings (advanced)'
-        }
+          description: 'Additional settings object merged into the profile settings (advanced)',
+        },
       },
-      required: ['profileId']
+      required: ['profileId'],
     };
     return schema;
   }
@@ -104,15 +104,18 @@ export class UpdateContainerProfileTool extends BaseContainerBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Updated container profile serialized with ISO timestamps'
-        }
+          description: 'Updated container profile serialized with ISO timestamps',
+        },
       },
-      required: ['profile']
+      required: ['profile'],
     };
     return schema;
   }
 
-  async execute(rawArgs: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const { profileId, name, description, securitySettings, settings } = rawArgs as UpdateArgs;
 
     if (!profileId || typeof profileId !== 'string') {
@@ -125,11 +128,16 @@ export class UpdateContainerProfileTool extends BaseContainerBuilderTool {
       securitySettings === undefined &&
       settings === undefined
     ) {
-      return this.createErrorResult('Provide at least one of name, description, securitySettings, or settings to update.');
+      return this.createErrorResult(
+        'Provide at least one of name, description, securitySettings, or settings to update.'
+      );
     }
 
     try {
-      this.logExecution('Updating container profile', { profileId, hasSecuritySettings: Boolean(securitySettings) });
+      this.logExecution('Updating container profile', {
+        profileId,
+        hasSecuritySettings: Boolean(securitySettings),
+      });
 
       const service = this.ensureService();
 
@@ -152,7 +160,7 @@ export class UpdateContainerProfileTool extends BaseContainerBuilderTool {
       if (securitySettings && typeof securitySettings === 'object') {
         mergedSettings.securitySettings = {
           ...(mergedSettings.securitySettings || {}),
-          ...securitySettings
+          ...securitySettings,
         };
       }
 

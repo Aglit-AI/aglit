@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class GetDirectionsTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_get_directions';
+    return 'p1_apple_get_directions';
   }
 
   get name(): string {
-    return '1p_apple_get_directions';
+    return 'p1_apple_get_directions';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class GetDirectionsTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Maps";
+    return 'Maps';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -45,20 +45,20 @@ export class GetDirectionsTool extends BaseAppleTool {
       properties: {
         from: {
           type: 'string',
-          description: 'Starting location for directions'
+          description: 'Starting location for directions',
         },
         to: {
           type: 'string',
-          description: 'Destination location for directions'
+          description: 'Destination location for directions',
         },
         transport_type: {
           type: 'string',
           enum: ['driving', 'walking', 'transit'],
           description: 'Type of transportation for directions (default: driving)',
-          default: 'driving'
-        }
+          default: 'driving',
+        },
       },
-      required: ['from', 'to']
+      required: ['from', 'to'],
     };
   }
 
@@ -83,7 +83,7 @@ export class GetDirectionsTool extends BaseAppleTool {
       const urlContext: AppleScriptContext = {
         script: urlScript,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
       };
 
       const result = await this.executeAppleScript(urlContext);
@@ -98,7 +98,9 @@ export class GetDirectionsTool extends BaseAppleTool {
         screenshotPath = await this.captureMapScreenshot();
       } catch (screenshotError: any) {
         console.error(`❌ [GetDirectionsTool] Screenshot capture failed:`, screenshotError);
-        return this.formatErrorResult(`Failed to capture directions screenshot: ${screenshotError.message}`);
+        return this.formatErrorResult(
+          `Failed to capture directions screenshot: ${screenshotError.message}`
+        );
       }
 
       return this.formatSuccessResult(
@@ -159,7 +161,7 @@ export class GetDirectionsTool extends BaseAppleTool {
     const waitContext: AppleScriptContext = {
       script: waitScript,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     await this.executeAppleScript(waitContext);
@@ -184,7 +186,7 @@ export class GetDirectionsTool extends BaseAppleTool {
     const idContext: AppleScriptContext = {
       script: captureScript,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const windowResult = await this.executeAppleScript(idContext);

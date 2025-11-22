@@ -25,11 +25,11 @@ const MAX_CONTENT_LENGTH = 10000; // 10K characters max in response
 
 export class ViewFileTool {
   get name(): string {
-    return '1p_file_view';
+    return 'p1_file_view';
   }
 
   get id(): string {
-    return '1p_file_view';
+    return 'p1_file_view';
   }
 
   get description(): string {

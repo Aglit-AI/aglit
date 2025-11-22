@@ -11,7 +11,7 @@ export class DeleteMemoryTool extends BaseTool {
   }
 
   get id(): string {
-    return '1p_system_delete_memory';
+    return 'p1_system_delete_memory';
   }
 
   get description(): string {
@@ -45,7 +45,8 @@ export class DeleteMemoryTool extends BaseTool {
         },
         grouping: {
           type: 'string',
-          description: 'Grouping label used when the memory was stored (URL, path, or entity name).',
+          description:
+            'Grouping label used when the memory was stored (URL, path, or entity name).',
         },
       },
       required: ['name', 'type', 'grouping'],

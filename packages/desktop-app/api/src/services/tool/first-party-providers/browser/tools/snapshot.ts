@@ -14,11 +14,11 @@ export class SnapshotTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_snapshot';
+    return 'p1_browser_snapshot';
   }
 
   get name(): string {
-    return '1p_browser_snapshot';
+    return 'p1_browser_snapshot';
   }
 
   get description(): string {

@@ -12,11 +12,11 @@ export class MovePointerTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_move_pointer';
+    return 'p1_browser_move_pointer';
   }
 
   get name(): string {
-    return '1p_browser_move_pointer';
+    return 'p1_browser_move_pointer';
   }
 
   get description(): string {

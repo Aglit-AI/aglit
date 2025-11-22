@@ -13,11 +13,11 @@ export class AppScrollTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_app_scroll';
+    return 'p1_app_scroll';
   }
 
   get name(): string {
-    return '1p_app_scroll';
+    return 'p1_app_scroll';
   }
 
   get description(): string {

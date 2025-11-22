@@ -165,14 +165,14 @@ describe('InstallAppTool E2E Integration', () => {
 
   describe('Platform Compatibility', () => {
     it('should report correct platform requirements in tool properties', () => {
-      expect(tool.id).toBe('1p_desktop_install_app');
+      expect(tool.id).toBe('p1_desktop_install_app');
       expect(tool.providerId).toBe('desktop');
       expect(tool.autoExecute).toBe(false); // Must require user approval
     });
 
     it('should have comprehensive description with workflow guidance', () => {
       expect(tool.description).toContain('browser MCP tools');
-      expect(tool.description).toContain('1p_desktop_list_applications');
+      expect(tool.description).toContain('p1_desktop_list_applications');
       expect(tool.description).toContain('NOT already installed');
     });
   });

@@ -34,11 +34,11 @@ type WriteToolResult = {
  */
 export class CreateToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_create_tool';
+    return 'p1_agent_builder_create_tool';
   }
 
   get name(): string {
-    return '1p_agent_builder_create_tool';
+    return 'p1_agent_builder_create_tool';
   }
 
   get description(): string {

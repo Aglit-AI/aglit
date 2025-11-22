@@ -31,11 +31,11 @@ export class InputLoginTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_input_login';
+    return 'p1_browser_input_login';
   }
 
   get name(): string {
-    return '1p_browser_input_login';
+    return 'p1_browser_input_login';
   }
 
   get description(): string {

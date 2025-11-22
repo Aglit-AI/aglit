@@ -6,11 +6,11 @@ import { BaseMailTool } from './base-mail-tool';
  */
 export class ListMailboxesTool extends BaseMailTool {
   get id(): string {
-    return '1p_apple_list_mailboxes';
+    return 'p1_apple_list_mailboxes';
   }
 
   get name(): string {
-    return '1p_apple_list_mailboxes';
+    return 'p1_apple_list_mailboxes';
   }
 
   get description(): string {
@@ -25,7 +25,7 @@ export class ListMailboxesTool extends BaseMailTool {
     return {
       type: 'object' as const,
       properties: {},
-      required: []
+      required: [],
     };
   }
 
@@ -150,8 +150,8 @@ export class ListMailboxesTool extends BaseMailTool {
 
       return this.formatSuccessResult(
         `📫 **Available Mailboxes**\n\n` +
-        `Found ${results.length} mailboxes across ${accountGroups.size} account${accountGroups.size === 1 ? '' : 's'}.\n` +
-        `Pick the mailbox parameter shown below to read or search messages.\n\n${accountSummaries.join('\n')}`
+          `Found ${results.length} mailboxes across ${accountGroups.size} account${accountGroups.size === 1 ? '' : 's'}.\n` +
+          `Pick the mailbox parameter shown below to read or search messages.\n\n${accountSummaries.join('\n')}`
       );
     } catch (error: any) {
       console.error(`❌ [ListMailboxesTool] Error:`, error);

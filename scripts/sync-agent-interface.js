@@ -20,7 +20,7 @@ const referenceTargets = [
 // Temporary manual tool IDs that should be migrated to actual provider implementations.
 // These are included here to unblock builds when new agents reference tools that are in flight.
 const manualToolIds = new Set([
-  '1p_apple_export_calendars'
+  'p1_apple_export_calendars'
 ]);
 
 const optional = (property, schema) => {

@@ -16,7 +16,7 @@ interface ViewChatArgs {
 
 export class ViewChatTool extends BaseTool {
   get id(): string {
-    return '1p_system_view_chat';
+    return 'p1_system_view_chat';
   }
 
   get description(): string {

@@ -23,11 +23,11 @@ const DEFAULT_CUSTOM_CATEGORY = 'Desktop';
  */
 export class UpdateToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_update_tool';
+    return 'p1_agent_builder_update_tool';
   }
 
   get name(): string {
-    return '1p_agent_builder_update_tool';
+    return 'p1_agent_builder_update_tool';
   }
 
   get description(): string {

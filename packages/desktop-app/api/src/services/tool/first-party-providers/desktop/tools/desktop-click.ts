@@ -16,11 +16,11 @@ export class DesktopClickTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_click';
+    return 'p1_desktop_click';
   }
 
   get name(): string {
-    return '1p_desktop_click';
+    return 'p1_desktop_click';
   }
 
   get description(): string {
@@ -67,7 +67,7 @@ export class DesktopClickTool extends BaseDesktopTool {
         displayId: {
           type: 'number',
           description:
-            'Optional display identifier from `1p_desktop_visual_analysis` or `1p_desktop_get_displays` when using display-relative coordinates.',
+            'Optional display identifier from `p1_desktop_visual_analysis` or `p1_desktop_get_displays` when using display-relative coordinates.',
         },
         screenIndex: {
           type: 'number',

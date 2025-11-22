@@ -48,11 +48,11 @@ export class ViewLiveStreamsTool extends BaseTool {
   }
 
   get id(): string {
-    return '1p_system_view_live_streams';
+    return 'p1_system_view_live_streams';
   }
 
   get name(): string {
-    return '1p_system_view_live_streams';
+    return 'p1_system_view_live_streams';
   }
 
   get description(): string {

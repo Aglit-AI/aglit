@@ -7,11 +7,11 @@ import { AppleScriptContext } from '../../types';
  */
 export class DeleteCalendarEventTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_delete_calendar_event';
+    return 'p1_apple_delete_calendar_event';
   }
 
   get name(): string {
-    return '1p_apple_delete_calendar_event';
+    return 'p1_apple_delete_calendar_event';
   }
 
   get description(): string {
@@ -31,7 +31,7 @@ export class DeleteCalendarEventTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Calendar";
+    return 'Calendar';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -48,15 +48,16 @@ export class DeleteCalendarEventTool extends BaseAppleTool {
       properties: {
         event_title: {
           type: 'string',
-          description: 'Title of the event to delete'
+          description: 'Title of the event to delete',
         },
         calendar_name: {
           type: 'string',
-          description: 'Name of calendar containing the event (optional, searches all calendars if not specified)',
-          default: ''
-        }
+          description:
+            'Name of calendar containing the event (optional, searches all calendars if not specified)',
+          default: '',
+        },
       },
-      required: ['event_title']
+      required: ['event_title'],
     };
   }
 

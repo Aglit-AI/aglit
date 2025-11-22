@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../../constants';
  */
 export class NotesTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_notes';
+    return 'p1_apple_notes';
   }
 
   get name(): string {
-    return '1p_apple_notes';
+    return 'p1_apple_notes';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class NotesTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Notes";
+    return 'Notes';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -46,38 +46,40 @@ export class NotesTool extends BaseAppleTool {
         action: {
           type: 'string',
           enum: ['create', 'list', 'search', 'read', 'update', 'delete', 'list_folders'],
-          description: 'Action to perform: create new note, list notes, search notes, read specific note, update note, delete note, or list folders'
+          description:
+            'Action to perform: create new note, list notes, search notes, read specific note, update note, delete note, or list folders',
         },
         title: {
           type: 'string',
-          description: 'Note title (required for create action, optional for update)'
+          description: 'Note title (required for create action, optional for update)',
         },
         content: {
           type: 'string',
-          description: 'Note content/body (required for create action, optional for update)'
+          description: 'Note content/body (required for create action, optional for update)',
         },
         folder: {
           type: 'string',
           description: 'Folder name to organize note in (optional, default: Notes)',
-          default: 'Notes'
+          default: 'Notes',
         },
         query: {
           type: 'string',
-          description: 'Search query for note content or title (required for search action)'
+          description: 'Search query for note content or title (required for search action)',
         },
         note_name: {
           type: 'string',
-          description: 'Name of the note to read, update, or delete (required for read, update, delete actions)'
+          description:
+            'Name of the note to read, update, or delete (required for read, update, delete actions)',
         },
         limit: {
           type: 'number',
           description: 'Maximum number of results to return (default: 10)',
           default: 10,
           minimum: 1,
-          maximum: 50
-        }
+          maximum: 50,
+        },
       },
-      required: ['action']
+      required: ['action'],
     };
   }
 
@@ -109,14 +111,17 @@ export class NotesTool extends BaseAppleTool {
         default:
           return this.formatErrorResult(`Unknown action: ${action}`);
       }
-
     } catch (error: any) {
       console.error(`❌ [NotesTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to execute notes operation');
     }
   }
 
-  private async createNote(title: string, content: string, folder: string): Promise<CallToolResult> {
+  private async createNote(
+    title: string,
+    content: string,
+    folder: string
+  ): Promise<CallToolResult> {
     if (!title || !content) {
       return this.formatErrorResult('Title and content are required for create action');
     }
@@ -139,7 +144,7 @@ export class NotesTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -187,7 +192,7 @@ export class NotesTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -237,7 +242,7 @@ export class NotesTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script: script.replace(/\${query}/g, this.escapeAppleScriptString(query)),
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -280,7 +285,7 @@ export class NotesTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -292,7 +297,12 @@ export class NotesTool extends BaseAppleTool {
     return this.formatSuccessResult(`📝 **Note Details**\n\n${result.output}`);
   }
 
-  private async updateNote(noteName: string, newTitle?: string, newContent?: string, folder: string = 'Notes'): Promise<CallToolResult> {
+  private async updateNote(
+    noteName: string,
+    newTitle?: string,
+    newContent?: string,
+    folder: string = 'Notes'
+  ): Promise<CallToolResult> {
     if (!noteName) {
       return this.formatErrorResult('Note name is required for update action');
     }
@@ -330,7 +340,7 @@ export class NotesTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -374,7 +384,7 @@ export class NotesTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -414,7 +424,7 @@ export class NotesTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -425,5 +435,4 @@ export class NotesTool extends BaseAppleTool {
 
     return this.formatSuccessResult(`📁 **Available Folders**\n\n${result.output}`);
   }
-
 }

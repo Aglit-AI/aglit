@@ -2,14 +2,14 @@ import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
 import { GoogleToolBase } from './google-tool-base';
 
-
 /**
  * Google Drive Read Tool - Read content from Google Drive files
  */
 export class GoogleDriveReadTool extends GoogleToolBase {
-  protected readonly toolId = '1p_google_google_drive_read_file';
+  protected readonly toolId = 'p1_google_google_drive_read_file';
   protected readonly toolName = 'Google Drive Read File';
-  protected readonly toolDescription = 'Read content from a Google Drive file using Google\'s built-in text extraction';
+  protected readonly toolDescription =
+    "Read content from a Google Drive file using Google's built-in text extraction";
   protected readonly requiredScope = 'https://www.googleapis.com/auth/drive';
   // Simple in-memory cache keyed by fileId:modifiedTime
   private static cache: Map<string, any> = new Map();
@@ -32,10 +32,10 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       properties: {
         fileId: {
           type: 'string',
-          description: 'Google Drive file ID to read'
-        }
+          description: 'Google Drive file ID to read',
+        },
       },
-      required: ['fileId']
+      required: ['fileId'],
     };
   }
 
@@ -59,12 +59,12 @@ export class GoogleDriveReadTool extends GoogleToolBase {
             type: 'object',
             properties: {
               displayName: { type: 'string', 'x-type': 'plaintext' },
-              emailAddress: { type: 'string', 'x-type': 'plaintext' }
-            }
-          }
-        }
+              emailAddress: { type: 'string', 'x-type': 'plaintext' },
+            },
+          },
+        },
       },
-      required: ['fileId', 'fileName', 'mimeType']
+      required: ['fileId', 'fileName', 'mimeType'],
     };
   }
 
@@ -87,7 +87,6 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       const fileResult = await this.readSingleFile(drive, auth, fileId);
 
       return this.createSuccessResult(fileResult);
-
     } catch (error: any) {
       if (error.message === 'SCOPE_REQUIRED') {
         throw error;
@@ -96,11 +95,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
     }
   }
 
-  private async readSingleFile(
-    drive: any,
-    auth: any,
-    fileId: string,
-  ) {
+  private async readSingleFile(drive: any, auth: any, fileId: string) {
     // Get file metadata
     const fileMetadata = await drive.files.get({
       fileId: fileId,
@@ -116,10 +111,11 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       createdTime: fileMetadata.data.createdTime || undefined,
       modifiedTime: fileMetadata.data.modifiedTime || undefined,
       webViewLink: fileMetadata.data.webViewLink || undefined,
-      owners: fileMetadata.data.owners?.map((owner: { displayName?: string; emailAddress?: string }) => ({
-        displayName: owner.displayName || undefined,
-        emailAddress: owner.emailAddress || undefined,
-      })) || undefined
+      owners:
+        fileMetadata.data.owners?.map((owner: { displayName?: string; emailAddress?: string }) => ({
+          displayName: owner.displayName || undefined,
+          emailAddress: owner.emailAddress || undefined,
+        })) || undefined,
     };
 
     // Generate URLs
@@ -144,7 +140,18 @@ export class GoogleDriveReadTool extends GoogleToolBase {
             file.mimeType || ''
           );
         } else if (
-          ['text/plain', 'application/json', 'text/csv', 'text/html', 'text/css', 'text/javascript', 'application/javascript', 'text/markdown', 'application/xml', 'text/xml'].includes(file.mimeType || '')
+          [
+            'text/plain',
+            'application/json',
+            'text/csv',
+            'text/html',
+            'text/css',
+            'text/javascript',
+            'application/javascript',
+            'text/markdown',
+            'application/xml',
+            'text/xml',
+          ].includes(file.mimeType || '')
         ) {
           // Direct text-like files: download as-is
           const response = await drive.files.get({ fileId, alt: 'media' });
@@ -176,7 +183,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       parsedContent,
       createdTime: file.createdTime,
       modifiedTime: file.modifiedTime,
-      owners: file.owners
+      owners: file.owners,
     };
     GoogleDriveReadTool.cache.set(cacheKey, result);
     return result;
@@ -185,11 +192,23 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   /**
    * Extract text content using Google's built-in capabilities
    */
-  private async extractTextContent(drive: any, fileId: string, mimeType: string, fileName: string): Promise<string | undefined> {
+  private async extractTextContent(
+    drive: any,
+    fileId: string,
+    mimeType: string,
+    fileName: string
+  ): Promise<string | undefined> {
     const supportedTextFormats = [
-      'text/plain', 'application/json', 'text/csv', 'text/html',
-      'text/css', 'text/javascript', 'application/javascript',
-      'text/markdown', 'application/xml', 'text/xml'
+      'text/plain',
+      'application/json',
+      'text/csv',
+      'text/html',
+      'text/css',
+      'text/javascript',
+      'application/javascript',
+      'text/markdown',
+      'application/xml',
+      'text/xml',
     ];
 
     const supportedOfficeFormats = [
@@ -199,7 +218,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       'application/vnd.ms-excel', // .xls
       'application/vnd.openxmlformats-officedocument.presentationml.presentation', // .pptx
       'application/vnd.ms-powerpoint', // .ppt
-      'application/pdf'
+      'application/pdf',
     ];
 
     // 1. Direct text files - download as-is
@@ -223,7 +242,11 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   /**
    * Extract content from Google Workspace documents using export API
    */
-  private async extractGoogleWorkspaceContent(drive: any, fileId: string, mimeType: string): Promise<string | undefined> {
+  private async extractGoogleWorkspaceContent(
+    drive: any,
+    fileId: string,
+    mimeType: string
+  ): Promise<string | undefined> {
     let exportMimeType = 'text/plain';
 
     // Use CSV for spreadsheets to preserve structure
@@ -246,7 +269,12 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   /**
    * Extract content from any uploaded document using Google Drive's conversion capabilities
    */
-  private async extractOfficeDocumentContent(drive: any, fileId: string, mimeType: string, fileName: string): Promise<string | undefined> {
+  private async extractOfficeDocumentContent(
+    drive: any,
+    fileId: string,
+    mimeType: string,
+    fileName: string
+  ): Promise<string | undefined> {
     try {
       console.log(`📖 Attempting text extraction for ${fileName} (${mimeType})`);
 
@@ -259,8 +287,8 @@ export class GoogleDriveReadTool extends GoogleToolBase {
           fileId: fileId,
           resource: {
             name: tempFileName,
-            mimeType: 'application/vnd.google-apps.document' // Convert to Google Docs
-          }
+            mimeType: 'application/vnd.google-apps.document', // Convert to Google Docs
+          },
         });
 
         const tempFileId = copyResponse.data.id;
@@ -277,7 +305,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
               if (textContent) {
                 console.log(`📖 Successfully extracted text from ${fileName} via copy conversion`);
                 // Clean up temp file
-                await drive.files.delete({ fileId: tempFileId }).catch(() => { });
+                await drive.files.delete({ fileId: tempFileId }).catch(() => {});
                 return textContent;
               }
             }
@@ -286,7 +314,7 @@ export class GoogleDriveReadTool extends GoogleToolBase {
           }
 
           // Clean up temp file
-          await drive.files.delete({ fileId: tempFileId }).catch(() => { });
+          await drive.files.delete({ fileId: tempFileId }).catch(() => {});
         }
       } catch (copyError: any) {
         console.log(`📖 Copy conversion failed: ${copyError.message}`);
@@ -313,7 +341,6 @@ export class GoogleDriveReadTool extends GoogleToolBase {
       // If all methods fail
       console.log(`📖 No text extraction method worked for ${mimeType}`);
       return `[Text extraction not supported for this ${mimeType} file by Google Drive]`;
-
     } catch (error: any) {
       console.log(`📖 Document text extraction failed: ${error.message}`);
       return `[Error extracting text from ${fileName}: ${error.message}]`;

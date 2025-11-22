@@ -15,11 +15,11 @@ export class StopRecordingTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_stop_recording';
+    return 'p1_browser_stop_recording';
   }
 
   get name(): string {
-    return '1p_browser_stop_recording';
+    return 'p1_browser_stop_recording';
   }
 
   get description(): string {

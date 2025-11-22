@@ -5,7 +5,7 @@ import { BaseChatBuilderTool } from '../base-chat-builder-tool';
 
 export class GetChatConfigTool extends BaseChatBuilderTool {
   get id(): string {
-    return '1p_chat_builder_get_chat_config';
+    return 'p1_chat_builder_get_chat_config';
   }
 
   get name(): string {
@@ -67,7 +67,10 @@ export class GetChatConfigTool extends BaseChatBuilderTool {
     };
   }
 
-  async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const { agentId } = args ?? {};
     if (typeof agentId !== 'string' || agentId.trim().length === 0) {
       return this.createErrorResult('agentId is required to fetch chat configuration.');

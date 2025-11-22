@@ -9,11 +9,11 @@ import { DESKTOP_CATEGORIES } from '../constants';
 
 export class DesktopViewTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_desktop_view';
+    return 'p1_desktop_view';
   }
 
   get name(): string {
-    return '1p_desktop_view';
+    return 'p1_desktop_view';
   }
 
   get description(): string {

@@ -12,11 +12,11 @@ export class MoveCursorTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_move_cursor';
+    return 'p1_desktop_move_cursor';
   }
 
   get name(): string {
-    return '1p_desktop_move_cursor';
+    return 'p1_desktop_move_cursor';
   }
 
   get description(): string {

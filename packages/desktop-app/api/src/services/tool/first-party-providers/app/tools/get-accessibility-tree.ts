@@ -10,11 +10,11 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_app_accessibility_tree';
+    return 'p1_app_accessibility_tree';
   }
 
   get name(): string {
-    return '1p_app_accessibility_tree';
+    return 'p1_app_accessibility_tree';
   }
 
   get description(): string {

@@ -9,7 +9,7 @@ const prefix = process.argv[3];
 
 if (!provider || !prefix) {
   console.error('Usage: node update-tool-ids.js <provider-name> <prefix>');
-  console.error('Example: node update-tool-ids.js browser 1p_browser');
+  console.error('Example: node update-tool-ids.js browser p1_browser');
   process.exit(1);
 }
 
@@ -35,7 +35,7 @@ function updateFile(filePath) {
   const idMatch = content.match(/get id\(\): string \{[\s\S]*?return '([^']+)';/);
   if (idMatch) {
     const currentId = idMatch[1];
-    if (!currentId.startsWith('1p_')) {
+    if (!currentId.startsWith('p1_')) {
       const newId = `${prefix}_${currentId}`;
       newContent = newContent.replace(`return '${currentId}';`, `return '${newId}';`);
       console.log(`  ID: ${currentId} -> ${newId}`);
@@ -47,7 +47,7 @@ function updateFile(filePath) {
   const nameMatch = content.match(/get name\(\): string \{[\s\S]*?return '([^']+)';/);
   if (nameMatch && idMatch) {
     const currentId = idMatch[1];
-    const newId = currentId.startsWith('1p_') ? currentId : `${prefix}_${currentId}`;
+    const newId = currentId.startsWith('p1_') ? currentId : `${prefix}_${currentId}`;
     const currentName = nameMatch[1];
 
     // Replace name with the snake_case ID version

@@ -11,11 +11,11 @@ interface ViewSessionArgs {
 
 export class ViewSessionTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_view_session';
+    return 'p1_agent_builder_view_session';
   }
 
   get name(): string {
-    return '1p_agent_builder_view_session';
+    return 'p1_agent_builder_view_session';
   }
 
   get description(): string {

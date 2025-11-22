@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class SearchNearbyTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_search_nearby';
+    return 'p1_apple_search_nearby';
   }
 
   get name(): string {
-    return '1p_apple_search_nearby';
+    return 'p1_apple_search_nearby';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class SearchNearbyTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Maps";
+    return 'Maps';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -45,20 +45,30 @@ export class SearchNearbyTool extends BaseAppleTool {
       properties: {
         place_type: {
           type: 'string',
-          description: 'Type of nearby places to search for (e.g., "restaurants", "gas stations", "coffee", "hotels")',
-          examples: ['restaurants', 'gas stations', 'coffee shops', 'hotels', 'banks', 'hospitals', 'pharmacies', 'shopping']
+          description:
+            'Type of nearby places to search for (e.g., "restaurants", "gas stations", "coffee", "hotels")',
+          examples: [
+            'restaurants',
+            'gas stations',
+            'coffee shops',
+            'hotels',
+            'banks',
+            'hospitals',
+            'pharmacies',
+            'shopping',
+          ],
         },
         center_location: {
           type: 'string',
-          description: 'Center location for nearby search (optional, defaults to current location)'
+          description: 'Center location for nearby search (optional, defaults to current location)',
         },
         open_in_app: {
           type: 'boolean',
           description: 'Whether to open the result in Maps app (default: true)',
-          default: true
-        }
+          default: true,
+        },
       },
-      required: ['place_type']
+      required: ['place_type'],
     };
   }
 
@@ -72,9 +82,7 @@ export class SearchNearbyTool extends BaseAppleTool {
         return this.formatErrorResult('Place type is required');
       }
 
-      const searchQuery = center_location ?
-        `${place_type} near ${center_location}` :
-        place_type;
+      const searchQuery = center_location ? `${place_type} near ${center_location}` : place_type;
 
       const script = `
         tell application "Maps"
@@ -102,7 +110,7 @@ export class SearchNearbyTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
       };
 
       const result = await this.executeAppleScript(context);

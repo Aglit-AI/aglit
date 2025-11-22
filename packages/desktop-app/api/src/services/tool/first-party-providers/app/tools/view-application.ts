@@ -38,15 +38,15 @@ const inferMimeType = (format?: string | null, filePath?: string): string => {
 
 export class AppViewTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_app_view';
+    return 'p1_app_view';
   }
 
   get name(): string {
-    return '1p_app_view';
+    return 'p1_app_view';
   }
 
   get description(): string {
-    return 'Capture screenshots of macOS app windows with visual element detection. Returns structured UI data (index.json) without AI analysis. Use this for fast snapshots when you need window captures and element coordinates but not LLM interpretation.\n\nNote: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (1p_desktop_view) which capture the entire screen.';
+    return 'Capture screenshots of macOS app windows with visual element detection. Returns structured UI data (index.json) without AI analysis. Use this for fast snapshots when you need window captures and element coordinates but not LLM interpretation.\n\nNote: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (p1_desktop_view) which capture the entire screen.';
   }
 
   get shortDescription(): string {
@@ -256,7 +256,7 @@ export class AppViewTool extends BaseDesktopTool {
           summaryLines.push(`Elements JSON → \`${visionIndexPath}\``);
         }
         summaryLines.push(
-          `ℹ️ Use 1p_terminal_read to inspect this window's screenshot (files must be ≤100KB).`
+          `ℹ️ Use p1_terminal_read to inspect this window's screenshot (files must be ≤100KB).`
         );
         summaryLines.push('');
       }
@@ -269,10 +269,10 @@ export class AppViewTool extends BaseDesktopTool {
       }
 
       summaryLines.push(
-        `To interact with a specific window, use its **Window ID** with \`1p_app_click\` or \`1p_app_type\`.`
+        `To interact with a specific window, use its **Window ID** with \`p1_app_click\` or \`p1_app_type\`.`
       );
       summaryLines.push(
-        `Example: \`1p_app_click\` with \`windowId: ${captures[0]?.windowId}\` to click in "${captures[0]?.title || 'this window'}"`
+        `Example: \`p1_app_click\` with \`windowId: ${captures[0]?.windowId}\` to click in "${captures[0]?.title || 'this window'}"`
       );
       summaryLines.push(
         '',

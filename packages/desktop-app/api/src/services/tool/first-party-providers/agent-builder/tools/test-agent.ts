@@ -39,11 +39,11 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     | null = null;
 
   get id(): string {
-    return '1p_agent_builder_test_agent';
+    return 'p1_agent_builder_test_agent';
   }
 
   get name(): string {
-    return '1p_agent_builder_test_agent';
+    return 'p1_agent_builder_test_agent';
   }
 
   get description(): string {

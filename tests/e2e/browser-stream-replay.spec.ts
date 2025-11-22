@@ -90,7 +90,7 @@ test.describe('Browser stream replay', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: '1p_browser_navigate',
+        toolName: 'p1_browser_navigate',
         args: {
           url: fixtureUrl,
           sessionId,
@@ -103,7 +103,7 @@ test.describe('Browser stream replay', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: '1p_browser_close_browser',
+        toolName: 'p1_browser_close_browser',
         args: {},
       });
 

@@ -97,9 +97,9 @@ export const normalizeToolName = (name: string): string => normalizeValue(name);
 
 /**
  * Build a tool ID with the new naming scheme:
- * - 1p_<provider_id>_<tool_name> for first-party tools
+ * - p1_<provider_id>_<tool_name> for first-party tools
  * - local_<tool_name> for custom/local tools
- * - 3p_<provider>_<tool_name> for third-party MCP tools
+ * - p3_<provider>_<tool_name> for third-party MCP tools
  *
  * @param providerId - The provider identifier (e.g., 'browser', 'apple', 'google-workspace')
  * @param normalizedName - The normalized tool name
@@ -124,7 +124,7 @@ export const buildToolId = (
       );
     }
     const normalizedFirstPartyProvider = normalizeProviderId(firstPartyProviderId);
-    return `1p_${normalizedFirstPartyProvider}_${normalizedName}`;
+    return `p1_${normalizedFirstPartyProvider}_${normalizedName}`;
   } else if (normalizedProvider === 'local') {
     return `local_${normalizedName}`;
   } else {
@@ -132,7 +132,7 @@ export const buildToolId = (
     const cleanProvider = normalizedProvider.startsWith('mcp')
       ? normalizedProvider.substring(3)
       : normalizedProvider;
-    return `3p_${cleanProvider}_${normalizedName}`;
+    return `p3_${cleanProvider}_${normalizedName}`;
   }
 };
 
@@ -152,12 +152,12 @@ export const parseToolId = (
   toolName: string;
   originalId: string;
 } => {
-  if (toolId.startsWith('1p_')) {
-    // Format: 1p_<provider_id>_<tool_name>
+  if (toolId.startsWith('p1_')) {
+    // Format: p1_<provider_id>_<tool_name>
     const parts = toolId.substring(3).split('_');
     if (parts.length < 2) {
       throw new Error(
-        `Invalid 1p tool ID format: ${toolId}. Expected format: 1p_<provider_id>_<tool_name>`
+        `Invalid 1p tool ID format: ${toolId}. Expected format: p1_<provider_id>_<tool_name>`
       );
     }
     const actualProvider = parts[0]; // e.g., 'apple', 'browser', 'system'
@@ -176,8 +176,8 @@ export const parseToolId = (
       toolName,
       originalId: 'local',
     };
-  } else if (toolId.startsWith('3p_')) {
-    // Format: 3p_<provider>_<tool_name>
+  } else if (toolId.startsWith('p3_')) {
+    // Format: p3_<provider>_<tool_name>
     const parts = toolId.substring(3).split('_');
     if (parts.length < 2) {
       throw new Error(`Invalid 3p tool ID format: ${toolId}`);
@@ -186,9 +186,9 @@ export const parseToolId = (
     const toolName = parts.slice(1).join('_');
     return {
       prefix: '3p',
-      providerId: `3p_${providerId}`,
+      providerId: `p3_${providerId}`,
       toolName,
-      originalId: `3p_${providerId}`,
+      originalId: `p3_${providerId}`,
     };
   }
 

@@ -56,7 +56,7 @@ const createTerminalSnapshot = async (
     baseUrl,
     agentId: AGENT_ID,
     sessionId,
-    toolName: '1p_terminal_open_terminal',
+    toolName: 'p1_terminal_open_terminal',
     args: { headless: true },
   });
 
@@ -70,7 +70,7 @@ const createTerminalSnapshot = async (
     baseUrl,
     agentId: AGENT_ID,
     sessionId,
-    toolName: '1p_terminal_terminal_type',
+    toolName: 'p1_terminal_terminal_type',
     args: {
       terminal_id: terminalSessionId,
       text_to_be_typed: `echo ${marker}\r`,

@@ -12,11 +12,11 @@ export class GetCursorPositionTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_get_cursor_position';
+    return 'p1_desktop_get_cursor_position';
   }
 
   get name(): string {
-    return '1p_desktop_get_cursor_position';
+    return 'p1_desktop_get_cursor_position';
   }
 
   get description(): string {

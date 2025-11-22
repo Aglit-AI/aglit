@@ -14,11 +14,11 @@ export class OpenTabTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_open_tab';
+    return 'p1_browser_open_tab';
   }
 
   get name(): string {
-    return '1p_browser_open_tab';
+    return 'p1_browser_open_tab';
   }
 
   get description(): string {

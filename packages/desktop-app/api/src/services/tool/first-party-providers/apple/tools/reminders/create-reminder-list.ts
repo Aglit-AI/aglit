@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class CreateReminderListTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_create_reminder_list';
+    return 'p1_apple_create_reminder_list';
   }
 
   get name(): string {
-    return '1p_apple_create_reminder_list';
+    return 'p1_apple_create_reminder_list';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class CreateReminderListTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Reminders";
+    return 'Reminders';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -49,10 +49,10 @@ export class CreateReminderListTool extends BaseAppleTool {
       properties: {
         list_name: {
           type: 'string',
-          description: 'Name of the reminder list to create'
-        }
+          description: 'Name of the reminder list to create',
+        },
       },
-      required: ['list_name']
+      required: ['list_name'],
     };
   }
 
@@ -80,7 +80,7 @@ export class CreateReminderListTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
       };
 
       const result = await this.executeAppleScript(context);

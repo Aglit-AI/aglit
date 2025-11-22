@@ -4,7 +4,7 @@ import { BaseContainerBuilderTool } from '../base-container-builder-tool';
 
 export class GetContainerProfileTool extends BaseContainerBuilderTool {
   get id(): string {
-    return '1p_container_builder_get_container_profile';
+    return 'p1_container_builder_get_container_profile';
   }
 
   get name(): string {
@@ -33,10 +33,10 @@ export class GetContainerProfileTool extends BaseContainerBuilderTool {
       properties: {
         profileId: {
           type: 'string',
-          description: 'ID of the container profile to inspect'
-        }
+          description: 'ID of the container profile to inspect',
+        },
       },
-      required: ['profileId']
+      required: ['profileId'],
     };
     return schema;
   }
@@ -47,15 +47,18 @@ export class GetContainerProfileTool extends BaseContainerBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Serialized container profile with ISO timestamps and version metadata'
-        }
+          description: 'Serialized container profile with ISO timestamps and version metadata',
+        },
       },
-      required: ['profile']
+      required: ['profile'],
     };
     return schema;
   }
 
-  async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const { profileId } = args;
 
     if (!profileId || typeof profileId !== 'string') {

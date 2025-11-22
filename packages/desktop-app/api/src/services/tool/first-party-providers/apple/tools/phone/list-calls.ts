@@ -35,7 +35,13 @@ const APPLE_EPOCH_OFFSET_MS = 978307200000;
 const CALL_HISTORY_PATHS = [
   ['Library', 'Application Support', 'CallHistoryDB', 'CallHistory.storedata'],
   ['Library', 'Application Support', 'CallHistoryTransactions', 'CallHistory.storedata'],
-  ['Library', 'Application Support', 'com.apple.TelephonyUtilities', 'CallHistoryDB', 'CallHistory.storedata']
+  [
+    'Library',
+    'Application Support',
+    'com.apple.TelephonyUtilities',
+    'CallHistoryDB',
+    'CallHistory.storedata',
+  ],
 ] as const;
 
 const MAX_LIMIT = 50;
@@ -43,11 +49,11 @@ const DEFAULT_LIMIT = 10;
 
 export class ListPhoneCallsTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_phone_list_calls';
+    return 'p1_apple_phone_list_calls';
   }
 
   get name(): string {
-    return '1p_apple_phone_list_calls';
+    return 'p1_apple_phone_list_calls';
   }
 
   get description(): string {
@@ -79,24 +85,25 @@ export class ListPhoneCallsTool extends BaseAppleTool {
           description: `Maximum number of call records to return (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})`,
           default: DEFAULT_LIMIT,
           minimum: 1,
-          maximum: MAX_LIMIT
+          maximum: MAX_LIMIT,
         },
         cursor: {
           type: 'string',
-          description: 'Pagination cursor from a previous response (ISO timestamp). When provided, returns calls strictly older than this timestamp.'
+          description:
+            'Pagination cursor from a previous response (ISO timestamp). When provided, returns calls strictly older than this timestamp.',
         },
         includeAnswered: {
           type: 'boolean',
           description: 'Whether to include answered calls. Default: true.',
-          default: true
+          default: true,
         },
         includeOutgoing: {
           type: 'boolean',
           description: 'Whether to include outgoing calls. Default: true.',
-          default: true
-        }
+          default: true,
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -108,7 +115,7 @@ export class ListPhoneCallsTool extends BaseAppleTool {
         limit = DEFAULT_LIMIT,
         cursor,
         includeAnswered = true,
-        includeOutgoing = true
+        includeOutgoing = true,
       } = args ?? {};
 
       const effectiveLimit = Math.min(Math.max(Number(limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
@@ -124,7 +131,7 @@ export class ListPhoneCallsTool extends BaseAppleTool {
             '**Troubleshooting**',
             '- Sign in to FaceTime and the Phone app with your Apple ID on this Mac.',
             '- On your iPhone, enable Calls on Other Devices for this Mac (Settings → Phone → Calls on Other Devices).',
-            '- After enabling, place or receive a call to sync the history, then retry.'
+            '- After enabling, place or receive a call to sync the history, then retry.',
           ].join('\n')
         );
       }
@@ -134,7 +141,13 @@ export class ListPhoneCallsTool extends BaseAppleTool {
         db = new Database(dbPath, { readonly: true, fileMustExist: true });
         db.pragma('query_only = ON');
 
-        const rows = this.fetchCalls(db, effectiveLimit, appleCursorMs, includeAnswered, includeOutgoing);
+        const rows = this.fetchCalls(
+          db,
+          effectiveLimit,
+          appleCursorMs,
+          includeAnswered,
+          includeOutgoing
+        );
         const calls = rows.reduce<CallRecord[]>((acc, row) => {
           const mapped = this.mapCallRow(row);
           if (mapped) {
@@ -144,19 +157,23 @@ export class ListPhoneCallsTool extends BaseAppleTool {
         }, []);
 
         const hasMore = calls.length === effectiveLimit;
-        const nextCursor = hasMore && calls.length > 0
-          ? calls[calls.length - 1].timestamp
-          : null;
+        const nextCursor = hasMore && calls.length > 0 ? calls[calls.length - 1].timestamp : null;
 
-        const summary = this.buildSummary(calls, effectiveLimit, includeAnswered, includeOutgoing, !!cursor);
+        const summary = this.buildSummary(
+          calls,
+          effectiveLimit,
+          includeAnswered,
+          includeOutgoing,
+          !!cursor
+        );
 
         return this.formatSuccessResult(summary, {
           calls,
           pagination: {
             limit: effectiveLimit,
             hasMore,
-            nextCursor
-          }
+            nextCursor,
+          },
         });
       } finally {
         if (db) {
@@ -200,8 +217,9 @@ export class ListPhoneCallsTool extends BaseAppleTool {
     includeAnswered: boolean,
     includeOutgoing: boolean
   ): CallRow[] {
-    const cursorClause = appleCursorMs !== null
-      ? `
+    const cursorClause =
+      appleCursorMs !== null
+        ? `
         AND (
           CASE
             WHEN rec.ZDATE IS NOT NULL AND rec.ZDATE > 1000000000000000 THEN rec.ZDATE / 1000000
@@ -211,7 +229,7 @@ export class ListPhoneCallsTool extends BaseAppleTool {
           END
         ) < :cursor
       `
-      : '';
+        : '';
 
     const answeredClause = includeAnswered ? '' : 'AND rec.ZANSWERED = 0';
     const outgoingClause = includeOutgoing ? '' : 'AND rec.ZORIGINATED = 0';
@@ -240,7 +258,7 @@ export class ListPhoneCallsTool extends BaseAppleTool {
     const stmt = db.prepare<CallRow>(query);
     const rows = stmt.all({
       limit,
-      cursor: appleCursorMs ?? undefined
+      cursor: appleCursorMs ?? undefined,
     } as any);
     return rows as CallRow[];
   }
@@ -274,12 +292,13 @@ export class ListPhoneCallsTool extends BaseAppleTool {
       timestamp: new Date(unixMs).toISOString(),
       direction,
       status,
-      durationSeconds: typeof row.duration === 'number' ? Math.max(0, Math.round(row.duration)) : null,
+      durationSeconds:
+        typeof row.duration === 'number' ? Math.max(0, Math.round(row.duration)) : null,
       address,
       displayName,
       isoCountryCode: row.isoCountryCode,
       location: row.location,
-      raw: row
+      raw: row,
     };
   }
 
@@ -328,19 +347,22 @@ export class ListPhoneCallsTool extends BaseAppleTool {
       const timestamp = new Date(call.timestamp).toLocaleString();
       const who = call.displayName || call.address || 'Unknown';
       const directionEmoji = call.direction === 'outgoing' ? '📤' : '📥';
-      const statusLabel = call.status === 'answered'
-        ? 'answered'
-        : call.status === 'voicemail'
-          ? 'voicemail'
-          : call.status === 'missed'
-            ? 'missed'
-            : 'unknown';
+      const statusLabel =
+        call.status === 'answered'
+          ? 'answered'
+          : call.status === 'voicemail'
+            ? 'voicemail'
+            : call.status === 'missed'
+              ? 'missed'
+              : 'unknown';
       const duration = call.durationSeconds ? ` • ${call.durationSeconds}s` : '';
       return `- ${directionEmoji} **${who}** • ${timestamp} • ${statusLabel}${duration}`;
     });
 
     if (calls.length > bulletLines.length) {
-      bulletLines.push(`…and ${calls.length - bulletLines.length} more. Use the cursor to fetch older calls.`);
+      bulletLines.push(
+        `…and ${calls.length - bulletLines.length} more. Use the cursor to fetch older calls.`
+      );
     } else if (paginated && calls.length === limit) {
       bulletLines.push('Use the returned cursor to fetch older calls.');
     }
@@ -349,12 +371,14 @@ export class ListPhoneCallsTool extends BaseAppleTool {
   }
 
   private buildTroubleshootingHint(error: any): string {
-    const text = typeof error === 'string' ? error : error?.message ?? '';
+    const text = typeof error === 'string' ? error : (error?.message ?? '');
     const lower = text.toLowerCase();
     const hints: string[] = [];
 
     if (lower.includes('permission denied') || lower.includes('unable to open database file')) {
-      hints.push('Grant the desktop app **Full Disk Access** (System Settings → Privacy & Security) so it can read call history data.');
+      hints.push(
+        'Grant the desktop app **Full Disk Access** (System Settings → Privacy & Security) so it can read call history data.'
+      );
     }
 
     if (hints.length === 0) {

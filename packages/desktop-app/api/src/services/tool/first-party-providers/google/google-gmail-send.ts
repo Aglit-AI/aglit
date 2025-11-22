@@ -6,11 +6,11 @@ import { GoogleToolBase } from './google-tool-base';
  * Gmail Send Message Tool - Send email messages via Gmail
  */
 export class GmailSendTool extends GoogleToolBase {
-  protected readonly toolId = '1p_google_gmail_send_message';
+  protected readonly toolId = 'p1_google_gmail_send_message';
   protected readonly toolName = 'Gmail Send Message';
   protected readonly toolDescription = 'Send email messages via Gmail';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/gmail.send';
-  protected readonly autoExecute = false;  // Write operation requires approval
+  protected readonly autoExecute = false; // Write operation requires approval
 
   get shortDescription(): string {
     return 'Send Gmail messages';
@@ -30,26 +30,26 @@ export class GmailSendTool extends GoogleToolBase {
       properties: {
         to: {
           type: 'string',
-          description: 'Recipient email address (required)'
+          description: 'Recipient email address (required)',
         },
         subject: {
           type: 'string',
-          description: 'Email subject (required)'
+          description: 'Email subject (required)',
         },
         body: {
           type: 'string',
-          description: 'Email body content (required)'
+          description: 'Email body content (required)',
         },
         cc: {
           type: 'string',
-          description: 'CC recipients (comma-separated email addresses)'
+          description: 'CC recipients (comma-separated email addresses)',
         },
         bcc: {
           type: 'string',
-          description: 'BCC recipients (comma-separated email addresses)'
-        }
+          description: 'BCC recipients (comma-separated email addresses)',
+        },
       },
-      required: ['to', 'subject', 'body']
+      required: ['to', 'subject', 'body'],
     };
   }
 
@@ -64,9 +64,9 @@ export class GmailSendTool extends GoogleToolBase {
         cc: { type: 'string', description: 'CC recipients', 'x-type': 'plaintext' },
         bcc: { type: 'string', description: 'BCC recipients', 'x-type': 'plaintext' },
         subject: { type: 'string', description: 'Email subject', 'x-type': 'plaintext' },
-        body: { type: 'string', description: 'Email body', 'x-type': 'plaintext' }
+        body: { type: 'string', description: 'Email body', 'x-type': 'plaintext' },
       },
-      required: ['success', 'messageId', 'to', 'subject']
+      required: ['success', 'messageId', 'to', 'subject'],
     };
   }
 
@@ -96,7 +96,8 @@ export class GmailSendTool extends GoogleToolBase {
 
       // Convert escaped newlines to actual newlines in the email body
       const bodyContent = parameters.body || '';
-      const formattedBody = typeof bodyContent === 'string' ? bodyContent.replace(/\\n/g, '\n') : bodyContent;
+      const formattedBody =
+        typeof bodyContent === 'string' ? bodyContent.replace(/\\n/g, '\n') : bodyContent;
       message += formattedBody;
 
       // Encode the message
@@ -125,7 +126,6 @@ export class GmailSendTool extends GoogleToolBase {
       };
 
       return this.createSuccessResult(result);
-
     } catch (error: any) {
       if (error.message === 'SCOPE_REQUIRED') {
         throw error;

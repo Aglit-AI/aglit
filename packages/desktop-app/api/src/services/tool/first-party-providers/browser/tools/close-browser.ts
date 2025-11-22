@@ -14,11 +14,11 @@ export class CloseBrowserTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_close_browser';
+    return 'p1_browser_close_browser';
   }
 
   get name(): string {
-    return '1p_browser_close_browser';
+    return 'p1_browser_close_browser';
   }
 
   get description(): string {

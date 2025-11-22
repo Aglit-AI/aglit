@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class SearchNotesTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_search_notes';
+    return 'p1_apple_search_notes';
   }
 
   get name(): string {
-    return '1p_apple_search_notes';
+    return 'p1_apple_search_notes';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class SearchNotesTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Notes";
+    return 'Notes';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -45,17 +45,17 @@ export class SearchNotesTool extends BaseAppleTool {
       properties: {
         query: {
           type: 'string',
-          description: 'Search query for note content or title'
+          description: 'Search query for note content or title',
         },
         limit: {
           type: 'number',
           description: 'Maximum number of results to return (default: 10)',
           default: 10,
           minimum: 1,
-          maximum: 50
-        }
+          maximum: 50,
+        },
       },
-      required: ['query']
+      required: ['query'],
     };
   }
 

@@ -21,11 +21,11 @@ interface FileWriteArgs {
 
 export class FileWriteTool {
   get name(): string {
-    return '1p_file_write';
+    return 'p1_file_write';
   }
 
   get id(): string {
-    return '1p_file_write';
+    return 'p1_file_write';
   }
 
   get description(): string {
@@ -34,7 +34,7 @@ export class FileWriteTool {
 Usage:
 - Provide \`file_path\` as an absolute path or a path relative to the active terminal's working directory.
 - Pass the full file body via \`content\`. The file is created atomically using UTF-8 encoding.
-- If the file already exists, use \`1p_file_update\` to modify it or \`1p_file_delete\` to remove it first.
+- If the file already exists, use \`p1_file_update\` to modify it or \`p1_file_delete\` to remove it first.
 - If you need to target a specific terminal session for path resolution, include \`terminal_id\`.`;
   }
 
@@ -56,7 +56,8 @@ Usage:
       properties: {
         file_path: {
           type: 'string',
-          description: 'Absolute or relative path to the file to write. Creates intermediate directories as needed.',
+          description:
+            'Absolute or relative path to the file to write. Creates intermediate directories as needed.',
         },
         content: {
           type: 'string',
@@ -121,10 +122,10 @@ Usage:
         // File exists - error and hint to use update or delete
         throw new Error(
           `File already exists: ${absolutePath}\n\n` +
-          `To modify the file, use:\n` +
-          `- \`1p_file_update\` to update specific lines\n` +
-          `- \`1p_file_delete\` to delete it first, then write\n\n` +
-          `The \`1p_file_write\` tool only creates new files.`
+            `To modify the file, use:\n` +
+            `- \`p1_file_update\` to update specific lines\n` +
+            `- \`p1_file_delete\` to delete it first, then write\n\n` +
+            `The \`p1_file_write\` tool only creates new files.`
         );
       }
 
@@ -142,7 +143,7 @@ Usage:
         content: [
           {
             type: 'text',
-            text: `✅ ${statusLine} at \`${absolutePath}\`\n\nUse the \`1p_file_view\` tool to see the file contents. Full content is available in the file stream.`,
+            text: `✅ ${statusLine} at \`${absolutePath}\`\n\nUse the \`p1_file_view\` tool to see the file contents. Full content is available in the file stream.`,
           },
         ],
         isError: false,
@@ -167,7 +168,9 @@ Usage:
         },
       };
 
-      console.log(`✅ [FileWriteTool:${executionId}] Wrote ${bytesWritten} bytes to ${absolutePath}`);
+      console.log(
+        `✅ [FileWriteTool:${executionId}] Wrote ${bytesWritten} bytes to ${absolutePath}`
+      );
 
       // Flush terminal session backlog to ensure persistence after file write
       const session = terminalService.getSession(terminalId);
@@ -175,13 +178,10 @@ Usage:
         await terminalService.flushSessionBacklog(session);
       }
 
-      return augmentResultWithTerminalHistory(
-        result,
-        sessionId,
-        terminalId,
-        context?.agentId,
-        { includeInstructions: false, metadataMode: 'minimal' }
-      );
+      return augmentResultWithTerminalHistory(result, sessionId, terminalId, context?.agentId, {
+        includeInstructions: false,
+        metadataMode: 'minimal',
+      });
     } catch (error: any) {
       console.error(`❌ [FileWriteTool:${executionId}] Failed`, error);
       return {

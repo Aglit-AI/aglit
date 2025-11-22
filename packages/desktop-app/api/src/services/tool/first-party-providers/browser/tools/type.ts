@@ -17,11 +17,11 @@ export class TypeTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_type';
+    return 'p1_browser_type';
   }
 
   get name(): string {
-    return '1p_browser_type';
+    return 'p1_browser_type';
   }
 
   get description(): string {

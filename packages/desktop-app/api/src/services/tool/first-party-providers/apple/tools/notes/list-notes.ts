@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class ListNotesTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_list_notes';
+    return 'p1_apple_list_notes';
   }
 
   get name(): string {
-    return '1p_apple_list_notes';
+    return 'p1_apple_list_notes';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class ListNotesTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Notes";
+    return 'Notes';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -46,16 +46,16 @@ export class ListNotesTool extends BaseAppleTool {
         folder: {
           type: 'string',
           description: 'Folder name to list notes from (default: Notes)',
-          default: 'Notes'
+          default: 'Notes',
         },
         limit: {
           type: 'number',
           description: 'Maximum number of results to return (default: 10)',
           default: 10,
           minimum: 1,
-          maximum: 50
-        }
-      }
+          maximum: 50,
+        },
+      },
     };
   }
 

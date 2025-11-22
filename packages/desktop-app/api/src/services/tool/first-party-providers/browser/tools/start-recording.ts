@@ -14,11 +14,11 @@ export class StartRecordingTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_start_recording';
+    return 'p1_browser_start_recording';
   }
 
   get name(): string {
-    return '1p_browser_start_recording';
+    return 'p1_browser_start_recording';
   }
 
   get description(): string {

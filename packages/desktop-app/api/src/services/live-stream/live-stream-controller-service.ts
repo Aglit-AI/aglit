@@ -967,7 +967,9 @@ export class LiveStreamControllerService {
     return bestMatch?.streamId ?? null;
   }
 
-  private resolveStreamMetadata(entry: Record<string, any> | null | undefined): Record<string, any> | null {
+  private resolveStreamMetadata(
+    entry: Record<string, any> | null | undefined
+  ): Record<string, any> | null {
     if (!entry || !entry.media || typeof entry.media !== 'object') {
       return null;
     }
@@ -1260,7 +1262,7 @@ export class LiveStreamControllerService {
       }
       default: {
         const normalized = actionType
-          .replace(/^1p_/, '')
+          .replace(/^p1_/, '')
           .replace(/_/g, ' ')
           .replace(/\b\w/g, match => match.toUpperCase());
         return normalized || 'Action performed';

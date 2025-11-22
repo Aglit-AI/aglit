@@ -21,11 +21,11 @@ type AppToolSummary = {
  */
 export class ListAppToolsTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_list_app_tools';
+    return 'p1_agent_builder_list_app_tools';
   }
 
   get name(): string {
-    return '1p_agent_builder_list_app_tools';
+    return 'p1_agent_builder_list_app_tools';
   }
 
   get description(): string {

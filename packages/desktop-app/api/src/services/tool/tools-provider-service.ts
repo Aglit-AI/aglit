@@ -65,7 +65,7 @@ export class ToolsProviderService {
   }
 
   /**
-   * Execute a tool by its full tool ID (e.g., "1p_open_browser", "local_my_tool", "3p_github_search")
+   * Execute a tool by its full tool ID (e.g., "p1_open_browser", "local_my_tool", "p3_github_search")
    * The provider is automatically extracted from the tool ID.
    */
   async executeTool(

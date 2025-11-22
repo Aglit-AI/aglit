@@ -6,7 +6,7 @@ import { GoogleToolBase } from './google-tool-base';
  * Gmail List Messages Tool - Search and list messages from Gmail
  */
 export class GmailListTool extends GoogleToolBase {
-  protected readonly toolId = '1p_google_gmail_list_messages';
+  protected readonly toolId = 'p1_google_gmail_list_messages';
   protected readonly toolName = 'Gmail List Messages';
   protected readonly toolDescription = 'Search and list messages from Gmail inbox';
   protected readonly requiredScope = 'https://www.googleapis.com/auth/gmail.readonly';
@@ -29,18 +29,19 @@ export class GmailListTool extends GoogleToolBase {
       properties: {
         query: {
           type: 'string',
-          description: 'Gmail search query. Use Gmail search operators like "from:user@example.com", "subject:meeting", "in:inbox", "is:unread", "has:attachment", etc. Leave empty to get recent messages.'
+          description:
+            'Gmail search query. Use Gmail search operators like "from:user@example.com", "subject:meeting", "in:inbox", "is:unread", "has:attachment", etc. Leave empty to get recent messages.',
         },
         maxResults: {
           type: 'number',
-          description: 'Maximum number of messages to return (default: 10, max: 50)'
+          description: 'Maximum number of messages to return (default: 10, max: 50)',
         },
         offset: {
           type: 'number',
-          description: 'Number of messages to skip (for pagination)'
-        }
+          description: 'Number of messages to skip (for pagination)',
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -58,13 +59,13 @@ export class GmailListTool extends GoogleToolBase {
               subject: { type: 'string', description: 'Email subject', 'x-type': 'plaintext' },
               from: { type: 'string', description: 'Sender email', 'x-type': 'plaintext' },
               date: { type: 'string', description: 'Date sent', 'x-type': 'plaintext' },
-              snippet: { type: 'string', description: 'Message snippet', 'x-type': 'plaintext' }
-            }
-          }
+              snippet: { type: 'string', description: 'Message snippet', 'x-type': 'plaintext' },
+            },
+          },
         },
-        totalMessages: { type: 'number', description: 'Total number of messages found' }
+        totalMessages: { type: 'number', description: 'Total number of messages found' },
       },
-      required: ['messages']
+      required: ['messages'],
     };
   }
 
@@ -115,9 +116,8 @@ export class GmailListTool extends GoogleToolBase {
 
       return this.createSuccessResult({
         messages: detailedMessages,
-        totalMessages: messages.length
+        totalMessages: messages.length,
       });
-
     } catch (error: any) {
       if (error.message === 'SCOPE_REQUIRED') {
         throw error;

@@ -15,11 +15,11 @@ export class StopRecordingTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_stop_recording';
+    return 'p1_desktop_stop_recording';
   }
 
   get name(): string {
-    return '1p_desktop_stop_recording';
+    return 'p1_desktop_stop_recording';
   }
 
   get description(): string {

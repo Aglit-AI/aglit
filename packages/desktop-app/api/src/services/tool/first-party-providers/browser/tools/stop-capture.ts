@@ -5,15 +5,15 @@ import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
 export class StopCaptureTool extends BaseBrowserTool {
   get id(): string {
-    return '1p_browser_stop_capture';
+    return 'p1_browser_stop_capture';
   }
 
   get name(): string {
-    return '1p_browser_stop_capture';
+    return 'p1_browser_stop_capture';
   }
 
   get description(): string {
-    return 'Finish a manual browser capture session started with 1p_browser_start_capture and return the artifact paths (capture directory, console logs, user actions, network requests, trace).';
+    return 'Finish a manual browser capture session started with p1_browser_start_capture and return the artifact paths (capture directory, console logs, user actions, network requests, trace).';
   }
 
   get shortDescription(): string {

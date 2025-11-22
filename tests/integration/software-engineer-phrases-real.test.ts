@@ -123,12 +123,12 @@ describe('Software Engineer Agent - Real E2E Example Phrases', () => {
 
       // Verify terminal tools were used (to create the website)
       const hasTerminalTools = Array.from(toolsCalled).some(tool =>
-        tool.startsWith('1p_terminal_')
+        tool.startsWith('p1_terminal_')
       );
 
       // Verify browser tools were used (to open it)
       const hasBrowserTools = Array.from(toolsCalled).some(tool =>
-        tool.startsWith('1p_browser_')
+        tool.startsWith('p1_browser_')
       );
 
       console.log(`   ✓ Terminal tools used: ${hasTerminalTools}`);
@@ -165,11 +165,11 @@ describe('Software Engineer Agent - Real E2E Example Phrases', () => {
       console.log(`\n   Total tools called: ${toolsCalled.size}`);
 
       // Verify terminal tools were used
-      const hasTerminalOpen = toolsCalled.has('1p_terminal_open_terminal');
-      const hasTerminalType = toolsCalled.has('1p_terminal_terminal_type');
-      const hasTerminalFileWrite = toolsCalled.has('1p_terminal_file_write');
-      const hasTerminalFileUpdate = toolsCalled.has('1p_terminal_file_update');
-      const hasTerminalView = toolsCalled.has('1p_terminal_view_terminal');
+      const hasTerminalOpen = toolsCalled.has('p1_terminal_open_terminal');
+      const hasTerminalType = toolsCalled.has('p1_terminal_terminal_type');
+      const hasTerminalFileWrite = toolsCalled.has('p1_terminal_file_write');
+      const hasTerminalFileUpdate = toolsCalled.has('p1_terminal_file_update');
+      const hasTerminalView = toolsCalled.has('p1_terminal_view_terminal');
 
       console.log(`   ✓ Open terminal: ${hasTerminalOpen}`);
       console.log(`   ✓ Type in terminal: ${hasTerminalType}`);

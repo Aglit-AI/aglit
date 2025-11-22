@@ -15,7 +15,7 @@ interface CreateArgs {
 
 export class CreateContainerProfileTool extends BaseContainerBuilderTool {
   get id(): string {
-    return '1p_container_builder_create_container_profile';
+    return 'p1_container_builder_create_container_profile';
   }
 
   get name(): string {
@@ -49,11 +49,11 @@ export class CreateContainerProfileTool extends BaseContainerBuilderTool {
       properties: {
         name: {
           type: 'string',
-          description: 'Display name for the container profile'
+          description: 'Display name for the container profile',
         },
         description: {
           type: 'string',
-          description: 'Optional description for when this sandbox should be used'
+          description: 'Optional description for when this sandbox should be used',
         },
         securitySettings: {
           type: 'object',
@@ -63,34 +63,34 @@ export class CreateContainerProfileTool extends BaseContainerBuilderTool {
             workingDirectory: { type: 'string' },
             allowedCommands: {
               type: 'array',
-              items: { type: 'string' }
+              items: { type: 'string' },
             },
             allowedReadDirectories: {
               type: 'array',
-              items: { type: 'string' }
+              items: { type: 'string' },
             },
             allowedWriteDirectories: {
               type: 'array',
-              items: { type: 'string' }
+              items: { type: 'string' },
             },
             environmentVariables: {
               type: 'object',
               // Codex CLI's schema parser only supports boolean additionalProperties.
               // Allow arbitrary keys and validate values during execution.
-              additionalProperties: true
+              additionalProperties: true,
             },
             timeoutSeconds: { type: 'number' },
             maxProcesses: { type: 'number' },
             primaryProvider: { type: 'string', enum: ['claude', 'codex', 'default'] },
-            executionMode: { type: 'string', enum: ['container', 'unrestricted'] }
-          }
+            executionMode: { type: 'string', enum: ['container', 'unrestricted'] },
+          },
         },
         settings: {
           type: 'object',
-          description: 'Additional profile settings (advanced)'
-        }
+          description: 'Additional profile settings (advanced)',
+        },
       },
-      required: ['name']
+      required: ['name'],
     };
     return schema;
   }
@@ -101,15 +101,18 @@ export class CreateContainerProfileTool extends BaseContainerBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Created container profile serialized with ISO timestamps'
-        }
+          description: 'Created container profile serialized with ISO timestamps',
+        },
       },
-      required: ['profile']
+      required: ['profile'],
     };
     return schema;
   }
 
-  async execute(rawArgs: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const { name, description, securitySettings, settings } = rawArgs as CreateArgs;
 
     if (!name || typeof name !== 'string' || !name.trim()) {
@@ -121,7 +124,7 @@ export class CreateContainerProfileTool extends BaseContainerBuilderTool {
       const payload: CreateContainerProfileRequest = {
         name: name.trim(),
         description: description?.trim() || '',
-        settings: {}
+        settings: {},
       };
 
       if (settings && typeof settings === 'object') {
@@ -133,8 +136,8 @@ export class CreateContainerProfileTool extends BaseContainerBuilderTool {
           ...(payload.settings || {}),
           securitySettings: {
             ...(payload.settings?.securitySettings || {}),
-            ...securitySettings
-          }
+            ...securitySettings,
+          },
         };
       }
 

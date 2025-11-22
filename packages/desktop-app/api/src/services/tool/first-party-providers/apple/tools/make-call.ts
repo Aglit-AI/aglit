@@ -8,11 +8,11 @@ import { APPLESCRIPT_TEMPLATES, EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../co
  */
 export class MakeCallTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_make_call';
+    return 'p1_apple_make_call';
   }
 
   get name(): string {
-    return '1p_apple_make_call';
+    return 'p1_apple_make_call';
   }
 
   get description(): string {
@@ -49,19 +49,18 @@ export class MakeCallTool extends BaseAppleTool {
       properties: {
         recipient: {
           type: 'string',
-          description: 'Phone number, email address, or contact name to call'
+          description: 'Phone number, email address, or contact name to call',
         },
         type: {
           type: 'string',
           enum: ['phone', 'facetime-audio', 'facetime-video'],
           description: 'Type of call to make (default: phone)',
-          default: 'phone'
-        }
+          default: 'phone',
+        },
       },
-      required: ['recipient']
+      required: ['recipient'],
     };
   }
-
 
   validateArgs(args: any): void {
     if (!args.recipient || typeof args.recipient !== 'string') {
@@ -106,24 +105,24 @@ export class MakeCallTool extends BaseAppleTool {
       if (result.success) {
         return this.formatSuccessResult(
           `📞 **Call initiated successfully!**\n\n` +
-          `**To:** ${recipient}\n` +
-          `**Type:** ${this.getCallTypeDisplayName(type)}\n` +
-          `**Status:** Call request sent to system\n` +
-          `**Execution time:** ${result.executionTime}ms\n\n` +
-          `The call should now be starting. You may need to confirm the call in the ${this.getAppName(type)} app.`,
+            `**To:** ${recipient}\n` +
+            `**Type:** ${this.getCallTypeDisplayName(type)}\n` +
+            `**Status:** Call request sent to system\n` +
+            `**Execution time:** ${result.executionTime}ms\n\n` +
+            `The call should now be starting. You may need to confirm the call in the ${this.getAppName(type)} app.`,
           {
             recipient,
             callType: type,
-            executionTime: result.executionTime
+            executionTime: result.executionTime,
           }
         );
       } else {
-        return this.formatErrorResult(
-          result.error || 'Failed to initiate call',
-          { recipient, callType: type, error: result.error }
-        );
+        return this.formatErrorResult(result.error || 'Failed to initiate call', {
+          recipient,
+          callType: type,
+          error: result.error,
+        });
       }
-
     } catch (error: any) {
       console.error('❌ [MakeCall] Execution failed:', error);
       return this.formatErrorResult(
@@ -139,7 +138,7 @@ export class MakeCallTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script: APPLESCRIPT_TEMPLATES.CHECK_FACETIME_AVAILABLE,
       timeout: EXECUTION_TIMEOUTS.SYSTEM_CHECK,
-      returnType: 'boolean'
+      returnType: 'boolean',
     };
 
     const result = await this.executeAppleScript(context);
@@ -188,15 +187,14 @@ export class MakeCallTool extends BaseAppleTool {
         break;
     }
 
-    const variables: Record<string, string> = callType === 'phone'
-      ? { phoneNumber: recipient }
-      : { recipient: recipient };
+    const variables: Record<string, string> =
+      callType === 'phone' ? { phoneNumber: recipient } : { recipient: recipient };
 
     const script = this.replaceTemplateVariables(template, variables);
 
     const context: AppleScriptContext = {
       script,
-      timeout: EXECUTION_TIMEOUTS.MAKE_CALL
+      timeout: EXECUTION_TIMEOUTS.MAKE_CALL,
     };
 
     return await this.executeAppleScript(context);

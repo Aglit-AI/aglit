@@ -80,7 +80,7 @@ test.describe('Shell script tool builder memory', () => {
         baseUrl,
         agentId: BUILDER_AGENT_ID,
         sessionId: firstSessionId,
-        toolName: '1p_agent_builder_create_shell_script_tool',
+        toolName: 'p1_agent_builder_create_shell_script_tool',
         args: {
           name: toolLabel,
           description: toolDescription,
@@ -144,7 +144,7 @@ test.describe('Shell script tool builder memory', () => {
         baseUrl,
         agentId: BUILDER_AGENT_ID,
         sessionId: firstSessionId,
-        toolName: '1p_system_update_memory',
+        toolName: 'p1_system_update_memory',
         args: {
           name: memoryName,
           type: 'entity',
@@ -164,7 +164,7 @@ test.describe('Shell script tool builder memory', () => {
         baseUrl,
         agentId: BUILDER_AGENT_ID,
         sessionId: secondSessionId,
-        toolName: '1p_system_list_memories',
+        toolName: 'p1_system_list_memories',
         args: { grouping: memoryGrouping },
       });
 
@@ -181,7 +181,7 @@ test.describe('Shell script tool builder memory', () => {
         baseUrl,
         agentId: BUILDER_AGENT_ID,
         sessionId: secondSessionId,
-        toolName: '1p_system_view_memory',
+        toolName: 'p1_system_view_memory',
         args: {
           name: memoryName,
           grouping: memoryGrouping,
@@ -210,7 +210,7 @@ test.describe('Shell script tool builder memory', () => {
         baseUrl,
         agentId: BUILDER_AGENT_ID,
         sessionId: secondSessionId,
-        toolName: '1p_agent_builder_list_shell_script_tools',
+        toolName: 'p1_agent_builder_list_shell_script_tools',
         args: {},
       });
 
@@ -231,7 +231,7 @@ test.describe('Shell script tool builder memory', () => {
           baseUrl,
           agentId: BUILDER_AGENT_ID,
           sessionId: secondSessionId,
-          toolName: '1p_terminal_open_terminal',
+          toolName: 'p1_terminal_open_terminal',
           args: { terminalProfileId: 'terminal-profile-session-home-readonly' },
         });
 
@@ -253,7 +253,7 @@ test.describe('Shell script tool builder memory', () => {
           baseUrl,
           agentId: BUILDER_AGENT_ID,
           sessionId: secondSessionId,
-          toolName: '1p_terminal_terminal_type',
+          toolName: 'p1_terminal_terminal_type',
           args: {
             terminal_id: terminalId ?? undefined,
             text_to_be_typed: 'ls ~/.aglit-ai/sessions\n',
@@ -265,7 +265,7 @@ test.describe('Shell script tool builder memory', () => {
           baseUrl,
           agentId: BUILDER_AGENT_ID,
           sessionId: secondSessionId,
-          toolName: '1p_terminal_view_terminal',
+          toolName: 'p1_terminal_view_terminal',
           args: { terminal_id: terminalId ?? undefined },
           context: { sessionId: terminalSessionId },
         });
