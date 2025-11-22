@@ -76,7 +76,7 @@ export class ListApplicationsTool extends BaseDesktopTool {
           streamKind: 'desktop',
           desktopStreamMode: 'desktop',
           displayId: 1, // Primary display for desktop stream
-          desktopStreamLabel: 'Desktop Screen',
+          desktopStreamLabel: 'Desktop',
         };
 
         return this.formatSuccessResult(
@@ -87,8 +87,8 @@ export class ListApplicationsTool extends BaseDesktopTool {
           {
             applications: [],
             timestamp: new Date().toISOString(),
-          }
-          // metadata
+          },
+          metadata
         );
       }
 
