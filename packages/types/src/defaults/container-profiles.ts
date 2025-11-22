@@ -1,3 +1,5 @@
+import generatedContainerProfiles from './generated/container-profiles.generated.json';
+
 export const DEFAULT_CONTAINER_PROFILE_IDS = {
   // TODO: Add default container profile IDs
 } as const;
@@ -25,8 +27,15 @@ export interface ManagedContainerProfileDefinition {
   settings: ContainerProfileSettingsDefinition;
 }
 
+const GENERATED_CONTAINER_PROFILES: ManagedContainerProfileDefinition[] = Array.isArray(
+  generatedContainerProfiles
+)
+  ? (generatedContainerProfiles as ManagedContainerProfileDefinition[])
+  : [];
+
 export const MANAGED_CONTAINER_PROFILES: ReadonlyArray<ManagedContainerProfileDefinition> = [
   // TODO: Add managed container profiles
+  ...GENERATED_CONTAINER_PROFILES,
 ] as const;
 
 export const MANAGED_CONTAINER_PROFILE_DEFINITIONS = MANAGED_CONTAINER_PROFILES;

@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { promisify } = require('util');
-const { exec } = require('child_process');
+const { exec, spawnSync } = require('child_process');
 
 const execAsync = promisify(exec);
 const copyFile = promisify(fs.copyFile);
@@ -19,6 +19,8 @@ const mkdir = promisify(fs.mkdir);
 const readdir = promisify(fs.readdir);
 const stat = promisify(fs.stat);
 const chmod = promisify(fs.chmod);
+
+const GEMINI_EXTRA_DEPENDENCIES = ['ansi-escapes', 'shell-quote', 'detect-libc'];
 
 class ProviderModuleInstaller {
   constructor(options = {}) {
@@ -289,6 +291,48 @@ class ProviderModuleInstaller {
     this.log(`Installing Gemini ${version}...`);
 
     try {
+      // In development mode, use npm to create isolated installation with proper React 19
+      const isDevelopment = !process.resourcesPath;
+
+      if (isDevelopment) {
+        this.log('Development mode detected - creating isolated npm installation for Gemini');
+        try {
+          await mkdir(destPath, { recursive: true });
+
+          // Create package.json for isolated installation
+          const pkgJson = {
+            name: 'gemini-isolated',
+            version: '1.0.0',
+            type: 'module',
+            dependencies: {
+              '@google/gemini-cli': version
+            }
+          };
+          fs.writeFileSync(path.join(destPath, 'package.json'), JSON.stringify(pkgJson, null, 2));
+
+          // Install with npm to get proper dependency resolution
+          this.log('Installing Gemini dependencies with npm...');
+          const { execSync } = require('child_process');
+          execSync('npm install --loglevel=error', {
+            cwd: destPath,
+            stdio: 'inherit'
+          });
+
+          // Create symlink to dist for expected path
+          const distSymlink = path.join(destPath, 'dist');
+          if (!fs.existsSync(distSymlink)) {
+            fs.symlinkSync('node_modules/@google/gemini-cli/dist', distSymlink);
+          }
+
+          this.log(`✅ Gemini ${version} installed with isolated dependencies`);
+          return true;
+        } catch (installError) {
+          this.warn(`Failed to create isolated installation: ${installError.message}`);
+          this.warn('Falling back to copy method...');
+        }
+      }
+
+      // Production mode or isolated install failed - copy and ensure dependencies
       await this.copyDirectory(sourcePath, destPath);
       await this.ensureGeminiDependencies(destPath);
       await this.writeVersionFile('gemini', version);
@@ -321,6 +365,22 @@ class ProviderModuleInstaller {
     this.log(`Installing Qwen ${version}...`);
 
     try {
+      // In development mode (no resourcesPath), use symlink to avoid dependency issues
+      const isDevelopment = !process.resourcesPath;
+
+      if (isDevelopment) {
+        this.log('Development mode detected - using symlink for Qwen');
+        try {
+          this.removeDirectory(destPath);
+          fs.symlinkSync(sourcePath, destPath, 'dir');
+          this.log(`✅ Qwen ${version} symlinked successfully`);
+          return true;
+        } catch (symlinkError) {
+          this.warn(`Failed to create symlink, falling back to copy: ${symlinkError.message}`);
+        }
+      }
+
+      // Production mode or symlink failed - copy and ensure dependencies
       await this.copyDirectory(sourcePath, destPath);
       await this.ensureQwenDependencies(destPath);
       await this.writeVersionFile('qwen', version);
@@ -362,14 +422,28 @@ class ProviderModuleInstaller {
       }
 
       const pkg = JSON.parse(fs.readFileSync(geminiPkgPath, 'utf8'));
-      const dependencies = Object.keys({
+      const baseDependencies = Object.keys({
         ...(pkg.dependencies || {}),
         ...(pkg.optionalDependencies || {}),
       });
 
+      // For Gemini, install all dependencies flat at top level (no nesting)
+      // This is required because Gemini uses ES modules with bare imports
       const visited = new Set();
-      for (const depName of dependencies) {
-        await this.installPackageTree(nodeModulesDir, depName, visited, geminiSourcePath);
+      for (const depName of baseDependencies) {
+        await this.installPackageTree(nodeModulesDir, depName, visited, geminiSourcePath, true);
+      }
+
+      // Install forced dependencies at top level
+      for (const forcedDep of GEMINI_EXTRA_DEPENDENCIES) {
+        const forcedSource = this.resolveWorkspacePackage(forcedDep);
+        if (!forcedSource) {
+          this.warn(`Forced Gemini dependency ${forcedDep} not found in workspace node_modules`);
+          continue;
+        }
+
+        // Use installPackageDependency to install at top level without nesting
+        await this.installPackageDependency(nodeModulesDir, forcedDep, forcedSource);
       }
     } catch (error) {
       this.warn(
@@ -425,13 +499,66 @@ class ProviderModuleInstaller {
   }
 
   removeDirectory(targetPath) {
-    try {
-      fs.rmSync(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-    } catch (error) {
-      this.warn(
-        `Failed to remove ${targetPath}: ${error instanceof Error ? error.message : error}`
-      );
+    if (!targetPath || !fs.existsSync(targetPath)) {
+      return;
     }
+
+    const attemptRemove = () => {
+      fs.rmSync(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    };
+
+    try {
+      attemptRemove();
+      return;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const isPermissionError = error && typeof error === 'object' && error.code === 'EPERM';
+
+      if (isPermissionError && process.platform === 'darwin') {
+        try {
+          spawnSync('chflags', ['-R', 'nouchg', targetPath], { stdio: 'ignore' });
+          attemptRemove();
+          return;
+        } catch (flagError) {
+          const flagMessage =
+            flagError instanceof Error ? flagError.message : String(flagError ?? 'unknown error');
+          this.warn(
+            `Failed to clear file flags for ${targetPath}: ${flagMessage}. Original error: ${errorMessage}`
+          );
+        }
+      }
+
+      this.warn(`Failed to remove ${targetPath}: ${errorMessage}`);
+    }
+  }
+
+  safeRealpath(targetPath) {
+    if (!targetPath) {
+      return null;
+    }
+    try {
+      return fs.realpathSync(targetPath);
+    } catch {
+      return null;
+    }
+  }
+
+  extractPnpmBase(candidatePath) {
+    if (!candidatePath) {
+      return null;
+    }
+
+    const marker = `${path.sep}node_modules${path.sep}.pnpm`;
+    const normalizedPath = candidatePath.replace(/\\/g, '/');
+    const normalizedMarker = marker.replace(/\\/g, '/');
+    const index = normalizedPath.indexOf(normalizedMarker);
+
+    if (index === -1) {
+      return null;
+    }
+
+    const prefix = normalizedPath.slice(0, index);
+    return path.join(prefix, 'node_modules', '.pnpm');
   }
 
   resolvePackageSource(packageName, parentModulePath) {
@@ -490,15 +617,107 @@ class ProviderModuleInstaller {
       }
     }
 
+    const pnpmCandidates = new Set();
+    const addPnpmCandidate = candidatePath => {
+      const baseDir = this.extractPnpmBase(candidatePath);
+      if (baseDir) {
+        pnpmCandidates.add(baseDir);
+        const realBase = this.safeRealpath(baseDir);
+        if (realBase) {
+          pnpmCandidates.add(realBase);
+        }
+      }
+    };
+
+    addPnpmCandidate(parentModulePath);
+    addPnpmCandidate(this.safeRealpath(parentModulePath));
+    addPnpmCandidate(this.appRoot);
+    addPnpmCandidate(this.safeRealpath(this.appRoot));
+
+    for (const pnpmBase of pnpmCandidates) {
+      const pnpmHoisted = path.join(pnpmBase, 'node_modules', packageName);
+      if (fs.existsSync(pnpmHoisted)) {
+        return pnpmHoisted;
+      }
+    }
+
     return null;
   }
 
-  async installPackageTree(targetNodeModulesDir, packageName, visited, parentModulePath = null) {
+  resolveWorkspacePackage(packageName) {
+    const searchBases = new Set();
+    if (this.appRoot) {
+      searchBases.add(this.appRoot);
+      const realAppRoot = this.safeRealpath(this.appRoot);
+      if (realAppRoot) {
+        searchBases.add(realAppRoot);
+      }
+    }
+
+    searchBases.add(process.cwd());
+
+    for (const base of searchBases) {
+      try {
+        const resolved = require.resolve(path.join(packageName, 'package.json'), { paths: [base] });
+        if (resolved) {
+          return path.dirname(resolved);
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    // Search in pnpm .pnpm directory
+    for (const base of searchBases) {
+      const pnpmDir = path.join(base, '.pnpm');
+      if (!fs.existsSync(pnpmDir)) {
+        continue;
+      }
+
+      try {
+        const entries = fs.readdirSync(pnpmDir);
+        for (const entry of entries) {
+          // pnpm stores packages as packageName@version
+          if (entry.startsWith(`${packageName}@`)) {
+            const candidate = path.join(pnpmDir, entry, 'node_modules', packageName);
+            if (fs.existsSync(path.join(candidate, 'package.json'))) {
+              return candidate;
+            }
+          }
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    return null;
+  }
+
+  async installPackageTree(
+    targetNodeModulesDir,
+    packageName,
+    visited,
+    parentModulePath = null,
+    flatInstall = false
+  ) {
     if (!packageName) {
       return;
     }
 
-    const sourcePath = this.resolvePackageSource(packageName, parentModulePath);
+    const sourcePath = typeof parentModulePath === 'boolean'
+      ? this.resolvePackageSource(packageName, null)
+      : (typeof flatInstall === 'string' ? flatInstall : this.resolvePackageSource(packageName, parentModulePath));
+
+    // Handle parameter overload where flatInstall might be passed as 4th parameter
+    if (typeof parentModulePath === 'boolean') {
+      flatInstall = parentModulePath;
+      parentModulePath = null;
+    } else if (typeof flatInstall === 'string') {
+      // overrideSourcePath was passed as 5th parameter
+      parentModulePath = flatInstall;
+      flatInstall = false;
+    }
+
     if (!sourcePath) {
       this.warn(`Dependency ${packageName} is missing from provider bundle`);
       return;
@@ -534,8 +753,22 @@ class ProviderModuleInstaller {
       ...(pkg.optionalDependencies || {}),
     });
 
+    if (dependencies.length === 0) {
+      return;
+    }
+
+    // If flatInstall is true, install all dependencies at the top level
+    // Otherwise, install them in a nested node_modules directory
+    const depsTargetDir = flatInstall
+      ? targetNodeModulesDir
+      : path.join(targetNodeModulesDir, packageName, 'node_modules');
+
+    if (!flatInstall) {
+      await mkdir(depsTargetDir, { recursive: true });
+    }
+
     for (const depName of dependencies) {
-      await this.installPackageTree(targetNodeModulesDir, depName, visited, sourcePath);
+      await this.installPackageTree(depsTargetDir, depName, visited, sourcePath, flatInstall);
     }
   }
 

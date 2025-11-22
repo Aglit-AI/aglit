@@ -3,7 +3,7 @@ import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AgentAsset,
@@ -14,8 +14,8 @@ import {
   Provider,
   SessionConversation,
   ToolName,
+  normalizeProviderInput,
 } from '@aglit-ai/types';
-import { normalizeProviderInput } from '@aglit-ai/types';
 import {
   Clock,
   Copy,
@@ -23,7 +23,6 @@ import {
   MessageSquare,
   Plug,
   Plus,
-  Search,
   Settings,
   Share2,
   Shield,
@@ -32,18 +31,18 @@ import {
   Wrench,
 } from 'lucide-react';
 
+import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import {
   ActionConfig,
   BaseListItem,
   DetailView,
   FilterPill,
-  FilterPills,
   FooterAction,
+  ListSidebar,
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { Dialog } from '../../components/Dialog';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
 import api from '../../hooks/api';
@@ -55,7 +54,6 @@ import {
   useUpdateAgent,
   useUpdateAgentTools,
 } from '../../hooks/useAgents';
-import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -402,10 +400,29 @@ const ConnectorsTabContent = ({ item, onLaunchAgent }: ConnectorsTabContentProps
 
 interface PublishingTabContentProps {
   onOpenPublishDialog: () => void;
+  onPublishLocalAgent: () => void;
+  onUnpublishLocalAgent: () => void;
+  localPublishLoading: boolean;
+  localUnpublishLoading: boolean;
+  canPublishLocal: boolean;
 }
 
-const PublishingTabContent = ({ onOpenPublishDialog }: PublishingTabContentProps) => (
-  <PublishingTab onOpenPublishDialog={onOpenPublishDialog} />
+const PublishingTabContent = ({
+  onOpenPublishDialog,
+  onPublishLocalAgent,
+  onUnpublishLocalAgent,
+  localPublishLoading,
+  localUnpublishLoading,
+  canPublishLocal,
+}: PublishingTabContentProps) => (
+  <PublishingTab
+    onOpenPublishDialog={onOpenPublishDialog}
+    onPublishLocalAgent={onPublishLocalAgent}
+    onUnpublishLocalAgent={onUnpublishLocalAgent}
+    localPublishLoading={localPublishLoading}
+    localUnpublishLoading={localUnpublishLoading}
+    canPublishLocal={canPublishLocal}
+  />
 );
 
 type ExecutableTool = Pick<MCPTool, 'name'> & Partial<MCPTool>;
@@ -449,6 +466,22 @@ export function AgentsPage() {
   const createAgentMutation = useCreateAgent();
   const deleteAgentMutation = useDeleteAgent();
   const updateAgentMutation = useUpdateAgent();
+  const handleCreateAgent = useCallback(() => {
+    const defaultName = generateDefaultAgentName();
+    createAgentMutation.mutate(
+      {
+        name: defaultName,
+        systemPrompt: 'You are a helpful AI assistant.',
+        toolIds: [],
+      },
+      {
+        onSuccess: newAgent => {
+          upsertAgentFromConfig(newAgent);
+          setCurrentAgent(newAgent.id);
+        },
+      }
+    );
+  }, [createAgentMutation, setCurrentAgent, upsertAgentFromConfig]);
 
   const filteredBackendAgents: AgentConfig[] = useMemo(
     () => (backendAgents || []).filter(agent => !shouldHideAgent(agent)),
@@ -644,20 +677,30 @@ export function AgentsPage() {
     }
     return result;
   }, [filteredAgents]);
+  const agentSections = useMemo(
+    () =>
+      filteredGroupedAgents.sortedCategories.map(category => ({
+        id: category,
+        label: category,
+        items: filteredGroupedAgents.groups[category] ?? [],
+      })),
+    [filteredGroupedAgents]
+  );
+  const agentsErrorMessage = useMemo(() => {
+    if (!agentsError) {
+      return null;
+    }
+    if (agentsError instanceof Error) {
+      return agentsError.message;
+    }
+    if (typeof agentsError === 'string') {
+      return agentsError;
+    }
+    return 'Failed to load agents.';
+  }, [agentsError]);
 
   // All categories are accessible (no permission restrictions for categories)
   const hasFullTabAccess = true;
-
-  // Infinite scroll for agents list
-  const {
-    visibleItems: visibleAgentItems,
-    hasMoreItems,
-    containerRef,
-  } = useInfiniteScroll(filteredAgents, {
-    itemsPerPage: 30,
-    threshold: 150,
-    enabled: filteredAgents.length > 30, // Only enable for larger lists
-  });
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
@@ -753,7 +796,11 @@ export function AgentsPage() {
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [isDefaultSyncing, setIsDefaultSyncing] = useState(false);
+  const [isExportingDefaults, setIsExportingDefaults] = useState(false);
+  const [isImportingDefaults, setIsImportingDefaults] = useState(false);
+  const defaultsFileInputRef = useRef<HTMLInputElement | null>(null);
+  const isDefaultsActionBusy = isExportingDefaults || isImportingDefaults;
+  const isDevEnvironment = import.meta.env.DEV;
 
   // Derived state for save-related variables
   const saveLoading = saveStatus === 'saving';
@@ -825,6 +872,9 @@ export function AgentsPage() {
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [importUrl, setImportUrl] = useState('');
+  const [isImportingAgent, setIsImportingAgent] = useState(false);
+  const [isLocalPublishLoading, setIsLocalPublishLoading] = useState(false);
+  const [isLocalUnpublishLoading, setIsLocalUnpublishLoading] = useState(false);
 
   // Publish Dialog state - using useRemoteChatPublish hook
   const publishHook = useRemoteChatPublish({ agent: current ?? null });
@@ -875,10 +925,152 @@ export function AgentsPage() {
     setImportUrl('');
   }, []);
 
-  const handleImportSubmit = useCallback(() => {
-    toast.info('Agent import coming soon.');
-    handleCloseImportDialog();
-  }, [handleCloseImportDialog, toast]);
+  const handleImportSubmit = useCallback(async () => {
+    const downloadUrl = importUrl.trim();
+    if (!downloadUrl) {
+      toast.error('Provide a download URL to import.');
+      return;
+    }
+
+    let normalizedUrl: string | null = null;
+    try {
+      const parsed = new URL(downloadUrl);
+      if (parsed.protocol !== 'https:') {
+        throw new Error('Only https:// links are supported.');
+      }
+
+      if (parsed.hostname !== 'app.aglit.ai') {
+        throw new Error('Only app.aglit.ai download links are allowed.');
+      }
+
+      const pathSegments = parsed.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+      if (
+        pathSegments.length !== 4 ||
+        pathSegments[0] !== 'users' ||
+        pathSegments[2] !== 'agents' ||
+        !pathSegments[1] ||
+        !pathSegments[3]
+      ) {
+        throw new Error(
+          'Download URL must match https://app.aglit.ai/users/<user-id>/agents/<agent-id>.'
+        );
+      }
+
+      normalizedUrl = `https://app.aglit.ai/users/${pathSegments[1]}/agents/${pathSegments[3]}`;
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Invalid download URL. Please check the format.';
+      toast.error(message);
+      return;
+    }
+
+    setIsImportingAgent(true);
+    try {
+      const response = await api.call<{ success: boolean; agents?: AgentConfig[] }>({
+        method: 'POST',
+        path: '/agents/import',
+        body: { url: normalizedUrl },
+      });
+
+      await refetchAgents();
+      const importedAgents = response?.agents ?? [];
+      if (importedAgents.length > 0) {
+        setCurrentAgent(importedAgents[0].id);
+      }
+
+      toast.success(
+        importedAgents.length > 0
+          ? `Imported ${importedAgents.length} agent${importedAgents.length === 1 ? '' : 's'}.`
+          : 'Import complete.'
+      );
+      handleCloseImportDialog();
+    } catch (error) {
+      console.error('❌ [AgentsPage] Failed to import agent:', error);
+      const message =
+        error instanceof Error ? error.message : 'Failed to import agent. Please try again.';
+      toast.error(message);
+    } finally {
+      setIsImportingAgent(false);
+    }
+  }, [handleCloseImportDialog, importUrl, refetchAgents, setCurrentAgent, toast]);
+  const sidebarPrimaryActions = useMemo(
+    () => (
+      <div className="flex items-center gap-2">
+        <GradientButton variant="primary-light" size="sm" onClick={handleCreateAgent}>
+          <Plus size={14} />
+          Create
+        </GradientButton>
+        <GradientButton variant="secondary" size="sm" onClick={handleOpenImportDialog}>
+          <DownloadCloud size={14} />
+          Import
+        </GradientButton>
+      </div>
+    ),
+    [handleCreateAgent, handleOpenImportDialog]
+  );
+
+  const handleLocalAgentPublish = useCallback(async () => {
+    if (!current) {
+      toast.error('Select an agent to publish first.');
+      return;
+    }
+    if (isSystemAgent) {
+      toast.info('System agents cannot be published.');
+      return;
+    }
+
+    setIsLocalPublishLoading(true);
+    try {
+      const response = await api.call<{ success: boolean; shareUrl?: string; userId?: string }>({
+        method: 'POST',
+        path: `/agents/${current.id}/publish/local`,
+      });
+
+      const shareUrl = response?.shareUrl ?? null;
+      toast.success(
+        shareUrl
+          ? `Agent published. Share this download link:\n${shareUrl}`
+          : 'Agent published for download.'
+      );
+    } catch (error) {
+      console.error('❌ [AgentsPage] Failed to publish agent:', error);
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to publish agent archive. Please try again.';
+      toast.error(message);
+    } finally {
+      setIsLocalPublishLoading(false);
+    }
+  }, [current, isSystemAgent, toast]);
+
+  const handleLocalAgentUnpublish = useCallback(async () => {
+    if (!current) {
+      toast.error('Select an agent to unpublish first.');
+      return;
+    }
+    if (isSystemAgent) {
+      toast.info('System agents cannot be unpublished.');
+      return;
+    }
+
+    setIsLocalUnpublishLoading(true);
+    try {
+      await api.call({
+        method: 'DELETE',
+        path: `/agents/${current.id}/publish/local`,
+      });
+      toast.success('Agent unpublished.');
+    } catch (error) {
+      console.error('❌ [AgentsPage] Failed to unpublish agent:', error);
+      const message = error instanceof Error ? error.message : 'Failed to unpublish agent archive.';
+      toast.error(message);
+    } finally {
+      setIsLocalUnpublishLoading(false);
+    }
+  }, [current, isSystemAgent, toast]);
+
+  const canPublishLocalAgent = Boolean(current && !isSystemAgent);
 
   // Enhance session state
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
@@ -1213,9 +1405,7 @@ export function AgentsPage() {
     searchQuery,
     agentsCount: agents.length,
     filteredAgentsCount: filteredAgents.length,
-    visibleAgentsCount: visibleAgentItems.length,
     toolsLoading,
-    hasMoreItems,
     evaluationToolsEnabled,
   });
 
@@ -1968,8 +2158,8 @@ export function AgentsPage() {
     [applyAgentBuilderSessionContext, current, fetchPreferredProvider, isSystemAgent, toast]
   );
 
-  const handleSyncDefaults = useCallback(async () => {
-    setIsDefaultSyncing(true);
+  const handleExportDefaults = useCallback(async () => {
+    setIsExportingDefaults(true);
     try {
       const response = await api.call<Response>({
         method: 'GET',
@@ -2013,9 +2203,46 @@ export function AgentsPage() {
         error instanceof Error && error.message ? error.message : 'Failed to export defaults.';
       toast.error(message);
     } finally {
-      setIsDefaultSyncing(false);
+      setIsExportingDefaults(false);
     }
   }, [toast]);
+
+  const handleImportDefaultsClick = useCallback(() => {
+    defaultsFileInputRef.current?.click();
+  }, []);
+
+  const handleDefaultsFileChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      if (!file) {
+        return;
+      }
+      setIsImportingDefaults(true);
+      try {
+        const formData = new FormData();
+        formData.append('defaults', file);
+        await api.call({
+          method: 'POST',
+          path: '/agents/default-sync',
+          body: formData,
+          isFormData: true,
+        });
+        toast.success('Imported defaults package.');
+        void refetchAgents();
+      } catch (error) {
+        console.error('❌ [AgentsPage] Failed to import defaults:', error);
+        const message =
+          error instanceof Error && error.message ? error.message : 'Failed to import defaults.';
+        toast.error(message);
+      } finally {
+        setIsImportingDefaults(false);
+        if (event.target) {
+          event.target.value = '';
+        }
+      }
+    },
+    [refetchAgents, toast]
+  );
 
   const handleTestTool = useCallback((tool: MCPTool) => {
     openToolTestModal(tool);
@@ -2123,8 +2350,8 @@ export function AgentsPage() {
         onClick: () => handleLaunchAgent(current.id, launchPhrases[0]),
         tooltip: 'Start a new session with this agent',
         dropdownActions: launchPhrases.map(phrase => ({
-          id: `launch-${phrase}`,
-          label: phrase,
+          id: `launch-${phrase.phrase}`,
+          label: phrase.phrase,
           onClick: () => handleLaunchAgent(current.id, phrase),
           variant: 'outline',
           size: 'sm',
@@ -2148,15 +2375,29 @@ export function AgentsPage() {
         })),
       },
     ];
-    baseActions.push({
-      id: 'sync-defaults',
-      label: isDefaultSyncing ? 'Syncing...' : 'Sync defaults',
-      variant: 'secondary',
-      size: 'md',
-      icon: <DownloadCloud size={16} />,
-      onClick: handleSyncDefaults,
-      loading: isDefaultSyncing,
-    });
+    if (isDevEnvironment) {
+      baseActions.push({
+        id: 'manage-defaults',
+        label: current.isDefault ? 'Updated Default' : 'Create Default',
+        variant: 'secondary',
+        size: 'md',
+        icon: <Copy size={16} />,
+        onClick: handleExportDefaults,
+        loading: isDefaultsActionBusy,
+        dropdownActions: [
+          {
+            id: 'export-defaults',
+            label: 'Export defaults zip',
+            onClick: handleExportDefaults,
+          },
+          {
+            id: 'import-defaults',
+            label: 'Import defaults zip',
+            onClick: handleImportDefaultsClick,
+          },
+        ],
+      });
+    }
     return baseActions;
   }, [
     current,
@@ -2166,8 +2407,10 @@ export function AgentsPage() {
     builderUpdateExamplePhrases,
     isSystemAgent,
     currentAgentStatus,
-    handleSyncDefaults,
-    isDefaultSyncing,
+    handleExportDefaults,
+    handleImportDefaultsClick,
+    isDefaultsActionBusy,
+    isDevEnvironment,
   ]);
 
   // Footer actions configuration
@@ -2270,6 +2513,11 @@ export function AgentsPage() {
         component: PublishingTabContent,
         additionalProps: {
           onOpenPublishDialog: handleOpenPublishDialog,
+          onPublishLocalAgent: handleLocalAgentPublish,
+          onUnpublishLocalAgent: handleLocalAgentUnpublish,
+          localPublishLoading: isLocalPublishLoading,
+          localUnpublishLoading: isLocalUnpublishLoading,
+          canPublishLocal: canPublishLocalAgent,
         },
       },
       {
@@ -2337,6 +2585,11 @@ export function AgentsPage() {
       connectorsOnline,
       renderTabOnlineIndicator,
       handleOpenPublishDialog,
+      handleLocalAgentPublish,
+      handleLocalAgentUnpublish,
+      isLocalPublishLoading,
+      isLocalUnpublishLoading,
+      canPublishLocalAgent,
     ]
   );
 
@@ -2401,119 +2654,38 @@ export function AgentsPage() {
 
   return (
     <div className="h-full">
+      <input
+        ref={defaultsFileInputRef}
+        type="file"
+        accept=".zip"
+        className="hidden"
+        onChange={handleDefaultsFileChange}
+      />
       <TwoPaneLayout>
-        {/* Custom Grouped Agents Sidebar */}
-        <div className="flex flex-col h-full flex-shrink-0 border-r border-primary-200/30 dark:border-primary-700/20 overflow-hidden">
-          {/* Header */}
-          <div className="px-4 pt-6 pb-3 border-b border-primary-200/30 dark:border-primary-700/20">
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <div className="text-sm font-medium bg-gradient-to-r from-primary-500 via-cyan-500 to-blue-500 bg-clip-text text-transparent">
-                Agents
-              </div>
-              <div className="flex items-center gap-2">
-                <GradientButton
-                  onClick={() => {
-                    const defaultName = generateDefaultAgentName();
-                    createAgentMutation.mutate(
-                      {
-                        name: defaultName,
-                        systemPrompt: 'You are a helpful AI assistant.',
-                        toolIds: [],
-                      },
-                      {
-                        onSuccess: newAgent => {
-                          upsertAgentFromConfig(newAgent);
-                          setCurrentAgent(newAgent.id);
-                        },
-                      }
-                    );
-                  }}
-                  variant="primary-light"
-                >
-                  <Plus size={16} /> Create
-                </GradientButton>
-                <GradientButton variant="secondary" onClick={handleOpenImportDialog}>
-                  <DownloadCloud size={16} /> Import
-                </GradientButton>
-              </div>
-            </div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-              Create and manage AI agents with custom tools and configurations
-            </div>
-          </div>
-
-          {/* Search */}
-          <div className="px-4 pt-3 pb-2">
-            <div className="relative">
-              <Search
-                size={16}
-                className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-400 dark:text-neutral-500"
-              />
-              <input
-                type="text"
-                placeholder="Search agents..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
-              />
-            </div>
-          </div>
-
-          {/* Filters */}
-          {categoryFilters.length > 0 && (
-            <div className="px-4 pb-4">
-              <FilterPills
-                filters={categoryFilters}
-                activeFilter={activeCategory}
-                onFilterChange={filterId => setActiveCategory(filterId as AgentCategoryTab)}
-              />
-            </div>
-          )}
-
-          {/* Grouped Agent List */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-6">
-            {agentsLoading ? (
-              <div className="flex items-center justify-center h-full text-sm text-neutral-500 dark:text-neutral-400">
-                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                Loading...
-              </div>
-            ) : filteredAgents.length === 0 ? (
-              <div className="flex items-center justify-center text-center h-full">
-                <div>
-                  <div className="text-neutral-500 dark:text-neutral-400 text-sm mb-2">
-                    {searchQuery.trim() ? 'No agents match your search' : 'No agents yet'}
-                  </div>
-                  <div className="text-xs text-neutral-400 dark:text-neutral-500 mb-4">
-                    {searchQuery.trim()
-                      ? 'Try adjusting your search or filters'
-                      : 'Create your first agent to get started'}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredGroupedAgents.sortedCategories.map(category => (
-                  <div key={category}>
-                    {/* Category Header */}
-                    <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wider mb-2 px-1">
-                      {category}
-                    </div>
-                    {/* Agents in Category */}
-                    <div className="space-y-2">
-                      {filteredGroupedAgents.groups[category].map(agent => (
-                        <div key={agent.id}>
-                          {renderAgentItem(agent, currentAgentId === agent.id, () =>
-                            setCurrentAgent(agent.id)
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <ListSidebar
+          title="Agents"
+          description="Create and manage AI agents with custom tools and configurations"
+          items={filteredAgents}
+          sections={agentSections}
+          selectedId={currentAgentId}
+          onSelect={agentId => setCurrentAgent(agentId)}
+          loading={agentsLoading}
+          error={agentsErrorMessage}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Search agents..."
+          filters={categoryFilters}
+          activeFilter={activeCategory}
+          onFilterChange={filterId => setActiveCategory(filterId as AgentCategoryTab)}
+          onCreateAction={handleCreateAgent}
+          createButtonText="Create"
+          headerPrimaryActions={sidebarPrimaryActions}
+          renderItem={renderAgentItem}
+          emptyStateTitle="No agents yet"
+          emptyStateDescription="Create your first agent to get started"
+          noResultsTitle="No agents match your search"
+          noResultsDescription="Try adjusting your search or filters."
+        />
 
         {/* Detail panel with footer */}
         <DetailView
@@ -2641,8 +2813,8 @@ export function AgentsPage() {
       >
         <div className="space-y-4 text-slate-200">
           <p className="text-sm text-slate-300">
-            Paste a download URL to import one or more agents. This is a placeholder dialog until
-            importing is fully implemented.
+            Paste the public download URL that another user shared with you. The agent (and its
+            related settings) will be imported into your workspace.
           </p>
           <div className="space-y-2">
             <label htmlFor="import-url" className="text-xs uppercase tracking-wide text-slate-400">
@@ -2668,10 +2840,10 @@ export function AgentsPage() {
             <GradientButton
               variant="primary"
               onClick={handleImportSubmit}
-              disabled={!importUrl.trim()}
+              disabled={!importUrl.trim() || isImportingAgent}
             >
               <DownloadCloud size={16} />
-              Import
+              {isImportingAgent ? 'Importing…' : 'Import'}
             </GradientButton>
           </div>
         </div>

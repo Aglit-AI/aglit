@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
+import multer from 'multer';
 import {
   AgentExamplePhrase,
   AgentToolContext,
@@ -123,6 +124,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const evaluationStorageService = container.resolve(EvaluationStorageService);
   const sessionOrchestratorService = container.resolve(SessionOrchestratorService);
   const agentSyncService = container.resolve(AgentSyncService);
+  const defaultSyncUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 50 * 1024 * 1024 },
+  });
 
   const normalizeProvider = (provider: string | undefined): Provider | undefined => {
     if (!provider) return undefined;
@@ -1588,6 +1593,88 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     }
   };
 
+  const importDefaultsHandler = async (req: Request, res: Response) => {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        defaultSyncUpload.single('defaults')(req, res, err => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        });
+      });
+
+      if (!req.file?.buffer) {
+        res.status(400).json({ error: 'No defaults file uploaded' });
+        return;
+      }
+
+      const result = await agentSyncService.importDefaultsArchive(req.file.buffer);
+      res.json({ success: true, counts: result.counts });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to import defaults archive:', error);
+      const message =
+        error instanceof Error ? error.message : 'Failed to import defaults. See logs for details.';
+      res.status(400).json({ error: message });
+    }
+  };
+
+  const publishLocalAgentHandler = async (req: Request, res: Response) => {
+    const { agentId } = req.params;
+    try {
+      if (!agentId) {
+        return res.status(400).json({ success: false, error: 'Agent ID is required.' });
+      }
+      const result = await agentSyncService.uploadAgent(agentId);
+      res.json({ success: true, ...result });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to publish agent archive:', error);
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to publish agent archive. Please try again.';
+      res.status(400).json({ success: false, error: message });
+    }
+  };
+
+  const unpublishLocalAgentHandler = async (req: Request, res: Response) => {
+    const { agentId } = req.params;
+    try {
+      if (!agentId) {
+        return res.status(400).json({ success: false, error: 'Agent ID is required.' });
+      }
+      await agentSyncService.deletePublishedAgent(agentId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to unpublish agent archive:', error);
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to unpublish agent archive. Please try again.';
+      res.status(400).json({ success: false, error: message });
+    }
+  };
+
+  const importPublishedAgentHandler = async (req: Request, res: Response) => {
+    const { url, ownerId, agentId } = (req.body ?? {}) as {
+      url?: string;
+      ownerId?: string;
+      agentId?: string;
+    };
+    try {
+      const agents = await agentSyncService.downloadAgent({ url, ownerId, agentId });
+      res.json({ success: true, agents });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to import agent from public API:', error);
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to import agent archive. Please try again.';
+      res.status(400).json({ success: false, error: message });
+    }
+  };
+
   // No dynamic agent management needed
 
   // Register all routes
@@ -1608,6 +1695,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       handler: exportDefaultsHandler,
     },
     {
+      path: '/import',
+      method: 'POST',
+      handler: importPublishedAgentHandler,
+    },
+    {
+      path: '/default-sync',
+      method: 'POST',
+      handler: importDefaultsHandler,
+    },
+    {
       path: '/',
       method: 'POST',
       handler: createAgentHandler,
@@ -1626,6 +1723,16 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/:agentId',
       method: 'PUT',
       handler: updateAgentHandler,
+    },
+    {
+      path: '/:agentId/publish/local',
+      method: 'POST',
+      handler: publishLocalAgentHandler,
+    },
+    {
+      path: '/:agentId/publish/local',
+      method: 'DELETE',
+      handler: unpublishLocalAgentHandler,
     },
     {
       path: '/:agentId/tools/execute',
