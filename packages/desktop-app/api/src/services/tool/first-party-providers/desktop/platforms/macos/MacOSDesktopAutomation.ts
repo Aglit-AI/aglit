@@ -169,26 +169,27 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     return enumerated.filter(matchesTargetWindow).map((window, index) => {
-      const numericId = typeof window.windowNumber === 'number'
-        ? window.windowNumber
-        : parseWindowIdentifier(window.id);
+      const numericId =
+        typeof window.windowNumber === 'number'
+          ? window.windowNumber
+          : parseWindowIdentifier(window.id);
       return {
         id: numericId,
         numericId,
-      title: window.title,
-      appName: window.appName,
-      ownerName: window.ownerName,
-      bundleId: window.bundleId ?? '',
-      ownerPath: undefined,
-      ownerProcessId: window.pid,
-      bounds: window.bounds ?? {
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-      },
-      isFrontmost: window.isFrontmost ?? index === 0,
-      memoryUsage: undefined,
+        title: window.title,
+        appName: window.appName,
+        ownerName: window.ownerName,
+        bundleId: window.bundleId ?? '',
+        ownerPath: undefined,
+        ownerProcessId: window.pid,
+        bounds: window.bounds ?? {
+          x: 0,
+          y: 0,
+          width: 0,
+          height: 0,
+        },
+        isFrontmost: window.isFrontmost ?? index === 0,
+        memoryUsage: undefined,
         platform: 'macos',
       };
     });
@@ -515,13 +516,36 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
     let launchConfirmed = !waitForLaunch;
     if (waitForLaunch && resolvedBundleId) {
-      while (Date.now() < deadline) {
+      // Use exponential backoff for polling: 50ms, 100ms, 200ms, 400ms, 500ms (max)
+      let delay = 50;
+      let attempts = 0;
+      const maxAttempts = 6;
+
+      console.log('[PERF] MacOSDesktopAutomation: Starting launch verification polling');
+      while (Date.now() < deadline && attempts < maxAttempts) {
+        const pollStart = Date.now();
         const windows = await this.getWindows(resolvedBundleId);
+        console.log(
+          `[PERF] MacOSDesktopAutomation: Poll attempt ${attempts + 1}/${maxAttempts} took ${Date.now() - pollStart}ms (found ${windows.length} windows)`
+        );
+
         if (windows.length > 0) {
           launchConfirmed = true;
+          console.log(
+            `[PERF] MacOSDesktopAutomation: Launch confirmed after ${attempts + 1} attempts`
+          );
           break;
         }
-        await sleep(200);
+
+        await sleep(delay);
+        attempts++;
+        delay = Math.min(delay * 2, 500); // Exponential backoff, capped at 500ms
+      }
+
+      if (!launchConfirmed) {
+        console.log(
+          `[PERF] MacOSDesktopAutomation: Launch verification timed out after ${attempts} attempts`
+        );
       }
     }
 
@@ -949,8 +973,7 @@ function buildMouseClickStatements(x: number, y: number, clickType: ClickType): 
   const button = clickType === 'right' ? 'CGMouseButton.right' : 'CGMouseButton.left';
   const downEvent =
     clickType === 'right' ? 'CGEventType.rightMouseDown' : 'CGEventType.leftMouseDown';
-  const upEvent =
-    clickType === 'right' ? 'CGEventType.rightMouseUp' : 'CGEventType.leftMouseUp';
+  const upEvent = clickType === 'right' ? 'CGEventType.rightMouseUp' : 'CGEventType.leftMouseUp';
   const clickCount = clickType === 'double' ? 2 : 1;
 
   return [
@@ -1145,18 +1168,18 @@ function buildMenuSelectionAppleScript(options: {
     '    end try',
     '    repeat with targetName in remainingPath',
     '      set targetText to targetName as text',
-      '      set foundItem to missing value',
-      '      repeat with itemRef in menu items of currentMenu',
-      '        try',
-      '          set itemName to name of itemRef as text',
-      '        on error',
-      '          set itemName to ""',
-      '        end try',
-      '        if itemName is not "" then',
-      '          if itemName is targetText then',
-      '            set foundItem to itemRef',
-      '            exit repeat',
-      '          else if includeHiddenMenus and (itemName contains targetText) then',
+    '      set foundItem to missing value',
+    '      repeat with itemRef in menu items of currentMenu',
+    '        try',
+    '          set itemName to name of itemRef as text',
+    '        on error',
+    '          set itemName to ""',
+    '        end try',
+    '        if itemName is not "" then',
+    '          if itemName is targetText then',
+    '            set foundItem to itemRef',
+    '            exit repeat',
+    '          else if includeHiddenMenus and (itemName contains targetText) then',
     '            set foundItem to itemRef',
     '            exit repeat',
     '          end if',

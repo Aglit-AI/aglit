@@ -26,7 +26,7 @@ async function verifyPackagedApp() {
 
   // Launch the app
   console.log('🚀 Launching app...');
-  const appProcess = spawn('open', ['-W', '-n', '-a', APP_PATH], {
+  const appProcess = spawn('open', ['-W', '-a', APP_PATH], {
     detached: true,
     stdio: 'ignore',
   });

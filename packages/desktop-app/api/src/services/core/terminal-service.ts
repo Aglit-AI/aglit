@@ -2406,6 +2406,29 @@ This README is generated once per session and provides guidance for analyzing te
       // Save final session state
       await this.saveSessionMetadata(session);
 
+      // Persist final stream snapshot with terminated message
+      const streamContext = this.getTerminalStreamContext(session);
+      if (streamContext) {
+        await this.liveStreamControllerService.persistStreamSnapshot({
+          agentId: streamContext.agentId,
+          sessionId: streamContext.sessionId,
+          streamId: streamContext.streamId,
+          streamType: 'terminal',
+          snapshot: {
+            status: 'ended',
+            updatedAt: Date.now(),
+            media: {
+              kind: 'text',
+              text: session.ptyBacklog || '',
+              format: 'ansi',
+              metadata: {
+                statusMessage: 'Terminal terminated',
+              },
+            },
+          },
+        });
+      }
+
       this.sessions.delete(terminalId);
       this.unregisterTerminalForSession(session);
 

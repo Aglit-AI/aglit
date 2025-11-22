@@ -186,11 +186,10 @@ export const mapLiveStreamEntryToScreenCard = (
   const entryWithRecording = entry as LiveStreamEntryWithRecording;
   const recordingInfo = entryWithRecording.recording ?? null;
 
-  if (
-    entry.streamId.includes(':tool:') &&
-    entry.streamType !== 'terminal' &&
-    entry.streamType !== 'image'
-  ) {
+  // Skip tool streams entirely - these are tool results, not actual live streams
+  // Terminal and image streams created by tools (e.g., view_terminal, terminal_type)
+  // should not be displayed as live streams - only the actual terminal sessions should show
+  if (entry.streamId.includes(':tool:')) {
     console.log('[LiveStreamPresentation] Skipping tool stream', {
       streamId: entry.streamId,
       streamType: entry.streamType,

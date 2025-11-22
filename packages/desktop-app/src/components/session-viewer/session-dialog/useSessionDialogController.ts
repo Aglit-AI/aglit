@@ -4598,11 +4598,16 @@ export function useSessionDialogController({
         return;
       }
 
-      if (!hideToolEvents && (event.type === 'tool_complete' || event.type === 'tool_error')) {
+      if (
+        !hideToolEvents &&
+        (event.type === 'tool_complete' ||
+          event.type === 'tool_error' ||
+          event.type === 'tool_result')
+      ) {
         if (!event.data || typeof event.data !== 'object') {
           return;
         }
-        const phase = event.type === 'tool_complete' ? 'complete' : 'error';
+        const phase = event.type === 'tool_error' ? 'error' : 'complete';
         const toolData = event.data as ToolStreamPayload & {
           id?: string;
           result?: unknown;
@@ -5419,7 +5424,18 @@ export function useSessionDialogController({
       incoming: LiveStreamEntry
     ): LiveStreamEntry => {
       const mergedRecording = incoming.recording ?? existing.recording ?? null;
-      const mergedMedia = incoming.media?.kind ? incoming.media : existing.media;
+
+      // For terminals, preserve media with more content
+      let mergedMedia = incoming.media?.kind ? incoming.media : existing.media;
+      if (existing.streamType === 'terminal' && incoming.streamType === 'terminal') {
+        const existingTextLen = getTextLength(existing);
+        const incomingTextLen = getTextLength(incoming);
+        // Keep the media with more content
+        if (existingTextLen > incomingTextLen) {
+          mergedMedia = existing.media ?? mergedMedia;
+        }
+      }
+
       const mergedHistory =
         Array.isArray(incoming.fileHistory) && incoming.fileHistory.length > 0
           ? incoming.fileHistory
