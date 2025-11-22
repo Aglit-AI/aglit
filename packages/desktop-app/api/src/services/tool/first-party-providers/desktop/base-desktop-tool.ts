@@ -101,6 +101,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       appName?: string;
       filename?: string;
       format?: 'webp' | 'png' | 'jpg';
+      generateVision?: boolean;
     }
   ): Promise<{
     outputPath: string;
@@ -139,6 +140,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         filename: options?.filename,
         format,
         recordLatest: true,
+        generateVision: options?.generateVision,
       });
 
       return capture;

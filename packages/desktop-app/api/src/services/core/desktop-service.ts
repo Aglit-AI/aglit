@@ -45,8 +45,10 @@ export class DesktopService {
   private recordings: Map<string, RecordingState> = new Map();
   private readonly activeDesktopStreams = new Set<string>();
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
+  private static readonly STREAM_INACTIVITY_TIMEOUT_MS = 5000;
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
+  private readonly streamLastActivity = new Map<string, number>();
   private automation: IDesktopAutomation;
   private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
@@ -188,6 +190,9 @@ export class DesktopService {
 
       this.desktopStreamCaptureTargets.set(key, params.captureTarget);
 
+      // Update activity timestamp - stream is being used
+      this.streamLastActivity.set(key, Date.now());
+
       if (targetChanged && hasActiveCapture) {
         await this.stopDesktopCaptureForStream(key);
       }
@@ -298,6 +303,7 @@ export class DesktopService {
     const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
     this.activeDesktopStreams.delete(key);
     this.desktopStreamCaptureTargets.delete(key);
+    this.streamLastActivity.delete(key); // Cleanup activity tracking
     await this.stopDesktopCaptureForStream(key);
 
     const endMessage =
@@ -495,6 +501,26 @@ export class DesktopService {
     if (!this.desktopStreamCaptureTargets.has(key)) {
       this.desktopStreamCaptureLoopHandles.delete(key);
       return;
+    }
+
+    // Check for inactivity timeout
+    const lastActivity = this.streamLastActivity.get(key);
+    if (lastActivity) {
+      const inactiveMs = Date.now() - lastActivity;
+      if (inactiveMs > DesktopService.STREAM_INACTIVITY_TIMEOUT_MS) {
+        console.log(
+          `🛑 [DesktopService] Auto-stopping ${params.streamType} stream ${params.streamId} due to ${inactiveMs}ms of inactivity`
+        );
+        await this.stopDesktopStream(
+          params.agentId,
+          params.sessionId,
+          params.streamId,
+          'inactivity_timeout',
+          params.label,
+          params.streamType
+        );
+        return;
+      }
     }
 
     const timeout = setTimeout(() => {

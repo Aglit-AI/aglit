@@ -229,16 +229,7 @@ export class PathManager {
     ]);
     bundledCandidates.forEach(candidate => pushCandidate(candidate));
 
-    pushCandidate(
-      path.join(
-        this.getUserDataPath(),
-        'runtime',
-        'dist-electron',
-        'desktop-app',
-        'standalone',
-        'mcp-stdio-server.js'
-      )
-    );
+    // No longer checking ~/.aglit-ai/runtime - everything runs from asar
 
     for (const candidatePath of candidates) {
       if (fs.existsSync(candidatePath)) {
@@ -257,38 +248,13 @@ export class PathManager {
   }
 
   static getNodeExecutablePath(): string {
-    const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-    const candidates = this.getBundledResourceCandidates([
-      ['dist-electron', 'runtime', executableName],
-    ]);
+    // In Electron apps, use the Electron binary itself which includes Node
+    // In packaged apps, process.execPath points to "Aglit AI.app/Contents/MacOS/Aglit AI"
+    // This executable can run Node.js code
+    const electronPath = process.execPath;
 
-    for (const candidatePath of candidates) {
-      verboseLog(`[PathManager] Checking for bundled Node at: ${candidatePath}`);
-      if (fs.existsSync(candidatePath)) {
-        verboseLog(`[PathManager] Bundled Node exists, verifying it's usable...`);
-        if (isUsableNodeBinary(candidatePath)) {
-          verboseLog(`[PathManager] ✅ Using bundled Node runtime: ${candidatePath}`);
-          return path.resolve(candidatePath);
-        } else {
-          console.warn(`⚠️ [PathManager] Bundled Node exists but is not usable: ${candidatePath}`);
-        }
-      }
-    }
-
-    const systemNode = process.execPath;
-    verboseLog(`[PathManager] Falling back to system Node: ${systemNode}`);
-
-    if (isUsableNodeBinary(systemNode)) {
-      verboseLog(`[PathManager] ✅ Using system Node runtime: ${systemNode}`);
-      return systemNode;
-    }
-
-    console.error(
-      `❌ [PathManager] FATAL: Neither bundled nor system Node is usable! ` +
-        `Checked paths:\n${candidates.join('\n')}\nSystem: ${systemNode}`
-    );
-
-    return systemNode;
+    verboseLog(`[PathManager] Using Electron's Node runtime: ${electronPath}`);
+    return electronPath;
   }
 
   static getClaudeCliPath(): string {

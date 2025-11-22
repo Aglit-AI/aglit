@@ -434,15 +434,14 @@ export function useTerminalStream({
             : 'running';
       setStatus(prev => (prev === nextStatus ? prev : nextStatus));
 
-      // For live sessions, read accumulated text from the store instead of using chunks
-      // But don't override if history has already been hydrated from API
+      // For live sessions, read accumulated text from the store
       if (
-        !historyHydratedRef.current &&
         liveStreamEntry.media?.kind === 'text' &&
         typeof liveStreamEntry.media.text === 'string'
       ) {
         const accumulatedText = liveStreamEntry.media.text;
-        if (accumulatedText !== lastAppliedContentRef.current) {
+        // Only update if the text has actually changed
+        if (accumulatedText && accumulatedText !== lastAppliedContentRef.current) {
           setContent(accumulatedText);
           lastAppliedContentRef.current = accumulatedText;
           hasRealtimeUpdatesRef.current = true;

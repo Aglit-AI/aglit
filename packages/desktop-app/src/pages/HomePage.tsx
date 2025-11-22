@@ -106,7 +106,7 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
       : displayPhrase;
 
   const textClasses = isHero
-    ? 'text-sm italic text-blue-200/90 cursor-pointer hover:text-blue-100 hover:underline text-left w-full'
+    ? 'text-xs italic text-blue-200/90 cursor-pointer hover:text-blue-100 hover:underline text-left w-full'
     : 'text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline line-clamp-2 w-full text-left';
 
   return (

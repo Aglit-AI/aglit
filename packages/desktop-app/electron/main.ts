@@ -902,90 +902,12 @@ if (runtimeMode === 'bundled') {
   console.log('🌐 [Runtime] Development mode detected. Using base port configuration');
 }
 
-const ensureMcpStandaloneServerStaged = () => {
-  try {
-    const candidateSources = PathManager.getBundledResourceCandidates([
-      'dist-electron',
-      'desktop-app',
-      'standalone',
-      'mcp-stdio-server.js',
-    ]);
+// Set ELECTRON_RUN_AS_NODE globally so all child processes use Electron's Node.js runtime
+// This ensures that when we spawn provider CLIs with process.execPath, they run as Node scripts
+// instead of launching new Electron GUI instances
+process.env.ELECTRON_RUN_AS_NODE = '1';
 
-    const sourcePath = candidateSources.find(candidate => fs.existsSync(candidate));
-    if (!sourcePath) {
-      console.warn('⚠️ [Runtime] Could not locate MCP standalone server to stage into user data');
-      return;
-    }
-
-    const runtimeDir = path.join(PathManager.getUserDataPath(), 'runtime');
-    const runtimeDesktopDir = path.join(runtimeDir, 'dist-electron', 'desktop-app');
-    const sourceStandaloneDir = path.dirname(sourcePath);
-    const targetStandaloneDir = path.join(runtimeDesktopDir, 'standalone');
-    const sourceUtilsDir = path.resolve(sourceStandaloneDir, '..', 'utils');
-    const targetUtilsDir = path.join(runtimeDesktopDir, 'utils');
-    const stagedShimPath = path.join(runtimeDir, 'mcp-stdio-server.js');
-    const stagedExecutablePath = path.join(targetStandaloneDir, 'mcp-stdio-server.js');
-
-    const stageRuntimeHelper = (
-      filename: string,
-      relativeSources: Array<string | string[]>
-    ): void => {
-      try {
-        const helperCandidates = PathManager.getBundledResourceCandidates(relativeSources);
-        const helperSource = helperCandidates.find(candidate => fs.existsSync(candidate));
-        if (!helperSource) {
-          console.warn(
-            `⚠️ [Runtime] Could not locate ${filename} to stage into user data directory`
-          );
-          return;
-        }
-        const helperTargetDir = path.join(runtimeDir, 'dist-electron', 'runtime');
-        fs.mkdirSync(helperTargetDir, { recursive: true });
-        const helperTargetPath = path.join(helperTargetDir, filename);
-        fs.copyFileSync(helperSource, helperTargetPath);
-        console.log(`✅ [Runtime] Staged ${filename} to ${helperTargetPath}`);
-      } catch (helperError) {
-        console.warn(`⚠️ [Runtime] Failed to stage ${filename}:`, helperError);
-      }
-    };
-
-    fs.mkdirSync(runtimeDesktopDir, { recursive: true });
-
-    try {
-      fs.rmSync(targetStandaloneDir, { recursive: true, force: true });
-    } catch (_) {
-      /* ignore */
-    }
-    fs.cpSync(sourceStandaloneDir, targetStandaloneDir, { recursive: true });
-
-    if (fs.existsSync(sourceUtilsDir)) {
-      try {
-        fs.rmSync(targetUtilsDir, { recursive: true, force: true });
-      } catch (_) {
-        /* ignore */
-      }
-      fs.cpSync(sourceUtilsDir, targetUtilsDir, { recursive: true });
-    }
-
-    const shimContent = `#!/usr/bin/env node\nrequire(${JSON.stringify(stagedExecutablePath)});\n`;
-    fs.writeFileSync(stagedShimPath, shimContent, { mode: 0o755 });
-
-    console.log(`✅ [Runtime] Staged MCP standalone server to ${stagedExecutablePath}`);
-    stageRuntimeHelper('remote-tunnel-proxy.js', [
-      ['dist-electron', 'runtime', 'remote-tunnel-proxy.js'],
-    ]);
-    stageRuntimeHelper('remote-access-gateway.js', [
-      ['dist-electron', 'runtime', 'remote-access-gateway.js'],
-    ]);
-  } catch (error) {
-    console.warn(
-      '⚠️ [Runtime] Failed to stage MCP standalone server in user data directory:',
-      error
-    );
-  }
-};
-
-ensureMcpStandaloneServerStaged();
+// Runtime files are now used directly from the asar bundle, no copying needed
 
 // Global variables
 let mainWindow: any = null;
@@ -3583,22 +3505,32 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     await waitForFrontend(devURL);
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
-    // Load built files from correct path
-    // __dirname is dist-electron/desktop-app/electron, built files are in packages/desktop-app/dist
-    console.log(`🔍 [DEBUG] __dirname: ${__dirname}`);
-    console.log(
-      `🔍 [DEBUG] path.join(__dirname, '../../../dist/index.html'): ${path.join(__dirname, '../../../dist/index.html')}`
-    );
-    const indexPath = url
-      .pathToFileURL(path.join(__dirname, '../../../dist/index.html'))
-      .toString();
-    console.log(`📁 Loading built frontend from: ${indexPath}`);
-    await mainWindow.loadURL(indexPath);
+    // Load from Express server (avoids file:// protocol CSP issues)
+    const serverPort = parseInt(process.env.SERVER_PORT || '49117');
+    const productionURL = `http://localhost:${serverPort}`;
 
-    // Always open dev tools in development, even when loading built files
-    if (isDev) {
-      mainWindow.webContents.openDevTools({ mode: 'detach' });
-    }
+    console.log(`📁 Loading built frontend from Express server: ${productionURL}`);
+
+    // Wait for Express server to be ready
+    const waitForServer = async (url: string, maxRetries = 30, retryDelay = 500) => {
+      for (let i = 0; i < maxRetries; i++) {
+        try {
+          await mainWindow!.loadURL(url);
+          console.log('✅ Frontend loaded from Express server successfully');
+          return;
+        } catch (error) {
+          if (i < maxRetries - 1) {
+            console.log(`⏳ Waiting for Express server... (${i + 1}/${maxRetries})`);
+            await new Promise(resolve => setTimeout(resolve, retryDelay));
+          } else {
+            console.error('❌ Failed to connect to Express server after maximum retries');
+            throw error;
+          }
+        }
+      }
+    };
+
+    await waitForServer(productionURL);
   }
 
   // Services are now initialized before window creation
