@@ -117,7 +117,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
   const publicApiUrlEnv = process.env.AGLIT_PUBLIC_API_URL || process.env.PUBLIC_API_URL;
   const publicApiUrl = publicApiUrlEnv ? normalizeBaseUrl(publicApiUrlEnv) : undefined;
 
-  const masterSwitch = parseBooleanEnv(process.env.AGLIT_REMOTE_ACCESS_ENABLED, false);
+  const masterSwitch = parseBooleanEnv(process.env.AGLIT_REMOTE_ACCESS_ENABLED, true);
 
   const tunnelsEnabledFallback = providerId === 'cloudflare';
   const tunnelsEnabled = masterSwitch

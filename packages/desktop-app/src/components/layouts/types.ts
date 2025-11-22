@@ -53,7 +53,7 @@ export interface ActionConfig {
   size?: 'sm' | 'md' | 'lg';
   disabled?: boolean;
   loading?: boolean;
-  onClick: () => void;
+  onClick: () => void | Promise<void>;
   onPhraseClick?: (phrase: AgentExamplePhrase) => void; // Optional handler when example phrase is clicked
   examplePhrase?: string; // Deprecated: Use examplePhrases instead
   examplePhrases?: AgentExamplePhrase[]; // Optional array of example phrases to display in carousel
@@ -61,7 +61,7 @@ export interface ActionConfig {
   dropdownActions?: Array<{
     id: string;
     label: string;
-    onClick: () => void;
+    onClick: () => void | Promise<void>;
     variant?: 'primary' | 'secondary' | 'outline';
     size?: 'sm' | 'md' | 'lg';
   }>;
@@ -98,6 +98,7 @@ export interface ListSidebarProps<T extends BaseListItem> {
   // Create action
   onCreateAction?: () => void;
   createButtonText?: string;
+  headerPrimaryActions?: React.ReactNode;
 
   // Additional header actions (like settings icon)
   headerActions?: React.ReactNode;

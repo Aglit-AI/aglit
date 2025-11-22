@@ -608,6 +608,37 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     };
   };
 
+  type CliStatusSnapshot = {
+    codex: { loggedIn: boolean; evidencePaths: string[] };
+    claude: { loggedIn: boolean; evidencePaths: string[] };
+    gemini: { loggedIn: boolean; evidencePaths: string[] };
+    qwen: { loggedIn: boolean; evidencePaths: string[] };
+  };
+
+  const CLI_STATUS_CACHE_TTL_MS = 30_000;
+  let cliStatusCache: { timestamp: number; snapshot: CliStatusSnapshot } | null = null;
+
+  const getCachedCliStatuses = (): CliStatusSnapshot => {
+    const now = Date.now();
+    if (cliStatusCache && now - cliStatusCache.timestamp < CLI_STATUS_CACHE_TTL_MS) {
+      return cliStatusCache.snapshot;
+    }
+
+    const snapshot: CliStatusSnapshot = {
+      codex: determineCodexLoginStatus(),
+      claude: determineClaudeCodeLoginStatus(),
+      gemini: determineGeminiLoginStatus(),
+      qwen: determineQwenLoginStatus(),
+    };
+
+    cliStatusCache = {
+      timestamp: now,
+      snapshot,
+    };
+
+    return snapshot;
+  };
+
   // Traffic light hover handler
   const trafficLightHoverHandler = async (req: Request, res: Response) => {
     try {
@@ -674,21 +705,18 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const getCliAuthStatusHandler = async (req: Request, res: Response) => {
     try {
-      const codexStatus = determineCodexLoginStatus();
-      const claudeStatus = determineClaudeCodeLoginStatus();
-      const geminiStatus = determineGeminiLoginStatus();
-      const qwenStatus = determineQwenLoginStatus();
+      const snapshot = getCachedCliStatuses();
 
       res.json({
         success: true,
-        codexLoggedIn: codexStatus.loggedIn,
-        claudeCodeLoggedIn: claudeStatus.loggedIn,
-        geminiCodeLoggedIn: geminiStatus.loggedIn,
-        qwenLoggedIn: qwenStatus.loggedIn,
-        codexEvidencePaths: codexStatus.evidencePaths,
-        claudeCodeEvidencePaths: claudeStatus.evidencePaths,
-        geminiCodeEvidencePaths: geminiStatus.evidencePaths,
-        qwenEvidencePaths: qwenStatus.evidencePaths,
+        codexLoggedIn: snapshot.codex.loggedIn,
+        claudeCodeLoggedIn: snapshot.claude.loggedIn,
+        geminiCodeLoggedIn: snapshot.gemini.loggedIn,
+        qwenLoggedIn: snapshot.qwen.loggedIn,
+        codexEvidencePaths: snapshot.codex.evidencePaths,
+        claudeCodeEvidencePaths: snapshot.claude.evidencePaths,
+        geminiCodeEvidencePaths: snapshot.gemini.evidencePaths,
+        qwenEvidencePaths: snapshot.qwen.evidencePaths,
       });
     } catch (error) {
       console.error('❌ [System] Failed to gather CLI authentication status:', error);

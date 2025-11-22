@@ -1,28 +1,44 @@
-import { useMemo, useState } from 'react';
+import { ReactNode, useMemo, useState } from 'react';
 
-import { Sparkles, Upload } from 'lucide-react';
+import { Sparkles, Trash2, Upload } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
 
 type PublishingView = 'public-chat' | 'local-agent';
 
+interface PublishAction {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  variant?: 'primary' | 'primary-light' | 'secondary';
+  icon?: ReactNode;
+}
+
 interface PublishOptionContent {
   title: string;
   description: string;
-  button: {
-    label: string;
-    onClick: () => void;
-    disabled?: boolean;
-  };
+  actions: PublishAction[];
   helperText?: string;
 }
 
 interface PublishingTabProps {
   onOpenPublishDialog: () => void;
+  onPublishLocalAgent: () => void;
+  onUnpublishLocalAgent: () => void;
+  localPublishLoading: boolean;
+  localUnpublishLoading: boolean;
+  canPublishLocal: boolean;
 }
 
-export function PublishingTab({ onOpenPublishDialog }: PublishingTabProps) {
+export function PublishingTab({
+  onOpenPublishDialog,
+  onPublishLocalAgent,
+  onUnpublishLocalAgent,
+  localPublishLoading,
+  localUnpublishLoading,
+  canPublishLocal,
+}: PublishingTabProps) {
   const [activeView, setActiveView] = useState<PublishingView>('public-chat');
 
   const options = useMemo<Record<PublishingView, PublishOptionContent>>(
@@ -31,24 +47,46 @@ export function PublishingTab({ onOpenPublishDialog }: PublishingTabProps) {
         title: 'Public Chat',
         description:
           'Publish chats online for anyone to use while your computer is online and the Aglit AI desktop app is running.',
-        button: {
-          label: 'Publish',
-          onClick: onOpenPublishDialog,
-        },
+        actions: [
+          {
+            label: 'Publish',
+            onClick: onOpenPublishDialog,
+            icon: <Sparkles className="h-4 w-4" />,
+          },
+        ],
       },
       'local-agent': {
         title: 'Local Agent',
         description:
-          'You can publish an agent, its containers, its browser config, and its tools for anyone to download and import locally.',
-        button: {
-          label: 'Publish',
-          onClick: () => {},
-          disabled: true,
-        },
-        helperText: 'Coming soon.',
+          'Publish an agent (and its related resources) as a downloadable zip so other users can import it locally.',
+        actions: [
+          {
+            label: localPublishLoading ? 'Publishing…' : 'Publish',
+            onClick: onPublishLocalAgent,
+            disabled: !canPublishLocal || localPublishLoading,
+            icon: <Upload className="h-4 w-4" />,
+          },
+          {
+            label: localUnpublishLoading ? 'Unpublishing…' : 'Unpublish',
+            onClick: onUnpublishLocalAgent,
+            disabled: !canPublishLocal || localUnpublishLoading,
+            variant: 'secondary',
+            icon: <Trash2 className="h-4 w-4" />,
+          },
+        ],
+        helperText: canPublishLocal
+          ? 'Share the generated download URL with collaborators who want to import the agent.'
+          : 'Select an editable agent to enable publishing.',
       },
     }),
-    [onOpenPublishDialog]
+    [
+      canPublishLocal,
+      localPublishLoading,
+      localUnpublishLoading,
+      onOpenPublishDialog,
+      onPublishLocalAgent,
+      onUnpublishLocalAgent,
+    ]
   );
 
   const activeOption = options[activeView];
@@ -104,14 +142,19 @@ export function PublishingTab({ onOpenPublishDialog }: PublishingTabProps) {
                   {activeOption.helperText}
                 </span>
               ) : null}
-              <GradientButton
-                variant="primary"
-                onClick={activeOption.button.onClick}
-                disabled={activeOption.button.disabled}
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>{activeOption.button.label}</span>
-              </GradientButton>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                {activeOption.actions.map(action => (
+                  <GradientButton
+                    key={action.label}
+                    variant={action.variant ?? 'primary'}
+                    onClick={action.disabled ? undefined : action.onClick}
+                    disabled={action.disabled}
+                  >
+                    {action.icon}
+                    <span>{action.label}</span>
+                  </GradientButton>
+                ))}
+              </div>
             </div>
           </div>
         </div>

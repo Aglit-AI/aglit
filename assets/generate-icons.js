@@ -38,16 +38,9 @@ function generatePngSizes() {
   for (const size of allSizes) {
     const outputFile = path.join(iconsDir, `icon-${size}x${size}.png`);
     try {
-      // For macOS icons, add white background and resize - let Apple handle the rounding
-      if (sizes.mac.includes(size)) {
-        // Create square icon with white background - Apple will apply rounded corners automatically
-        execSync(`sips -z ${size} ${size} "${sourceIcon}" --out "${outputFile}" --setProperty formatOptions normal --padToHeightWidth ${size} ${size} --padColor FFFFFF`, { stdio: 'inherit' });
-        console.log(`✅ Generated ${size}x${size} macOS icon (square with white background - Apple will round)`)
-      } else {
-        // For non-macOS, just resize normally
-        execSync(`sips -z ${size} ${size} "${sourceIcon}" --out "${outputFile}"`, { stdio: 'inherit' });
-        console.log(`✅ Generated ${size}x${size} icon`);
-      }
+      // Resize icon while preserving transparency
+      execSync(`sips -z ${size} ${size} "${sourceIcon}" --out "${outputFile}"`, { stdio: 'inherit' });
+      console.log(`✅ Generated ${size}x${size} icon with transparency`);
     } catch (error) {
       console.error(`❌ Failed to generate ${size}x${size} icon:`, error.message);
     }

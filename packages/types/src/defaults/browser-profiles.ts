@@ -1,3 +1,5 @@
+import generatedBrowserProfiles from './generated/browser-profiles.generated.json';
+
 export const DEFAULT_BROWSER_PROFILE_IDS = {
   LOCALHOST: 'browser-profile-localhost',
   AGLIT_DEV_LOCALHOST: 'browser-profile-aglit-dev-localhost',
@@ -44,6 +46,12 @@ export interface ManagedBrowserProfileDefinition {
   version: number;
   settings: BrowserProfileSettingsDefinition;
 }
+
+const GENERATED_BROWSER_PROFILES: ManagedBrowserProfileDefinition[] = Array.isArray(
+  generatedBrowserProfiles
+)
+  ? (generatedBrowserProfiles as ManagedBrowserProfileDefinition[])
+  : [];
 
 export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefinition> = [
   {

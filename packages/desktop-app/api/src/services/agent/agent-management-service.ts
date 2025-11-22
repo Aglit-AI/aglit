@@ -7,6 +7,7 @@ import type { ToolId } from '@aglit-ai/types';
 import {
   AgentAsset,
   AgentConfig,
+  AgentExamplePhrase,
   AgentToolContext,
   AgentVersion,
   AgentVersionDelta,
@@ -248,6 +249,7 @@ export class AgentManagementService {
       `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );
     await this.loadVersionsFromDisk();
+    await this.purgeSystemAgentVersionsFromHistory();
     if (process.env.AGLIT_SKIP_DEFAULT_AGENT_VERSIONS !== '1') {
       if (this.agentVersions.size === 0) {
         await this.initializeDefaultAgentVersions().catch(err =>
@@ -269,6 +271,9 @@ export class AgentManagementService {
 
     for (const agent of DefaultAgentService.getAllAgents()) {
       if (!agent.id) {
+        continue;
+      }
+      if (this.isSystemAgent(agent)) {
         continue;
       }
 
@@ -354,12 +359,17 @@ export class AgentManagementService {
       this.userCreatedAgents.clear();
       const sanitizedAgents: AgentConfig[] = [];
 
+      let skippedSystemAgents = 0;
       agentsArray.forEach(agent => {
         const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
           assets: this.normalizeAgentAssets(agent.assets),
         };
+        if (this.isSystemAgent(agentWithContext) || this.isSystemAgentId(agentWithContext.id)) {
+          skippedSystemAgents += 1;
+          return;
+        }
         this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
         sanitizedAgents.push(agentWithContext);
       });
@@ -368,6 +378,13 @@ export class AgentManagementService {
         `✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from storage`
       );
       verboseLog(`✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`);
+
+      if (skippedSystemAgents > 0) {
+        verboseLog(
+          `⚠️ [AgentManagement] Ignored ${skippedSystemAgents} persisted system agent override(s)`
+        );
+        await this.saveAgentsToDisk();
+      }
 
       await this.storageManager.delete('agents', 'deleted-defaults').catch(() => {
         /* Backwards compatibility cleanup */
@@ -380,11 +397,13 @@ export class AgentManagementService {
   private async saveAgentsToDisk(): Promise<void> {
     try {
       // Convert Map to array for storage
-      const agentsArray = Array.from(this.userCreatedAgents.values()).map(agent => ({
-        ...agent,
-        toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-        assets: this.normalizeAgentAssets(agent.assets),
-      }));
+      const agentsArray = Array.from(this.userCreatedAgents.values())
+        .filter(agent => !this.isSystemAgent(agent) && !this.isSystemAgentId(agent.id))
+        .map(agent => ({
+          ...agent,
+          toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
+          assets: this.normalizeAgentAssets(agent.assets),
+        }));
 
       // Save to storage
       await this.storageManager.put('agents', 'list', agentsArray);
@@ -524,6 +543,9 @@ export class AgentManagementService {
   }
 
   private async addAgentVersion(agentId: string, version: AgentVersion): Promise<void> {
+    if (this.isSystemAgent(version)) {
+      return;
+    }
     let versionHistory = this.agentVersions.get(agentId);
 
     if (!versionHistory) {
@@ -651,6 +673,9 @@ export class AgentManagementService {
   private async initializeDefaultAgentVersions(): Promise<void> {
     // Initialize version history for each default agent if not already exists
     DefaultAgentService.getAllAgents().forEach(agent => {
+      if (this.isSystemAgent(agent)) {
+        return;
+      }
       if (!this.agentVersions.has(agent.id)) {
         const initialVersion: AgentVersion = {
           version: 1,
@@ -682,6 +707,14 @@ export class AgentManagementService {
 
   private isSystemAgent(agent: AgentConfig | null | undefined): boolean {
     return !!agent?.categories?.includes?.('System');
+  }
+
+  private isSystemAgentId(agentId: string): boolean {
+    const defaultAgent = this.getDefaultAgent(agentId);
+    if (defaultAgent) {
+      return this.isSystemAgent(defaultAgent);
+    }
+    return agentId === ROOT_AGENT_ID;
   }
 
   /**
@@ -902,37 +935,203 @@ export class AgentManagementService {
   private async hydrateRootAgentTools(agent: AgentConfig): Promise<AgentConfig> {
     const agentWithProvider = await this.ensureAgentProvider(agent);
     const agentWithDefaults = await this.applySystemModel(agentWithProvider);
-    if (agentWithDefaults.id !== ROOT_AGENT_ID) {
-      return agentWithDefaults;
+    const agentWithExampleTags = this.applyRootAgentExampleTagFallbacks(agentWithDefaults);
+    if (agentWithExampleTags.id !== ROOT_AGENT_ID) {
+      return agentWithExampleTags;
     }
 
     const provider = this.toolsProviderService;
     if (!provider) {
-      return agentWithDefaults;
+      return agentWithExampleTags;
     }
 
     try {
       const tools = await provider.getAllProviderTools();
       if (!Array.isArray(tools) || tools.length === 0) {
-        return agentWithDefaults;
+        return agentWithExampleTags;
       }
 
       const toolIds = Array.from(new Set(tools.map(tool => tool.id as ToolId))).sort();
-      const existing = Array.isArray(agentWithProvider.toolIds) ? agentWithProvider.toolIds : [];
+      const existing = Array.isArray(agentWithExampleTags.toolIds)
+        ? agentWithExampleTags.toolIds
+        : [];
       const unchanged =
         existing.length === toolIds.length && existing.every((id, index) => id === toolIds[index]);
 
       if (unchanged) {
-        return agentWithDefaults;
+        return agentWithExampleTags;
       }
 
       return {
-        ...agentWithDefaults,
+        ...agentWithExampleTags,
         toolIds,
       };
     } catch (error) {
       console.warn('[AgentManagement] Failed to hydrate root-agent tool list:', error);
-      return agentWithDefaults;
+      return agentWithExampleTags;
+    }
+  }
+
+  private applyRootAgentExampleTagFallbacks(agent: AgentConfig): AgentConfig {
+    if (!agent || agent.id !== ROOT_AGENT_ID) {
+      return agent;
+    }
+
+    const examplePhrases = Array.isArray(agent.examplePhrases)
+      ? (agent.examplePhrases as Array<string | AgentExamplePhrase | null | undefined>)
+      : [];
+    if (examplePhrases.length === 0) {
+      return agent;
+    }
+
+    const defaultAgent = this.getDefaultAgent(ROOT_AGENT_ID);
+    const defaultPhrases = Array.isArray(defaultAgent?.examplePhrases)
+      ? (defaultAgent?.examplePhrases as Array<string | AgentExamplePhrase | null | undefined>)
+      : [];
+    if (defaultPhrases.length === 0) {
+      return agent;
+    }
+
+    const normalizePhrase = (value: unknown): string => {
+      if (typeof value !== 'string') {
+        return '';
+      }
+      return value.trim().toLowerCase();
+    };
+
+    const normalizeTags = (value: unknown): string[] => {
+      if (!Array.isArray(value)) {
+        return [];
+      }
+      return value
+        .map(tag => (typeof tag === 'string' ? tag.trim() : ''))
+        .filter(tag => Boolean(tag));
+    };
+
+    const resolvePhraseText = (entry: unknown): string => {
+      if (typeof entry === 'string') {
+        return entry.trim();
+      }
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        typeof (entry as AgentExamplePhrase).phrase === 'string'
+      ) {
+        return (entry as AgentExamplePhrase).phrase.trim();
+      }
+      return '';
+    };
+
+    const fallbackTags = new Map<string, string[]>();
+    defaultPhrases.forEach(phrase => {
+      const text = resolvePhraseText(phrase);
+      const key = normalizePhrase(text);
+      if (!key) {
+        return;
+      }
+      const tags = normalizeTags((phrase as AgentExamplePhrase)?.tags);
+      if (tags.length === 0) {
+        return;
+      }
+      fallbackTags.set(key, tags);
+    });
+
+    if (fallbackTags.size === 0) {
+      return agent;
+    }
+
+    const patchedPhrases: AgentExamplePhrase[] = [];
+    const seenPhrases = new Set<string>();
+
+    examplePhrases.forEach(phrase => {
+      if (typeof phrase === 'string') {
+        const normalizedPhrase = phrase.trim();
+        if (!normalizedPhrase) {
+          return;
+        }
+        const key = normalizePhrase(normalizedPhrase);
+        seenPhrases.add(key);
+        const tags = fallbackTags.get(key);
+        patchedPhrases.push(
+          tags && tags.length > 0
+            ? { phrase: normalizedPhrase, tags: [...tags] }
+            : { phrase: normalizedPhrase }
+        );
+        return;
+      }
+
+      if (!phrase || typeof phrase !== 'object') {
+        return;
+      }
+
+      const phraseValue = (phrase as AgentExamplePhrase).phrase;
+      const phraseText = typeof phraseValue === 'string' ? phraseValue.trim() : '';
+      if (!phraseText) {
+        return;
+      }
+
+      const key = normalizePhrase(phraseText);
+      seenPhrases.add(key);
+      const existingTags = normalizeTags((phrase as AgentExamplePhrase)?.tags);
+      if (existingTags.length > 0) {
+        patchedPhrases.push({
+          phrase: phraseText,
+          tags: existingTags,
+        });
+        return;
+      }
+
+      const tags = fallbackTags.get(key);
+      patchedPhrases.push(
+        tags && tags.length > 0
+          ? {
+              ...phrase,
+              phrase: phraseText,
+              tags: [...tags],
+            }
+          : {
+              ...phrase,
+              phrase: phraseText,
+            }
+      );
+    });
+
+    defaultPhrases.forEach(entry => {
+      const text = resolvePhraseText(entry);
+      const key = normalizePhrase(text);
+      if (!key || seenPhrases.has(key)) {
+        return;
+      }
+      const tags = normalizeTags((entry as AgentExamplePhrase)?.tags);
+      patchedPhrases.push(
+        tags && tags.length > 0 ? { phrase: text, tags: [...tags] } : { phrase: text }
+      );
+      seenPhrases.add(key);
+    });
+
+    return { ...agent, examplePhrases: patchedPhrases };
+  }
+
+  private async purgeSystemAgentVersionsFromHistory(): Promise<void> {
+    let removed = false;
+    for (const [agentId, history] of this.agentVersions.entries()) {
+      if (!history || history.versions.length === 0) {
+        continue;
+      }
+      const latestVersion =
+        history.versions[history.versions.length - 1] ?? DefaultAgentService.getAgentById(agentId);
+      if (this.isSystemAgent(latestVersion) || this.isSystemAgentId(agentId)) {
+        this.agentVersions.delete(agentId);
+        removed = true;
+      }
+    }
+
+    if (removed) {
+      try {
+        await this.saveVersionsToDisk();
+      } catch (error) {
+        console.warn('[AgentManagement] Failed to persist version history purge:', error);
+      }
     }
   }
 

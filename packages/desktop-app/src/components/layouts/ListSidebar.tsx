@@ -123,6 +123,7 @@ export function ListSidebar<T extends BaseListItem>({
 
   onCreateAction,
   createButtonText = 'Create',
+  headerPrimaryActions,
 
   headerActions,
 
@@ -238,11 +239,13 @@ export function ListSidebar<T extends BaseListItem>({
             </div>
             {headerActions}
           </div>
-          {onCreateAction && (
-            <GradientButton onClick={onCreateAction} variant="primary-light">
-              <Plus size={16} /> {createButtonText}
+          {headerPrimaryActions ? (
+            headerPrimaryActions
+          ) : onCreateAction ? (
+            <GradientButton onClick={onCreateAction} variant="primary-light" size="sm">
+              <Plus size={14} /> {createButtonText}
             </GradientButton>
-          )}
+          ) : null}
         </div>
 
         {/* Description Row - Full Width */}
