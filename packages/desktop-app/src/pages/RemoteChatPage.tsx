@@ -1059,11 +1059,11 @@ export function RemoteChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
+    <div className="remote-chat-page safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
-        <main className="flex flex-1 min-h-0 flex-col overflow-hidden">
+        <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
           <SessionDialog
             isOpen={true}
             onClose={() => {
@@ -1083,7 +1083,7 @@ export function RemoteChatPage() {
             agentConfigOverride={agent}
             useOverlayChrome={false}
             useCardChrome={false}
-            containerClassName="flex flex-1 min-h-0 bg-transparent"
+            containerClassName="flex flex-1 min-h-0 max-h-full bg-transparent"
             layout="public"
             showInlineLiveStreamDock={true}
             allowAgentNavigation={false}

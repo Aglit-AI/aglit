@@ -10,7 +10,7 @@ const isDevelopment = import.meta.env.DEV;
 export function useWhyDidYouUpdate(name: string, props: Record<string, any>) {
   if (!isDevelopment) return;
 
-  const previousProps = useRef<Record<string, any>>();
+  const previousProps = useRef<Record<string, any>>(undefined);
 
   useEffect(() => {
     if (previousProps.current) {

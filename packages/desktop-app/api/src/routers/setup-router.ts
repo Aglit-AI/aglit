@@ -597,7 +597,7 @@ function ensureBootstrapScript(): string {
     pythonInstaller: resolveInstallerScript('install-python.js'),
     whisperInstaller: resolveInstallerScript('install-whisper.js'),
     piperInstaller: resolveInstallerScript('setup-python-deps.js'),
-    runtimeInstaller: resolveInstallerScript('install-runtime.js'),
+    runtimeInstaller: null,
   });
 
   try {

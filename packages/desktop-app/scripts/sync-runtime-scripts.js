@@ -100,7 +100,16 @@ function copyFile(source, target) {
 }
 
 function copyDirectory(source, target) {
-  fs.cpSync(source, target, { recursive: true, force: true, errorOnExist: false });
+  // Remove target directory if it exists to avoid symlink issues
+  if (fs.existsSync(target)) {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+  fs.cpSync(source, target, {
+    recursive: true,
+    force: true,
+    errorOnExist: false,
+    dereference: false,
+  });
 }
 
 function main() {

@@ -141,6 +141,17 @@ html {
   min-height: 100dvh;
 }
 
+/* Remote chat must always stay within the viewport so the header/streams/footer remain visible */
+.remote-chat-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
 /* Apply safe area padding to content inside safe-area containers */
 .safe-area-inset-top {
   padding-top: env(safe-area-inset-top);

@@ -1,25 +1,39 @@
 import react from '@vitejs/plugin-react-swc';
 import { defineConfig, loadEnv } from 'vite';
 import path from 'path';
+import * as fs from 'fs';
+import * as dotenv from 'dotenv';
 
 const reactPath = path.resolve(__dirname, 'node_modules/react');
 const reactDomPath = path.resolve(__dirname, 'node_modules/react-dom');
 
+const loadMonorepoEnv = (mode: string): Record<string, string> => {
+  const envFileName = mode === 'production' ? 'production.env' : 'development.env';
+  const envFilePath = path.resolve(__dirname, '..', '..', envFileName);
+
+  if (!fs.existsSync(envFilePath)) {
+    console.warn(`⚠️  No ${envFileName} found at ${envFilePath}. Falling back to defaults.`);
+    return {};
+  }
+
+  const parsed = dotenv.parse(fs.readFileSync(envFilePath));
+  for (const [key, value] of Object.entries(parsed)) {
+    process.env[key] = value;
+  }
+  return parsed;
+};
+
 export default defineConfig(({ mode }) => {
   // Load env file based on mode
-  const env = loadEnv(mode, process.cwd(), '');
+  const monorepoEnv = loadMonorepoEnv(mode);
+  const baseEnv = loadEnv(mode, process.cwd(), '');
+  const env = { ...baseEnv, ...monorepoEnv };
 
   // Use bundled env vars for production builds
   const isBundledBuild = mode === 'production';
-  const serverPort = isBundledBuild
-    ? env.SERVER_PORT_BUNDLED || env.SERVER_PORT || '49217'
-    : env.SERVER_PORT || '49117';
-  const apiBaseUrl = isBundledBuild
-    ? env.VITE_API_BASE_URL_BUNDLED || `http://localhost:${serverPort}`
-    : env.VITE_API_BASE_URL || `http://localhost:${serverPort}`;
-  const desktopPort = isBundledBuild
-    ? env.VITE_DESKTOP_APP_PORT_BUNDLED || '5274'
-    : env.VITE_DESKTOP_APP_PORT || '5174';
+  const serverPort = env.SERVER_PORT || '49117';
+  const apiBaseUrl = env.VITE_API_BASE_URL || `http://localhost:${serverPort}`;
+  const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);

@@ -679,12 +679,38 @@ import {
   waitForSessionCompletion,
 } from '../api/src/services/session/session-orchestrator-service';
 
+const resolveEnvPreset = (): 'development' | 'production' => {
+  if (process.env.NODE_ENV === 'production') {
+    return 'production';
+  }
+  if (process.env.NODE_ENV === 'development') {
+    return 'development';
+  }
+
+  const execPath = process.execPath || process.argv[0] || '';
+  if (execPath.includes('.app/Contents/MacOS/')) {
+    return 'production';
+  }
+
+  return 'development';
+};
+
+const tryLoadEnvFile = (envPath: string) => {
+  try {
+    if (fs.existsSync(envPath)) {
+      dotenv.config({ path: envPath });
+    }
+  } catch (error) {
+    console.warn(`⚠️ [Env] Failed to load ${envPath}:`, error);
+  }
+};
+
 // Load environment variables from project root
 // Find project root by looking for package.json
 let currentDir = __dirname;
 let projectRoot = '';
 while (currentDir !== path.dirname(currentDir)) {
-  if (require('fs').existsSync(path.join(currentDir, 'package.json'))) {
+  if (fs.existsSync(path.join(currentDir, 'package.json'))) {
     const packageJson = require(path.join(currentDir, 'package.json'));
     if (packageJson.name === 'aglit-ai-monorepo') {
       projectRoot = currentDir;
@@ -694,21 +720,23 @@ while (currentDir !== path.dirname(currentDir)) {
   currentDir = path.dirname(currentDir);
 }
 
+const envPreset = resolveEnvPreset();
+const presetFileName = envPreset === 'production' ? 'production.env' : 'development.env';
+
 if (projectRoot) {
-  dotenv.config({ path: path.join(projectRoot, '.env') });
+  tryLoadEnvFile(path.join(projectRoot, '.env'));
+  tryLoadEnvFile(path.join(projectRoot, presetFileName));
 } else {
-  // Fallback to looking for .env in common locations
-  const possiblePaths = [
-    path.join(__dirname, '../../../../.env'),
-    path.join(__dirname, '../../../.env'),
-    path.join(process.cwd(), '.env'),
+  // Fallback to looking for env files in common locations
+  const possibleDirs = [
+    path.join(__dirname, '../../../../'),
+    path.join(__dirname, '../../../'),
+    process.cwd(),
   ];
 
-  for (const envPath of possiblePaths) {
-    if (require('fs').existsSync(envPath)) {
-      dotenv.config({ path: envPath });
-      break;
-    }
+  for (const dir of possibleDirs) {
+    tryLoadEnvFile(path.join(dir, '.env'));
+    tryLoadEnvFile(path.join(dir, presetFileName));
   }
 }
 
@@ -1245,7 +1273,7 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
   }
 }
 
-let runtimeEnsurePromise: Promise<boolean> | null = null;
+const runtimeEnsurePromise: Promise<boolean> | null = null;
 
 async function ensureRuntime(stage: 'electron' | 'node') {
   if (runtimeEnsurePromise) {
@@ -1257,37 +1285,7 @@ async function ensureRuntime(stage: 'electron' | 'node') {
     return;
   }
 
-  try {
-    const { ensureRuntime: installer } = require('../../../scripts/install-runtime.js') as {
-      ensureRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
-    };
-
-    if (typeof installer !== 'function') {
-      console.warn(`⚠️  Runtime installer export missing during ${stage} startup`);
-      return;
-    }
-
-    runtimeEnsurePromise = installer({
-      logPrefix: `[Runtime:${stage}]`,
-    });
-
-    const success = await runtimeEnsurePromise;
-
-    if (success) {
-      console.log(`✅ Runtime distribution ensured during ${stage} startup`);
-    } else {
-      console.warn(
-        `⚠️  Runtime distribution unavailable after ${stage} setup; may fall back to system paths or translocated paths.`
-      );
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️  Skipping runtime distribution setup during ${stage} startup:`,
-      error instanceof Error ? error.message : error
-    );
-  } finally {
-    runtimeEnsurePromise = null;
-  }
+  console.log(`✅ Runtime assets will be used from bundled resources`);
 }
 
 async function ensureProviderModules(stage: 'electron' | 'node') {

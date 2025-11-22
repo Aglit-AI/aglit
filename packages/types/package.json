@@ -5,7 +5,6 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "preinstall": "node ../../scripts/ensure-pnpm.js",
     "generate:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-tool-interface.js && node ../../scripts/sync-task-interface.js",
     "prebuild": "pnpm run generate:interfaces",
     "build": "tsc",

@@ -13,15 +13,7 @@ pnpm run dev
 
 ## Bundled Runtime Ports
 
-The packaged desktop build now reads bundled-specific port overrides from `.env` so it can run alongside the watch mode without collisions. By default each bundled port is offset by +100:
-
-- `SERVER_PORT_BUNDLED`
-- `VITE_API_PORT_BUNDLED`
-- `VITE_API_BASE_URL_BUNDLED`
-- `VITE_WEB_APP_PORT_BUNDLED`
-- `VITE_DESKTOP_APP_PORT_BUNDLED`
-
-Adjust these values if your local environment already uses the defaults.
+Environment defaults now live in `development.env` (watch mode) and `production.env` (bundled build, offset by +100 to avoid collisions). The Vite renderer build and the Electron main process automatically load the appropriate file, so update those when you need to change ports for either mode.
 
 Packaged builds also stage the MCP standalone server to `~/.aglit-ai/runtime/mcp-stdio-server.js` so the app can find it even when macOS translocates the `.app` bundle.
 
