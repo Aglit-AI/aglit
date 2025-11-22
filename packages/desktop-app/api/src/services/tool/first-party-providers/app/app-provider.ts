@@ -241,6 +241,22 @@ export class AppProvider implements FirstPartyToolProvider {
             ? metadata.windowTitle.trim()
             : normalizedBundleId || 'App Stream') ?? 'App Stream';
 
+      if (agentId && sessionId) {
+        await this.desktopService.ensureDesktopStreamStarted({
+          agentId,
+          sessionId,
+          streamId,
+          label: streamLabel,
+          streamType: 'app',
+          captureTarget: {
+            type: 'app',
+            bundleId: normalizedBundleId,
+            windowId: resolvedWindowId,
+            appName: streamLabel,
+          },
+        });
+      }
+
       const annotatedResult: CallToolResult = {
         ...result,
         _meta: metadata,
@@ -298,9 +314,9 @@ export class AppProvider implements FirstPartyToolProvider {
       metadata.windowId,
       metadata.windowIdentifier,
       metadata.windowSessionId,
-      (metadata.window && typeof metadata.window === 'object'
+      metadata.window && typeof metadata.window === 'object'
         ? (metadata.window as Record<string, unknown>).id
-        : undefined),
+        : undefined,
       args?.windowId,
     ];
 

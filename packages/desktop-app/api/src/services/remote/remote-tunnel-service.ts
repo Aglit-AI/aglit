@@ -1,4 +1,5 @@
 import { ChildProcess, spawn } from 'child_process';
+import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
@@ -117,12 +118,12 @@ export class RemoteTunnelService {
   private async adoptExistingProxy(): Promise<boolean> {
     try {
       if (!fs.existsSync(this.pidFilePath)) {
-        return false;
+        return this.adoptGatewayFromHealthCheck();
       }
       const raw = await fs.promises.readFile(this.pidFilePath, 'utf-8');
       const pid = Number.parseInt(raw, 10);
       if (!pid || Number.isNaN(pid)) {
-        return false;
+        return this.adoptGatewayFromHealthCheck();
       }
       process.kill(pid, 0);
       if (await this.isHelperVersionMismatch()) {
@@ -136,6 +137,7 @@ export class RemoteTunnelService {
         return false;
       }
       this.adoptedPid = pid;
+      await this.recordGatewayMetadata(pid);
       console.log(
         `♻️  [RemoteTunnelService] Reusing existing gateway proxy (PID ${pid}) on port ${this.publicPort}`
       );
@@ -145,7 +147,7 @@ export class RemoteTunnelService {
         await fs.promises.rm(this.pidFilePath, { force: true });
         await fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
       }
-      return false;
+      return this.adoptGatewayFromHealthCheck();
     }
   }
 
@@ -200,15 +202,7 @@ export class RemoteTunnelService {
       }
     });
 
-    if (child.pid) {
-      await fs.promises.writeFile(this.pidFilePath, String(child.pid), 'utf-8');
-      const meta = {
-        pid: child.pid,
-        helperPath: this.proxyEntryPath,
-        updatedAt: Date.now(),
-      };
-      await fs.promises.writeFile(this.pidMetaPath, JSON.stringify(meta), 'utf-8');
-    }
+    await this.recordGatewayMetadata(child.pid ?? null);
   }
 
   private resolveProxyEntryPath(): string | null {
@@ -265,5 +259,89 @@ export class RemoteTunnelService {
     } catch {
       return true;
     }
+  }
+
+  private async adoptGatewayFromHealthCheck(): Promise<boolean> {
+    const info = await this.fetchGatewayHealth();
+    if (!info) {
+      return false;
+    }
+
+    this.adoptedPid = info.pid ?? null;
+    await this.recordGatewayMetadata(info.pid ?? null);
+
+    if (info.pid) {
+      console.log(
+        `♻️  [RemoteTunnelService] Reusing existing gateway proxy (PID ${info.pid}) on port ${this.publicPort}`
+      );
+    } else {
+      console.warn(
+        `♻️  [RemoteTunnelService] Gateway proxy active on port ${this.publicPort}, but PID was unavailable`
+      );
+    }
+
+    return true;
+  }
+
+  private async fetchGatewayHealth(): Promise<{ pid: number | null } | null> {
+    return new Promise(resolve => {
+      const request = http.request(
+        {
+          host: '127.0.0.1',
+          port: this.publicPort,
+          path: '/health',
+          timeout: 500,
+          method: 'GET',
+        },
+        response => {
+          if (!response || response.statusCode === undefined || response.statusCode >= 400) {
+            response.resume();
+            resolve(null);
+            return;
+          }
+          const chunks: Buffer[] = [];
+          response.on('data', chunk => {
+            chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+          });
+          response.on('end', () => {
+            try {
+              const payloadRaw = Buffer.concat(chunks).toString('utf-8');
+              const payload = payloadRaw ? JSON.parse(payloadRaw) : null;
+              if (!payload || payload.server !== 'remote-access-gateway') {
+                resolve(null);
+                return;
+              }
+              const pidValue = Number.parseInt(String(payload.pid ?? ''), 10);
+              const pid = Number.isFinite(pidValue) ? pidValue : null;
+              resolve({ pid });
+            } catch {
+              resolve(null);
+            }
+          });
+        }
+      );
+      request.on('timeout', () => {
+        request.destroy();
+        resolve(null);
+      });
+      request.on('error', () => resolve(null));
+      request.end();
+    });
+  }
+
+  private async recordGatewayMetadata(pid: number | null): Promise<void> {
+    if (!pid) {
+      await fs.promises.rm(this.pidFilePath, { force: true }).catch(() => undefined);
+      await fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
+      return;
+    }
+
+    await fs.promises.writeFile(this.pidFilePath, String(pid), 'utf-8');
+    const meta = {
+      pid,
+      helperPath: this.proxyEntryPath,
+      updatedAt: Date.now(),
+    };
+    await fs.promises.writeFile(this.pidMetaPath, JSON.stringify(meta), 'utf-8');
   }
 }

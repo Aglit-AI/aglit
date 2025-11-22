@@ -885,7 +885,11 @@ ${toolsList}
       } catch {
         continue;
       }
-      if (!parsed || parsed.type !== 'file_stream_update') {
+      if (!parsed) {
+        continue;
+      }
+      const eventType = typeof parsed.type === 'string' ? parsed.type : '';
+      if (eventType !== 'file' && eventType !== 'file_stream_update') {
         continue;
       }
       const streamId = typeof parsed.streamId === 'string' ? parsed.streamId : null;

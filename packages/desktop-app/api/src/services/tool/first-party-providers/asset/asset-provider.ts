@@ -4,18 +4,18 @@
  */
 
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
+import { inject, singleton } from 'tsyringe';
 
-import { AgentManagementService } from '../../../agent/agent-management-service';
+import { BoundingBox, ImageAnnotator } from '../../../../utils/image-annotator';
 import {
-  findAssetInAgent,
-  getAssetCacheDirectory,
-  resolveAssetUri,
+    findAssetInAgent,
+    getAssetCacheDirectory,
+    resolveAssetUri,
 } from '../../../agent/agent-asset-service';
+import { AgentManagementService } from '../../../agent/agent-management-service';
 import { PdfConversionService } from '../../../asset/pdf-conversion-service';
-import { ImageAnnotator, BoundingBox } from '../../../../utils/image-annotator';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 
@@ -40,8 +40,8 @@ export class AssetProvider {
           'Create a visual citation from a PDF or document asset. Highlights specific regions on a page with bounding boxes. The annotated image will be displayed to the user, showing exactly where the cited content appears in the source document. Use this tool when you need to reference specific passages or sections and want to provide visual proof of the citation.',
         shortDescription: 'Create visual citation with highlights from asset',
         categories: ['Asset', 'Citation'],
-        providerId: '1p',
-        providerType: '1p',
+        providerId: 'p1',
+        providerType: 'p1',
         providerName: 'asset',
         requiresAuth: false,
         inputSchema: {
@@ -128,8 +128,8 @@ export class AssetProvider {
           'Highlight a region on a session asset using bounding box coordinates and attach explanatory text. Produces a live annotation stream card for reviewers.',
         shortDescription: 'Highlight evidence on a session asset',
         categories: ['Asset', 'Annotation'],
-        providerId: '1p',
-        providerType: '1p',
+        providerId: 'p1',
+        providerType: 'p1',
         providerName: 'asset',
         requiresAuth: false,
         inputSchema: {

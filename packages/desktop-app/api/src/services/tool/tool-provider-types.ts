@@ -58,6 +58,7 @@ export interface ToolExecutionParams {
 
 const NORMALIZED_PATTERN = /^[a-z0-9_]+$/;
 const PROVIDER_ID_PATTERN = /^[a-z0-9]+$/;
+const MAX_TOOL_ID_LENGTH = 50;
 
 const normalizeValue = (value: string): string => {
   const normalized = value
@@ -103,7 +104,7 @@ export const normalizeToolName = (name: string): string => normalizeValue(name);
  *
  * @param providerId - The provider identifier (e.g., 'browser', 'apple', 'google-workspace')
  * @param normalizedName - The normalized tool name
- * @param firstPartyProviderId - Optional: For first-party tools, the actual provider name (not '1p')
+ * @param firstPartyProviderId - Optional: For first-party tools, the actual provider name (not 'p1')
  */
 export const buildToolId = (
   providerId: string,
@@ -117,23 +118,33 @@ export const buildToolId = (
   const normalizedProvider = normalizeProviderId(providerId);
 
   // Detect provider type and use appropriate prefix
-  if (normalizedProvider === '1p') {
+  let toolId: string;
+  if (normalizedProvider === 'p1') {
     if (!firstPartyProviderId) {
       throw new Error(
         'First-party tools must include a provider ID (e.g., browser, apple, system)'
       );
     }
     const normalizedFirstPartyProvider = normalizeProviderId(firstPartyProviderId);
-    return `p1_${normalizedFirstPartyProvider}_${normalizedName}`;
+    toolId = `p1_${normalizedFirstPartyProvider}_${normalizedName}`;
   } else if (normalizedProvider === 'local') {
-    return `local_${normalizedName}`;
+    toolId = `local_${normalizedName}`;
   } else {
     // Third-party MCP tools: extract clean provider name from mcp__ prefix if present
     const cleanProvider = normalizedProvider.startsWith('mcp')
       ? normalizedProvider.substring(3)
       : normalizedProvider;
-    return `p3_${cleanProvider}_${normalizedName}`;
+    toolId = `p3_${cleanProvider}_${normalizedName}`;
   }
+
+  if (toolId.length > MAX_TOOL_ID_LENGTH) {
+    throw new Error(
+      `Tool ID "${toolId}" exceeds maximum length of ${MAX_TOOL_ID_LENGTH} characters. ` +
+        'Please choose a shorter provider or tool name.'
+    );
+  }
+
+  return toolId;
 };
 
 /**
@@ -141,13 +152,13 @@ export const buildToolId = (
  * Returns { prefix, providerId, toolName, originalId }
  *
  * For 1p tools:
- *   - providerId is always '1p' (the unified first-party provider)
+ *   - providerId is always 'p1' (the unified first-party provider)
  *   - originalId contains the actual provider name (apple, browser, system, etc.) for routing
  */
 export const parseToolId = (
   toolId: string
 ): {
-  prefix: '1p' | 'local' | '3p';
+  prefix: 'p1' | 'local' | 'p3';
   providerId: string;
   toolName: string;
   originalId: string;
@@ -163,8 +174,8 @@ export const parseToolId = (
     const actualProvider = parts[0]; // e.g., 'apple', 'browser', 'system'
     const toolName = parts.slice(1).join('_');
     return {
-      prefix: '1p',
-      providerId: '1p', // All first-party tools use the unified '1p' provider
+      prefix: 'p1',
+      providerId: 'p1', // All first-party tools use the unified 'p1' provider
       toolName,
       originalId: actualProvider, // Store actual provider name for routing within first-party service
     };
@@ -185,7 +196,7 @@ export const parseToolId = (
     const providerId = parts[0];
     const toolName = parts.slice(1).join('_');
     return {
-      prefix: '3p',
+      prefix: 'p3',
       providerId: `p3_${providerId}`,
       toolName,
       originalId: `p3_${providerId}`,

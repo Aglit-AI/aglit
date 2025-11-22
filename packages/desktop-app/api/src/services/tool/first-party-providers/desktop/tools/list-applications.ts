@@ -130,8 +130,8 @@ export class ListApplicationsTool extends BaseDesktopTool {
         {
           applications: installedApps,
           timestamp: new Date().toISOString(),
-        }
-        // metadata
+        },
+        metadata
       );
     } catch (error: any) {
       console.error('❌ [ListApplications] Error:', error);

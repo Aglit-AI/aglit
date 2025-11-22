@@ -8680,7 +8680,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const currentStream = state[streamId];
     if (currentStream?.media) {
       const refreshEvent = {
-        type: 'browser_stream_update' as const,
+        type: 'browser' as const,
         streamId,
         streamName: currentStream.title || streamLabel,
         timestamp,

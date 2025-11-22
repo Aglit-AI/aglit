@@ -390,23 +390,41 @@ const defaultInteractionForType = (type: SessionStreamType): StreamInteractionDe
   }
 };
 
+const VALID_STREAM_TYPES: SessionStreamType[] = [
+  'browser',
+  'desktop',
+  'app',
+  'terminal',
+  'file',
+  'image',
+  'video',
+];
+const VALID_STREAM_TYPE_SET = new Set<SessionStreamType>(VALID_STREAM_TYPES);
+
 const deriveStreamType = (
   eventType: string,
   fallback?: SessionStreamType
 ): SessionStreamType | undefined => {
-  // Simple stream types - event type matches stream type directly
-  const validStreamTypes: SessionStreamType[] = [
-    'browser',
-    'desktop',
-    'app',
-    'terminal',
-    'file',
-    'image',
-    'video',
-  ];
+  if (typeof eventType !== 'string') {
+    return fallback;
+  }
 
-  if (validStreamTypes.includes(eventType as SessionStreamType)) {
-    return eventType as SessionStreamType;
+  const normalized = eventType.trim().toLowerCase();
+  if (!normalized) {
+    return fallback;
+  }
+
+  if (VALID_STREAM_TYPE_SET.has(normalized as SessionStreamType)) {
+    return normalized as SessionStreamType;
+  }
+
+  // Handle granular event names like "browser_stream_update" / "file_stream_update"
+  const streamTokenIndex = normalized.indexOf('_stream_');
+  if (streamTokenIndex > 0) {
+    const candidate = normalized.slice(0, streamTokenIndex);
+    if (VALID_STREAM_TYPE_SET.has(candidate as SessionStreamType)) {
+      return candidate as SessionStreamType;
+    }
   }
 
   return fallback;
@@ -791,7 +809,9 @@ const buildMediaFromEvent = (
       );
     }
     const nextText =
-      addition && addition.length > 0 ? truncateTerminalText(addition) : previousText;
+      addition && addition.length > 0
+        ? truncateTerminalText(previousText + addition)
+        : previousText;
 
     if (rawStreamId && rawStreamId !== streamId && !mergedMetadata.rawStreamId) {
       mergedMetadata.rawStreamId = rawStreamId;

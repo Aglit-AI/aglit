@@ -93,29 +93,23 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
   const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
   const queueProcessingSessions = new Set<string>();
-  let cachedSystemModel: string | null | undefined;
 
   const getSystemDefaultModel = async (): Promise<string | null> => {
     if (!systemSettingsService) {
       return null;
     }
-    if (cachedSystemModel !== undefined) {
-      return cachedSystemModel;
-    }
     try {
       const settings = await systemSettingsService.getSettings();
-      cachedSystemModel =
-        typeof settings.model === 'string' && settings.model.trim().length > 0
-          ? settings.model.trim()
-          : null;
+      return typeof settings.model === 'string' && settings.model.trim().length > 0
+        ? settings.model.trim()
+        : null;
     } catch (error) {
       console.warn(
         '⚠️ [ProviderInvocationRouter] Failed to load system default model:',
         error instanceof Error ? error.message : error
       );
-      cachedSystemModel = null;
+      return null;
     }
-    return cachedSystemModel;
   };
 
   const broadcastQueueState = async (agentId: string, sessionId: string) => {
