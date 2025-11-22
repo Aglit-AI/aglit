@@ -7,11 +7,11 @@ import { getContactsDatabaseStats } from './contacts-sqlite';
  */
 export class GetContactsDatabaseTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_get_contacts_database';
+    return 'p1_apple_get_contacts_database';
   }
 
   get name(): string {
-    return '1p_apple_get_contacts_database';
+    return 'p1_apple_get_contacts_database';
   }
 
   get description(): string {
@@ -42,7 +42,7 @@ export class GetContactsDatabaseTool extends BaseAppleTool {
     return {
       type: 'object' as const,
       properties: {},
-      required: []
+      required: [],
     };
   }
 
@@ -53,7 +53,9 @@ export class GetContactsDatabaseTool extends BaseAppleTool {
       const stats = getContactsDatabaseStats();
 
       if (!stats) {
-        return this.formatErrorResult('Contacts database not found. The Contacts app may not be configured.');
+        return this.formatErrorResult(
+          'Contacts database not found. The Contacts app may not be configured.'
+        );
       }
 
       const sizeInMB = (stats.sizeInBytes / (1024 * 1024)).toFixed(2);

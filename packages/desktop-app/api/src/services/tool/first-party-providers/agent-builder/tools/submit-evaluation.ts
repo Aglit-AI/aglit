@@ -15,11 +15,11 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
   protected evaluationService?: any;
 
   get id(): string {
-    return '1p_agent_builder_submit_evaluation';
+    return 'p1_agent_builder_submit_evaluation';
   }
 
   get name(): string {
-    return '1p_agent_builder_submit_evaluation';
+    return 'p1_agent_builder_submit_evaluation';
   }
 
   get description(): string {

@@ -1226,7 +1226,7 @@ export function BrowserPage() {
         path: '/agents/root-agent/tools/execute',
         body: {
           params: {
-            name: '1p_browser_close_browser',
+            name: 'p1_browser_close_browser',
             arguments: {
               closeAll: true,
             },

@@ -79,10 +79,10 @@ export class GitHubProvider {
       console.log(`🐙 [GITHUB-PROVIDER] Executing tool: ${toolName}`);
 
       switch (toolName) {
-        case '1p_github_github_operations':
+        case 'p1_github_github_operations':
           return await this.githubOperationsTool.execute(args, context);
 
-        case '1p_github_github_create_pr_with_media':
+        case 'p1_github_github_create_pr_with_media':
           return await this.enhancedPRTool.execute(args, context);
 
         default:

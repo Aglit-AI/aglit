@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class OpenLocationTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_open_location';
+    return 'p1_apple_open_location';
   }
 
   get name(): string {
-    return '1p_apple_open_location';
+    return 'p1_apple_open_location';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class OpenLocationTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Maps";
+    return 'Maps';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -49,10 +49,10 @@ export class OpenLocationTool extends BaseAppleTool {
       properties: {
         location: {
           type: 'string',
-          description: 'Location to open in Maps (address, place name, or coordinates)'
-        }
+          description: 'Location to open in Maps (address, place name, or coordinates)',
+        },
       },
-      required: ['location']
+      required: ['location'],
     };
   }
 
@@ -83,7 +83,7 @@ export class OpenLocationTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
       };
 
       const result = await this.executeAppleScript(context);

@@ -25,11 +25,11 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_view_logs';
+    return 'p1_browser_view_logs';
   }
 
   get name(): string {
-    return '1p_browser_view_logs';
+    return 'p1_browser_view_logs';
   }
 
   get description(): string {
@@ -134,7 +134,7 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       resolvedSessionId = session?.sessionId;
       if (!resolvedSessionId) {
         throw new Error(
-          `No active browser session is available for console inspection (browserId "${browserId}"). Start a session with \`1p_browser_navigate\` first.`
+          `No active browser session is available for console inspection (browserId "${browserId}"). Start a session with \`p1_browser_navigate\` first.`
         );
       }
     } catch (error) {

@@ -22,11 +22,11 @@ export class TypeTool {
   constructor(_desktopService?: DesktopService) {}
 
   get name(): string {
-    return '1p_terminal_terminal_type';
+    return 'p1_terminal_terminal_type';
   }
 
   get id(): string {
-    return '1p_terminal_terminal_type';
+    return 'p1_terminal_terminal_type';
   }
 
   get description(): string {
@@ -167,7 +167,7 @@ Terminal-specific tips:
           outputSection = `\n\n**Command Output**\n\`\`\`\n${normalizedOutput}\n\`\`\``;
         } else {
           outputSection =
-            '\n\n_No output captured yet—check the terminal live stream or run `1p_terminal_view_terminal` for the latest buffer._';
+            '\n\n_No output captured yet—check the terminal live stream or run `p1_terminal_view_terminal` for the latest buffer._';
         }
       }
 

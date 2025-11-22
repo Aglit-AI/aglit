@@ -18,15 +18,15 @@ export class InstallAppTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_install_app';
+    return 'p1_desktop_install_app';
   }
 
   get name(): string {
-    return '1p_desktop_install_app';
+    return 'p1_desktop_install_app';
   }
 
   get description(): string {
-    return 'Install a macOS application from a DMG file or download URL. **IMPORTANT:** Only use this tool if the application is NOT already installed. First check if the app exists using `1p_desktop_list_applications`. This tool can: (1) Install from a local DMG file path, OR (2) Download a DMG from a URL and install it. Supports URLs (http/https), absolute paths, and paths with tilde (~) expansion. The tool mounts the DMG, copies the .app bundle to /Applications, and unmounts cleanly.';
+    return 'Install a macOS application from a DMG file or download URL. **IMPORTANT:** Only use this tool if the application is NOT already installed. First check if the app exists using `p1_desktop_list_applications`. This tool can: (1) Install from a local DMG file path, OR (2) Download a DMG from a URL and install it. Supports URLs (http/https), absolute paths, and paths with tilde (~) expansion. The tool mounts the DMG, copies the .app bundle to /Applications, and unmounts cleanly.';
   }
 
   get shortDescription(): string {

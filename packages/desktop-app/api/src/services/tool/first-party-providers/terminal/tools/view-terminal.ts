@@ -50,11 +50,11 @@ export class ViewTerminalTool {
     this.desktopService = desktopService;
   }
   get name(): string {
-    return '1p_terminal_view_terminal';
+    return 'p1_terminal_view_terminal';
   }
 
   get id(): string {
-    return '1p_terminal_view_terminal';
+    return 'p1_terminal_view_terminal';
   }
 
   get description(): string {

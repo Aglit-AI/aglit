@@ -1,6 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
-import { augmentResultWithTerminalHistory, buildTerminalHistoryPaths } from '../terminal-history-service';
+import {
+  augmentResultWithTerminalHistory,
+  buildTerminalHistoryPaths,
+} from '../terminal-history-service';
 import type { DesktopService } from '../../../../core/desktop-service';
 
 /**
@@ -12,11 +15,11 @@ export class TerminalSnapshotTool {
     void _desktopService;
   }
   get name(): string {
-    return '1p_terminal_terminal_snapshot';
+    return 'p1_terminal_terminal_snapshot';
   }
 
   get id(): string {
-    return '1p_terminal_terminal_snapshot';
+    return 'p1_terminal_terminal_snapshot';
   }
 
   get description(): string {
@@ -257,7 +260,11 @@ Please check the terminal service logs for more details.`,
 
       await terminalService.saveTerminalSnapshot(session, snapshotId, snapshotRecord);
 
-      const historyPaths = buildTerminalHistoryPaths(session.sessionId, session.terminalId, session.agentId);
+      const historyPaths = buildTerminalHistoryPaths(
+        session.sessionId,
+        session.terminalId,
+        session.agentId
+      );
       const storageNamespace = historyPaths.snapshotsDir;
 
       const content: any[] = [

@@ -28,7 +28,7 @@ export class CreateChatTool extends ChatInvocationTool {
   }
 
   get id(): string {
-    return '1p_system_create_chat';
+    return 'p1_system_create_chat';
   }
 
   get description(): string {
@@ -214,7 +214,7 @@ export class CreateChatTool extends ChatInvocationTool {
 
   private buildPrompt(initialText: string, attachments: ProcessedAttachment[]): string {
     const sections = [
-      'You are being invoked via `1p_system_create_chat`. Answer the request below using the embedded attachments as context.',
+      'You are being invoked via `p1_system_create_chat`. Answer the request below using the embedded attachments as context.',
       `User Request:\n${initialText.trim()}`,
     ];
 

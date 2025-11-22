@@ -120,13 +120,13 @@ setTimeout(() => {
 
     // Wait for tools list, then try calling a tool
     setTimeout(() => {
-      console.log('\n📤 Sending tools/call request (1p_desktop_list_applications)...\n');
+      console.log('\n📤 Sending tools/call request (p1_desktop_list_applications)...\n');
       const callToolRequest = {
         jsonrpc: '2.0',
         id: messageId++,
         method: 'tools/call',
         params: {
-          name: '1p_desktop_list_applications',
+          name: 'p1_desktop_list_applications',
           arguments: {},
         },
       };

@@ -17,11 +17,11 @@ export class ClickTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_click';
+    return 'p1_browser_click';
   }
 
   get name(): string {
-    return '1p_browser_click';
+    return 'p1_browser_click';
   }
 
   get description(): string {

@@ -16,11 +16,11 @@ export class StartRecordingTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_start_recording';
+    return 'p1_desktop_start_recording';
   }
 
   get name(): string {
-    return '1p_desktop_start_recording';
+    return 'p1_desktop_start_recording';
   }
 
   get description(): string {

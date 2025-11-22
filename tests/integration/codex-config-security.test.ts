@@ -40,7 +40,7 @@ describe('Codex provider security configuration', () => {
       name: 'Software Engineer Agent',
       shortDescription: 'Test agent',
       systemPrompt: 'Test prompt',
-      toolIds: ['1p_system_get_system_prompt'],
+      toolIds: ['p1_system_get_system_prompt'],
       categories: ['Test'],
     };
 

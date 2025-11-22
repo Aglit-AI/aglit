@@ -215,7 +215,7 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const ok = await runBrowserTool(res, sessionId, '1p_browser_click', {
+        const ok = await runBrowserTool(res, sessionId, 'p1_browser_click', {
           x,
           y,
         });
@@ -245,7 +245,7 @@ export function createLiveStreamInteractionRouter(
           args.timeout_ms = timeoutMs;
         }
 
-        const ok = await runBrowserTool(res, sessionId, '1p_browser_navigate', args);
+        const ok = await runBrowserTool(res, sessionId, 'p1_browser_navigate', args);
         if (ok) {
           return res.json({ success: true });
         }
@@ -269,7 +269,7 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const ok = await runBrowserTool(res, sessionId, '1p_browser_type', {
+        const ok = await runBrowserTool(res, sessionId, 'p1_browser_type', {
           text,
           pressEnter,
           specialKeys,
@@ -296,7 +296,7 @@ export function createLiveStreamInteractionRouter(
           return res.status(200).json({ success: true });
         }
 
-        const ok = await runBrowserTool(res, sessionId, '1p_browser_scroll', {
+        const ok = await runBrowserTool(res, sessionId, 'p1_browser_scroll', {
           deltaX,
           deltaY,
         });
@@ -318,7 +318,7 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const ok = await runBrowserTool(res, sessionId, '1p_browser_move_pointer', {
+        const ok = await runBrowserTool(res, sessionId, 'p1_browser_move_pointer', {
           x,
           y,
         });

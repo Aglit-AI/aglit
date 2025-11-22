@@ -13,11 +13,11 @@ export class AppStopRecordingTool extends DesktopStopRecordingTool {
   }
 
   get id(): string {
-    return '1p_app_stop_recording';
+    return 'p1_app_stop_recording';
   }
 
   get name(): string {
-    return '1p_app_stop_recording';
+    return 'p1_app_stop_recording';
   }
 
   get description(): string {

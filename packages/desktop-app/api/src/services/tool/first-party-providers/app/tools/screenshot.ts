@@ -11,11 +11,11 @@ export class AppScreenshotTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_app_screenshot';
+    return 'p1_app_screenshot';
   }
 
   get name(): string {
-    return '1p_app_screenshot';
+    return 'p1_app_screenshot';
   }
 
   get description(): string {

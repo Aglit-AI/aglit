@@ -24,7 +24,7 @@ class TestFirstPartyToolsProviderService implements ToolProviderAdapter {
 
   constructor(definitions: FirstPartyToolDefinition[]) {
     definitions.forEach(definition => {
-      const displayName = definition.id.replace(/^1p_/, '').replace(/_/g, ' ');
+      const displayName = definition.id.replace(/^p1_/, '').replace(/_/g, ' ');
       const tool: StubProviderTool = {
         id: definition.id,
         name: definition.id,
@@ -106,10 +106,10 @@ class EmptyToolProviderService implements ToolProviderAdapter {
   async getProviderDescriptors(): Promise<ProviderDescriptor[]> {
     return [
       {
-        id: this.providerType === 'local' ? 'local' : '3p_stub',
+        id: this.providerType === 'local' ? 'local' : 'p3_stub',
         displayName:
           this.providerType === 'local' ? 'Local Tools (stub)' : 'Third-Party Tools (stub)',
-        originalId: this.providerType === 'local' ? 'local' : '3p_stub',
+        originalId: this.providerType === 'local' ? 'local' : 'p3_stub',
         type: this.providerType,
         requiresAuth: false,
       },

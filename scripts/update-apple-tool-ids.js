@@ -21,8 +21,8 @@ function updateFile(filePath) {
   const idMatch = content.match(/get id\(\): string \{[\s\S]*?return '([^']+)';/);
   if (idMatch) {
     const currentId = idMatch[1];
-    if (!currentId.startsWith('1p_')) {
-      const newId = `1p_apple_${currentId}`;
+    if (!currentId.startsWith('p1_')) {
+      const newId = `p1_apple_${currentId}`;
       newContent = newContent.replace(`return '${currentId}';`, `return '${newId}';`);
       console.log(`  ID: ${currentId} -> ${newId}`);
       updated = true;
@@ -33,7 +33,7 @@ function updateFile(filePath) {
   const nameMatch = content.match(/get name\(\): string \{[\s\S]*?return '([^']+)';/);
   if (nameMatch && idMatch) {
     const currentId = idMatch[1];
-    const newId = currentId.startsWith('1p_') ? currentId : `1p_apple_${currentId}`;
+    const newId = currentId.startsWith('p1_') ? currentId : `p1_apple_${currentId}`;
     const currentName = nameMatch[1];
 
     // Replace name with the snake_case ID version
@@ -76,6 +76,6 @@ function walkDir(dir) {
   return count;
 }
 
-console.log('Updating Apple tool IDs to use 1p_apple_ prefix...\n');
+console.log('Updating Apple tool IDs to use p1_apple_ prefix...\n');
 const updated = walkDir(appleToolsPath);
 console.log(`\n✅ Updated ${updated} Apple tool files`);

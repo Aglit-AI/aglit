@@ -7,11 +7,11 @@ import { BaseMailTool } from './base-mail-tool';
  */
 export class ReadMessageTool extends BaseMailTool {
   get id(): string {
-    return '1p_apple_read_message';
+    return 'p1_apple_read_message';
   }
 
   get name(): string {
-    return '1p_apple_read_message';
+    return 'p1_apple_read_message';
   }
 
   get description(): string {
@@ -29,15 +29,16 @@ export class ReadMessageTool extends BaseMailTool {
         message_index: {
           type: 'number',
           description: 'Message index to read (1-based, required)',
-          minimum: 1
+          minimum: 1,
         },
         mailbox: {
           type: 'string',
-          description: 'Mailbox to read from. Can be an email address (e.g., "allen@aglit.ai"), account ID, or mailbox name (e.g., "INBOX", "[Gmail]/All Mail"). Use list_mailboxes to see all available mailboxes.',
-          default: 'INBOX'
-        }
+          description:
+            'Mailbox to read from. Can be an email address (e.g., "allen@aglit.ai"), account ID, or mailbox name (e.g., "INBOX", "[Gmail]/All Mail"). Use list_mailboxes to see all available mailboxes.',
+          default: 'INBOX',
+        },
       },
-      required: ['message_index']
+      required: ['message_index'],
     };
   }
 
@@ -53,7 +54,9 @@ export class ReadMessageTool extends BaseMailTool {
 
       const mailboxInfo = await this.resolveMailbox(mailbox);
       if (!mailboxInfo) {
-        return this.formatErrorResult(`Mailbox '${mailbox}' could not be found. Try 1p_apple_list_mailboxes to see available options.`);
+        return this.formatErrorResult(
+          `Mailbox '${mailbox}' could not be found. Try p1_apple_list_mailboxes to see available options.`
+        );
       }
 
       // Step 1: Query SQLite to get message metadata and ROWID
@@ -82,7 +85,9 @@ export class ReadMessageTool extends BaseMailTool {
       }>(query, [mailboxInfo.rowId, message_index - 1]);
 
       if (results.length === 0) {
-        return this.formatErrorResult(`Message index ${message_index} not found in ${mailboxInfo.friendlyPath}`);
+        return this.formatErrorResult(
+          `Message index ${message_index} not found in ${mailboxInfo.friendlyPath}`
+        );
       }
 
       const message = results[0];
@@ -103,13 +108,12 @@ export class ReadMessageTool extends BaseMailTool {
 
       return this.formatSuccessResult(
         `📧 **Message #${message_index}**\n\n` +
-        `**From:** ${message.sender}\n` +
-        `**Subject:** ${message.subject}\n` +
-        `**Date:** ${message.received}\n` +
-        `**Status:** ${message.status}\n\n` +
-        `**--- Content ---**\n${displayBody}`
+          `**From:** ${message.sender}\n` +
+          `**Subject:** ${message.subject}\n` +
+          `**Date:** ${message.received}\n` +
+          `**Status:** ${message.status}\n\n` +
+          `**--- Content ---**\n${displayBody}`
       );
-
     } catch (error: any) {
       console.error(`❌ [ReadMessageTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to read message');

@@ -29,11 +29,11 @@ export class ListApplicationsTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_list_applications';
+    return 'p1_desktop_list_applications';
   }
 
   get name(): string {
-    return '1p_desktop_list_applications';
+    return 'p1_desktop_list_applications';
   }
 
   get description(): string {
@@ -115,7 +115,7 @@ export class ListApplicationsTool extends BaseDesktopTool {
         '',
         ...trimmedMessage,
         '',
-        'Tip: use `1p_app_open` with a bundle ID to launch or focus one of these apps.',
+        'Tip: use `p1_app_open` with a bundle ID to launch or focus one of these apps.',
       ].join('\n');
 
       const metadata: Record<string, unknown> = {

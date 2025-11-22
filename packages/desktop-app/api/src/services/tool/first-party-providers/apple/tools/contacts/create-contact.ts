@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class CreateContactTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_create_contact';
+    return 'p1_apple_create_contact';
   }
 
   get name(): string {
-    return '1p_apple_create_contact';
+    return 'p1_apple_create_contact';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class CreateContactTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Contacts";
+    return 'Contacts';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -49,30 +49,30 @@ export class CreateContactTool extends BaseAppleTool {
       properties: {
         first_name: {
           type: 'string',
-          description: 'First name'
+          description: 'First name',
         },
         last_name: {
           type: 'string',
-          description: 'Last name'
+          description: 'Last name',
         },
         phone: {
           type: 'string',
-          description: 'Phone number'
+          description: 'Phone number',
         },
         email: {
           type: 'string',
-          description: 'Email address'
+          description: 'Email address',
         },
         company: {
           type: 'string',
-          description: 'Company name'
+          description: 'Company name',
         },
         notes: {
           type: 'string',
-          description: 'Additional notes'
-        }
+          description: 'Additional notes',
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -95,17 +95,25 @@ export class CreateContactTool extends BaseAppleTool {
           ${company ? `set organization of newPerson to "${this.escapeAppleScriptString(company)}"` : ''}
           ${notes ? `set note of newPerson to "${this.escapeAppleScriptString(notes)}"` : ''}
 
-          ${phone ? `
+          ${
+            phone
+              ? `
           set newPhone to make new phone at end of phones of newPerson
           set value of newPhone to "${this.escapeAppleScriptString(phone)}"
           set label of newPhone to "mobile"
-          ` : ''}
+          `
+              : ''
+          }
 
-          ${email ? `
+          ${
+            email
+              ? `
           set newEmail to make new email at end of emails of newPerson
           set value of newEmail to "${this.escapeAppleScriptString(email)}"
           set label of newEmail to "home"
-          ` : ''}
+          `
+              : ''
+          }
 
           save
 

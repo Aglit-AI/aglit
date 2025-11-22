@@ -8,9 +8,7 @@ import type {
   SessionConversation,
   Provider as SessionProvider,
 } from '@aglit-ai/types';
-import {
-  BUILDER_SHORTCUT_COPY
-} from '@aglit-ai/types/src/defaults/builder-copy';
+import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types/src/defaults/builder-copy';
 import {
   Code,
   Copy,
@@ -976,7 +974,7 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
     providerId.startsWith('mcp-3p:') ||
     providerId.startsWith('mcp:') ||
     providerId.includes('mcp-provider') ||
-    toolId.startsWith('3p_') ||
+    toolId.startsWith('p3_') ||
     toolId.includes('mcp__') ||
     categories.has('mcp') ||
     categories.has('mcps')

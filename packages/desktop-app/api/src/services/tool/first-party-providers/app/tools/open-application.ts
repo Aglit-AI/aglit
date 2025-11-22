@@ -14,11 +14,11 @@ const execFileAsync = promisify(execFile);
  */
 export class AppOpenApplicationTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_app_open';
+    return 'p1_app_open';
   }
 
   get name(): string {
-    return '1p_app_open';
+    return 'p1_app_open';
   }
 
   get description(): string {
@@ -229,7 +229,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     if (!launchConfirmed) {
       const warningMessage = [
         `⚠️ Attempted to open ${resolvedAppName || resolvedBundleId || identifier}, but macOS did not report the process as running.`,
-        'Confirm that the application is installed and accessible, then try again. You can also run `1p_desktop_list_applications` to inspect active processes.',
+        'Confirm that the application is installed and accessible, then try again. You can also run `p1_desktop_list_applications` to inspect active processes.',
       ]
         .concat(automationMessage ? [`Automation note: ${automationMessage}`] : [])
         .join('\n\n');

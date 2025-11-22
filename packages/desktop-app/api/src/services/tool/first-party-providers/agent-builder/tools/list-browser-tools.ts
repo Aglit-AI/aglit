@@ -20,11 +20,11 @@ type BrowserToolSummary = {
  */
 export class ListBrowserToolsTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_list_browser_tools';
+    return 'p1_agent_builder_list_browser_tools';
   }
 
   get name(): string {
-    return '1p_agent_builder_list_browser_tools';
+    return 'p1_agent_builder_list_browser_tools';
   }
 
   get description(): string {

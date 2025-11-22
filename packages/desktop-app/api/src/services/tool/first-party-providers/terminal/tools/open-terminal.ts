@@ -13,11 +13,11 @@ export class OpenTerminalTool {
     @inject('SessionManager') private sessionManager: SessionManager
   ) {}
   get name(): string {
-    return '1p_terminal_open_terminal';
+    return 'p1_terminal_open_terminal';
   }
 
   get id(): string {
-    return '1p_terminal_open_terminal';
+    return 'p1_terminal_open_terminal';
   }
 
   get description(): string {
@@ -39,8 +39,7 @@ export class OpenTerminalTool {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {
-      },
+      properties: {},
       required: [],
     };
   }

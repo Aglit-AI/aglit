@@ -1,17 +1,20 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../../base-apple-tool';
-import { runEventKitCreateReminder, EventKitCreateReminderOptions } from '../calendar/eventkit-bridge';
+import {
+  runEventKitCreateReminder,
+  EventKitCreateReminderOptions,
+} from '../calendar/eventkit-bridge';
 
 /**
  * EventKit-based reminder creation tool (much faster than AppleScript)
  */
 export class CreateReminderTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_create_reminder';
+    return 'p1_apple_create_reminder';
   }
 
   get name(): string {
-    return '1p_apple_create_reminder';
+    return 'p1_apple_create_reminder';
   }
 
   get description(): string {
@@ -50,31 +53,34 @@ export class CreateReminderTool extends BaseAppleTool {
       properties: {
         title: {
           type: 'string',
-          description: 'The title of the reminder'
+          description: 'The title of the reminder',
         },
         listName: {
           type: 'string',
-          description: 'The name of the reminder list (optional, uses default list if not specified)'
+          description:
+            'The name of the reminder list (optional, uses default list if not specified)',
         },
         dueDate: {
           type: 'string',
-          description: 'Due date in ISO 8601 format (e.g., "2024-12-31T14:00:00"). Optional.'
+          description: 'Due date in ISO 8601 format (e.g., "2024-12-31T14:00:00"). Optional.',
         },
         notes: {
           type: 'string',
-          description: 'Additional notes for the reminder (optional)'
+          description: 'Additional notes for the reminder (optional)',
         },
         priority: {
           type: 'number',
           enum: [0, 1, 5, 9],
-          description: 'Priority level: 0 = None, 1 = High, 5 = Medium, 9 = Low (optional, defaults to 0)'
+          description:
+            'Priority level: 0 = None, 1 = High, 5 = Medium, 9 = Low (optional, defaults to 0)',
         },
         alarmMinutes: {
           type: 'number',
-          description: 'Number of minutes before due date to trigger alarm (optional, requires dueDate)'
-        }
+          description:
+            'Number of minutes before due date to trigger alarm (optional, requires dueDate)',
+        },
       },
-      required: ['title']
+      required: ['title'],
     };
   }
 
@@ -122,7 +128,9 @@ export class CreateReminderTool extends BaseAppleTool {
           throw new Error('Invalid date');
         }
       } catch (error) {
-        throw new Error('dueDate must be a valid ISO 8601 date string (e.g., "2024-12-31T14:00:00")');
+        throw new Error(
+          'dueDate must be a valid ISO 8601 date string (e.g., "2024-12-31T14:00:00")'
+        );
       }
     }
   }
@@ -143,7 +151,7 @@ export class CreateReminderTool extends BaseAppleTool {
         dueDate: args.dueDate,
         notes: args.notes || '',
         priority: args.priority,
-        alarmMinutes: args.alarmMinutes
+        alarmMinutes: args.alarmMinutes,
       };
 
       const startTime = Date.now();
@@ -152,14 +160,11 @@ export class CreateReminderTool extends BaseAppleTool {
 
       if (result.error) {
         console.error(`❌ [CreateReminder] Failed:`, result.error);
-        return this.formatErrorResult(
-          result.error,
-          {
-            title: args.title,
-            listName: args.listName,
-            executionTime
-          }
-        );
+        return this.formatErrorResult(result.error, {
+          title: args.title,
+          listName: args.listName,
+          executionTime,
+        });
       }
 
       if (!result.data) {
@@ -175,7 +180,7 @@ export class CreateReminderTool extends BaseAppleTool {
         0: 'None',
         1: 'High',
         5: 'Medium',
-        9: 'Low'
+        9: 'Low',
       };
       const priorityDisplay = priorityMap[reminder.priority] || 'None';
 
@@ -199,9 +204,8 @@ export class CreateReminderTool extends BaseAppleTool {
       return this.formatSuccessResult(summary, {
         reminder,
         list_used,
-        executionTime
+        executionTime,
       });
-
     } catch (error: any) {
       console.error('❌ [CreateReminder] Execution failed:', error);
       return this.formatErrorResult(

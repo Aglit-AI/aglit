@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class SendEmailTool extends BaseMailTool {
   get id(): string {
-    return '1p_apple_send_email';
+    return 'p1_apple_send_email';
   }
 
   get name(): string {
-    return '1p_apple_send_email';
+    return 'p1_apple_send_email';
   }
 
   get description(): string {
@@ -33,26 +33,26 @@ export class SendEmailTool extends BaseMailTool {
       properties: {
         to: {
           type: 'string',
-          description: 'Recipient email address (required)'
+          description: 'Recipient email address (required)',
         },
         cc: {
           type: 'string',
-          description: 'CC email addresses separated by commas (optional)'
+          description: 'CC email addresses separated by commas (optional)',
         },
         bcc: {
           type: 'string',
-          description: 'BCC email addresses separated by commas (optional)'
+          description: 'BCC email addresses separated by commas (optional)',
         },
         subject: {
           type: 'string',
-          description: 'Email subject (required)'
+          description: 'Email subject (required)',
         },
         body: {
           type: 'string',
-          description: 'Email body content (required)'
-        }
+          description: 'Email body content (required)',
+        },
       },
-      required: ['to', 'subject', 'body']
+      required: ['to', 'subject', 'body'],
     };
   }
 
@@ -86,7 +86,7 @@ export class SendEmailTool extends BaseMailTool {
       const context: AppleScriptContext = {
         script,
         returnType: 'string',
-        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+        timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
       };
 
       const result = await this.executeAppleScript(context);
@@ -95,8 +95,9 @@ export class SendEmailTool extends BaseMailTool {
         return this.formatErrorResult(result.error || 'Failed to send email');
       }
 
-      return this.formatSuccessResult(`📧 **Email Sent Successfully**\n\n${result.output}\n\n**Subject:** ${subject}`);
-
+      return this.formatSuccessResult(
+        `📧 **Email Sent Successfully**\n\n${result.output}\n\n**Subject:** ${subject}`
+      );
     } catch (error: any) {
       console.error(`❌ [SendEmailTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to send email');

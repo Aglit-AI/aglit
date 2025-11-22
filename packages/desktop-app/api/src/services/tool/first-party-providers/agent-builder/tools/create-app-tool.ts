@@ -29,11 +29,11 @@ type WriteToolResult = {
  */
 export class CreateAppToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_create_app_tool';
+    return 'p1_agent_builder_create_app_tool';
   }
 
   get name(): string {
-    return '1p_agent_builder_create_app_tool';
+    return 'p1_agent_builder_create_app_tool';
   }
 
   get description(): string {
@@ -115,7 +115,7 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
               tool: {
                 type: 'string',
                 description:
-                  'Tool ID (e.g., "1p_app_click", "1p_app_type", "1p_apple_execute_applescript")',
+                  'Tool ID (e.g., "p1_app_click", "p1_app_type", "p1_apple_execute_applescript")',
               },
               arguments: {
                 type: 'object',
@@ -367,8 +367,8 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
         'Each action receives (inputs, history). Reference previous results via history[index].output.*',
         'Use {{input.paramName}} to reference tool input parameters',
         'Use {{history[0].output.fieldName}} to reference previous action outputs',
-        'Desktop tools: 1p_app_click, 1p_app_type, 1p_app_scroll, 1p_desktop_drag',
-        'AppleScript: 1p_apple_execute_applescript for direct app control',
+        'Desktop tools: p1_app_click, p1_app_type, p1_app_scroll, p1_desktop_drag',
+        'AppleScript: p1_apple_execute_applescript for direct app control',
       ],
     };
 

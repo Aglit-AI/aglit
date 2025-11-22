@@ -382,10 +382,10 @@ const resolveToolId = (execution: ToolExecutionRecord): string => {
 };
 
 const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean =>
-  resolveToolId(execution).includes('1p_browser_');
+  resolveToolId(execution).includes('p1_browser_');
 
 const formatToolName = (toolName: string): string => {
-  // Parse tool names like "first-party_terminal_type" or "1p_browser_click"
+  // Parse tool names like "first-party_terminal_type" or "p1_browser_click"
   // Format as "Provider: Tool name" (e.g., "Terminal: Type", "Browser: Click")
 
   const parts = toolName.split('_');
@@ -1952,7 +1952,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
         const toolName = execution.toolName || '';
         const args = execution.arguments as Record<string, unknown> | undefined;
         switch (toolName) {
-          case '1p_browser_click': {
+          case 'p1_browser_click': {
             const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
             const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
             if (x !== null && y !== null) {
@@ -1960,7 +1960,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
             }
             return 'Clicked on the page';
           }
-          case '1p_browser_browser_type': {
+          case 'p1_browser_browser_type': {
             const text = typeof args?.text === 'string' ? (args.text as string) : '';
             if (!text) {
               return 'Typed in the page';
@@ -1968,12 +1968,12 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
             const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
             return `Typed “${preview}”`;
           }
-          case '1p_browser_scroll': {
+          case 'p1_browser_scroll': {
             const deltaX = typeof args?.deltaX === 'number' ? (args.deltaX as number) : 0;
             const deltaY = typeof args?.deltaY === 'number' ? (args.deltaY as number) : 0;
             return `Scrolled Δx=${Math.round(deltaX)}, Δy=${Math.round(deltaY)}`;
           }
-          case '1p_browser_move_pointer': {
+          case 'p1_browser_move_pointer': {
             const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
             const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
             if (x !== null && y !== null) {
@@ -1981,7 +1981,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
             }
             return 'Moved cursor';
           }
-          case '1p_app_click': {
+          case 'p1_app_click': {
             const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
             const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
             const target =
@@ -1991,7 +1991,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
             }
             return `Clicked ${target}`;
           }
-          case '1p_desktop_click': {
+          case 'p1_desktop_click': {
             const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
             const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
             const displayInfo =
@@ -2005,10 +2005,10 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
             }
             return `Clicked ${displayInfo}`;
           }
-          case '1p_desktop_type':
-          case '1p_desktop_enter_string':
-          case '1p_app_type':
-          case '1p_app_enter_string': {
+          case 'p1_desktop_type':
+          case 'p1_desktop_enter_string':
+          case 'p1_app_type':
+          case 'p1_app_enter_string': {
             const text = typeof args?.text === 'string' ? (args.text as string) : '';
             const target =
               typeof args?.bundleId === 'string' ? (args.bundleId as string) : 'desktop app';
@@ -2018,15 +2018,15 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
             const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
             return `Typed “${preview}” into ${target}`;
           }
-          case '1p_desktop_scroll':
-          case '1p_app_scroll': {
+          case 'p1_desktop_scroll':
+          case 'p1_app_scroll': {
             const direction =
               typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
             const amount =
               typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
             return amount ? `Scrolled ${direction} ${amount}px` : `Scrolled ${direction}`;
           }
-          case '1p_desktop_move_cursor': {
+          case 'p1_desktop_move_cursor': {
             const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
             const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
             if (x !== null && y !== null) {

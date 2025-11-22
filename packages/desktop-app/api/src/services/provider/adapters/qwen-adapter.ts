@@ -416,28 +416,9 @@ export class QwenAdapter implements ProviderAdapter {
       console.warn(`[QwenAdapter] Failed to write Qwen settings at ${targetPath}:`, error);
     }
   }
-  private removeLegacyToolConfigs(targetDir: string): void {
-    try {
-      const settingsPath = path.join(targetDir, 'settings.json');
-      if (!fs.existsSync(settingsPath)) {
-        return;
-      }
-      const content = fs.readFileSync(settingsPath, 'utf8');
-      if (!content.includes('"tool_')) {
-        return;
-      }
-      fs.rmSync(targetDir, { recursive: true, force: true });
-      console.log(
-        `[QwenAdapter] Removed legacy Qwen config at ${targetDir} containing tool_* registrations`
-      );
-    } catch (error) {
-      console.warn(`[QwenAdapter] Failed to clean legacy Qwen config at ${targetDir}:`, error);
-    }
-  }
 
   writeConfigToHost(params: HostConfigParams): void {
     const sessionSettingsPath = path.join(params.sessionPath, '.qwen', 'settings.json');
-    this.removeLegacyToolConfigs(path.join(params.sessionPath, '.qwen'));
     const config = this.buildConfig({
       agentId: params.agentId,
       sessionId: params.sessionId,

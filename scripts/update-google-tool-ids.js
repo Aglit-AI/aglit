@@ -20,8 +20,8 @@ function updateFile(filePath) {
   const toolIdMatch = content.match(/protected readonly toolId = '([^']+)';/);
   if (toolIdMatch) {
     const currentId = toolIdMatch[1];
-    if (!currentId.startsWith('1p_')) {
-      const newId = `1p_google_${currentId}`;
+    if (!currentId.startsWith('p1_')) {
+      const newId = `p1_google_${currentId}`;
       newContent = newContent.replace(`protected readonly toolId = '${currentId}';`, `protected readonly toolId = '${newId}';`);
       console.log(`  toolId: ${currentId} -> ${newId}`);
       updated = true;
@@ -57,6 +57,6 @@ function walkDir(dir) {
   return count;
 }
 
-console.log('Updating Google tool IDs to use 1p_google_ prefix...\n');
+console.log('Updating Google tool IDs to use p1_google_ prefix...\n');
 const updated = walkDir(googleToolsPath);
 console.log(`\n✅ Updated ${updated} Google tool files`);

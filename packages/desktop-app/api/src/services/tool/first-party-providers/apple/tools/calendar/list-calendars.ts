@@ -13,11 +13,11 @@ import { BaseAppleTool } from '../../base-apple-tool';
  */
 export class ListCalendarsTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_list_calendars';
+    return 'p1_apple_list_calendars';
   }
 
   get name(): string {
-    return '1p_apple_list_calendars';
+    return 'p1_apple_list_calendars';
   }
 
   get description(): string {
@@ -37,7 +37,7 @@ export class ListCalendarsTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Calendar";
+    return 'Calendar';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -48,7 +48,7 @@ export class ListCalendarsTool extends BaseAppleTool {
     return {
       type: 'object' as const,
       properties: {},
-      required: []
+      required: [],
     };
   }
 
@@ -58,7 +58,7 @@ export class ListCalendarsTool extends BaseAppleTool {
 
       const [filesystemCalendars, sqliteCalendars] = await Promise.all([
         this.collectCalendarsFromFilesystem(),
-        this.collectCalendarsFromDatabase().catch(() => [])
+        this.collectCalendarsFromDatabase().catch(() => []),
       ]);
 
       const combined = new Map<string, { name: string; store?: string; eventCount: number }>();
@@ -95,10 +95,19 @@ export class ListCalendarsTool extends BaseAppleTool {
     }
   }
 
-  private async collectCalendarsFromFilesystem(): Promise<Array<{ name: string; store?: string; eventCount: number }>> {
+  private async collectCalendarsFromFilesystem(): Promise<
+    Array<{ name: string; store?: string; eventCount: number }>
+  > {
     const candidateRoots = [
-      path.join(os.homedir(), 'Library', 'Group Containers', 'group.com.apple.calendar', 'Library', 'Calendars'),
-      path.join(os.homedir(), 'Library', 'Calendars')
+      path.join(
+        os.homedir(),
+        'Library',
+        'Group Containers',
+        'group.com.apple.calendar',
+        'Library',
+        'Calendars'
+      ),
+      path.join(os.homedir(), 'Library', 'Calendars'),
     ];
 
     const results: Array<{ name: string; store?: string; eventCount: number }> = [];
@@ -131,7 +140,10 @@ export class ListCalendarsTool extends BaseAppleTool {
             }
             if (typeof info?.SourceTitle === 'string' && info.SourceTitle.trim()) {
               store = info.SourceTitle.trim();
-            } else if (typeof info?.CalDAVAccountDescription === 'string' && info.CalDAVAccountDescription.trim()) {
+            } else if (
+              typeof info?.CalDAVAccountDescription === 'string' &&
+              info.CalDAVAccountDescription.trim()
+            ) {
               store = info.CalDAVAccountDescription.trim();
             }
           } catch (error) {
@@ -158,8 +170,16 @@ export class ListCalendarsTool extends BaseAppleTool {
     return results;
   }
 
-  private async collectCalendarsFromDatabase(): Promise<Array<{ name: string; store?: string; eventCount: number }>> {
-    const dbPath = path.join(os.homedir(), 'Library', 'Group Containers', 'group.com.apple.calendar', 'Calendar.sqlitedb');
+  private async collectCalendarsFromDatabase(): Promise<
+    Array<{ name: string; store?: string; eventCount: number }>
+  > {
+    const dbPath = path.join(
+      os.homedir(),
+      'Library',
+      'Group Containers',
+      'group.com.apple.calendar',
+      'Calendar.sqlitedb'
+    );
 
     try {
       await fs.access(dbPath);

@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class CreateNoteTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_create_note';
+    return 'p1_apple_create_note';
   }
 
   get name(): string {
-    return '1p_apple_create_note';
+    return 'p1_apple_create_note';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class CreateNoteTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Notes";
+    return 'Notes';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -49,19 +49,19 @@ export class CreateNoteTool extends BaseAppleTool {
       properties: {
         title: {
           type: 'string',
-          description: 'Title of the note'
+          description: 'Title of the note',
         },
         content: {
           type: 'string',
-          description: 'Content/body of the note'
+          description: 'Content/body of the note',
         },
         folder: {
           type: 'string',
           description: 'Folder to organize note in (default: Notes)',
-          default: 'Notes'
-        }
+          default: 'Notes',
+        },
       },
-      required: ['title', 'content']
+      required: ['title', 'content'],
     };
   }
 

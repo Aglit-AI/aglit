@@ -36,7 +36,7 @@ const extractToolIdsFromSource = (sourceText: string): string[] => {
   const ids = new Set<string>();
 
   const register = (value: string | undefined) => {
-    if (value && value.startsWith('1p_')) {
+    if (value && value.startsWith('p1_')) {
       ids.add(value);
     }
   };

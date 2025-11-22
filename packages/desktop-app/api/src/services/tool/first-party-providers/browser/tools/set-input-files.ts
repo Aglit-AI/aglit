@@ -18,11 +18,11 @@ export class SetInputFilesTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_set_input_files';
+    return 'p1_browser_set_input_files';
   }
 
   get name(): string {
-    return '1p_browser_set_input_files';
+    return 'p1_browser_set_input_files';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class SetInputFilesTool extends BaseBrowserTool {
 Use this tool when you encounter file upload buttons/inputs on a webpage. When users click file upload buttons in normal browsing, it opens a native OS file picker dialog that's impossible to control programmatically. This tool bypasses that dialog by directly setting the files on the input element.
 
 **Common workflow:**
-1. Navigate to the page with file upload (use 1p_browser_navigate)
+1. Navigate to the page with file upload (use p1_browser_navigate)
 2. Identify the file input element using selector or coordinates
 3. Use this tool to upload files (native dialog is bypassed automatically)
 4. Click submit button or form trigger to complete the upload
@@ -87,7 +87,7 @@ Step 4: Submit form
 **Troubleshooting:**
 - "File does not exist" → Check file path is absolute and file exists
 - "Element not found" → Verify selector with execute_javascript first: document.querySelector("your-selector")
-- Upload seems to work but nothing happens → Some forms validate file types/sizes, check console logs with 1p_browser_view_logs
+- Upload seems to work but nothing happens → Some forms validate file types/sizes, check console logs with p1_browser_view_logs
 - Multiple file inputs on page → Use specific selector with ID or unique class to target the right one
 
 **Parameters:**

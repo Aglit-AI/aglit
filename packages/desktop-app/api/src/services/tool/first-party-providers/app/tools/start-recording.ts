@@ -13,11 +13,11 @@ export class AppStartRecordingTool extends DesktopStartRecordingTool {
   }
 
   get id(): string {
-    return '1p_app_start_recording';
+    return 'p1_app_start_recording';
   }
 
   get name(): string {
-    return '1p_app_start_recording';
+    return 'p1_app_start_recording';
   }
 
   get description(): string {

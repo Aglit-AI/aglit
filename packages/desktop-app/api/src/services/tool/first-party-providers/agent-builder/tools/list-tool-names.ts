@@ -8,11 +8,11 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class ListToolNamesTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_list_tool_names';
+    return 'p1_agent_builder_list_tool_names';
   }
 
   get name(): string {
-    return '1p_agent_builder_list_tool_names';
+    return 'p1_agent_builder_list_tool_names';
   }
 
   get description(): string {

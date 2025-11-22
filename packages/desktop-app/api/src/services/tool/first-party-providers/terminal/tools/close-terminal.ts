@@ -7,11 +7,11 @@ import {
 
 export class CloseTerminalTool {
   get name(): string {
-    return '1p_terminal_close_terminal';
+    return 'p1_terminal_close_terminal';
   }
 
   get id(): string {
-    return '1p_terminal_close_terminal';
+    return 'p1_terminal_close_terminal';
   }
 
   get description(): string {
@@ -91,8 +91,7 @@ export class CloseTerminalTool {
           content: [
             {
               type: 'text',
-              text:
-                'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
+              text: 'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,

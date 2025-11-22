@@ -14,11 +14,11 @@ export class OpenElectronTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_open_electron';
+    return 'p1_browser_open_electron';
   }
 
   get name(): string {
-    return '1p_browser_open_electron';
+    return 'p1_browser_open_electron';
   }
 
   get description(): string {

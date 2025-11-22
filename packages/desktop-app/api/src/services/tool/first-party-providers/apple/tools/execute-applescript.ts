@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class ExecuteAppleScriptTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_execute_applescript';
+    return 'p1_apple_execute_applescript';
   }
 
   get name(): string {
-    return '1p_apple_execute_applescript';
+    return 'p1_apple_execute_applescript';
   }
 
   get description(): string {
@@ -49,26 +49,26 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
       properties: {
         script: {
           type: 'string',
-          description: 'The Apple Script code to execute. Note: Dangerous operations like shell scripts, file system modifications, and system control commands are restricted for security.'
+          description:
+            'The Apple Script code to execute. Note: Dangerous operations like shell scripts, file system modifications, and system control commands are restricted for security.',
         },
         returnType: {
           type: 'string',
           enum: ['string', 'json', 'boolean', 'number'],
           description: 'Expected return type for result parsing (default: string)',
-          default: 'string'
+          default: 'string',
         },
         timeout: {
           type: 'number',
           description: 'Execution timeout in milliseconds (default: 15000, max: 60000)',
           minimum: 1000,
           maximum: 60000,
-          default: 15000
-        }
+          default: 15000,
+        },
       },
-      required: ['script']
+      required: ['script'],
     };
   }
-
 
   validateArgs(args: any): void {
     if (!args.script || typeof args.script !== 'string') {
@@ -87,7 +87,10 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
       throw new Error('returnType must be one of: string, json, boolean, number');
     }
 
-    if (args.timeout && (typeof args.timeout !== 'number' || args.timeout < 1000 || args.timeout > 60000)) {
+    if (
+      args.timeout &&
+      (typeof args.timeout !== 'number' || args.timeout < 1000 || args.timeout > 60000)
+    ) {
       throw new Error('timeout must be a number between 1000 and 60000 milliseconds');
     }
   }
@@ -108,7 +111,7 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
       const context: AppleScriptContext = {
         script: script.trim(),
         timeout,
-        returnType
+        returnType,
       };
 
       const result = await this.executeAppleScript(context);
@@ -119,28 +122,24 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
 
         return this.formatSuccessResult(
           `✅ **Apple Script executed successfully!**\n\n` +
-          `**Execution time:** ${result.executionTime}ms\n` +
-          `**Return type:** ${returnType}\n\n` +
-          `**Result:**\n\`\`\`\n${formattedOutput}\n\`\`\``,
+            `**Execution time:** ${result.executionTime}ms\n` +
+            `**Return type:** ${returnType}\n\n` +
+            `**Result:**\n\`\`\`\n${formattedOutput}\n\`\`\``,
           {
             result: result.output,
             returnType,
             executionTime: result.executionTime,
-            scriptLength: script.length
+            scriptLength: script.length,
           }
         );
       } else {
-        return this.formatErrorResult(
-          result.error || 'Apple Script execution failed',
-          {
-            scriptLength: script.length,
-            returnType,
-            executionTime: result.executionTime,
-            error: result.error
-          }
-        );
+        return this.formatErrorResult(result.error || 'Apple Script execution failed', {
+          scriptLength: script.length,
+          returnType,
+          executionTime: result.executionTime,
+          error: result.error,
+        });
       }
-
     } catch (error: any) {
       console.error('❌ [ExecuteAppleScript] Execution failed:', error);
       return this.formatErrorResult(

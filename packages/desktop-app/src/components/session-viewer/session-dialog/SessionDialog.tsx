@@ -129,7 +129,7 @@ const ThinkingStatusBanner = memo(({ agentName }: { agentName?: string | null })
 });
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
-const SUGGEST_FOLLOW_UP_TOOL_IDS = new Set(['1p_system_suggest_follow_up']);
+const SUGGEST_FOLLOW_UP_TOOL_IDS = new Set(['p1_system_suggest_follow_up']);
 
 const normalizeToolIdentifier = (value: unknown): string => {
   if (typeof value !== 'string') {

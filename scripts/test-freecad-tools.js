@@ -86,7 +86,7 @@ async function runTests() {
   try {
     // Test 1: Open FreeCAD
     console.log('\n📍 TEST 1: Open FreeCAD Application');
-    await sendMCPRequest('1p_app_open', {
+    await sendMCPRequest('p1_app_open', {
       bundleId: 'org.freecad.FreeCAD',
       waitForLaunch: true
     });
@@ -94,7 +94,7 @@ async function runTests() {
 
     // Test 2: View application windows
     console.log('\n📍 TEST 2: View FreeCAD Windows');
-    const viewResult = await sendMCPRequest('1p_app_visual_analysis', {
+    const viewResult = await sendMCPRequest('p1_app_visual_analysis', {
       bundleId: 'org.freecad.FreeCAD'
     });
 
@@ -121,7 +121,7 @@ async function runTests() {
       // Test 3: Move window on-screen if it's off-screen
       if (parseInt(x) < 0) {
         console.log('\n📍 TEST 3: Move Window On-Screen');
-        await sendMCPRequest('1p_app_set_bounds', {
+        await sendMCPRequest('p1_app_set_bounds', {
           bundleId: 'org.freecad.FreeCAD',
           windowId: windowId,
           x: 50,
@@ -132,7 +132,7 @@ async function runTests() {
 
         // Verify window moved
         console.log('\n📍 Verify window moved:');
-        await sendMCPRequest('1p_app_visual_analysis', {
+        await sendMCPRequest('p1_app_visual_analysis', {
           bundleId: 'org.freecad.FreeCAD'
         });
       }
@@ -140,14 +140,14 @@ async function runTests() {
 
     // Test 4: Get menu structure
     console.log('\n📍 TEST 4: Get Menu Structure');
-    await sendMCPRequest('1p_app_menu_structure', {
+    await sendMCPRequest('p1_app_menu_structure', {
       bundleId: 'org.freecad.FreeCAD',
       maxDepth: 2
     });
 
     // Test 5: Select File > Open menu item
     console.log('\n📍 TEST 5: Select File > Open Menu');
-    await sendMCPRequest('1p_app_select_menu', {
+    await sendMCPRequest('p1_app_select_menu', {
       bundleId: 'org.freecad.FreeCAD',
       menuPath: ['File', 'Open...']
     });

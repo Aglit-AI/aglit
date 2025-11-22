@@ -8,11 +8,11 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class SearchMcpServersTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_search_mcp_servers';
+    return 'p1_agent_builder_search_mcp_servers';
   }
 
   get name(): string {
-    return '1p_agent_builder_search_mcp_servers';
+    return 'p1_agent_builder_search_mcp_servers';
   }
 
   get description(): string {

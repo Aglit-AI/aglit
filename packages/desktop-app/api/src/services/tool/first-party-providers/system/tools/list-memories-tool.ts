@@ -11,7 +11,7 @@ export class ListMemoriesTool extends BaseTool {
   }
 
   get id(): string {
-    return '1p_system_list_memories';
+    return 'p1_system_list_memories';
   }
 
   get description(): string {
@@ -51,10 +51,13 @@ export class ListMemoriesTool extends BaseTool {
         return this.createErrorResult('Cannot list memories without an active agent context.');
       }
 
-      const memories: AgentMemorySummary[] = await this.memoryService.listMemories(context.agentId, {
-        type: args.type,
-        grouping: args.grouping,
-      });
+      const memories: AgentMemorySummary[] = await this.memoryService.listMemories(
+        context.agentId,
+        {
+          type: args.type,
+          grouping: args.grouping,
+        }
+      );
 
       if (memories.length === 0) {
         return this.createSuccessResult(
@@ -72,13 +75,10 @@ export class ListMemoriesTool extends BaseTool {
         `🧠 **Stored Memories (${memories.length})**`,
         ...lines,
         '',
-        'Use `1p_system_view_memory` with the name, grouping, and type to read a specific memory.',
+        'Use `p1_system_view_memory` with the name, grouping, and type to read a specific memory.',
       ].join('\n');
 
-      return this.createSuccessResult(
-        { memories },
-        message
-      );
+      return this.createSuccessResult({ memories }, message);
     } catch (error: any) {
       return this.createErrorResult(error?.message || 'Failed to list memories');
     }

@@ -33,8 +33,8 @@ export class AssetProvider {
   getTools(): ProviderTool[] {
     const tools: ProviderTool[] = [
       {
-        id: '1p_asset_cite_from_asset',
-        name: '1p_asset_cite_from_asset',
+        id: 'p1_asset_cite_from_asset',
+        name: 'p1_asset_cite_from_asset',
         displayName: 'Cite from Asset',
         description:
           'Create a visual citation from a PDF or document asset. Highlights specific regions on a page with bounding boxes. The annotated image will be displayed to the user, showing exactly where the cited content appears in the source document. Use this tool when you need to reference specific passages or sections and want to provide visual proof of the citation.',
@@ -121,8 +121,8 @@ export class AssetProvider {
         },
       },
       {
-        id: '1p_asset_annotate_asset',
-        name: '1p_asset_annotate_asset',
+        id: 'p1_asset_annotate_asset',
+        name: 'p1_asset_annotate_asset',
         displayName: 'Annotate Session Asset',
         description:
           'Highlight a region on a session asset using bounding box coordinates and attach explanatory text. Produces a live annotation stream card for reviewers.',
@@ -212,9 +212,9 @@ export class AssetProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {
-      case '1p_asset_cite_from_asset':
+      case 'p1_asset_cite_from_asset':
         return this.citeFromAsset(args, context);
-      case '1p_asset_annotate_asset':
+      case 'p1_asset_annotate_asset':
         return this.annotateSessionAsset(args, context);
 
       default:

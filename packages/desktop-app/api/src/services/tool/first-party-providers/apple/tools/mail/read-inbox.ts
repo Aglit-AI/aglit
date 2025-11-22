@@ -6,11 +6,11 @@ import { BaseMailTool } from './base-mail-tool';
  */
 export class ReadInboxTool extends BaseMailTool {
   get id(): string {
-    return '1p_apple_read_inbox';
+    return 'p1_apple_read_inbox';
   }
 
   get name(): string {
-    return '1p_apple_read_inbox';
+    return 'p1_apple_read_inbox';
   }
 
   get description(): string {
@@ -27,24 +27,25 @@ export class ReadInboxTool extends BaseMailTool {
       properties: {
         mailbox: {
           type: 'string',
-          description: 'Mailbox to read from. Can be an email address (e.g., "allen@aglit.ai"), account ID, or mailbox name (e.g., "INBOX", "[Gmail]/All Mail"). Use list_mailboxes to see all available mailboxes.',
-          default: 'INBOX'
+          description:
+            'Mailbox to read from. Can be an email address (e.g., "allen@aglit.ai"), account ID, or mailbox name (e.g., "INBOX", "[Gmail]/All Mail"). Use list_mailboxes to see all available mailboxes.',
+          default: 'INBOX',
         },
         limit: {
           type: 'number',
           description: 'Maximum number of results to return (default: 10)',
           default: 10,
           minimum: 1,
-          maximum: 50
+          maximum: 50,
         },
         offset: {
           type: 'number',
           description: 'Number of messages to skip (for pagination, default: 0)',
           default: 0,
-          minimum: 0
-        }
+          minimum: 0,
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -56,7 +57,9 @@ export class ReadInboxTool extends BaseMailTool {
 
       const mailboxInfo = await this.resolveMailbox(mailbox);
       if (!mailboxInfo) {
-        return this.formatErrorResult(`Mailbox '${mailbox}' could not be found. Try 1p_apple_list_mailboxes for available options.`);
+        return this.formatErrorResult(
+          `Mailbox '${mailbox}' could not be found. Try p1_apple_list_mailboxes for available options.`
+        );
       }
 
       const query = `
@@ -84,23 +87,37 @@ export class ReadInboxTool extends BaseMailTool {
       }>(query, [mailboxInfo.rowId, limit, offset]);
 
       if (results.length === 0) {
-        return this.formatSuccessResult(`📥 **${mailboxInfo.friendlyPath} Contents**\n\nNo messages found at offset ${offset}`);
+        return this.formatSuccessResult(
+          `📥 **${mailboxInfo.friendlyPath} Contents**\n\nNo messages found at offset ${offset}`
+        );
       }
 
       const previewCount = Math.min(results.length, 5);
-      const enrichedResults = await Promise.all(results.map(async (msg, idx) => {
-        if (idx >= previewCount) {
-          return { ...msg, preview: null as string | null, previewTruncated: false, hasLocalCopy: false };
-        }
+      const enrichedResults = await Promise.all(
+        results.map(async (msg, idx) => {
+          if (idx >= previewCount) {
+            return {
+              ...msg,
+              preview: null as string | null,
+              previewTruncated: false,
+              hasLocalCopy: false,
+            };
+          }
 
-        const bodyInfo = await this.loadMessageBody(msg.id);
-        if (!bodyInfo) {
-          return { ...msg, preview: null as string | null, previewTruncated: false, hasLocalCopy: false };
-        }
+          const bodyInfo = await this.loadMessageBody(msg.id);
+          if (!bodyInfo) {
+            return {
+              ...msg,
+              preview: null as string | null,
+              previewTruncated: false,
+              hasLocalCopy: false,
+            };
+          }
 
-        const { preview, truncated } = this.buildBodyPreview(bodyInfo.body, 220);
-        return { ...msg, preview, previewTruncated: truncated, hasLocalCopy: true };
-      }));
+          const { preview, truncated } = this.buildBodyPreview(bodyInfo.body, 220);
+          return { ...msg, preview, previewTruncated: truncated, hasLocalCopy: true };
+        })
+      );
 
       const messageList = enrichedResults
         .map((msg, idx) => {
@@ -112,21 +129,26 @@ export class ReadInboxTool extends BaseMailTool {
           if (msg.preview) {
             lines.push(`   Preview: ${msg.preview}${msg.previewTruncated ? ' (truncated)' : ''}`);
           } else if (msg.hasLocalCopy === false && idx < previewCount) {
-            lines.push('   Preview: Content not downloaded locally yet. Open the message in Mail first.');
+            lines.push(
+              '   Preview: Content not downloaded locally yet. Open the message in Mail first.'
+            );
           }
 
-          lines.push(`   Full content: use 1p_apple_read_message with message_index=${offset + idx + 1}.`);
+          lines.push(
+            `   Full content: use p1_apple_read_message with message_index=${offset + idx + 1}.`
+          );
           return lines.join('\n');
         })
         .join('\n\n');
 
-      const previewMessage = results.length > 0
-        ? `Included ${Math.min(previewCount, results.length)} message preview${previewCount === 1 ? '' : 's'} for quick scanning.`
-        : '';
+      const previewMessage =
+        results.length > 0
+          ? `Included ${Math.min(previewCount, results.length)} message preview${previewCount === 1 ? '' : 's'} for quick scanning.`
+          : '';
 
       return this.formatSuccessResult(
         `📥 **${mailboxInfo.friendlyPath} Contents**\n\n` +
-        `Showing ${results.length} messages starting at position ${offset + 1}. ${previewMessage}\n\n${messageList}`
+          `Showing ${results.length} messages starting at position ${offset + 1}. ${previewMessage}\n\n${messageList}`
       );
     } catch (error: any) {
       console.error(`❌ [ReadInboxTool] Error:`, error);

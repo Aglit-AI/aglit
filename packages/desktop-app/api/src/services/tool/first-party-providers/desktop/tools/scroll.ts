@@ -16,11 +16,11 @@ export class DesktopScrollTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_scroll';
+    return 'p1_desktop_scroll';
   }
 
   get name(): string {
-    return '1p_desktop_scroll';
+    return 'p1_desktop_scroll';
   }
 
   get description(): string {

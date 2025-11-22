@@ -19,11 +19,11 @@ const DEFAULT_CUSTOM_CATEGORY = 'Desktop';
  */
 export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_update_shell_script_tool';
+    return 'p1_agent_builder_update_shell_script_tool';
   }
 
   get name(): string {
-    return '1p_agent_builder_update_shell_script_tool';
+    return 'p1_agent_builder_update_shell_script_tool';
   }
 
   get description(): string {

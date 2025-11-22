@@ -13,11 +13,11 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_app_set_bounds';
+    return 'p1_app_set_bounds';
   }
 
   get name(): string {
-    return '1p_app_set_bounds';
+    return 'p1_app_set_bounds';
   }
 
   get description(): string {

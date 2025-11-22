@@ -35,11 +35,11 @@ interface ImageAnalysisArgs {
 
 export class ImageAnalysisTool {
   get name(): string {
-    return '1p_image_analyze';
+    return 'p1_image_analyze';
   }
 
   get id(): string {
-    return '1p_image_analyze';
+    return 'p1_image_analyze';
   }
 
   get description(): string {
@@ -356,7 +356,7 @@ export class ImageAnalysisTool {
   }): string {
     const sections: string[] = [];
     sections.push(
-      'You are being invoked via `1p_image_analyze`. Use the embedded image data below to answer the user query. ' +
+      'You are being invoked via `p1_image_analyze`. Use the embedded image data below to answer the user query. ' +
         'If the information is insufficient, explicitly say so.'
     );
     sections.push(`User query:\n${params.query}`);

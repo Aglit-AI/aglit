@@ -8,11 +8,11 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class ListShellScriptToolsTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_list_shell_script_tools';
+    return 'p1_agent_builder_list_shell_script_tools';
   }
 
   get name(): string {
-    return '1p_agent_builder_list_shell_script_tools';
+    return 'p1_agent_builder_list_shell_script_tools';
   }
 
   get description(): string {

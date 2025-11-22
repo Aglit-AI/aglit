@@ -26,11 +26,11 @@ interface FileUpdateArgs {
 
 export class FileUpdateTool {
   get name(): string {
-    return '1p_file_update';
+    return 'p1_file_update';
   }
 
   get id(): string {
-    return '1p_file_update';
+    return 'p1_file_update';
   }
 
   get description(): string {
@@ -94,8 +94,7 @@ Usage:
         },
         end_line: {
           type: 'number',
-          description:
-            '1-indexed end line (inclusive). Defaults to start_line when omitted.',
+          description: '1-indexed end line (inclusive). Defaults to start_line when omitted.',
         },
         terminal_id: {
           type: 'string',
@@ -233,7 +232,11 @@ Usage:
 
       let updatedNormalized = updatedLines.join('\n');
       const originalEndedWithNewline = normalizedOriginal.endsWith('\n');
-      if (originalEndedWithNewline && !updatedNormalized.endsWith('\n') && updatedNormalized.length > 0) {
+      if (
+        originalEndedWithNewline &&
+        !updatedNormalized.endsWith('\n') &&
+        updatedNormalized.length > 0
+      ) {
         updatedNormalized += '\n';
       }
 
@@ -271,7 +274,7 @@ Usage:
         content: [
           {
             type: 'text',
-            text: `✅ ${summary}\n\nUse the \`1p_file_view\` tool to see the updated file contents. Full content is available in the file stream.`,
+            text: `✅ ${summary}\n\nUse the \`p1_file_view\` tool to see the updated file contents. Full content is available in the file stream.`,
           },
         ],
         isError: false,
@@ -306,9 +309,7 @@ Usage:
         },
       };
 
-      console.log(
-        `✅ [FileUpdateTool:${executionId}] ${summary.replace(/`/g, '')}`
-      );
+      console.log(`✅ [FileUpdateTool:${executionId}] ${summary.replace(/`/g, '')}`);
 
       // Flush terminal session backlog to ensure persistence after file update
       const session = terminalService.getSession(terminalId);
@@ -316,13 +317,10 @@ Usage:
         await terminalService.flushSessionBacklog(session);
       }
 
-      return augmentResultWithTerminalHistory(
-        result,
-        sessionId,
-        terminalId,
-        context?.agentId,
-        { includeInstructions: false, metadataMode: 'minimal' }
-      );
+      return augmentResultWithTerminalHistory(result, sessionId, terminalId, context?.agentId, {
+        includeInstructions: false,
+        metadataMode: 'minimal',
+      });
     } catch (error: any) {
       console.error(`❌ [FileUpdateTool:${executionId}] Failed`, error);
       return {
@@ -341,7 +339,10 @@ Usage:
     }
   }
 
-  private resolveLineRange(args: FileUpdateArgs, totalLines: number): {
+  private resolveLineRange(
+    args: FileUpdateArgs,
+    totalLines: number
+  ): {
     startLine: number;
     endLine: number;
   } {

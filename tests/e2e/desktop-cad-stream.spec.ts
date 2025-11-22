@@ -80,21 +80,21 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
           systemPrompt:
             'Specialist for validating FreeCAD workflows via generic desktop automation tools.',
           toolIds: [
-            '1p_app_open',
-            '1p_app_visual_analysis',
-            '1p_app_select_menu',
-            '1p_app_click',
-            '1p_app_type',
-            '1p_app_accessibility_tree',
-            '1p_desktop_list_applications',
-            '1p_desktop_get_displays',
-            '1p_desktop_get_cursor_position',
-            '1p_terminal_open_terminal',
-            '1p_terminal_terminal_type',
-            '1p_terminal_file_write',
-            '1p_terminal_file_update',
-            '1p_terminal_view_terminal',
-            '1p_terminal_close_terminal',
+            'p1_app_open',
+            'p1_app_visual_analysis',
+            'p1_app_select_menu',
+            'p1_app_click',
+            'p1_app_type',
+            'p1_app_accessibility_tree',
+            'p1_desktop_list_applications',
+            'p1_desktop_get_displays',
+            'p1_desktop_get_cursor_position',
+            'p1_terminal_open_terminal',
+            'p1_terminal_terminal_type',
+            'p1_terminal_file_write',
+            'p1_terminal_file_update',
+            'p1_terminal_view_terminal',
+            'p1_terminal_close_terminal',
           ],
         }),
       });
@@ -109,7 +109,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_app_open',
+        toolName: 'p1_app_open',
         args: {
           bundleId: freecadBundleId,
           appName: FREECAD_APP_NAME,
@@ -127,7 +127,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_app_visual_analysis',
+        toolName: 'p1_app_visual_analysis',
         args: { bundleId: freecadBundleId, format: 'png' },
       });
 
@@ -143,7 +143,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_app_select_menu',
+        toolName: 'p1_app_select_menu',
         args: {
           bundleId: freecadBundleId,
           menuPath: ['View', 'Panels', 'Python console'],
@@ -158,7 +158,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_app_type',
+        toolName: 'p1_app_type',
         args: {
           bundleId: freecadBundleId,
           windowId,
@@ -175,7 +175,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_app_accessibility_tree',
+        toolName: 'p1_app_accessibility_tree',
         args: {
           bundleId: freecadBundleId,
           windowId,
@@ -191,7 +191,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_app_visual_analysis',
+        toolName: 'p1_app_visual_analysis',
         args: { bundleId: freecadBundleId, format: 'png' },
       });
 

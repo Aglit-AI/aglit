@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../constants';
  */
 export class MapsTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_maps';
+    return 'p1_apple_maps';
   }
 
   get name(): string {
-    return '1p_apple_maps';
+    return 'p1_apple_maps';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class MapsTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Maps";
+    return 'Maps';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -46,46 +46,60 @@ export class MapsTool extends BaseAppleTool {
         action: {
           type: 'string',
           enum: ['search_location', 'get_directions', 'open_location', 'search_nearby'],
-          description: 'Action to perform: search for location, get directions between two places, open location in Maps, or search for nearby places'
+          description:
+            'Action to perform: search for location, get directions between two places, open location in Maps, or search for nearby places',
         },
         query: {
           type: 'string',
-          description: 'Search query for location, address, or business name (required for search_location, search_nearby actions)'
+          description:
+            'Search query for location, address, or business name (required for search_location, search_nearby actions)',
         },
         from: {
           type: 'string',
-          description: 'Starting location for directions (required for get_directions action)'
+          description: 'Starting location for directions (required for get_directions action)',
         },
         to: {
           type: 'string',
-          description: 'Destination location for directions (required for get_directions action)'
+          description: 'Destination location for directions (required for get_directions action)',
         },
         location: {
           type: 'string',
-          description: 'Location to open in Maps (required for open_location action)'
+          description: 'Location to open in Maps (required for open_location action)',
         },
         nearby_type: {
           type: 'string',
-          description: 'Type of nearby places to search for (e.g., "restaurants", "gas stations", "coffee", "hotels") (required for search_nearby)',
-          examples: ['restaurants', 'gas stations', 'coffee shops', 'hotels', 'banks', 'hospitals', 'pharmacies', 'shopping']
+          description:
+            'Type of nearby places to search for (e.g., "restaurants", "gas stations", "coffee", "hotels") (required for search_nearby)',
+          examples: [
+            'restaurants',
+            'gas stations',
+            'coffee shops',
+            'hotels',
+            'banks',
+            'hospitals',
+            'pharmacies',
+            'shopping',
+          ],
         },
         center_location: {
           type: 'string',
-          description: 'Center location for nearby search (optional for search_nearby, defaults to current location)'
+          description:
+            'Center location for nearby search (optional for search_nearby, defaults to current location)',
         },
         transport_type: {
           type: 'string',
           enum: ['driving', 'walking', 'transit'],
-          description: 'Type of transportation for directions (optional for get_directions, default: driving)',
-          default: 'driving'
+          description:
+            'Type of transportation for directions (optional for get_directions, default: driving)',
+          default: 'driving',
         },
         open_in_app: {
           type: 'boolean',
           description: 'Whether to open the result in Maps app (default: true)',
-          default: true
-        }
+          default: true,
+        },
       },
-      required: ['action']
+      required: ['action'],
     };
   }
 
@@ -102,7 +116,7 @@ export class MapsTool extends BaseAppleTool {
         nearby_type,
         center_location,
         transport_type = 'driving',
-        open_in_app = true
+        open_in_app = true,
       } = args;
 
       if (!action) {
@@ -121,7 +135,6 @@ export class MapsTool extends BaseAppleTool {
         default:
           return this.formatErrorResult(`Unknown action: ${action}`);
       }
-
     } catch (error: any) {
       console.error(`❌ [MapsTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to execute maps operation');
@@ -154,7 +167,7 @@ export class MapsTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -166,9 +179,16 @@ export class MapsTool extends BaseAppleTool {
     return this.formatSuccessResult(`🗺️ **Location Search**\n\n${result.output}`);
   }
 
-  private async getDirections(from: string, to: string, transportType: string, openInApp: boolean): Promise<CallToolResult> {
+  private async getDirections(
+    from: string,
+    to: string,
+    transportType: string,
+    openInApp: boolean
+  ): Promise<CallToolResult> {
     if (!from || !to) {
-      return this.formatErrorResult('Both from and to locations are required for get_directions action');
+      return this.formatErrorResult(
+        'Both from and to locations are required for get_directions action'
+      );
     }
 
     // Maps app AppleScript is limited, so we'll use a different approach
@@ -191,7 +211,7 @@ export class MapsTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -211,12 +231,14 @@ export class MapsTool extends BaseAppleTool {
     const urlContext: AppleScriptContext = {
       script: urlScript,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     await this.executeAppleScript(urlContext);
 
-    return this.formatSuccessResult(`🧭 **Directions**\n\n${result.output}\n\n**Route:** ${from} → ${to}\n**Transport:** ${transportType}`);
+    return this.formatSuccessResult(
+      `🧭 **Directions**\n\n${result.output}\n\n**Route:** ${from} → ${to}\n**Transport:** ${transportType}`
+    );
   }
 
   private async openLocation(location: string): Promise<CallToolResult> {
@@ -241,7 +263,7 @@ export class MapsTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -253,14 +275,16 @@ export class MapsTool extends BaseAppleTool {
     return this.formatSuccessResult(`📍 **Location Opened**\n\n${result.output}`);
   }
 
-  private async searchNearby(nearbyType: string, centerLocation?: string, openInApp: boolean = true): Promise<CallToolResult> {
+  private async searchNearby(
+    nearbyType: string,
+    centerLocation?: string,
+    openInApp: boolean = true
+  ): Promise<CallToolResult> {
     if (!nearbyType) {
       return this.formatErrorResult('Nearby type is required for search_nearby action');
     }
 
-    const searchQuery = centerLocation ?
-      `${nearbyType} near ${centerLocation}` :
-      nearbyType;
+    const searchQuery = centerLocation ? `${nearbyType} near ${centerLocation}` : nearbyType;
 
     const script = `
       tell application "Maps"
@@ -282,7 +306,7 @@ export class MapsTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -334,7 +358,7 @@ export class MapsTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);

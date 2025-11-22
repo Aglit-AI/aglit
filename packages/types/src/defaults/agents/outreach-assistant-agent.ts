@@ -4,7 +4,7 @@ import { DEFAULT_TERMINAL_PROFILE_IDS } from '../terminal-profiles';
 
 const OUTREACH_ASSISTANT_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.LINKEDIN_GMAIL;
 const OUTREACH_ASSISTANT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_WRITE;
-const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
+const SUGGEST_FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId;
 
 export const OUTREACH_ASSISTANT_AGENT: AgentConfig = {
   id: 'outreach-assistant-agent',
@@ -76,40 +76,40 @@ export const OUTREACH_ASSISTANT_AGENT: AgentConfig = {
   },
   toolIds: [
     // Memory tools
-    '1p_system_list_memories',
-    '1p_system_view_memory',
-    '1p_system_update_memory',
-    '1p_system_delete_memory',
+    'p1_system_list_memories',
+    'p1_system_view_memory',
+    'p1_system_update_memory',
+    'p1_system_delete_memory',
 
     // Browser tools for LinkedIn and Gmail
-    '1p_browser_navigate',
-    '1p_browser_click',
-    '1p_browser_type',
-    '1p_browser_close_browser',
-    '1p_browser_snapshot',
-    '1p_browser_view_logs',
-    '1p_browser_execute_javascript',
-    '1p_browser_list_tabs',
-    '1p_browser_open_tab',
-    '1p_browser_close_tab',
-    '1p_browser_switch_tab',
-    '1p_browser_start_recording',
-    '1p_browser_stop_recording',
+    'p1_browser_navigate',
+    'p1_browser_click',
+    'p1_browser_type',
+    'p1_browser_close_browser',
+    'p1_browser_snapshot',
+    'p1_browser_view_logs',
+    'p1_browser_execute_javascript',
+    'p1_browser_list_tabs',
+    'p1_browser_open_tab',
+    'p1_browser_close_tab',
+    'p1_browser_switch_tab',
+    'p1_browser_start_recording',
+    'p1_browser_stop_recording',
 
     // Terminal tools for drafting and processing
-    '1p_terminal_open_terminal',
-    '1p_terminal_terminal_type',
-    '1p_terminal_read',
-    '1p_terminal_file_write',
-    '1p_terminal_file_update',
-    '1p_terminal_view_terminal',
-    '1p_terminal_close_terminal',
-    '1p_terminal_terminal_snapshot',
+    'p1_terminal_open_terminal',
+    'p1_terminal_terminal_type',
+    'p1_terminal_read',
+    'p1_terminal_file_write',
+    'p1_terminal_file_update',
+    'p1_terminal_view_terminal',
+    'p1_terminal_close_terminal',
+    'p1_terminal_terminal_snapshot',
 
     // Desktop tools for opening applications
-    '1p_app_open',
-    '1p_desktop_list_applications',
-    '1p_desktop_get_displays',
+    'p1_app_open',
+    'p1_desktop_list_applications',
+    'p1_desktop_get_displays',
     SUGGEST_FOLLOW_UP_TOOL_ID,
   ] as ToolId[],
 };

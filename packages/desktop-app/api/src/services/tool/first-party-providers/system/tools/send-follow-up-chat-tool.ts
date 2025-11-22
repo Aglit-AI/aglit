@@ -31,7 +31,7 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
   }
 
   get id(): string {
-    return '1p_system_send_follow_up_chat';
+    return 'p1_system_send_follow_up_chat';
   }
 
   get description(): string {
@@ -216,7 +216,7 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
     attachments: ProcessedAttachment[]
   ): string {
     const sections = [
-      'You are continuing an existing chat triggered via `1p_system_send_follow_up_chat`. Use the history below to stay consistent with prior context.',
+      'You are continuing an existing chat triggered via `p1_system_send_follow_up_chat`. Use the history below to stay consistent with prior context.',
       `Conversation history (oldest → newest):\n${historyBlock}`,
       `New follow-up message:\n${followUpText.trim()}`,
     ];

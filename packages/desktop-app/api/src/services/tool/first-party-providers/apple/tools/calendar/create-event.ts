@@ -7,11 +7,11 @@ import { runEventKitCreate } from './eventkit-bridge';
  */
 export class CreateCalendarEventTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_create_calendar_event';
+    return 'p1_apple_create_calendar_event';
   }
 
   get name(): string {
-    return '1p_apple_create_calendar_event';
+    return 'p1_apple_create_calendar_event';
   }
 
   get description(): string {
@@ -31,7 +31,7 @@ export class CreateCalendarEventTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Calendar";
+    return 'Calendar';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -48,42 +48,44 @@ export class CreateCalendarEventTool extends BaseAppleTool {
       properties: {
         title: {
           type: 'string',
-          description: 'Event title'
+          description: 'Event title',
         },
         start_date: {
           type: 'string',
-          description: 'Start date and time in format "YYYY-MM-DD HH:MM" or "YYYY-MM-DD"'
+          description: 'Start date and time in format "YYYY-MM-DD HH:MM" or "YYYY-MM-DD"',
         },
         end_date: {
           type: 'string',
-          description: 'End date and time in format "YYYY-MM-DD HH:MM" or "YYYY-MM-DD" (defaults to 1 hour after start)'
+          description:
+            'End date and time in format "YYYY-MM-DD HH:MM" or "YYYY-MM-DD" (defaults to 1 hour after start)',
         },
         all_day: {
           type: 'boolean',
           description: 'Whether this is an all-day event (default: false)',
-          default: false
+          default: false,
         },
         location: {
           type: 'string',
-          description: 'Event location'
+          description: 'Event location',
         },
         description: {
           type: 'string',
-          description: 'Event description/notes'
+          description: 'Event description/notes',
         },
         calendar_name: {
           type: 'string',
-          description: 'Name of calendar to use (defaults to first available calendar if not specified)',
-          default: ''
+          description:
+            'Name of calendar to use (defaults to first available calendar if not specified)',
+          default: '',
         },
         alarm_minutes: {
           type: 'number',
           description: 'Minutes before event to trigger alarm (e.g., 15 for 15 minutes before)',
           minimum: 0,
-          maximum: 10080
-        }
+          maximum: 10080,
+        },
       },
-      required: ['title', 'start_date']
+      required: ['title', 'start_date'],
     };
   }
 
@@ -99,7 +101,7 @@ export class CreateCalendarEventTool extends BaseAppleTool {
         location = '',
         description = '',
         calendar_name,
-        alarm_minutes
+        alarm_minutes,
       } = args;
 
       if (!title || !start_date) {
@@ -128,13 +130,11 @@ export class CreateCalendarEventTool extends BaseAppleTool {
         allDay: all_day,
         location,
         notes: description,
-        alarmMinutes: alarm_minutes
+        alarmMinutes: alarm_minutes,
       });
 
       if (result.error) {
-        return this.formatErrorResult(
-          `Failed to create calendar event: ${result.error}`
-        );
+        return this.formatErrorResult(`Failed to create calendar event: ${result.error}`);
       }
 
       if (!result.data) {
@@ -152,7 +152,7 @@ export class CreateCalendarEventTool extends BaseAppleTool {
         day: 'numeric',
         hour: event.allDay ? undefined : 'numeric',
         minute: event.allDay ? undefined : '2-digit',
-        timeZoneName: event.allDay ? undefined : 'short'
+        timeZoneName: event.allDay ? undefined : 'short',
       });
 
       let details = `**${event.title}**\n`;
@@ -167,9 +167,8 @@ export class CreateCalendarEventTool extends BaseAppleTool {
       }
 
       if (event.notes) {
-        const notesPreview = event.notes.length > 100
-          ? event.notes.slice(0, 100) + '...'
-          : event.notes;
+        const notesPreview =
+          event.notes.length > 100 ? event.notes.slice(0, 100) + '...' : event.notes;
         details += `\n📝 Notes: ${notesPreview}`;
       }
 

@@ -14,11 +14,11 @@ export class ElectronLogsTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_electron_logs';
+    return 'p1_browser_electron_logs';
   }
 
   get name(): string {
-    return '1p_browser_electron_logs';
+    return 'p1_browser_electron_logs';
   }
 
   get description(): string {

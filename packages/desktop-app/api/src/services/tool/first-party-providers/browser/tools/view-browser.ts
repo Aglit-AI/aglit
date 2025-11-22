@@ -74,11 +74,11 @@ export class BrowserViewTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_view';
+    return 'p1_browser_view';
   }
 
   get name(): string {
-    return '1p_browser_view';
+    return 'p1_browser_view';
   }
 
   get description(): string {
@@ -267,7 +267,8 @@ export class BrowserViewTool extends BaseBrowserTool {
           type: 'resource_link',
           name: 'Vision index (index.json)',
           uri: vision.sessionAssetUri,
-          description: 'Structured UI elements plus OCR text extracted from this browser screenshot.',
+          description:
+            'Structured UI elements plus OCR text extracted from this browser screenshot.',
           _meta: {
             browserId,
             sessionId,

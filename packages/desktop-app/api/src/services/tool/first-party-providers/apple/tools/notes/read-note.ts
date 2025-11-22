@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class ReadNoteTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_read_note';
+    return 'p1_apple_read_note';
   }
 
   get name(): string {
-    return '1p_apple_read_note';
+    return 'p1_apple_read_note';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class ReadNoteTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Notes";
+    return 'Notes';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -45,15 +45,15 @@ export class ReadNoteTool extends BaseAppleTool {
       properties: {
         note_name: {
           type: 'string',
-          description: 'Name of the note to read'
+          description: 'Name of the note to read',
         },
         folder: {
           type: 'string',
           description: 'Folder containing the note (default: Notes)',
-          default: 'Notes'
-        }
+          default: 'Notes',
+        },
       },
-      required: ['note_name']
+      required: ['note_name'],
     };
   }
 

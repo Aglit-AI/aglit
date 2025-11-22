@@ -23,11 +23,11 @@ type UpdateResult = {
  */
 export class UpdateAppToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_update_app_tool';
+    return 'p1_agent_builder_update_app_tool';
   }
 
   get name(): string {
-    return '1p_agent_builder_update_app_tool';
+    return 'p1_agent_builder_update_app_tool';
   }
 
   get description(): string {
@@ -106,7 +106,7 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
             properties: {
               tool: {
                 type: 'string',
-                description: 'Tool ID (e.g., "1p_app_click", "1p_apple_execute_applescript")',
+                description: 'Tool ID (e.g., "p1_app_click", "p1_apple_execute_applescript")',
               },
               arguments: {
                 type: 'object',

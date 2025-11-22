@@ -14,11 +14,11 @@ interface CreateArgs {
 
 export class CreateBrowserProfileTool extends BaseBrowserBuilderTool {
   get id(): string {
-    return '1p_browser_builder_create_browser_profile';
+    return 'p1_browser_builder_create_browser_profile';
   }
 
   get name(): string {
-    return '1p_browser_builder_create_browser_profile';
+    return 'p1_browser_builder_create_browser_profile';
   }
 
   get description(): string {
@@ -48,11 +48,11 @@ export class CreateBrowserProfileTool extends BaseBrowserBuilderTool {
       properties: {
         name: {
           type: 'string',
-          description: 'Display name for the new browser profile'
+          description: 'Display name for the new browser profile',
         },
         description: {
           type: 'string',
-          description: 'Optional description explaining when to use this profile'
+          description: 'Optional description explaining when to use this profile',
         },
         securitySettings: {
           type: 'object',
@@ -61,16 +61,16 @@ export class CreateBrowserProfileTool extends BaseBrowserBuilderTool {
             allowedOrigins: {
               type: 'array',
               items: { type: 'string' },
-              description: 'List of allowed origins (leave empty for unrestricted access)'
-            }
-          }
+              description: 'List of allowed origins (leave empty for unrestricted access)',
+            },
+          },
         },
         settings: {
           type: 'object',
-          description: 'Additional profile settings to persist (advanced)'
-        }
+          description: 'Additional profile settings to persist (advanced)',
+        },
       },
-      required: ['name']
+      required: ['name'],
     };
     return schema;
   }
@@ -81,15 +81,18 @@ export class CreateBrowserProfileTool extends BaseBrowserBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Created profile serialized with ISO timestamps'
-        }
+          description: 'Created profile serialized with ISO timestamps',
+        },
       },
-      required: ['profile']
+      required: ['profile'],
     };
     return schema;
   }
 
-  async execute(rawArgs: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const { name, description, securitySettings, settings } = rawArgs as CreateArgs;
 
     if (!name || typeof name !== 'string' || !name.trim()) {
@@ -101,7 +104,7 @@ export class CreateBrowserProfileTool extends BaseBrowserBuilderTool {
       const payload: CreateProfileRequest = {
         name: name.trim(),
         description: description?.trim() || '',
-        settings: {}
+        settings: {},
       };
 
       if (settings && typeof settings === 'object') {
@@ -113,8 +116,8 @@ export class CreateBrowserProfileTool extends BaseBrowserBuilderTool {
           ...(payload.settings || {}),
           securitySettings: {
             ...(payload.settings?.securitySettings || {}),
-            ...securitySettings
-          }
+            ...securitySettings,
+          },
         };
       }
 

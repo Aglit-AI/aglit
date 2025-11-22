@@ -23,11 +23,11 @@ type UpdateResult = {
  */
 export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return '1p_agent_builder_update_browser_tool';
+    return 'p1_agent_builder_update_browser_tool';
   }
 
   get name(): string {
-    return '1p_agent_builder_update_browser_tool';
+    return 'p1_agent_builder_update_browser_tool';
   }
 
   get description(): string {
@@ -93,7 +93,7 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
             properties: {
               tool: {
                 type: 'string',
-                description: 'Browser tool ID (e.g., "1p_browser_navigate", "1p_browser_click")',
+                description: 'Browser tool ID (e.g., "p1_browser_navigate", "p1_browser_click")',
               },
               arguments: {
                 type: 'object',

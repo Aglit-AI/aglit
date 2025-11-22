@@ -18,11 +18,11 @@ interface FileDeleteArgs {
 
 export class FileDeleteTool {
   get name(): string {
-    return '1p_file_delete';
+    return 'p1_file_delete';
   }
 
   get id(): string {
-    return '1p_file_delete';
+    return 'p1_file_delete';
   }
 
   get description(): string {
@@ -106,7 +106,9 @@ Usage:
 
       const stats = fs.statSync(absolutePath);
       if (stats.isDirectory()) {
-        throw new Error(`Cannot delete directory: ${absolutePath}. Use a directory deletion tool instead.`);
+        throw new Error(
+          `Cannot delete directory: ${absolutePath}. Use a directory deletion tool instead.`
+        );
       }
 
       const fileSize = formatFileSize(stats.size);
@@ -139,13 +141,10 @@ Usage:
         await terminalService.flushSessionBacklog(session);
       }
 
-      return augmentResultWithTerminalHistory(
-        result,
-        sessionId,
-        terminalId,
-        context?.agentId,
-        { includeInstructions: false, metadataMode: 'minimal' }
-      );
+      return augmentResultWithTerminalHistory(result, sessionId, terminalId, context?.agentId, {
+        includeInstructions: false,
+        metadataMode: 'minimal',
+      });
     } catch (error: any) {
       console.error(`❌ [FileDeleteTool:${executionId}] Failed`, error);
       return {

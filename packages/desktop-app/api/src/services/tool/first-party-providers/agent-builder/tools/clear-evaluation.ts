@@ -11,11 +11,11 @@ export class ClearEvaluationTool extends BaseAgentBuilderTool {
   protected evaluationService?: any;
 
   get id(): string {
-    return '1p_agent_builder_clear_evaluation';
+    return 'p1_agent_builder_clear_evaluation';
   }
 
   get name(): string {
-    return '1p_agent_builder_clear_evaluation';
+    return 'p1_agent_builder_clear_evaluation';
   }
 
   get description(): string {

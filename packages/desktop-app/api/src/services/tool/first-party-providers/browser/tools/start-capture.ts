@@ -5,15 +5,15 @@ import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
 export class StartCaptureTool extends BaseBrowserTool {
   get id(): string {
-    return '1p_browser_start_capture';
+    return 'p1_browser_start_capture';
   }
 
   get name(): string {
-    return '1p_browser_start_capture';
+    return 'p1_browser_start_capture';
   }
 
   get description(): string {
-    return 'Begin a manual browser capture session. Call 1p_browser_stop_capture when you want to save the artifacts (network requests, console logs, screenshot, trace).';
+    return 'Begin a manual browser capture session. Call p1_browser_stop_capture when you want to save the artifacts (network requests, console logs, screenshot, trace).';
   }
 
   get shortDescription(): string {
@@ -34,7 +34,8 @@ export class StartCaptureTool extends BaseBrowserTool {
       properties: {
         browserId: {
           type: 'string',
-          description: 'Optional browser instance identifier. Defaults to the latest navigate session.',
+          description:
+            'Optional browser instance identifier. Defaults to the latest navigate session.',
         },
       },
     };
@@ -46,7 +47,7 @@ export class StartCaptureTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const { session } = this.resolveSession(args, context, { required: true });
     if (!session) {
-      throw new Error('No active browser session found. Run 1p_browser_navigate first.');
+      throw new Error('No active browser session found. Run p1_browser_navigate first.');
     }
 
     await this.browserService.startManualCaptureSession(session.sessionId);
@@ -55,7 +56,7 @@ export class StartCaptureTool extends BaseBrowserTool {
       content: [
         {
           type: 'text',
-          text: `Manual capture started for session ${session.sessionId}. Run 1p_browser_stop_capture when you're ready to save the artifacts.`,
+          text: `Manual capture started for session ${session.sessionId}. Run p1_browser_stop_capture when you're ready to save the artifacts.`,
         },
       ],
       isError: false,

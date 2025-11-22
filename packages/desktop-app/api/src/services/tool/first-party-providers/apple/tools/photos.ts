@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../constants';
  */
 export class PhotosTool extends BaseAppleTool {
   get id(): string {
-    return '1p_apple_photos';
+    return 'p1_apple_photos';
   }
 
   get name(): string {
-    return '1p_apple_photos';
+    return 'p1_apple_photos';
   }
 
   get description(): string {
@@ -32,7 +32,7 @@ export class PhotosTool extends BaseAppleTool {
   }
 
   get requiredAppleBundleId(): string | undefined {
-    return "Photos";
+    return 'Photos';
   }
 
   get desktopAppleBundleId(): string | undefined {
@@ -45,39 +45,51 @@ export class PhotosTool extends BaseAppleTool {
       properties: {
         action: {
           type: 'string',
-          enum: ['search_photos', 'list_albums', 'create_album', 'add_to_album', 'get_recent_photos', 'export_photo', 'get_photo_info'],
-          description: 'Action to perform: search photos, list albums, create album, add photos to album, get recent photos, export photo, or get photo info'
+          enum: [
+            'search_photos',
+            'list_albums',
+            'create_album',
+            'add_to_album',
+            'get_recent_photos',
+            'export_photo',
+            'get_photo_info',
+          ],
+          description:
+            'Action to perform: search photos, list albums, create album, add photos to album, get recent photos, export photo, or get photo info',
         },
         query: {
           type: 'string',
-          description: 'Search query for photo keywords, titles, or descriptions (required for search_photos)'
+          description:
+            'Search query for photo keywords, titles, or descriptions (required for search_photos)',
         },
         album_name: {
           type: 'string',
-          description: 'Name of album (required for create_album, add_to_album actions)'
+          description: 'Name of album (required for create_album, add_to_album actions)',
         },
         photo_name: {
           type: 'string',
-          description: 'Name/title of specific photo (required for add_to_album, export_photo, get_photo_info actions)'
+          description:
+            'Name/title of specific photo (required for add_to_album, export_photo, get_photo_info actions)',
         },
         date_range: {
           type: 'string',
-          description: 'Date range for filtering photos: "today", "this_week", "this_month", "this_year", or "YYYY-MM-DD to YYYY-MM-DD" (optional)',
-          default: 'this_month'
+          description:
+            'Date range for filtering photos: "today", "this_week", "this_month", "this_year", or "YYYY-MM-DD to YYYY-MM-DD" (optional)',
+          default: 'this_month',
         },
         export_path: {
           type: 'string',
-          description: 'File path to export photo to (required for export_photo action)'
+          description: 'File path to export photo to (required for export_photo action)',
         },
         limit: {
           type: 'number',
           description: 'Maximum number of results to return (default: 20)',
           default: 20,
           minimum: 1,
-          maximum: 100
-        }
+          maximum: 100,
+        },
       },
-      required: ['action']
+      required: ['action'],
     };
   }
 
@@ -92,7 +104,7 @@ export class PhotosTool extends BaseAppleTool {
         photo_name,
         date_range = 'this_month',
         export_path,
-        limit = 20
+        limit = 20,
       } = args;
 
       if (!action) {
@@ -117,14 +129,17 @@ export class PhotosTool extends BaseAppleTool {
         default:
           return this.formatErrorResult(`Unknown action: ${action}`);
       }
-
     } catch (error: any) {
       console.error(`❌ [PhotosTool] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to execute photos operation');
     }
   }
 
-  private async searchPhotos(query: string, dateRange: string, limit: number): Promise<CallToolResult> {
+  private async searchPhotos(
+    query: string,
+    dateRange: string,
+    limit: number
+  ): Promise<CallToolResult> {
     if (!query || query.trim().length === 0) {
       return this.formatErrorResult('Search query is required for search_photos action');
     }
@@ -195,7 +210,7 @@ export class PhotosTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script: script.replace(/\${query}/g, this.escapeAppleScriptString(query)),
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 2 // Photos operations can take longer
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 2, // Photos operations can take longer
     };
 
     const result = await this.executeAppleScript(context);
@@ -239,7 +254,7 @@ export class PhotosTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -270,7 +285,7 @@ export class PhotosTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -284,7 +299,9 @@ export class PhotosTool extends BaseAppleTool {
 
   private async addPhotoToAlbum(photoName: string, albumName: string): Promise<CallToolResult> {
     if (!photoName || !albumName) {
-      return this.formatErrorResult('Photo name and album name are required for add_to_album action');
+      return this.formatErrorResult(
+        'Photo name and album name are required for add_to_album action'
+      );
     }
 
     const script = `
@@ -319,7 +336,7 @@ export class PhotosTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -374,7 +391,7 @@ export class PhotosTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
@@ -388,7 +405,9 @@ export class PhotosTool extends BaseAppleTool {
 
   private async exportPhoto(photoName: string, exportPath: string): Promise<CallToolResult> {
     if (!photoName || !exportPath) {
-      return this.formatErrorResult('Photo name and export path are required for export_photo action');
+      return this.formatErrorResult(
+        'Photo name and export path are required for export_photo action'
+      );
     }
 
     const script = `
@@ -417,7 +436,7 @@ export class PhotosTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 3 // Export operations can take longer
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 3, // Export operations can take longer
     };
 
     const result = await this.executeAppleScript(context);
@@ -484,7 +503,7 @@ export class PhotosTool extends BaseAppleTool {
     const context: AppleScriptContext = {
       script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
     };
 
     const result = await this.executeAppleScript(context);
