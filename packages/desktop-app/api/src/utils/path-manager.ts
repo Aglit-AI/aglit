@@ -9,9 +9,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
-const RUNTIME_RECOVERY_HINT =
-  'Run "pnpm run sync:runtime-scripts" inside packages/desktop-app and rerun "node scripts/install-runtime.js", then restart the desktop app.';
-
 function isUsableNodeBinary(candidatePath: string): boolean {
   try {
     const stats = fs.statSync(candidatePath);
@@ -150,23 +147,6 @@ export class PathManager {
     return basePath;
   }
 
-  private static getRuntimeRootDirectory(): string {
-    const runtimeDir = path.join(this.getUserDataPath(), 'runtime');
-    if (!fs.existsSync(runtimeDir)) {
-      throw new Error(`Runtime assets not found at ${runtimeDir}. ${RUNTIME_RECOVERY_HINT}`);
-    }
-    return runtimeDir;
-  }
-
-  private static resolveRuntimeAsset(relativeSegments: string[], description: string): string {
-    const runtimeRoot = this.getRuntimeRootDirectory();
-    const resolvedPath = path.join(runtimeRoot, ...relativeSegments);
-    if (!fs.existsSync(resolvedPath)) {
-      throw new Error(`Missing ${description} at ${resolvedPath}. ${RUNTIME_RECOVERY_HINT}`);
-    }
-    return resolvedPath;
-  }
-
   static normalizeSelfAutomationAppId(value?: string | null): string {
     const raw = (value ?? '').trim().toLowerCase();
     if (!raw) {
@@ -199,26 +179,31 @@ export class PathManager {
   }
 
   static getDesktopResourcesPath(...segments: string[]): string {
-    const relativeSegments = ['resources', ...segments];
-    return this.resolveRuntimeAsset(relativeSegments, 'desktop resources');
+    const candidates = this.getBundledResourceCandidates([['resources', ...segments]]);
+
+    for (const candidatePath of candidates) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    throw new Error(`Desktop resources not found.\n` + `Paths checked:\n${candidates.join('\n')}`);
   }
 
   static getMCPStandalonePath(): string {
-    // Prefer the staged executable inside the dist-electron tree for deterministic behavior
-    const runtimeExecutablePath = this.resolveRuntimeAsset(
+    const candidates = this.getBundledResourceCandidates([
       ['dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
-      'MCP standalone server'
-    );
+    ]);
 
-    // Keep supporting the legacy shim path for existing installs, but always return the canonical path
-    const legacyShimPath = path.join(this.getRuntimeRootDirectory(), 'mcp-stdio-server.js');
-    if (fs.existsSync(legacyShimPath) && legacyShimPath !== runtimeExecutablePath) {
-      verboseLog(
-        `[PathManager] Legacy MCP shim present at ${legacyShimPath}; canonical path is ${runtimeExecutablePath}`
-      );
+    for (const candidatePath of candidates) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
     }
 
-    return runtimeExecutablePath;
+    throw new Error(
+      `MCP standalone server not found.\n` + `Paths checked:\n${candidates.join('\n')}`
+    );
   }
 
   static getMCPStandaloneRelativePath(): string {
@@ -228,28 +213,23 @@ export class PathManager {
 
   static getNodeExecutablePath(): string {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-    const stableNodePath = path.join(
-      this.getRuntimeRootDirectory(),
-      'dist-electron',
-      'runtime',
-      executableName
-    );
+    const candidates = this.getBundledResourceCandidates([
+      ['dist-electron', 'runtime', executableName],
+    ]);
 
-    verboseLog(`[PathManager] Checking for bundled Node at: ${stableNodePath}`);
-
-    if (fs.existsSync(stableNodePath)) {
-      verboseLog(`[PathManager] Bundled Node exists, verifying it's usable...`);
-      if (isUsableNodeBinary(stableNodePath)) {
-        verboseLog(`[PathManager] ✅ Using bundled Node runtime: ${stableNodePath}`);
-        return stableNodePath;
-      } else {
-        console.warn(`⚠️ [PathManager] Bundled Node exists but is not usable: ${stableNodePath}`);
+    for (const candidatePath of candidates) {
+      verboseLog(`[PathManager] Checking for bundled Node at: ${candidatePath}`);
+      if (fs.existsSync(candidatePath)) {
+        verboseLog(`[PathManager] Bundled Node exists, verifying it's usable...`);
+        if (isUsableNodeBinary(candidatePath)) {
+          verboseLog(`[PathManager] ✅ Using bundled Node runtime: ${candidatePath}`);
+          return path.resolve(candidatePath);
+        } else {
+          console.warn(`⚠️ [PathManager] Bundled Node exists but is not usable: ${candidatePath}`);
+        }
       }
-    } else {
-      console.warn(`⚠️ [PathManager] Bundled Node runtime not found at: ${stableNodePath}`);
     }
 
-    // Fallback to system node
     const systemNode = process.execPath;
     verboseLog(`[PathManager] Falling back to system Node: ${systemNode}`);
 
@@ -260,10 +240,9 @@ export class PathManager {
 
     console.error(
       `❌ [PathManager] FATAL: Neither bundled nor system Node is usable! ` +
-        `Bundled: ${stableNodePath}, System: ${systemNode}`
+        `Checked paths:\n${candidates.join('\n')}\nSystem: ${systemNode}`
     );
 
-    // Return system node as last resort
     return systemNode;
   }
 
@@ -356,16 +335,34 @@ export class PathManager {
   }
 
   static getRemoteTunnelProxyPath(): string {
-    return this.resolveRuntimeAsset(
+    const candidates = this.getBundledResourceCandidates([
       ['dist-electron', 'runtime', 'remote-tunnel-proxy.js'],
-      'remote tunnel proxy helper'
+    ]);
+
+    for (const candidatePath of candidates) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    throw new Error(
+      `Remote tunnel proxy helper not found.\n` + `Paths checked:\n${candidates.join('\n')}`
     );
   }
 
   static getRemoteAccessGatewayPath(): string {
-    return this.resolveRuntimeAsset(
+    const candidates = this.getBundledResourceCandidates([
       ['dist-electron', 'runtime', 'remote-access-gateway.js'],
-      'remote access gateway helper'
+    ]);
+
+    for (const candidatePath of candidates) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    throw new Error(
+      `Remote access gateway helper not found.\n` + `Paths checked:\n${candidates.join('\n')}`
     );
   }
 

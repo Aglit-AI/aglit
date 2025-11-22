@@ -2,10 +2,10 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
+import type { ScreenVisionPayload } from '../../../../vision/screen-vision-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
-import type { ScreenVisionPayload } from '../../../../vision/screen-vision-service';
 
 export class DesktopViewTool extends BaseDesktopTool {
   get id(): string {
@@ -298,7 +298,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       streamKind: 'desktop',
       desktopStreamMode: 'desktop',
       desktopStreamDisplayIds: displayIds,
-      desktopStreamLabel: 'Desktop Screen',
+      desktopStreamLabel: 'Desktop',
     });
 
     const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)

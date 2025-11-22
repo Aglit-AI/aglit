@@ -42,6 +42,12 @@ export class GeminiAdapter implements ProviderAdapter {
       logged: boolean;
     }
   >();
+  private readonly toolStates = new Map<
+    string,
+    {
+      toolName?: string;
+    }
+  >();
 
   private ensureStreamState(sessionId: string) {
     let state = this.streamSessions.get(sessionId);
@@ -50,6 +56,135 @@ export class GeminiAdapter implements ProviderAdapter {
       this.streamSessions.set(sessionId, state);
     }
     return state;
+  }
+
+  private normalizeToolId(rawId?: unknown): string {
+    if (typeof rawId === 'string' && rawId.trim().length > 0) {
+      return rawId.trim();
+    }
+    return `gemini-tool-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  private normalizeToolName(rawName?: unknown): string {
+    if (typeof rawName === 'string' && rawName.trim().length > 0) {
+      return rawName.trim();
+    }
+    return 'Gemini Tool';
+  }
+
+  private normalizeToolArguments(parameters: unknown): unknown {
+    if (!parameters) {
+      return {};
+    }
+    if (typeof parameters === 'string') {
+      try {
+        return JSON.parse(parameters);
+      } catch {
+        return parameters;
+      }
+    }
+    if (typeof parameters === 'object' || Array.isArray(parameters)) {
+      return parameters;
+    }
+    return { value: parameters };
+  }
+
+  private parseTimestamp(value?: unknown): string {
+    if (typeof value === 'string') {
+      const parsed = new Date(value);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+    }
+    return new Date().toISOString();
+  }
+
+  private flushPendingAssistantMessage(context: AdapterInvocationContext): void {
+    this.finalizeStreamState(context.sessionId, context);
+  }
+
+  private handleToolUseEvent(event: any, context: AdapterInvocationContext): StreamEventResult {
+    const { safeWrite } = context;
+    this.flushPendingAssistantMessage(context);
+
+    const toolId = this.normalizeToolId(event.tool_id);
+    const toolName = this.normalizeToolName(event.tool_name);
+    const timestamp = this.parseTimestamp(event.timestamp);
+    const argumentsPayload = this.normalizeToolArguments(event.parameters);
+
+    this.toolStates.set(toolId, { toolName });
+
+    safeWrite({
+      type: 'tool_start',
+      timestamp,
+      data: {
+        id: toolId,
+        toolName,
+        arguments: argumentsPayload,
+        timestamp,
+        metadata: {
+          provider: 'gemini',
+          callId: toolId,
+          isExecuting: true,
+        },
+      },
+    });
+
+    return { handled: true };
+  }
+
+  private handleToolResultEvent(event: any, context: AdapterInvocationContext): StreamEventResult {
+    const { safeWrite } = context;
+    this.flushPendingAssistantMessage(context);
+
+    const toolId = this.normalizeToolId(event.tool_id);
+    const cached = this.toolStates.get(toolId);
+    this.toolStates.delete(toolId);
+    const toolName = this.normalizeToolName(cached?.toolName ?? event.tool_name);
+    const timestamp = this.parseTimestamp(event.timestamp);
+    const status = typeof event.status === 'string' ? event.status.toLowerCase() : 'success';
+    const isError = status === 'error';
+    const resultOutput =
+      event.output !== undefined && event.output !== null ? event.output : (event.error ?? null);
+
+    safeWrite({
+      type: 'tool_result',
+      timestamp,
+      data: {
+        id: toolId,
+        toolName,
+        result: resultOutput,
+        isError,
+        metadata: {
+          provider: 'gemini',
+          callId: toolId,
+          status,
+          isExecuting: false,
+        },
+      },
+    });
+
+    if (isError && event.error) {
+      const errorMessage =
+        typeof event.error.message === 'string' && event.error.message.trim().length > 0
+          ? event.error.message
+          : 'Tool execution failed.';
+      safeWrite({
+        type: 'tool_error',
+        timestamp,
+        data: {
+          id: toolId,
+          toolName,
+          error: errorMessage,
+          metadata: {
+            provider: 'gemini',
+            callId: toolId,
+          },
+        },
+      });
+    }
+
+    return { handled: true };
   }
 
   private finalizeStreamState(
@@ -968,6 +1103,14 @@ export class GeminiAdapter implements ProviderAdapter {
         }
       }
       return { handled: true };
+    }
+
+    if (event.type === 'tool_use') {
+      return this.handleToolUseEvent(event, context);
+    }
+
+    if (event.type === 'tool_result') {
+      return this.handleToolResultEvent(event, context);
     }
 
     if (event.type === 'result') {
