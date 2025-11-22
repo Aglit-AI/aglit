@@ -630,7 +630,6 @@ export class RemoteAccessService extends EventEmitter {
     }
     this.remoteChatServer = null;
     this.remoteChatBaseUrl = null;
-    void this.remoteChatGatewayService?.shutdownProxy();
   }
 
   private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
@@ -5568,6 +5567,19 @@ export class RemoteAccessService extends EventEmitter {
     if (this.userRemoteAccessTunnel) {
       await this.cleanupUserRemoteAccessTunnel();
       this.log(`✅ Stopped user remote access tunnel`);
+    }
+
+    if (this.remoteChatGatewayService) {
+      try {
+        await this.remoteChatGatewayService.shutdownProxy();
+        this.log('🛑 Remote chat gateway stopped after disabling anywhere access');
+      } catch (error) {
+        this.log(
+          `⚠️ Failed to stop remote chat gateway: ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`
+        );
+      }
     }
 
     await this.clearUserTunnelState(userId);

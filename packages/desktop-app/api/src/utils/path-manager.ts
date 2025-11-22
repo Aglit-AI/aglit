@@ -191,9 +191,54 @@ export class PathManager {
   }
 
   static getMCPStandalonePath(): string {
-    const candidates = this.getBundledResourceCandidates([
+    const candidates: string[] = [];
+    const pushCandidate = (value: string | null | undefined) => {
+      if (!value) {
+        return;
+      }
+      const normalized = path.resolve(value);
+      if (!candidates.includes(normalized)) {
+        candidates.push(normalized);
+      }
+    };
+    const appInstallationPath = this.getAppInstallationPath();
+    if (appInstallationPath) {
+      pushCandidate(
+        path.join(
+          appInstallationPath,
+          'dist-electron',
+          'desktop-app',
+          'standalone',
+          'mcp-stdio-server.js'
+        )
+      );
+      pushCandidate(
+        path.join(
+          appInstallationPath,
+          'app.asar.unpacked',
+          'dist-electron',
+          'desktop-app',
+          'standalone',
+          'mcp-stdio-server.js'
+        )
+      );
+    }
+
+    const bundledCandidates = this.getBundledResourceCandidates([
       ['dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
     ]);
+    bundledCandidates.forEach(candidate => pushCandidate(candidate));
+
+    pushCandidate(
+      path.join(
+        this.getUserDataPath(),
+        'runtime',
+        'dist-electron',
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      )
+    );
 
     for (const candidatePath of candidates) {
       if (fs.existsSync(candidatePath)) {

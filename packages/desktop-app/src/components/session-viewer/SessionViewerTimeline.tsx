@@ -683,8 +683,10 @@ const MessageItem = memo(
     const messageKey = `${timestamp}-${index}`;
     const messageText = typeof message.content === 'string' ? message.content : '';
     const messageHasRenderableContent = hasRenderableContent((message as any)?.content);
-    const assistantToolPlaceholder =
-      isAssistantMessage && tools.length > 0 && !messageHasRenderableContent;
+    const isSyntheticAssistant =
+      isAssistantMessage &&
+      Boolean((message?.metadata as Record<string, unknown> | undefined)?.synthetic === true);
+    const assistantToolPlaceholder = isSyntheticAssistant && tools.length > 0;
     const userLines =
       isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
     const totalUserLines = userLines.length;
@@ -1871,7 +1873,10 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     );
   };
 
-  const renderTimelineItem = (item: SessionTimelineItem, index: number): React.JSX.Element | null => {
+  const renderTimelineItem = (
+    item: SessionTimelineItem,
+    index: number
+  ): React.JSX.Element | null => {
     if (item.type === 'message') {
       return (
         <MessageItem

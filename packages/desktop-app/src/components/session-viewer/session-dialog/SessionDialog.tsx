@@ -779,6 +779,7 @@ function buildTimelineItems(
 
   // Associate tools with their preceding assistant message based on timestamp proximity
   const timeline: SessionTimelineItem[] = [];
+  const syntheticToolPlaceholders: SessionTimelineItem[] = [];
   const addedToolKeys = new Set<string>(); // Track which tools have been added to prevent duplicates
   const pendingTools: Array<{
     key: string;
@@ -802,20 +803,56 @@ function buildTimelineItems(
       },
     };
 
-    if (timeline.length === 0 || timeline[timeline.length - 1].timestamp.getTime() <= timestampMs) {
+    const pushPlaceholder = () => {
       timeline.push(syntheticMessage);
+      syntheticToolPlaceholders.push(syntheticMessage);
       return timeline.length - 1;
+    };
+
+    if (timeline.length === 0 || timeline[timeline.length - 1].timestamp.getTime() <= timestampMs) {
+      return pushPlaceholder();
     }
 
     for (let i = 0; i < timeline.length; i += 1) {
       if (timeline[i].timestamp.getTime() > timestampMs) {
         timeline.splice(i, 0, syntheticMessage);
+        syntheticToolPlaceholders.push(syntheticMessage);
         return i;
       }
     }
 
+    syntheticToolPlaceholders.push(syntheticMessage);
     timeline.push(syntheticMessage);
     return timeline.length - 1;
+  };
+
+  const transferSyntheticToolsToMessage = (messageItem: SessionTimelineItem) => {
+    if (syntheticToolPlaceholders.length === 0) {
+      return;
+    }
+
+    for (let i = syntheticToolPlaceholders.length - 1; i >= 0; i -= 1) {
+      const placeholder = syntheticToolPlaceholders[i];
+      if (placeholder.timestamp.getTime() > messageItem.timestamp.getTime()) {
+        continue;
+      }
+
+      const placeholderTools = Array.isArray((placeholder.data as any)?.tools)
+        ? ([...(placeholder.data as any).tools] as ToolExecutionRecord[])
+        : [];
+      if (placeholderTools.length > 0) {
+        const currentTools = Array.isArray((messageItem.data as any)?.tools)
+          ? ([...(messageItem.data as any).tools] as ToolExecutionRecord[])
+          : [];
+        (messageItem.data as any).tools = [...placeholderTools, ...currentTools];
+      }
+
+      const placeholderIndex = timeline.indexOf(placeholder);
+      if (placeholderIndex !== -1) {
+        timeline.splice(placeholderIndex, 1);
+      }
+      syntheticToolPlaceholders.splice(i, 1);
+    }
   };
 
   for (const item of items) {
@@ -857,6 +894,12 @@ function buildTimelineItems(
         },
       };
       timeline.push(messageEntry);
+      if (
+        messageEntry.data.role === 'assistant' &&
+        !(messageEntry.data?.metadata && messageEntry.data.metadata.synthetic === true)
+      ) {
+        transferSyntheticToolsToMessage(messageEntry);
+      }
 
       // Attach any pending tools waiting for the next assistant response
       if (messageEntry.data.role === 'assistant' && pendingTools.length > 0) {
