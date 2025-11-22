@@ -149,6 +149,96 @@ class ProviderModuleInstaller {
   }
 
   /**
+   * Copy directory while resolving symlinks and skipping hidden files
+   * This is specifically for copying node_modules from pnpm structure
+   */
+  async copyDirectoryResolvingSymlinks(src, dest, processedPackages = new Set()) {
+    await mkdir(dest, { recursive: true });
+
+    const entries = await readdir(src, { withFileTypes: true });
+
+    for (const entry of entries) {
+      // Skip hidden files and directories (like .modules.yaml)
+      if (entry.name.startsWith('.')) {
+        continue;
+      }
+
+      const srcPath = path.join(src, entry.name);
+      const destPath = path.join(dest, entry.name);
+
+      if (entry.isDirectory()) {
+        await this.copyDirectoryResolvingSymlinks(srcPath, destPath, processedPackages);
+        continue;
+      }
+
+      if (entry.isSymbolicLink()) {
+        try {
+          const realPath = fs.realpathSync(srcPath);
+          const realStats = await stat(realPath);
+          if (realStats.isDirectory()) {
+            // Copy the package directory itself
+            await this.copyDirectoryResolvingSymlinks(realPath, destPath, processedPackages);
+
+            // If this is a pnpm package, also copy its dependencies
+            // realPath format: .pnpm/package-name@version_.../node_modules/[scope/]package
+            const pnpmMatch = realPath.match(/(.*\.pnpm\/[^/]+)\/node_modules\//);
+            if (pnpmMatch) {
+              const pnpmPackageDir = pnpmMatch[1];
+
+              // Skip if we've already processed this pnpm package
+              if (processedPackages.has(pnpmPackageDir)) {
+                continue;
+              }
+              processedPackages.add(pnpmPackageDir);
+
+              const pnpmNodeModules = path.join(pnpmPackageDir, 'node_modules');
+
+              // Get the root destination node_modules (going up from current dest)
+              const rootDestNodeModules = dest; // Already pointing to root node_modules
+
+              // Copy all dependencies from this pnpm package's node_modules
+              if (fs.existsSync(pnpmNodeModules)) {
+                const depEntries = await readdir(pnpmNodeModules, { withFileTypes: true });
+                for (const depEntry of depEntries) {
+                  if (depEntry.name.startsWith('.')) continue;
+
+                  const depSrc = path.join(pnpmNodeModules, depEntry.name);
+                  const depDest = path.join(rootDestNodeModules, depEntry.name);
+
+                  // Recursively copy this dependency
+                  if (depEntry.isSymbolicLink() || depEntry.isDirectory()) {
+                    await this.copyDirectoryResolvingSymlinks(depSrc, depDest, processedPackages);
+                  }
+                }
+              }
+            }
+          } else {
+            await copyFile(realPath, destPath);
+            if (realStats.mode & 0o111) {
+              await chmod(destPath, realStats.mode);
+            }
+          }
+        } catch (linkError) {
+          this.warn(
+            `Failed to resolve symlink ${srcPath}: ${
+              linkError instanceof Error ? linkError.message : linkError
+            }`
+          );
+        }
+        continue;
+      }
+
+      await copyFile(srcPath, destPath);
+
+      // Preserve executable permissions
+      const stats = await stat(srcPath);
+      if (stats.mode & 0o111) {
+        await chmod(destPath, stats.mode);
+      }
+    }
+  }
+
+  /**
    * Check if a provider module is already installed and up-to-date
    */
   async isProviderInstalled(providerName, sourceVersion) {
@@ -257,6 +347,260 @@ class ProviderModuleInstaller {
     }
   }
 
+  /**
+   * Find the pnpm .pnpm directory
+   */
+  findPnpmBase() {
+    // Try multiple locations
+    const candidates = [
+      path.join(__dirname, '..', 'node_modules', '.pnpm'),
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules', '.pnpm'),
+    ];
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Find Gemini's pnpm package directory
+   */
+  findGeminiPnpmPackage(pnpmBase, version) {
+    if (!pnpmBase || !fs.existsSync(pnpmBase)) {
+      return null;
+    }
+
+    try {
+      const entries = fs.readdirSync(pnpmBase);
+
+      // Look for @google+gemini-cli@{version}_...
+      const geminiPattern = `@google+gemini-cli@${version}_`;
+      const geminiDir = entries.find(entry => entry.startsWith(geminiPattern));
+
+      if (geminiDir) {
+        return path.join(pnpmBase, geminiDir, 'node_modules', '@google', 'gemini-cli');
+      }
+    } catch (error) {
+      this.warn(`Error searching pnpm base: ${error.message}`);
+    }
+
+    return null;
+  }
+
+  /**
+   * Recursively collect all pnpm dependencies by following symlinks
+   */
+  collectPnpmDependencies(packagePath, collected = new Set(), pnpmBase = null) {
+    if (!fs.existsSync(packagePath)) {
+      return collected;
+    }
+
+    // If this is a symlink, resolve it and track the source pnpm package
+    const stats = fs.lstatSync(packagePath);
+    if (stats.isSymbolicLink()) {
+      const realPath = fs.realpathSync(packagePath);
+
+      // Extract the pnpm package directory (the one containing node_modules)
+      const pnpmPackageMatch = realPath.match(/(.+\/\.pnpm\/[^/]+)\/node_modules\//);
+      if (pnpmPackageMatch) {
+        const pnpmPackageDir = pnpmPackageMatch[1];
+        if (!collected.has(pnpmPackageDir)) {
+          collected.add(pnpmPackageDir);
+
+          // Recursively collect dependencies from this package's node_modules
+          const nodeModulesPath = path.join(pnpmPackageDir, 'node_modules');
+          if (fs.existsSync(nodeModulesPath)) {
+            this.collectNodeModulesDependencies(nodeModulesPath, collected, pnpmBase);
+          }
+        }
+      }
+
+      return collected;
+    }
+
+    // If this is a regular directory with node_modules, traverse it
+    const nodeModulesPath = path.join(packagePath, 'node_modules');
+    if (fs.existsSync(nodeModulesPath)) {
+      this.collectNodeModulesDependencies(nodeModulesPath, collected, pnpmBase);
+    }
+
+    return collected;
+  }
+
+  /**
+   * Collect dependencies from a node_modules directory
+   */
+  collectNodeModulesDependencies(nodeModulesPath, collected, pnpmBase) {
+    try {
+      const entries = fs.readdirSync(nodeModulesPath);
+
+      for (const entry of entries) {
+        const entryPath = path.join(nodeModulesPath, entry);
+
+        // Handle scoped packages (@google, @anthropic, etc.)
+        if (entry.startsWith('@')) {
+          const scopedEntries = fs.readdirSync(entryPath);
+          for (const scopedEntry of scopedEntries) {
+            const scopedPath = path.join(entryPath, scopedEntry);
+            this.collectPnpmDependencies(scopedPath, collected, pnpmBase);
+          }
+        } else {
+          this.collectPnpmDependencies(entryPath, collected, pnpmBase);
+        }
+      }
+    } catch (error) {
+      // Ignore errors reading node_modules
+    }
+  }
+
+  /**
+   * Copy a pnpm package to destination, resolving all symlinks
+   */
+  async copyPnpmPackage(pnpmPackageDir, destNodeModulesPath) {
+    if (!fs.existsSync(pnpmPackageDir)) {
+      return;
+    }
+
+    // The pnpmPackageDir structure is: .pnpm/{encoded-name}/node_modules/{@scope}/{package}
+    const nodeModulesPath = path.join(pnpmPackageDir, 'node_modules');
+    if (!fs.existsSync(nodeModulesPath)) {
+      return;
+    }
+
+    // Copy each package from this pnpm package's node_modules
+    const entries = fs.readdirSync(nodeModulesPath);
+    for (const entry of entries) {
+      // Skip hidden files and .modules.yaml
+      if (entry.startsWith('.')) {
+        continue;
+      }
+
+      const sourcePath = path.join(nodeModulesPath, entry);
+      const stats = fs.lstatSync(sourcePath);
+
+      // Skip if not a directory or symlink
+      if (!stats.isDirectory() && !stats.isSymbolicLink()) {
+        continue;
+      }
+
+      if (entry.startsWith('@')) {
+        // Handle scoped packages
+        await mkdir(path.join(destNodeModulesPath, entry), { recursive: true });
+        const scopedEntries = fs.readdirSync(sourcePath);
+
+        for (const scopedEntry of scopedEntries) {
+          const scopedSourcePath = path.join(sourcePath, scopedEntry);
+          const scopedDestPath = path.join(destNodeModulesPath, entry, scopedEntry);
+
+          // Skip if already copied
+          if (fs.existsSync(scopedDestPath)) {
+            continue;
+          }
+
+          // If it's a symlink, resolve and copy the real directory
+          if (fs.lstatSync(scopedSourcePath).isSymbolicLink()) {
+            const realPath = fs.realpathSync(scopedSourcePath);
+            await this.copyDirectory(realPath, scopedDestPath);
+          } else {
+            await this.copyDirectory(scopedSourcePath, scopedDestPath);
+          }
+        }
+      } else {
+        // Handle regular packages
+        const destPath = path.join(destNodeModulesPath, entry);
+
+        // Skip if already copied
+        if (fs.existsSync(destPath)) {
+          continue;
+        }
+
+        // If it's a symlink, resolve and copy the real directory
+        if (stats.isSymbolicLink()) {
+          const realPath = fs.realpathSync(sourcePath);
+          await this.copyDirectory(realPath, destPath);
+        } else {
+          await this.copyDirectory(sourcePath, destPath);
+        }
+      }
+    }
+  }
+
+  /**
+   * Install Gemini by copying from pnpm
+   */
+  async installGeminiFromPnpm(version, destPath) {
+    // Temporarily disabled - the recursive copy approach is too complex and gets stuck
+    // TODO: Revisit with a simpler approach (maybe just copy entire .pnpm and recreate symlinks)
+    return false;
+
+    // this.log('Attempting to install Gemini from pnpm dependencies...');
+
+    // // 1. Find pnpm base
+    // const pnpmBase = this.findPnpmBase();
+    // if (!pnpmBase) {
+    //   this.warn('pnpm .pnpm directory not found');
+    //   return false;
+    // }
+    // this.log(`Found pnpm base: ${pnpmBase}`);
+
+    // 2. Find Gemini's pnpm package
+    const geminiPnpmPackage = this.findGeminiPnpmPackage(pnpmBase, version);
+    if (!geminiPnpmPackage) {
+      this.warn(`Gemini ${version} not found in pnpm store`);
+      return false;
+    }
+    this.log(`Found Gemini in pnpm: ${geminiPnpmPackage}`);
+
+    // 3. Get the pnpm package's node_modules directory
+    // Extract the pnpm package directory (e.g., .pnpm/@google+gemini-cli@0.17.0_...)
+    const match = geminiPnpmPackage.match(/(.*\.pnpm\/[^/]+)/);
+    if (!match) {
+      this.warn('Could not extract pnpm package directory');
+      return false;
+    }
+    const pnpmPackageDir = match[1];
+    const sourceNodeModules = path.join(pnpmPackageDir, 'node_modules');
+
+    if (!fs.existsSync(sourceNodeModules)) {
+      this.warn(`node_modules not found in pnpm package: ${sourceNodeModules}`);
+      return false;
+    }
+
+    // 4. Create destination directory
+    await mkdir(destPath, { recursive: true });
+    const destNodeModules = path.join(destPath, 'node_modules');
+    await mkdir(destNodeModules, { recursive: true });
+
+    // 5. Recursively copy node_modules, resolving all symlinks
+    this.log('Copying Gemini dependencies from pnpm (resolving symlinks)...');
+    await this.copyDirectoryResolvingSymlinks(sourceNodeModules, destNodeModules);
+    this.log(`✅ Copied all dependencies from pnpm`);
+
+    // 6. Create symlink to dist
+    const distSymlink = path.join(destPath, 'dist');
+    if (!fs.existsSync(distSymlink)) {
+      fs.symlinkSync('node_modules/@google/gemini-cli/dist', distSymlink);
+    }
+
+    // 7. Write package.json for version tracking
+    const geminiCliPkgPath = path.join(destNodeModules, '@google', 'gemini-cli', 'package.json');
+    if (fs.existsSync(geminiCliPkgPath)) {
+      const geminiCliPkg = JSON.parse(fs.readFileSync(geminiCliPkgPath, 'utf8'));
+      fs.writeFileSync(path.join(destPath, 'package.json'), JSON.stringify({
+        name: '@google/gemini-cli',
+        version: geminiCliPkg.version,
+        description: geminiCliPkg.description,
+        type: 'module'
+      }, null, 2));
+    }
+
+    return true;
+  }
+
   async installGemini() {
     const sourcePath = path.join(this.appRoot, '@google', 'gemini-cli');
     const destPath = path.join(this.targetDir, 'gemini');
@@ -291,52 +635,62 @@ class ProviderModuleInstaller {
     this.log(`Installing Gemini ${version}...`);
 
     try {
-      // In development mode, use npm to create isolated installation with proper React 19
-      const isDevelopment = !process.resourcesPath;
-
-      if (isDevelopment) {
-        this.log('Development mode detected - creating isolated npm installation for Gemini');
-        try {
-          await mkdir(destPath, { recursive: true });
-
-          // Create package.json for isolated installation
-          const pkgJson = {
-            name: 'gemini-isolated',
-            version: '1.0.0',
-            type: 'module',
-            dependencies: {
-              '@google/gemini-cli': version
-            }
-          };
-          fs.writeFileSync(path.join(destPath, 'package.json'), JSON.stringify(pkgJson, null, 2));
-
-          // Install with npm to get proper dependency resolution
-          this.log('Installing Gemini dependencies with npm...');
-          const { execSync } = require('child_process');
-          execSync('npm install --loglevel=error', {
-            cwd: destPath,
-            stdio: 'inherit'
-          });
-
-          // Create symlink to dist for expected path
-          const distSymlink = path.join(destPath, 'dist');
-          if (!fs.existsSync(distSymlink)) {
-            fs.symlinkSync('node_modules/@google/gemini-cli/dist', distSymlink);
-          }
-
-          this.log(`✅ Gemini ${version} installed with isolated dependencies`);
-          return true;
-        } catch (installError) {
-          this.warn(`Failed to create isolated installation: ${installError.message}`);
-          this.warn('Falling back to copy method...');
-        }
+      // Try pnpm-based installation first (copies from working dev installation)
+      const pnpmSuccess = await this.installGeminiFromPnpm(version, destPath);
+      if (pnpmSuccess) {
+        await this.writeVersionFile('gemini', version);
+        this.log(`✅ Gemini ${version} installed from pnpm`);
+        return true;
       }
 
-      // Production mode or isolated install failed - copy and ensure dependencies
-      await this.copyDirectory(sourcePath, destPath);
-      await this.ensureGeminiDependencies(destPath);
+      // Fallback to npm installation
+      this.warn('pnpm installation failed, falling back to npm...');
+      this.removeDirectory(destPath);
+
+      await mkdir(destPath, { recursive: true });
+
+      // Read Gemini's package.json to get exact React version
+      const geminiPkgPath = path.join(sourcePath, 'package.json');
+      const geminiPkg = JSON.parse(fs.readFileSync(geminiPkgPath, 'utf8'));
+
+      // Create package.json for isolated installation with React 19
+      const pkgJson = {
+        name: 'gemini-isolated',
+        version: '1.0.0',
+        type: 'module',
+        dependencies: {
+          '@google/gemini-cli': version,
+          'react': geminiPkg.dependencies.react || '^19.2.0',
+          'react-dom': geminiPkg.dependencies['react-dom'] || '^19.2.0'
+        }
+      };
+      fs.writeFileSync(path.join(destPath, 'package.json'), JSON.stringify(pkgJson, null, 2));
+
+      // Install with npm to get proper dependency resolution
+      this.log('Installing Gemini dependencies with npm...');
+      const { execSync } = require('child_process');
+      execSync('npm install --legacy-peer-deps --loglevel=error', {
+        cwd: destPath,
+        stdio: 'inherit'
+      });
+
+      // Create symlink to dist for expected path
+      const distSymlink = path.join(destPath, 'dist');
+      if (!fs.existsSync(distSymlink)) {
+        fs.symlinkSync('node_modules/@google/gemini-cli/dist', distSymlink);
+      }
+
+      // Write package.json to gemini directory root for version tracking
+      const geminiCliPkg = JSON.parse(fs.readFileSync(path.join(destPath, 'node_modules/@google/gemini-cli/package.json'), 'utf8'));
+      fs.writeFileSync(path.join(destPath, 'package.json'), JSON.stringify({
+        name: '@google/gemini-cli',
+        version: geminiCliPkg.version,
+        description: geminiCliPkg.description,
+        type: 'module'
+      }, null, 2));
+
       await this.writeVersionFile('gemini', version);
-      this.log(`✅ Gemini ${version} installed successfully`);
+      this.log(`✅ Gemini ${version} installed with npm`);
       return true;
     } catch (error) {
       this.error(`Failed to install Gemini: ${error.message}`);

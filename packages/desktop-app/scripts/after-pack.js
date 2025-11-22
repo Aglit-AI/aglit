@@ -21,6 +21,12 @@ module.exports = async function afterPack(context) {
   console.log(`📁 App path: ${context.appOutDir}`);
   console.log(`🎯 Platform: ${context.electronPlatformName}`);
 
+  // Skip expensive operations during local testing
+  if (process.env.AGLIT_FAST_PACK === '1') {
+    console.log('⚡ Fast pack mode - skipping runtime installers and binary signing');
+    return;
+  }
+
   try {
     if (SKIP_RUNTIME_INSTALL) {
       console.log(

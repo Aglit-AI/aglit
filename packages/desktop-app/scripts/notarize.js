@@ -23,15 +23,21 @@ exports.default = async function notarizing(context) {
     return;
   }
 
+  // Skip if code signing is disabled (local testing)
+  if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') {
+    console.log('⏭️  Skipping notarization (CSC_IDENTITY_AUTO_DISCOVERY=false)');
+    return;
+  }
+
   // Get credentials from environment
   const appleId = process.env.APPLE_ID;
   const appleIdPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD;
   const teamId = process.env.APPLE_TEAM_ID;
 
   if (!appleId || !appleIdPassword || !teamId) {
-    console.error('❌ Missing notarization credentials');
-    console.error('   Required: APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID');
-    throw new Error('Missing notarization credentials');
+    console.log('⏭️  Skipping notarization (missing credentials)');
+    console.log('   Set APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID to enable');
+    return;
   }
 
   const appName = context.packager.appInfo.productFilename;
