@@ -54,6 +54,8 @@ async function build() {
         'fluent-ffmpeg',
         'node-pty',
         'sharp',
+        'semver',
+        'detect-libc',
       ],
     });
 
