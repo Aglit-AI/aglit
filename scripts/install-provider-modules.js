@@ -21,6 +21,7 @@ const stat = promisify(fs.stat);
 const chmod = promisify(fs.chmod);
 
 const GEMINI_EXTRA_DEPENDENCIES = ['ansi-escapes', 'shell-quote', 'detect-libc'];
+const GEMINI_REQUIRED_PACKAGES = ['@google/gemini-cli', '@google/gemini-cli-core'];
 
 class ProviderModuleInstaller {
   constructor(options = {}) {
@@ -623,7 +624,8 @@ class ProviderModuleInstaller {
 
     if (!forceReinstall && !legacyInstallDetected && (await this.isProviderInstalled('gemini', version))) {
       this.log(`Gemini ${version} already installed`);
-      await this.ensureGeminiDependencies(destPath);
+      // Disabled: ensureGeminiDependencies copies wrong versions from workspace
+      // await this.ensureGeminiDependencies(destPath);
       return true;
     }
 
@@ -1155,6 +1157,34 @@ class ProviderModuleInstaller {
     return true;
   }
 
+  hasRequiredGeminiDependencies(destPath) {
+    if (!fs.existsSync(destPath)) {
+      return false;
+    }
+
+    const missingPackages = [];
+    for (const pkg of GEMINI_REQUIRED_PACKAGES) {
+      const packagePath = path.join(
+        destPath,
+        'node_modules',
+        ...pkg.split('/'),
+        'package.json'
+      );
+      if (!fs.existsSync(packagePath)) {
+        missingPackages.push(pkg);
+      }
+    }
+
+    if (missingPackages.length > 0) {
+      this.warn(
+        `Gemini install at ${destPath} is missing required packages: ${missingPackages.join(', ')}`
+      );
+      return false;
+    }
+
+    return true;
+  }
+
   /**
    * Install all provider modules
    */
@@ -1162,7 +1192,7 @@ class ProviderModuleInstaller {
     if (!this.appRoot) {
       throw new Error('Cannot install provider modules: app root not found');
     }
-  
+
     this.log('🚀 Installing provider modules...');
 
     // Create target directory
