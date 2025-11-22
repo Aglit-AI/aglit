@@ -435,7 +435,7 @@ const renderToolContentBlocks = (
   contentItems: any[],
   fallbackText: string | null,
   options: { markdown?: boolean } = {}
-): JSX.Element | null => {
+): React.JSX.Element | null => {
   const useMarkdown = options.markdown !== false;
 
   if (!contentItems || contentItems.length === 0) {
@@ -456,7 +456,7 @@ const renderToolContentBlocks = (
     );
   }
 
-  const blocks: JSX.Element[] = [];
+  const blocks: React.JSX.Element[] = [];
 
   contentItems.forEach((item: any, index: number) => {
     if (!item || typeof item !== 'object') {
@@ -1219,7 +1219,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     toolKey: string,
     forceExpanded: boolean = false,
     inDialog: boolean = false
-  ): JSX.Element | null => {
+  ): React.JSX.Element | null => {
     const isToolExpanded = forceExpanded || expandedTools.has(Number(toolKey));
     const isArgsExpanded = forceExpanded || expandedArgs.has(Number(toolKey));
     const isBrowserExecution = isBrowserToolExecution(execution);
@@ -1611,7 +1611,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       ? 'px-4 py-4'
       : 'rounded-2xl border border-slate-700/60 bg-slate-800/60 px-4 py-4 shadow-[0_12px_28px_rgba(15,23,42,0.25)]';
 
-    const renderResultContent = (): JSX.Element => {
+    const renderResultContent = (): React.JSX.Element => {
       if (inDialog && showRawResponse) {
         return rawExpandedText ? (
           <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
@@ -1871,7 +1871,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     );
   };
 
-  const renderTimelineItem = (item: SessionTimelineItem, index: number): JSX.Element | null => {
+  const renderTimelineItem = (item: SessionTimelineItem, index: number): React.JSX.Element | null => {
     if (item.type === 'message') {
       return (
         <MessageItem

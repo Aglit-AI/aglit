@@ -1130,7 +1130,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const { recordingState, startRecording, stopRecording, setProcessing, setIdle } =
     useAudioRecorder();
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
   const isPublicLayout = layout === 'public';
   const activeSessionId = currentSession?.id ?? agentId;

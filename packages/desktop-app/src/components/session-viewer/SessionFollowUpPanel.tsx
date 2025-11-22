@@ -22,7 +22,7 @@ interface SessionFollowUpPanelProps {
   followUpMessage: string;
   placeholder: string;
   onMessageChange: (value: string) => void;
-  fileInputRef: RefObject<HTMLInputElement>;
+  fileInputRef: RefObject<HTMLInputElement | null>;
   onFileSelect: (event: ChangeEvent<HTMLInputElement>) => void;
   onAttachmentClick: () => void;
   attachedInput?: {
