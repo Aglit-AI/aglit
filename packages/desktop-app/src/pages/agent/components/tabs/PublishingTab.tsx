@@ -4,6 +4,8 @@ import { Sparkles, Trash2, Upload } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
+import { ApiKeyGenerator } from '../shared/ApiKeyGenerator';
+import { RemoteChatLinkCard } from '../shared/RemoteChatLinkCard';
 
 type PublishingView = 'public-chat' | 'local-agent';
 
@@ -20,6 +22,7 @@ interface PublishOptionContent {
   description: string;
   actions: PublishAction[];
   helperText?: string;
+  content?: ReactNode;
 }
 
 interface PublishingTabProps {
@@ -31,6 +34,10 @@ interface PublishingTabProps {
   canPublishLocal: boolean;
   isPublicChatPublished?: boolean;
   publicChatUrl?: string;
+  onCopyPublicChatUrl: () => void;
+  onOpenPublicChatUrl: () => void;
+  copiedPublicChatUrl: boolean;
+  agentId?: string | null;
 }
 
 export function PublishingTab({
@@ -42,6 +49,10 @@ export function PublishingTab({
   canPublishLocal,
   isPublicChatPublished = false,
   publicChatUrl = '',
+  onCopyPublicChatUrl,
+  onOpenPublicChatUrl,
+  copiedPublicChatUrl,
+  agentId,
 }: PublishingTabProps) {
   const [activeView, setActiveView] = useState<PublishingView>('public-chat');
 
@@ -58,8 +69,29 @@ export function PublishingTab({
             label: isPublicChatPublished ? 'Configure' : 'Publish',
             onClick: onOpenPublishDialog,
             icon: <Sparkles className="h-4 w-4" />,
+            variant: isPublicChatPublished ? 'secondary' : 'primary',
           },
         ],
+        content:
+          isPublicChatPublished && publicChatUrl ? (
+            <RemoteChatLinkCard
+              url={publicChatUrl}
+              isReady={isPublicChatPublished}
+              copied={copiedPublicChatUrl}
+              onCopy={onCopyPublicChatUrl}
+              onOpen={onOpenPublicChatUrl}
+              extraActions={
+                agentId ? (
+                  <ApiKeyGenerator
+                    agentId={agentId}
+                    variant="compact"
+                    showFullForm={false}
+                    defaultKeyName={`Remote Chat Key - ${new Date().toLocaleString()}`}
+                  />
+                ) : null
+              }
+            />
+          ) : null,
       },
       'local-agent': {
         title: 'Local Agent',
@@ -72,13 +104,6 @@ export function PublishingTab({
             disabled: !canPublishLocal || localPublishLoading,
             icon: <Upload className="h-4 w-4" />,
           },
-          {
-            label: localUnpublishLoading ? 'Unpublishing…' : 'Unpublish',
-            onClick: onUnpublishLocalAgent,
-            disabled: !canPublishLocal || localUnpublishLoading,
-            variant: 'secondary',
-            icon: <Trash2 className="h-4 w-4" />,
-          },
         ],
         helperText: canPublishLocal
           ? 'Share the generated download URL with collaborators who want to import the agent.'
@@ -88,12 +113,14 @@ export function PublishingTab({
     [
       canPublishLocal,
       localPublishLoading,
-      localUnpublishLoading,
       onOpenPublishDialog,
       onPublishLocalAgent,
-      onUnpublishLocalAgent,
       isPublicChatPublished,
       publicChatUrl,
+      copiedPublicChatUrl,
+      onCopyPublicChatUrl,
+      onOpenPublicChatUrl,
+      agentId,
     ]
   );
 
@@ -142,6 +169,7 @@ export function PublishingTab({
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
                 {activeOption.description}
               </p>
+              {activeOption.content ? <div className="mt-4">{activeOption.content}</div> : null}
             </div>
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">

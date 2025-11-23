@@ -131,15 +131,12 @@ export class ProviderInvocationService {
       const spawnOptions: Parameters<typeof spawn>[2] = {
         cwd,
         // IMPORTANT: Only pass specific env vars needed by the provider CLI
-        // DO NOT spread process.env as it will leak ELECTRON_RUN_AS_NODE to Electron helper processes
-        // causing them to crash with "bad option: --type=gpu-process" errors
+        // DO NOT spread process.env to avoid leaking Electron helper flags
         env: {
           // Keep PATH for command resolution
           PATH: process.env.PATH,
           // Keep HOME for config file resolution
           HOME: process.env.HOME,
-          // Set ELECTRON_RUN_AS_NODE so provider CLIs run as Node.js scripts
-          ELECTRON_RUN_AS_NODE: '1',
           // Add provider-specific env vars
           ...env,
         },

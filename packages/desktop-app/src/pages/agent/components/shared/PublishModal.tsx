@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 
-import { ExternalLink, Loader2, Power, Share2, Sparkles } from 'lucide-react';
+import { Loader2, Power, Sparkles } from 'lucide-react';
 
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
+import { RemoteChatLinkCard } from './RemoteChatLinkCard';
 
 interface PublishModalProps {
   isOpen: boolean;
@@ -158,44 +159,14 @@ export function PublishModal({
               </div>
             </div>
 
-            {/* Remote chat link section */}
-            <div className="rounded-xl border border-slate-700/40 bg-slate-950/60 px-4 py-3">
-              {shareReady ? (
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
-                      Remote chat link
-                    </p>
-                    <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={onCopyUrl}
-                      disabled={!shareReady || busy}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <Share2 className="h-3 w-3" />
-                      {copiedUrl ? 'Copied!' : 'Copy'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOpenUrl}
-                      disabled={!shareReady || busy}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Open
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center gap-3 text-xs text-slate-300/80">
-                  <Share2 className="h-3.5 w-3.5 text-slate-400" />
-                  <span>Publish to generate a shareable link.</span>
-                </div>
-              )}
-            </div>
+            <RemoteChatLinkCard
+              url={publicChatUrl}
+              isReady={isPublished}
+              copied={copiedUrl}
+              busy={busy}
+              onCopy={onCopyUrl}
+              onOpen={onOpenUrl}
+            />
 
             {status === 'running' && typeof progress === 'number' ? (
               <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800/60">

@@ -661,8 +661,6 @@ export class ClaudeAdapter implements ProviderAdapter {
       CLAUDE_SESSION_PATH: context.sessionPath,
       CLAUDE_SESSION_ID: context.sessionId,
       CLAUDE_CODE_DEBUG_LOGS_DIR: debugLogPath,
-      // Set ELECTRON_RUN_AS_NODE so the MCP server runs as Node.js instead of launching GUI
-      ELECTRON_RUN_AS_NODE: '1',
     };
 
     if (context.terminalProfileSummary) {

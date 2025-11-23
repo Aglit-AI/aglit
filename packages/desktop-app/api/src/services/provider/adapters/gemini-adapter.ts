@@ -608,8 +608,6 @@ export class GeminiAdapter implements ProviderAdapter {
   ): Record<string, string> {
     const merged: Record<string, string> = {
       AGLIT_SESSION_PATH: projectPath,
-      // Set ELECTRON_RUN_AS_NODE so the MCP server runs as Node.js instead of launching GUI
-      ELECTRON_RUN_AS_NODE: '1',
     };
 
     if (process.env.PATH) {

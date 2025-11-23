@@ -267,6 +267,16 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   // API Key authentication middleware for published agents
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
+    const isPublicChatAuthRoute =
+      typeof req.baseUrl === 'string' &&
+      req.baseUrl.startsWith('/remote-access/public/api') &&
+      typeof req.path === 'string' &&
+      req.path.startsWith('/sessions/auth');
+
+    if (isPublicChatAuthRoute) {
+      return next();
+    }
+
     const agentId = req.resolvedAgent?.agentId;
 
     if (!agentId) {
