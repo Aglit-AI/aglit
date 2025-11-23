@@ -90,6 +90,80 @@ const buildExecutableCandidates = (binaryName: string, extras: string[] = []): s
   return Array.from(candidates);
 };
 
+const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
+  {
+    id: 'chrome',
+    name: 'Google Chrome',
+    description: 'Primary browser runtime for agent sessions',
+    checkCommand:
+      '[ -d "/Applications/Google Chrome.app" ] || [ -d "$HOME/Applications/Google Chrome.app" ]',
+    installerScript: null,
+    required: true,
+  },
+  {
+    id: 'podman',
+    name: 'Podman',
+    description: 'Required virtualization runtime for managed macOS workspaces',
+    checkCommand: 'podman --version',
+    installerScript: 'install-podman.js',
+    required: true,
+    fallbackPaths: buildExecutableCandidates(
+      process.platform === 'win32' ? 'podman.exe' : 'podman'
+    ),
+  },
+  {
+    id: 'cloudflared',
+    name: 'Cloudflared',
+    description: 'TryCloudflare tunnel support for Anywhere Access and remote chats',
+    checkCommand: 'cloudflared --version',
+    installerScript: 'install-cloudflared.js',
+    required: true,
+    fallbackPaths: buildExecutableCandidates(
+      process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared'
+    ),
+  },
+  {
+    id: 'ffmpeg',
+    name: 'FFmpeg',
+    description: 'Audio/video processing for desktop capture and transcription',
+    checkCommand: 'ffmpeg -version',
+    installerScript: 'install-ffmpeg.js',
+    required: true,
+    fallbackPaths: buildExecutableCandidates(
+      process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+    ),
+  },
+  {
+    id: 'python',
+    name: 'Python 3.8+',
+    description: 'Required for speech-to-text and AI features',
+    checkCommand: 'python3 --version || python --version',
+    installerScript: 'install-python.js',
+    required: true,
+  },
+  {
+    id: 'whisper',
+    name: 'OpenAI Whisper',
+    description: 'Speech-to-text transcription',
+    checkCommand: `[ -f "${path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'status',
+      'whisper-installed.json'
+    )}" ] || [ -x "${path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'whisper', 'bin', 'python3')}" ]`,
+    installerScript: 'install-whisper.js',
+    required: true,
+  },
+  {
+    id: 'piper',
+    name: 'Piper TTS',
+    description: 'Text-to-speech voices for Speak tool',
+    checkCommand: `[ -f "${path.join(os.homedir(), '.aglit-ai', 'status', 'piper-tts-installed.json')}" ]`,
+    installerScript: 'setup-python-deps.js',
+    required: true,
+  },
+];
+
 async function checkSystemDependency(
   id: string,
   checkCommand: string,
@@ -176,12 +250,17 @@ interface SystemDependency {
   fallbackPaths?: string[];
 }
 
+type SystemDependencyDefinition = Omit<SystemDependency, 'isInstalled' | 'installerAvailable'>;
+
 function buildDependencyBootstrapScript(options: {
   nodeExecutable: string | null;
   bundledNodeExecutable: string | null;
   pythonInstaller: string | null;
   whisperInstaller: string | null;
   piperInstaller: string | null;
+  podmanInstaller: string | null;
+  cloudflaredInstaller: string | null;
+  ffmpegInstaller: string | null;
   runtimeInstaller: string | null;
 }): string {
   const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
@@ -189,7 +268,11 @@ function buildDependencyBootstrapScript(options: {
   const pythonInstallerEscaped = options.pythonInstaller?.replace(/"/g, '\\"') ?? '';
   const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
   const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
+  const podmanInstallerEscaped = options.podmanInstaller?.replace(/"/g, '\\"') ?? '';
+  const cloudflaredInstallerEscaped = options.cloudflaredInstaller?.replace(/"/g, '\\"') ?? '';
+  const ffmpegInstallerEscaped = options.ffmpegInstaller?.replace(/"/g, '\\"') ?? '';
   const runtimeInstallerEscaped = options.runtimeInstaller?.replace(/"/g, '\\"') ?? '';
+  const dependencySections = buildBootstrapSections();
 
   return `#!/usr/bin/env bash
 
@@ -205,10 +288,17 @@ BUNDLED_NODE_BIN="${bundledNodeEscaped}"
 PYTHON_INSTALLER="${pythonInstallerEscaped}"
 WHISPER_INSTALLER="${whisperInstallerEscaped}"
 PIPER_INSTALLER="${piperInstallerEscaped}"
+PODMAN_INSTALLER="${podmanInstallerEscaped}"
+CLOUDFLARED_INSTALLER="${cloudflaredInstallerEscaped}"
+FFMPEG_INSTALLER="${ffmpegInstallerEscaped}"
 RUNTIME_INSTALLER="${runtimeInstallerEscaped}"
 
 function section() {
   printf "\n%s %s\n" "$LOG_PREFIX" "$1"
+}
+
+function info() {
+  printf "%s    %s\n" "$LOG_PREFIX" "$1"
 }
 
 function info() {
@@ -241,12 +331,6 @@ function ensure_path() {
 ensure_path "$HOME/.aglit-ai/logs"
 
 echo
-read -r -p "Install dependencies? (Y/n) " INSTALL_CONFIRM
-INSTALL_CONFIRM="\${INSTALL_CONFIRM:-Y}"
-if [[ ! "$INSTALL_CONFIRM" =~ ^[Yy]$ ]]; then
-  warn "Dependency bootstrap canceled by user."
-  exit 0
-fi
 
 function select_node() {
   if [[ -n "$NODE_BIN" && -x "$NODE_BIN" ]]; then
@@ -331,28 +415,77 @@ else
   info "Command line tools already installed"
 fi
 
-section "Ensuring Node & npm (provides npx)"
-if ! ensure_binary "node" "node"; then
-  warn "Node.js not found. Install the LTS release from https://nodejs.org/en/download and re-run this script."
-else
-  success "Node already available"
-fi
+${dependencySections}
 
-section "Ensuring npx"
-if ! ensure_binary "npx" "npx"; then
-  warn "npx not found. Install Node.js from https://nodejs.org/en/download."
-else
-  success "npx already available"
-fi
+section "Dependency bootstrap complete"
+success "All dependency checks finished. Review any warnings above."
 
-section "Ensuring Google Chrome"
+echo
+echo "You can now close this terminal or continue exploring."
+exec "$SHELL" -l
+`;
+}
+
+function buildBootstrapSections(): string {
+  return SYSTEM_DEPENDENCY_DEFINITIONS.map(buildBootstrapSection).filter(Boolean).join('\n\n');
+}
+
+function buildBootstrapSection(dep: SystemDependencyDefinition): string {
+  switch (dep.id) {
+    case 'chrome':
+      return `section "Ensuring ${dep.name}"
 if [[ -d "/Applications/Google Chrome.app" || -d "$HOME/Applications/Google Chrome.app" ]]; then
   success "Google Chrome already installed"
 else
   warn "Google Chrome missing. Download from https://www.google.com/chrome/ and install it."
-fi
-
-section "Ensuring Python 3"
+fi`;
+    case 'podman':
+      return `section "Ensuring Podman"
+if ensure_binary "Podman" "podman"; then
+  success "Podman already available"
+else
+  if run_node_installer "Podman" "$PODMAN_INSTALLER"; then
+    if ensure_binary "Podman" "podman"; then
+      success "Podman installed"
+    else
+      warn "Podman installer ran but command still missing. Install manually from Settings → Dependencies."
+    fi
+  else
+    warn "Podman installer unavailable; install manually from Settings → Dependencies."
+  fi
+fi`;
+    case 'cloudflared':
+      return `section "Ensuring Cloudflared"
+if ensure_binary "Cloudflared" "cloudflared"; then
+  success "Cloudflared already available"
+else
+  if run_node_installer "Cloudflared" "$CLOUDFLARED_INSTALLER"; then
+    if ensure_binary "Cloudflared" "cloudflared"; then
+      success "Cloudflared installed"
+    else
+      warn "Cloudflared installer ran but command still missing. Install manually from Settings → Dependencies."
+    fi
+  else
+    warn "Cloudflared installer unavailable; install manually from Settings → Dependencies."
+  fi
+fi`;
+    case 'ffmpeg':
+      return `section "Ensuring FFmpeg"
+if ensure_binary "FFmpeg" "ffmpeg"; then
+  success "FFmpeg already available"
+else
+  if run_node_installer "FFmpeg" "$FFMPEG_INSTALLER"; then
+    if ensure_binary "FFmpeg" "ffmpeg"; then
+      success "FFmpeg installed"
+    else
+      warn "FFmpeg installer ran but command still missing. Install manually from Settings → Dependencies."
+    fi
+  else
+    warn "FFmpeg installer unavailable; install manually from Settings → Dependencies."
+  fi
+fi`;
+    case 'python':
+      return `section "Ensuring Python 3"
 if python_available; then
   success "Python already available"
 else
@@ -365,9 +498,9 @@ else
   else
     warn "Install Python manually from https://www.python.org/downloads/."
   fi
-fi
-
-section "Ensuring OpenAI Whisper"
+fi`;
+    case 'whisper':
+      return `section "Ensuring OpenAI Whisper"
 WHISPER_BIN="$HOME/.aglit-ai/python-venvs/whisper/bin/python3"
 WHISPER_ARGS=("--model" "base")
 
@@ -392,9 +525,9 @@ if verify_whisper; then
   success "OpenAI Whisper already installed"
 else
   install_whisper
-fi
-
-section "Ensuring Piper TTS"
+fi`;
+    case 'piper':
+      return `section "Ensuring Piper TTS"
 if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
   run_command "Installing Piper TTS environment" "$NODE_BIN" "$PIPER_INSTALLER" "--env" "piper-tts"
   if [[ -x "$HOME/.aglit-ai/python-venvs/piper-tts/bin/python3" ]]; then
@@ -404,77 +537,15 @@ if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
   fi
 else
   warn "Piper installer unavailable; install manually from Settings → Dependencies."
-fi
-
-section "Dependency bootstrap complete"
-success "All dependency checks finished. Review any warnings above."
-
-echo
-echo "You can now close this terminal or continue exploring."
-exec "$SHELL" -l
-`;
+fi`;
+    default:
+      return '';
+  }
 }
 
 async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
-  const dependencies = [
-    {
-      id: 'node',
-      name: 'Node.js (includes npm/npx)',
-      description: 'Required for local tooling and dependency management',
-      checkCommand: 'node --version',
-      installerScript: null,
-      required: true,
-      fallbackPaths: buildExecutableCandidates(process.platform === 'win32' ? 'node.exe' : 'node', [
-        PathManager.getNodeExecutablePath(),
-        process.execPath,
-      ]),
-    },
-    {
-      id: 'npx',
-      name: 'npx',
-      description: 'Used to execute Node-based helpers during setup',
-      checkCommand: 'npx --version',
-      installerScript: null,
-      required: true,
-      fallbackPaths: buildExecutableCandidates(process.platform === 'win32' ? 'npx.cmd' : 'npx'),
-    },
-    {
-      id: 'chrome',
-      name: 'Google Chrome',
-      description: 'Primary browser runtime for agent sessions',
-      checkCommand:
-        '[ -d "/Applications/Google Chrome.app" ] || [ -d "$HOME/Applications/Google Chrome.app" ]',
-      installerScript: null,
-      required: true,
-    },
-    {
-      id: 'python',
-      name: 'Python 3.8+',
-      description: 'Required for speech-to-text and AI features',
-      checkCommand: 'python3 --version || python --version',
-      installerScript: 'install-python.js',
-      required: true,
-    },
-    {
-      id: 'whisper',
-      name: 'OpenAI Whisper',
-      description: 'Speech-to-text transcription',
-      checkCommand: `[ -f "${path.join(os.homedir(), '.aglit-ai', 'status', 'whisper-installed.json')}" ]`,
-      installerScript: 'install-whisper.js',
-      required: true,
-    },
-    {
-      id: 'piper',
-      name: 'Piper TTS',
-      description: 'Text-to-speech voices for Speak tool',
-      checkCommand: `[ -f "${path.join(os.homedir(), '.aglit-ai', 'status', 'piper-tts-installed.json')}" ]`,
-      installerScript: 'setup-python-deps.js',
-      required: true,
-    },
-  ];
-
   const results = await Promise.allSettled(
-    dependencies.map(async dep => {
+    SYSTEM_DEPENDENCY_DEFINITIONS.map(async dep => {
       const { fallbackPaths, ...rest } = dep;
       const isInstalled = await checkSystemDependency(dep.id, dep.checkCommand, fallbackPaths);
       const installerAvailable =
@@ -528,6 +599,9 @@ function ensureBootstrapScript(): string {
     pythonInstaller: resolveInstallerScript('install-python.js'),
     whisperInstaller: resolveInstallerScript('install-whisper.js'),
     piperInstaller: resolveInstallerScript('setup-python-deps.js'),
+    podmanInstaller: resolveInstallerScript('install-podman.js'),
+    cloudflaredInstaller: resolveInstallerScript('install-cloudflared.js'),
+    ffmpegInstaller: resolveInstallerScript('install-ffmpeg.js'),
     runtimeInstaller: null,
   });
 

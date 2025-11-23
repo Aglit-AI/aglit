@@ -143,6 +143,14 @@ const truncateForNotification = (value: string, maxLength = 96): string => {
   return `${normalized.slice(0, Math.max(0, maxLength - 3)).trimEnd()}...`;
 };
 
+const getAgentDisplayName = (entry?: ProviderInvocationRegistryEntry, fallback = 'Aglit AI') => {
+  const agentLabel = entry?.agentName?.trim();
+  if (agentLabel && agentLabel.length > 0) {
+    return agentLabel;
+  }
+  return fallback;
+};
+
 const buildCompletionBody = (entry?: ProviderInvocationRegistryEntry): string => {
   const agentLabel = entry?.agentName?.trim();
   const requestLabel = truncateForNotification(entry?.title ?? '', 120);
@@ -167,7 +175,12 @@ const notifySessionStart = (entry: ProviderInvocationRegistryEntry) => {
     return;
   }
   notifiedSessions.add(entry.sessionId);
-  showSessionNotification('Aglit AI is using the desktop', buildStartBody(entry), true);
+  const agentName = getAgentDisplayName(entry, 'Aglit AI');
+  const title =
+    agentName === 'Aglit AI'
+      ? 'Aglit AI is using the desktop'
+      : `${agentName} is using the desktop`;
+  showSessionNotification(title, buildStartBody(entry), true);
 };
 
 const notifySessionEnd = (entry?: ProviderInvocationRegistryEntry) => {
@@ -176,7 +189,9 @@ const notifySessionEnd = (entry?: ProviderInvocationRegistryEntry) => {
     return;
   }
   notifiedSessions.delete(sessionId);
-  showSessionNotification('Agent finished', buildCompletionBody(entry), true);
+  const agentName = getAgentDisplayName(entry, 'Aglit AI');
+  const title = agentName === 'Aglit AI' ? 'Agent finished' : `${agentName} finished`;
+  showSessionNotification(title, buildCompletionBody(entry), true);
 };
 
 export function setActiveSessionsChangeCallback(callback: () => void): void {
