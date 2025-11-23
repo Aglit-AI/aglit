@@ -902,11 +902,6 @@ if (runtimeMode === 'bundled') {
   console.log('🌐 [Runtime] Development mode detected. Using base port configuration');
 }
 
-// Set ELECTRON_RUN_AS_NODE globally so all child processes use Electron's Node.js runtime
-// This ensures that when we spawn provider CLIs with process.execPath, they run as Node scripts
-// instead of launching new Electron GUI instances
-process.env.ELECTRON_RUN_AS_NODE = '1';
-
 // Runtime files are now used directly from the asar bundle, no copying needed
 
 // Global variables
@@ -1809,7 +1804,7 @@ async function initializeServices() {
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: file: aglit-session:; media-src 'self' data: blob: http://localhost:* https: file: aglit-session:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: file: http://localhost:* aglit-session:; media-src 'self' data: blob: http://localhost:* https: file: aglit-session:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         if (DEBUG_LOGS) {
           console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');

@@ -130,7 +130,19 @@ export class ProviderInvocationService {
       // The pipes automatically handle backpressure, so we don't need to worry about buffer overflow
       const spawnOptions: Parameters<typeof spawn>[2] = {
         cwd,
-        env,
+        // IMPORTANT: Only pass specific env vars needed by the provider CLI
+        // DO NOT spread process.env as it will leak ELECTRON_RUN_AS_NODE to Electron helper processes
+        // causing them to crash with "bad option: --type=gpu-process" errors
+        env: {
+          // Keep PATH for command resolution
+          PATH: process.env.PATH,
+          // Keep HOME for config file resolution
+          HOME: process.env.HOME,
+          // Set ELECTRON_RUN_AS_NODE so provider CLIs run as Node.js scripts
+          ELECTRON_RUN_AS_NODE: '1',
+          // Add provider-specific env vars
+          ...env,
+        },
         stdio: ['pipe', 'pipe', 'pipe'],
       };
       if (process.platform !== 'win32') {
@@ -251,6 +263,7 @@ export class ProviderInvocationService {
       child.stderr.on('data', (chunk: string | Buffer) => {
         const payload = chunk.toString();
         const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
+        console.error(`[ProviderInvocationService][child.stderr:${provider}] ${preview}`);
         verboseLog(
           `[ProviderInvocationService][child.stderr:${provider}] Received ${payload.length} bytes:`,
           preview.replace(/\n/g, '\\n')
@@ -315,6 +328,9 @@ export class ProviderInvocationService {
         clearTimeout(pendingTerminationTimeout);
         pendingTerminationTimeout = null;
       }
+      console.log(
+        `🛑 [ProviderInvocationService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
+      );
       verboseLog(
         `🛑 [ProviderInvocationService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
       );

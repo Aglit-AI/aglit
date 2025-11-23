@@ -402,8 +402,9 @@ export class PathManager {
     for (const base of candidates) {
       pushCandidate(base);
       pushCandidate(path.join(base, 'app'));
-      pushCandidate(path.join(base, 'app.asar'));
+      // Check app.asar.unpacked first for executable scripts that need to run outside the archive
       pushCandidate(path.join(base, 'app.asar.unpacked'));
+      pushCandidate(path.join(base, 'app.asar'));
       pushCandidate(path.join(base, '..'));
       pushCandidate(path.join(base, '..', 'Resources'));
       pushCandidate(path.join(base, '..', '..', 'Resources'));

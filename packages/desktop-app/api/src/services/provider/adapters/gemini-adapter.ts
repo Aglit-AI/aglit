@@ -553,16 +553,14 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     };
 
-    ensureFlag(['--allowed-tools', '--allowedTools'], 'MCP,Read');
+    // Note: --allowed-tools is NOT a valid Gemini CLI flag, so we don't add it
+    // Gemini CLI uses MCP servers for tool access, not allowed-tools flag
+
     if (prompt !== undefined) {
       const truncatedPrompt = this.truncatePrompt(prompt);
       const normalizedPrompt = this.normalizePrompt(truncatedPrompt);
 
-      const hasPromptFlag = this.hasFlag(cliArgs, '-p', '--prompt');
-      if (!hasPromptFlag) {
-        cliArgs.push('-p', normalizedPrompt);
-      }
-
+      // Add flags first, then positional prompt at the end
       const hasOutputFormat = this.hasFlag(cliArgs, '-o', '--output-format');
       if (!hasOutputFormat) {
         cliArgs.push('--output-format', 'stream-json');
@@ -571,6 +569,14 @@ export class GeminiAdapter implements ProviderAdapter {
       const hasApprovalMode = this.hasFlag(cliArgs, '--approval-mode', '--approval-mode');
       if (!hasApprovalMode) {
         cliArgs.push('--approval-mode', 'yolo');
+      }
+
+      // Use positional prompt instead of -p flag (which is deprecated)
+      // The prompt must be the LAST argument
+      const hasPromptFlag = this.hasFlag(cliArgs, '-p', '--prompt');
+      const hasPromptInteractive = this.hasFlag(cliArgs, '-i', '--prompt-interactive');
+      if (!hasPromptFlag && !hasPromptInteractive) {
+        cliArgs.push(normalizedPrompt);
       }
     }
 
@@ -602,6 +608,8 @@ export class GeminiAdapter implements ProviderAdapter {
   ): Record<string, string> {
     const merged: Record<string, string> = {
       AGLIT_SESSION_PATH: projectPath,
+      // Set ELECTRON_RUN_AS_NODE so the MCP server runs as Node.js instead of launching GUI
+      ELECTRON_RUN_AS_NODE: '1',
     };
 
     if (process.env.PATH) {
@@ -777,15 +785,38 @@ export class GeminiAdapter implements ProviderAdapter {
 
       const prevSerialized = previous ? JSON.stringify(previous) : null;
       const nextSerialized = JSON.stringify(serverConfig);
-      if (prevSerialized === nextSerialized) {
+      const serversChanged = prevSerialized !== nextSerialized;
+
+      let settingsUpdated = false;
+      if (serversChanged) {
+        settings.mcpServers = nextServers;
+        settingsUpdated = true;
+      }
+
+      const toolsConfig =
+        settings.tools && typeof settings.tools === 'object' ? { ...settings.tools } : {};
+      const coreTools = Array.isArray(toolsConfig.core) ? toolsConfig.core : null;
+      const requiresCoreRestriction = !Array.isArray(coreTools) || coreTools.length > 0;
+      if (requiresCoreRestriction) {
+        toolsConfig.core = [];
+        settings.tools = toolsConfig;
+        settingsUpdated = true;
+        console.log('[GeminiAdapter] Disabled Gemini core tools to enforce MCP-only mode');
+      }
+
+      if (!settingsUpdated) {
         return;
       }
 
-      settings.mcpServers = nextServers;
-
       const serialized = JSON.stringify(settings, null, 2);
       ensureFileWithContent(settingsPath, serialized);
-      console.log(`[GeminiAdapter] Registered MCP server ${serverName} in ${settingsPath}`);
+      const changeSummary = [
+        serversChanged ? `registered MCP server ${serverName}` : null,
+        requiresCoreRestriction ? 'restricted core tools' : null,
+      ]
+        .filter(Boolean)
+        .join(' & ');
+      console.log(`[GeminiAdapter] Updated ${settingsPath}: ${changeSummary}`);
     } catch (error) {
       console.warn(`⚠️ [GeminiAdapter] Failed to ensure MCP server registration:`, error);
     }

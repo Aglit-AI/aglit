@@ -995,7 +995,26 @@ export class SessionOrchestratorService {
         ? [...baseProviderArgs, '--model', requestedModel]
         : baseProviderArgs;
 
-    const providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs);
+    let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs);
+
+    if (provider === 'gemini') {
+      const allowedServerName = this.geminiAdapter.generateServerName(agentId);
+      const filteredArgs: string[] = [];
+      for (let i = 0; i < providerArgs.length; i += 1) {
+        const currentArg = providerArgs[i];
+        if (currentArg === '--allowed-mcp-server-names') {
+          // Skip the value that follows the flag
+          i += 1;
+          continue;
+        }
+        if (currentArg.startsWith('--allowed-mcp-server-names=')) {
+          continue;
+        }
+        filteredArgs.push(currentArg);
+      }
+      filteredArgs.push('--allowed-mcp-server-names', allowedServerName);
+      providerArgs = filteredArgs;
+    }
 
     this.writePromptDebugEntry(sessionPath, {
       timestamp: new Date().toISOString(),

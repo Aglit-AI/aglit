@@ -529,7 +529,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     try {
       const geminiCliPath = PathManager.getGeminiCliPath();
       const nodeExecutable = PathManager.getNodeExecutablePath();
-      execFileSync(nodeExecutable, [geminiCliPath, '--version'], { stdio: 'pipe' });
+      execFileSync(nodeExecutable, [geminiCliPath, '--version'], {
+        stdio: 'pipe',
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          ELECTRON_RUN_AS_NODE: '1',
+        },
+      });
       evidencePaths.push(`Bundled CLI: ${geminiCliPath}`);
       console.log(`✅ [System] Gemini CLI is available at ${geminiCliPath}`);
       return {
