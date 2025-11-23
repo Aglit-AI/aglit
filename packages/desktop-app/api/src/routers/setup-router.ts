@@ -1,13 +1,13 @@
-import { Request, Response, Router } from 'express';
 import { spawn } from 'child_process';
-import { container } from 'tsyringe';
+import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
-import * as path from 'path';
 import * as os from 'os';
+import * as path from 'path';
+import { container } from 'tsyringe';
+import { TerminalService } from '../services/core/terminal-service';
+import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
 import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
-import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
-import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { PathManager } from '../utils/path-manager';
 import { RouteRegistry } from '../utils/route-registry';
 
@@ -179,8 +179,6 @@ interface SystemDependency {
 function buildDependencyBootstrapScript(options: {
   nodeExecutable: string | null;
   bundledNodeExecutable: string | null;
-  cloudflaredInstaller: string | null;
-  ffmpegInstaller: string | null;
   pythonInstaller: string | null;
   whisperInstaller: string | null;
   piperInstaller: string | null;
@@ -188,8 +186,6 @@ function buildDependencyBootstrapScript(options: {
 }): string {
   const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
   const bundledNodeEscaped = options.bundledNodeExecutable?.replace(/"/g, '\\"') ?? '';
-  const cloudflaredInstallerEscaped = options.cloudflaredInstaller?.replace(/"/g, '\\"') ?? '';
-  const ffmpegInstallerEscaped = options.ffmpegInstaller?.replace(/"/g, '\\"') ?? '';
   const pythonInstallerEscaped = options.pythonInstaller?.replace(/"/g, '\\"') ?? '';
   const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
   const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
@@ -206,8 +202,6 @@ ARCH_NAME="$(uname -m)"
 PREFERRED_NODE_BIN="${nodeExecEscaped}"
 NODE_BIN="$PREFERRED_NODE_BIN"
 BUNDLED_NODE_BIN="${bundledNodeEscaped}"
-CLOUDFLARED_INSTALLER="${cloudflaredInstallerEscaped}"
-FFMPEG_INSTALLER="${ffmpegInstallerEscaped}"
 PYTHON_INSTALLER="${pythonInstallerEscaped}"
 WHISPER_INSTALLER="${whisperInstallerEscaped}"
 PIPER_INSTALLER="${piperInstallerEscaped}"
@@ -358,36 +352,6 @@ else
   warn "Google Chrome missing. Download from https://www.google.com/chrome/ and install it."
 fi
 
-section "Ensuring Cloudflared"
-if ! ensure_binary "cloudflared" "cloudflared"; then
-  if run_node_installer "Cloudflared" "$CLOUDFLARED_INSTALLER"; then
-    if ensure_binary "cloudflared" "cloudflared"; then
-      success "Cloudflared installed"
-    else
-      warn "Cloudflared installer ran but validation failed. Install manually via https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation"
-    fi
-  else
-    warn "Install cloudflared manually via https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation"
-  fi
-else
-  success "Cloudflared already available"
-fi
-
-section "Ensuring FFmpeg"
-if ! ensure_binary "ffmpeg" "ffmpeg"; then
-  if run_node_installer "FFmpeg" "$FFMPEG_INSTALLER"; then
-    if ensure_binary "ffmpeg" "ffmpeg"; then
-      success "FFmpeg installed"
-    else
-      warn "FFmpeg installer ran but validation failed. Install manually from https://ffmpeg.org/download.html"
-    fi
-  else
-    warn "Install FFmpeg manually via https://ffmpeg.org/download.html"
-  fi
-else
-  success "FFmpeg already available"
-fi
-
 section "Ensuring Python 3"
 if python_available; then
   success "Python already available"
@@ -492,37 +456,6 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       required: true,
     },
     {
-      id: 'ffmpeg',
-      name: 'FFmpeg',
-      description: 'Required for audio processing in speech-to-text',
-      checkCommand: 'ffmpeg -version',
-      installerScript: 'install-ffmpeg.js',
-      required: true,
-      fallbackPaths: buildExecutableCandidates(
-        process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
-      ),
-    },
-    {
-      id: 'utm',
-      name: 'UTM',
-      description: 'Virtualization environment required for managed macOS virtual machines',
-      checkCommand: '[ -d "/Applications/UTM.app" ] || [ -d "$HOME/Applications/UTM.app" ]',
-      installerScript: null,
-      required: true,
-    },
-    {
-      id: 'cloudflared',
-      name: 'Cloudflared',
-      description: 'TryCloudflare tunnel support',
-      checkCommand: 'cloudflared --version',
-      installerScript: 'install-cloudflared.js',
-      required: true,
-      fallbackPaths: buildExecutableCandidates(
-        process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared',
-        [path.join(USER_BIN_DIR, process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared')]
-      ),
-    },
-    {
       id: 'whisper',
       name: 'OpenAI Whisper',
       description: 'Speech-to-text transcription',
@@ -592,8 +525,6 @@ function ensureBootstrapScript(): string {
   const scriptContent = buildDependencyBootstrapScript({
     nodeExecutable,
     bundledNodeExecutable: resolveBundledNodeExecutable(),
-    cloudflaredInstaller: resolveInstallerScript('install-cloudflared.js'),
-    ffmpegInstaller: resolveInstallerScript('install-ffmpeg.js'),
     pythonInstaller: resolveInstallerScript('install-python.js'),
     whisperInstaller: resolveInstallerScript('install-whisper.js'),
     piperInstaller: resolveInstallerScript('setup-python-deps.js'),
@@ -1122,44 +1053,20 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
 
       if (providerId === 'anthropic' || providerId === 'claude') {
         providerLabel = 'Claude Code';
-        try {
-          const nodeExecutable = PathManager.getNodeExecutablePath();
-          const cliPath = PathManager.getClaudeCliPath();
-          command = `"${nodeExecutable}" "${cliPath}"`;
-        } catch (error) {
-          console.warn('⚠️ [Setup] Falling back to global claude CLI:', error);
-          command = 'claude';
-        }
+        const cliPath = PathManager.getClaudeCliPath();
+        command = `"${cliPath}"`;
       } else if (providerId === 'openai' || providerId === 'codex') {
         providerLabel = 'Codex';
-        try {
-          const nodeExecutable = PathManager.getNodeExecutablePath();
-          const cliPath = PathManager.getCodexCliPath();
-          command = `"${nodeExecutable}" "${cliPath}"`;
-        } catch (error) {
-          console.warn('⚠️ [Setup] Falling back to global codex CLI:', error);
-          command = 'codex';
-        }
+        const cliPath = PathManager.getCodexCliPath();
+        command = `"${cliPath}"`;
       } else if (providerId === 'google' || providerId === 'gemini') {
         providerLabel = 'Gemini';
-        try {
-          const nodeExecutable = PathManager.getNodeExecutablePath();
-          const cliPath = PathManager.getGeminiCliPath();
-          command = `"${nodeExecutable}" "${cliPath}"`;
-        } catch (error) {
-          console.warn('⚠️ [Setup] Falling back to global gemini CLI:', error);
-          command = 'gemini';
-        }
+        const cliPath = PathManager.getGeminiCliPath();
+        command = `"${cliPath}"`;
       } else if (providerId === 'qwen') {
         providerLabel = 'Qwen';
-        try {
-          const nodeExecutable = PathManager.getNodeExecutablePath();
-          const cliPath = PathManager.getQwenCliPath();
-          command = `"${nodeExecutable}" "${cliPath}"`;
-        } catch (error) {
-          console.warn('⚠️ [Setup] Falling back to global qwen CLI:', error);
-          command = 'qwen';
-        }
+        const cliPath = PathManager.getQwenCliPath();
+        command = `"${cliPath}"`;
       } else {
         res.status(400).json({
           success: false,
@@ -1212,13 +1119,20 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);
       }
 
-      // Pass command directly to startSetupTerminalSession so it runs without echoing
+      // Don't pass the command - let it start an interactive shell
+      // Then we'll write the command to the terminal
       const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
         terminalService,
-        command,
         workingDirectory: os.homedir(),
         environment: environmentVars,
       });
+
+      // Write the command to the terminal after a brief delay
+      setTimeout(() => {
+        if (terminalService) {
+          terminalService.writeToTerminal(terminalId, `${command}\n`);
+        }
+      }, 500);
 
       res.json({
         success: true,

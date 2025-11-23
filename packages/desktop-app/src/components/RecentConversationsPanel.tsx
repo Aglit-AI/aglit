@@ -257,10 +257,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [approvalPage, setApprovalPage] = React.useState(0);
   const [isLoadingMoreHistory, setIsLoadingMoreHistory] = React.useState(false);
 
-  React.useEffect(() => {
-    console.log('📡 [RecentConversations] activeSessions changed', activeSessionsMap);
-  }, [activeSessionsMap]);
-
   // Load conversations on mount
   React.useEffect(() => {
     if (!includeRecentHistory) {
@@ -284,7 +280,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const prevActiveCount = prevActiveCountRef.current;
 
     if (prevActiveCount > 0 && currentActiveCount === 0) {
-      console.log('🔄 [RecentConversations] Session completed, refreshing list');
       void fetchSummaries(requestedLimit);
     }
 

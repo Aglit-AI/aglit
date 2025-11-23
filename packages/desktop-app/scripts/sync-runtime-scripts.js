@@ -23,16 +23,8 @@ const filesToCopy = [
   // API standalone MCP server (built by build-mcp-stdio-server.js, no need to copy)
   // Root-level utilities that runtime code requires at execution time
   {
-    source: path.join(projectRoot, 'scripts', 'install-cloudflared.js'),
-    target: path.join(runtimeScriptsDir, 'install-cloudflared.js'),
-  },
-  {
     source: path.join(projectRoot, 'scripts', 'install-python.js'),
     target: path.join(runtimeScriptsDir, 'install-python.js'),
-  },
-  {
-    source: path.join(projectRoot, 'scripts', 'install-ffmpeg.js'),
-    target: path.join(runtimeScriptsDir, 'install-ffmpeg.js'),
   },
   {
     source: path.join(projectRoot, 'scripts', 'install-whisper.js'),

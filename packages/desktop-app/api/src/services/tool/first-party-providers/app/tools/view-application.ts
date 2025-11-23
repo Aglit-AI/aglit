@@ -95,6 +95,7 @@ export class AppViewTool extends BaseDesktopTool {
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const totalStart = performance.now();
     this.checkMacOS();
     this.validateArgs(args);
 
@@ -112,7 +113,10 @@ export class AppViewTool extends BaseDesktopTool {
       appName = await this.getAppNameFromBundleId(bundleId);
       const format: 'webp' | 'png' | 'jpg' = args.format || 'webp';
 
+      const windowEnumStart = performance.now();
       const windows = await this.desktopService.getWindows(bundleId);
+      const windowEnumTime = performance.now() - windowEnumStart;
+      console.log(`[Perf] Window enumeration took ${windowEnumTime.toFixed(2)}ms for ${bundleId}`);
       if (windows.length === 0) {
         return this.formatErrorResult(
           `No visible windows found for ${appName} (${bundleId}). Launch the app or open a window before retrying.`,
@@ -164,14 +168,18 @@ export class AppViewTool extends BaseDesktopTool {
       const failures: Array<{ windowId: number; title: string; reason: string }> = [];
 
       for (const [index, window] of prioritizedWindows.entries()) {
+        const windowStart = performance.now();
         try {
           if (Number.isFinite(window.id)) {
             try {
+              const focusStart = performance.now();
               const focused = await this.desktopService.focusWindow(
                 bundleId,
                 Number(window.id),
                 window.ownerName || appName
               );
+              const focusTime = performance.now() - focusStart;
+              console.log(`[Perf] Window focus took ${focusTime.toFixed(2)}ms for window ${window.id}`);
               if (!focused) {
                 if (process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true') {
                   console.log(
@@ -188,6 +196,7 @@ export class AppViewTool extends BaseDesktopTool {
             }
           }
 
+          const screenshotStart = performance.now();
           const screenshot = await this.captureWindowScreenshot(window, context, {
             appName,
             bundleId,
@@ -195,6 +204,8 @@ export class AppViewTool extends BaseDesktopTool {
             recordLatest: index === 0,
             sessionDirs,
           });
+          const screenshotTime = performance.now() - screenshotStart;
+          console.log(`[Perf] Screenshot capture took ${screenshotTime.toFixed(2)}ms for window ${window.id}`);
 
           captures.push({
             windowId: screenshot.windowId,
@@ -235,6 +246,8 @@ export class AppViewTool extends BaseDesktopTool {
             reason: error?.message || String(error),
           });
         }
+        const windowTime = performance.now() - windowStart;
+        console.log(`[Perf] Total window ${window.id} processing took ${windowTime.toFixed(2)}ms`);
       }
 
       if (captures.length === 0) {
@@ -461,6 +474,8 @@ export class AppViewTool extends BaseDesktopTool {
         }
       }
 
+      const totalTime = performance.now() - totalStart;
+      console.log(`[Perf] Total app view execution took ${totalTime.toFixed(2)}ms for ${bundleId} (${captures.length} windows)`);
       return finalResult;
     } catch (error: any) {
       console.error('❌ [AppView] Error:', error);

@@ -21,14 +21,14 @@ export class MediaCompressor {
         maxSize: 1024 * 1024, // 1MB
         quality: 80,
         format: 'jpeg',
-        ...options?.images
+        ...options?.images,
       },
       videos: {
         maxSize: 10 * 1024 * 1024, // 10MB
         quality: 'medium',
         format: 'mp4',
-        ...options?.videos
-      }
+        ...options?.videos,
+      },
     };
 
     this.tempDir = path.join(os.tmpdir(), 'github-tool-compression');
@@ -58,7 +58,9 @@ export class MediaCompressor {
       // Safety check: prevent extremely large files that could crash the system
       const maxFileSize = 100 * 1024 * 1024; // 100MB max
       if (originalSize > maxFileSize) {
-        throw new Error(`File too large: ${this.formatBytes(originalSize)} (max ${this.formatBytes(maxFileSize)})`);
+        throw new Error(
+          `File too large: ${this.formatBytes(originalSize)} (max ${this.formatBytes(maxFileSize)})`
+        );
       }
 
       // Check for minimum file size
@@ -81,7 +83,7 @@ export class MediaCompressor {
         originalPath: filePath,
         embedMarkdown: `*Failed to process media file: ${path.basename(filePath)}*`,
         finalSize: 0,
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
       };
     }
   }
@@ -115,13 +117,16 @@ export class MediaCompressor {
           originalPath: imagePath,
           embedMarkdown: `![${path.basename(imagePath, path.extname(imagePath))}]({{UPLOAD_URL}})`,
           finalSize: originalSize,
-          error: 'Sharp module not available for image compression'
+          error: 'Sharp module not available for image compression',
         };
       }
     }
     const ext = path.extname(imagePath).toLowerCase();
     const baseName = path.basename(imagePath, ext);
-    const outputPath = path.join(this.tempDir, `${baseName}_compressed.${this.options.images.format}`);
+    const outputPath = path.join(
+      this.tempDir,
+      `${baseName}_compressed.${this.options.images.format}`
+    );
 
     try {
       // Read file as buffer first to avoid Sharp from crashing on corrupted/invalid files
@@ -136,12 +141,12 @@ export class MediaCompressor {
       }
 
       // Get image metadata with timeout and validation
-      const metadata = await Promise.race([
+      const metadata = (await Promise.race([
         sharpInstance.metadata(),
         new Promise((_, reject) =>
           setTimeout(() => reject(new Error('Metadata extraction timeout')), 10000)
-        )
-      ]) as any;
+        ),
+      ])) as any;
 
       // Validate metadata
       if (!metadata || !metadata.width || !metadata.height) {
@@ -153,12 +158,14 @@ export class MediaCompressor {
         throw new Error(`Image too large: ${metadata.width}x${metadata.height} (max 20000x20000)`);
       }
 
-      console.log(`📸 Image metadata: ${metadata.width}x${metadata.height}, format: ${metadata.format}`);
+      console.log(
+        `📸 Image metadata: ${metadata.width}x${metadata.height}, format: ${metadata.format}`
+      );
 
       // Resize if image is too large (width > 1920px)
       if (metadata.width && metadata.width > 1920) {
         sharpInstance = sharpInstance.resize(1920, null, {
-          withoutEnlargement: true
+          withoutEnlargement: true,
         });
       }
 
@@ -168,7 +175,7 @@ export class MediaCompressor {
       } else if (this.options.images.format === 'png') {
         sharpInstance = sharpInstance.png({
           quality: this.options.images.quality,
-          compressionLevel: 9
+          compressionLevel: 9,
         });
       } else if (this.options.images.format === 'webp') {
         sharpInstance = sharpInstance.webp({ quality: this.options.images.quality });
@@ -179,21 +186,23 @@ export class MediaCompressor {
         sharpInstance.toFile(outputPath),
         new Promise((_, reject) =>
           setTimeout(() => reject(new Error('Image compression timeout')), 30000)
-        )
+        ),
       ]);
 
       const compressedStats = await fs.stat(outputPath);
       const finalSize = compressedStats.size;
       const compressionRatio = ((originalSize - finalSize) / originalSize) * 100;
 
-      console.log(`✅ Image compressed: ${this.formatBytes(originalSize)} → ${this.formatBytes(finalSize)} (${compressionRatio.toFixed(1)}% reduction)`);
+      console.log(
+        `✅ Image compressed: ${this.formatBytes(originalSize)} → ${this.formatBytes(finalSize)} (${compressionRatio.toFixed(1)}% reduction)`
+      );
 
       return {
         originalPath: imagePath,
         compressedPath: outputPath,
         embedMarkdown: `![${baseName}]({{UPLOAD_URL}})`,
         compressionRatio,
-        finalSize
+        finalSize,
       };
     } catch (error) {
       console.error(`❌ Image compression failed:`, error);
@@ -207,7 +216,10 @@ export class MediaCompressor {
   private async compressVideo(videoPath: string, originalSize: number): Promise<CompressedMedia> {
     const ext = path.extname(videoPath).toLowerCase();
     const baseName = path.basename(videoPath, ext);
-    const outputPath = path.join(this.tempDir, `${baseName}_compressed.${this.options.videos.format}`);
+    const outputPath = path.join(
+      this.tempDir,
+      `${baseName}_compressed.${this.options.videos.format}`
+    );
 
     // Check if FFmpeg is available
     const ffmpegAvailable = await this.checkFFmpegAvailability();
@@ -217,24 +229,31 @@ export class MediaCompressor {
         originalPath: videoPath,
         embedMarkdown: `*Video file: ${baseName}${ext} (compression requires FFmpeg)*`,
         finalSize: originalSize,
-        error: 'FFmpeg not available for video compression'
+        error: 'FFmpeg not available for video compression',
       };
     }
 
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       // FFmpeg compression settings based on quality
       const qualitySettings = this.getFFmpegQualitySettings(this.options.videos.quality);
 
       const ffmpegArgs = [
-        '-i', videoPath,
-        '-c:v', 'libx264',
-        '-preset', qualitySettings.preset,
-        '-crf', qualitySettings.crf.toString(),
-        '-c:a', 'aac',
-        '-b:a', '128k',
-        '-movflags', '+faststart',
+        '-i',
+        videoPath,
+        '-c:v',
+        'libx264',
+        '-preset',
+        qualitySettings.preset,
+        '-crf',
+        qualitySettings.crf.toString(),
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-movflags',
+        '+faststart',
         '-y', // Overwrite output file
-        outputPath
+        outputPath,
       ];
 
       console.log(`🎬 Compressing video with FFmpeg: ${baseName}${ext}`);
@@ -242,32 +261,34 @@ export class MediaCompressor {
       const ffmpeg = spawn('ffmpeg', ffmpegArgs);
       let stderr = '';
 
-      ffmpeg.stderr.on('data', (data) => {
+      ffmpeg.stderr.on('data', data => {
         stderr += data.toString();
       });
 
-      ffmpeg.on('close', async (code) => {
+      ffmpeg.on('close', async code => {
         if (code === 0) {
           try {
             const compressedStats = await fs.stat(outputPath);
             const finalSize = compressedStats.size;
             const compressionRatio = ((originalSize - finalSize) / originalSize) * 100;
 
-            console.log(`✅ Video compressed: ${this.formatBytes(originalSize)} → ${this.formatBytes(finalSize)} (${compressionRatio.toFixed(1)}% reduction)`);
+            console.log(
+              `✅ Video compressed: ${this.formatBytes(originalSize)} → ${this.formatBytes(finalSize)} (${compressionRatio.toFixed(1)}% reduction)`
+            );
 
             resolve({
               originalPath: videoPath,
               compressedPath: outputPath,
               embedMarkdown: `[${baseName}.${this.options.videos.format}]({{UPLOAD_URL}})`,
               compressionRatio,
-              finalSize
+              finalSize,
             });
           } catch (error) {
             resolve({
               originalPath: videoPath,
               embedMarkdown: `*Failed to process video: ${baseName}${ext}*`,
               finalSize: originalSize,
-              error: `Post-compression error: ${error}`
+              error: `Post-compression error: ${error}`,
             });
           }
         } else {
@@ -276,7 +297,7 @@ export class MediaCompressor {
             originalPath: videoPath,
             embedMarkdown: `*Video compression failed: ${baseName}${ext}*`,
             finalSize: originalSize,
-            error: `FFmpeg exit code ${code}`
+            error: `FFmpeg exit code ${code}`,
           });
         }
       });
@@ -287,9 +308,9 @@ export class MediaCompressor {
    * Check if FFmpeg is available on the system
    */
   private async checkFFmpegAvailability(): Promise<boolean> {
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       const ffmpeg = spawn('ffmpeg', ['-version']);
-      ffmpeg.on('close', (code) => {
+      ffmpeg.on('close', code => {
         resolve(code === 0);
       });
       ffmpeg.on('error', () => {

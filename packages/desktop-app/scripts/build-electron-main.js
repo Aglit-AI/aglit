@@ -52,6 +52,7 @@ async function build() {
         'playwright',
         'ws',
         'fluent-ffmpeg',
+        '@ffmpeg-installer/ffmpeg',
         'node-pty',
         'sharp',
         'semver',

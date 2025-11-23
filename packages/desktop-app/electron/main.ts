@@ -10,10 +10,10 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import 'reflect-metadata';
-import type { RemoteAccessServerConfig } from '../api/src/remote-access-server';
 import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
+import type { RemoteAccessServerConfig } from '../api/src/remote-access-server';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
@@ -1076,7 +1076,6 @@ let pythonEnsurePromise: Promise<boolean> | null = null;
 let podmanEnsurePromise: Promise<boolean> | null = null;
 let cloudflaredEnsurePromise: Promise<boolean> | null = null;
 const nodeRuntimeEnsurePromise: Promise<boolean> | null = null;
-let providerModulesEnsurePromise: Promise<boolean> | null = null;
 
 async function ensurePythonDependency(stage: 'electron' | 'node') {
   if (pythonEnsurePromise) {
@@ -1175,19 +1174,48 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
     return;
   }
 
-  try {
-    const { CloudflaredInstaller } = require('../scripts/install-cloudflared.js') as {
-      CloudflaredInstaller?: new () => { install: () => Promise<boolean> };
-    };
+  const ensureBinary = async (): Promise<boolean> => {
+    try {
+      const { DEFAULT_CLOUDFLARED_BIN } = require('cloudflared/lib/constants.js') as {
+        DEFAULT_CLOUDFLARED_BIN?: string;
+      };
+      const { install } = require('cloudflared/lib/install.js') as {
+        install?: (to: string, version?: string) => Promise<string>;
+      };
 
-    if (typeof CloudflaredInstaller !== 'function') {
-      console.warn(`⚠️  Cloudflared installer export missing during ${stage} startup`);
-      return;
+      if (!DEFAULT_CLOUDFLARED_BIN || typeof install !== 'function') {
+        console.warn(`⚠️  Cloudflared npm installer unavailable during ${stage} startup`);
+        return false;
+      }
+
+      const binaryPath = DEFAULT_CLOUDFLARED_BIN;
+      const binaryExists = await fs.promises
+        .access(binaryPath, fs.constants.X_OK)
+        .then(() => true)
+        .catch(() => false);
+
+      if (binaryExists) {
+        console.log(`[TryCloudflare:${stage}] Cloudflared binary already at ${binaryPath}`);
+        return true;
+      }
+
+      console.log(`[TryCloudflare:${stage}] Installing cloudflared to ${binaryPath}...`);
+      await install(binaryPath);
+      await fs.promises.access(binaryPath, fs.constants.X_OK);
+      console.log(`[TryCloudflare:${stage}] Installed cloudflared binary to ${binaryPath}`);
+      return true;
+    } catch (installerError) {
+      console.warn(
+        `⚠️  Failed to ensure cloudflared during ${stage} startup: ${
+          installerError instanceof Error ? installerError.message : installerError
+        }`
+      );
+      return false;
     }
+  };
 
-    const installer = new CloudflaredInstaller();
-    cloudflaredEnsurePromise = installer.install();
-
+  try {
+    cloudflaredEnsurePromise = ensureBinary();
     const success = await cloudflaredEnsurePromise;
 
     if (success) {
@@ -1223,46 +1251,13 @@ async function ensureRuntime(stage: 'electron' | 'node') {
 }
 
 async function ensureProviderModules(stage: 'electron' | 'node') {
-  if (providerModulesEnsurePromise) {
-    try {
-      await providerModulesEnsurePromise;
-    } catch {
-      // Parent call already logged the failure
-    }
-    return;
-  }
-
+  // No-op: Provider modules are now accessed directly from app bundle (app.asar.unpacked/node_modules)
+  // This function is kept for backward compatibility and will be removed in a future release
   try {
-    const { ensureProviderModules: installer } =
-      require('../../../scripts/install-provider-modules.js') as {
-        ensureProviderModules?: (options?: Record<string, unknown>) => Promise<boolean>;
-      };
-
-    if (typeof installer !== 'function') {
-      console.warn(`⚠️  Provider modules installer export missing during ${stage} startup`);
-      return;
-    }
-
-    providerModulesEnsurePromise = installer({
-      logPrefix: `[ProviderModules:${stage}]`,
-    });
-
-    const success = await providerModulesEnsurePromise;
-
-    if (success) {
-      console.log(`✅ Provider modules ensured during ${stage} startup`);
-    } else {
-      console.warn(
-        `⚠️  Provider modules unavailable after ${stage} setup; Claude/Codex may not work from app translocation paths.`
-      );
-    }
+    console.log(`✅ Provider modules will be used from bundled resources (stage: ${stage})`);
   } catch (error) {
-    console.warn(
-      `⚠️  Skipping provider modules setup during ${stage} startup:`,
-      error instanceof Error ? error.message : error
-    );
-  } finally {
-    providerModulesEnsurePromise = null;
+    console.error('Error in ensureProviderModules:', error);
+    throw error;
   }
 }
 
@@ -2360,17 +2355,10 @@ async function initializeServices() {
       // }, mcpRouterInstance);
 
       // Mount static routes AFTER parameterized routes
-      console.log('🔧 Mounting routers...');
-
       // Helper function to validate router before mounting
       const validateAndMountRouter = (path: string, router: any, name: string) => {
-        console.log(`🔧 Mounting ${name} router...`);
-        console.log(`🔍 [DEBUG] ${name} router type:`, typeof router);
-        console.log(`🔍 [DEBUG] ${name} router constructor:`, router?.constructor?.name);
-
         if (typeof router === 'function') {
           expressApp.use(path, router);
-          console.log(`✅ ${name} router mounted`);
         } else {
           console.error(`❌ Invalid ${name} router - not a function:`, router);
           throw new Error(`${name} router is not a valid Express router function`);
@@ -2424,8 +2412,6 @@ async function initializeServices() {
       // Domain router removed - functionality consolidated into RemoteAccessService
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
       // OAuth Server router removed - OAuth discovery handled by MCP router
-
-      console.log('✅ All routers mounted successfully');
 
       // Cleanup endpoint for finalizing sessions on MCP server shutdown
       expressApp.post('/cleanup', async (req: any, res: any) => {
@@ -3621,7 +3607,7 @@ if (isElectronContext) {
     try {
       await ensurePythonDependency('electron');
       await ensurePodmanDependency('electron');
-      await ensureCloudflaredDependency('electron');
+      // await ensureCloudflaredDependency('electron');
       await ensureRuntime('electron');
       await ensureProviderModules('electron');
       if (process.platform === 'darwin' && systemPreferences) {
@@ -3804,10 +3790,14 @@ if (isElectronContext) {
         callback({});
       });
 
+      let hasLoggedCorsFix = false;
       // Fix CORS response to match our local origin
       session.defaultSession.webRequest.onHeadersReceived((details: any, callback: any) => {
         if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum')) {
-          console.log('📊 Fixing Cloudflare CORS response to allow localhost origin');
+          if (!hasLoggedCorsFix) {
+            console.log('📊 Fixing Cloudflare CORS response to allow localhost origin');
+            hasLoggedCorsFix = true;
+          }
           const responseHeaders = { ...(details.responseHeaders || {}) };
           // Completely remove any existing CORS headers to avoid multiple values
           delete responseHeaders['Access-Control-Allow-Origin'];

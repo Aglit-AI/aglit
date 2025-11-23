@@ -30,6 +30,11 @@ import type { LiveStreamType } from '@aglit-ai/types';
 export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
 export type ReplayStreamType = LiveStreamType;
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 export interface ReplaySnapshotOptions {
   agentId: string;
   sessionId: string;
@@ -207,7 +212,7 @@ export class LiveStreamControllerService {
             ? event.frame.substring(0, 50) + '...'
             : event.frame
           : '[binary frame omitted]';
-      console.log(
+      verboseLog(
         `[LiveStreamControllerService] Publishing ${event.type} for ${event.streamId}: ${JSON.stringify(framePreview)}`
       );
     }
@@ -795,7 +800,7 @@ export class LiveStreamControllerService {
         toolResult._meta
       );
       if (reusedStreamId && state[reusedStreamId]) {
-        console.log(
+        verboseLog(
           `[LiveStreamControllerService] Reusing stream ${reusedStreamId} for ${streamId} annotation`
         );
         resolvedStreamId = reusedStreamId;
@@ -806,7 +811,7 @@ export class LiveStreamControllerService {
     const streamExisted = Boolean(currentStream);
 
     if (!currentStream) {
-      console.log(
+      verboseLog(
         `[LiveStreamControllerService] Stream ${resolvedStreamId} not found; creating metadata placeholder for annotation`
       );
 
@@ -870,7 +875,7 @@ export class LiveStreamControllerService {
 
     // Skip annotation entirely for user-initiated scrolls (from interactive mode)
     if (isScrollAction && isUserInitiated) {
-      console.log(
+      verboseLog(
         `[LiveStreamControllerService] Skipping annotation for user-initiated scroll on ${resolvedStreamId}`
       );
       return;
@@ -1265,12 +1270,13 @@ export class LiveStreamControllerService {
         if (action === 'desktop' || action === 'screens') {
           const { displayId, screenId } = meta;
           if (displayId !== undefined) {
-            return `Visual check: desktop display ${displayId}`;
+            // Use numbered format: Desktop #1, Desktop #2, etc.
+            return `Desktop #${displayId}`;
           }
           if (screenId !== undefined) {
-            return `Visual check: screen ${screenId}`;
+            return `Desktop #${screenId}`;
           }
-          return 'Visual analysis (desktop)';
+          return 'Desktop';
         }
         if (action === 'browser') {
           const { url, title } = meta;
@@ -1559,7 +1565,7 @@ export class LiveStreamControllerService {
 
     // Skip if already finalized
     if (this.finalizedSessions.has(sessionId) || this.backgroundFinalizationJobs.has(sessionId)) {
-      console.log(
+      verboseLog(
         `⏭️  [LiveStreamControllerService] Session ${sessionId} already finalized, skipping`
       );
       return;
@@ -1567,12 +1573,12 @@ export class LiveStreamControllerService {
 
     this.backgroundFinalizationJobs.set(sessionId, Promise.resolve());
 
-    console.log(`🎬 [LiveStreamControllerService] Starting finalization for session: ${sessionId}`);
+    verboseLog(`🎬 [LiveStreamControllerService] Starting finalization for session: ${sessionId}`);
 
     // Flush all pending continuous persistence writes before finalization
-    console.log(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);
+    verboseLog(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);
     await this.streamStateRepository.flushAllPendingWrites();
-    console.log(`✅ [LiveStreamControllerService] All writes flushed for ${sessionId}`);
+    verboseLog(`✅ [LiveStreamControllerService] All writes flushed for ${sessionId}`);
 
     if (browserService) {
       try {
@@ -1602,14 +1608,14 @@ export class LiveStreamControllerService {
     await this.finalizeResidualStreams(agentId, sessionId, terminalService, desktopService);
 
     // Flush all pending state writes to ensure persistence before session ends
-    console.log(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);
+    verboseLog(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);
     await this.streamStateRepository.flushAllPendingWrites();
-    console.log(`✅ [LiveStreamControllerService] All writes flushed for ${sessionId}`);
+    verboseLog(`✅ [LiveStreamControllerService] All writes flushed for ${sessionId}`);
 
     this.backgroundFinalizationJobs.delete(sessionId);
     this.finalizedSessions.add(sessionId);
 
-    console.log(
+    verboseLog(
       `🔔 [LiveStreamControllerService] Session finalization complete, broadcasting updated state for ${sessionId}`
     );
     notifyActiveSessionsChanged();
@@ -1674,7 +1680,7 @@ export class LiveStreamControllerService {
       );
 
       if (!fs.existsSync(sourcePath)) {
-        console.log(
+        verboseLog(
           `ℹ️ [LiveStreamControllerService] No browser frames directory found at ${sourcePath}`
         );
         return null;
@@ -1692,7 +1698,7 @@ export class LiveStreamControllerService {
         .sort((a, b) => a.timestamp - b.timestamp);
 
       if (frameFiles.length === 0) {
-        console.log(
+        verboseLog(
           `ℹ️ [LiveStreamControllerService] No frames found for browser stream ${streamId}`
         );
         return null;
@@ -1733,7 +1739,7 @@ export class LiveStreamControllerService {
       try {
         const metadataPath = path.join(destPath, 'metadata.json');
         await fs.promises.writeFile(metadataPath, JSON.stringify(frameTimestamps, null, 2));
-        console.log(`✅ [LiveStreamControllerService] Wrote frame timestamps to ${metadataPath}`);
+        verboseLog(`✅ [LiveStreamControllerService] Wrote frame timestamps to ${metadataPath}`);
       } catch (metadataError) {
         console.warn(
           `⚠️ [LiveStreamControllerService] Failed to write frame metadata:`,
@@ -1745,7 +1751,7 @@ export class LiveStreamControllerService {
       const cacheKey = `${agentId}:${sessionId}:${streamId}`;
       this.frameTimestamps.set(cacheKey, frameTimestampsForSnapshot);
 
-      console.log(
+      verboseLog(
         `✅ [LiveStreamControllerService] Copied ${frameFiles.length} browser frames to ${destPath}`
       );
 
@@ -1951,7 +1957,7 @@ export class LiveStreamControllerService {
     if (terminalService) {
       try {
         const terminalIds = terminalService.getTerminalIdsFromStorage(agentId, sessionId);
-        console.log(
+        verboseLog(
           `🔍 [LiveStreamControllerService] Found ${terminalIds.length} terminal(s) in storage for session ${sessionId}`
         );
         for (const terminalId of terminalIds) {
@@ -1961,7 +1967,7 @@ export class LiveStreamControllerService {
               sessionId,
               agentId
             );
-            console.log(`🔍 [LiveStreamControllerService] Got backlog for ${terminalId}:`, {
+            verboseLog(`🔍 [LiveStreamControllerService] Got backlog for ${terminalId}:`, {
               backlogLength: backlog?.length ?? 0,
               hasBacklog: Boolean(backlog && backlog.trim().length > 0),
             });
@@ -2018,7 +2024,7 @@ export class LiveStreamControllerService {
         const terminalService = container.resolve<TerminalService>('TerminalService');
         terminalId = terminalService.normalizeTerminalId(terminalId || streamId);
 
-        console.log(`🔍 [LiveStreamControllerService] Finalizing terminal stream ${streamId}:`, {
+        verboseLog(`🔍 [LiveStreamControllerService] Finalizing terminal stream ${streamId}:`, {
           terminalId,
           hasBacklog: Boolean(terminalBacklogs.get(terminalId)),
           backlogLength: terminalBacklogs.get(terminalId)?.length ?? 0,
@@ -2218,7 +2224,7 @@ export class LiveStreamControllerService {
         streamId,
         normalizedBacklog
       );
-      console.log(`🔍 [LiveStreamControllerService] backlogAsset for ${streamId}:`, backlogAsset);
+      verboseLog(`🔍 [LiveStreamControllerService] backlogAsset for ${streamId}:`, backlogAsset);
 
       if (backlogAsset && backlogAsset.assetUri) {
         terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
@@ -2253,7 +2259,7 @@ export class LiveStreamControllerService {
       combinedMedia?.metadata && typeof combinedMedia.metadata === 'object'
         ? (combinedMedia.metadata as Record<string, unknown>)
         : null;
-    console.log(`🔍 [LiveStreamControllerService] Final combined media metadata for ${streamId}:`, {
+    verboseLog(`🔍 [LiveStreamControllerService] Final combined media metadata for ${streamId}:`, {
       hasTerminalBacklogPath: Boolean(metadataRecord?.terminalBacklogPath),
       terminalBacklogPath: metadataRecord?.terminalBacklogPath,
       metadataKeys: metadataRecord ? Object.keys(metadataRecord) : [],
@@ -2391,7 +2397,7 @@ export class LiveStreamControllerService {
           streamId,
           normalizedBacklog
         );
-        console.log(`🔍 [LiveStreamControllerService] backlogAsset for ${streamId}:`, backlogAsset);
+        verboseLog(`🔍 [LiveStreamControllerService] backlogAsset for ${streamId}:`, backlogAsset);
 
         if (backlogAsset && backlogAsset.assetUri) {
           terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
@@ -2426,7 +2432,7 @@ export class LiveStreamControllerService {
         combinedMedia?.metadata && typeof combinedMedia.metadata === 'object'
           ? (combinedMedia.metadata as Record<string, unknown>)
           : null;
-      console.log(
+      verboseLog(
         `🔍 [LiveStreamControllerService] Final combined media metadata for ${streamId}:`,
         {
           hasTerminalBacklogPath: Boolean(metadataRecord?.terminalBacklogPath),
