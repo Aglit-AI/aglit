@@ -101,12 +101,12 @@ const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      'Play the latest black pink video on youtube. Change the styling on Youtube to match Coachella screen with animations and an eye catching festival feel. Emphasize the video (make it centered and wide) and make it move to the sound. Make sure the video is visible and Youtube elements are not on page.',
+      'Download Blender if it\'s not installed already. I want you to make a makers mark in an artistic format that says "Shiki" and has the Aglit AI logo to the left of it (you can find the favico icon at aglit.ai). It should be a stamp. Open it for me to see in Blender and make sure it\'s extruded behind a rectangular block.',
     tags: ['hero'],
   },
   {
     phrase:
-      'Download Blender if it\'s not installed already. I want you to make a makers mark in an artistic format that says "Shiki". It should be a stamp. Open it for me to see in Blender and make sure it\'s extruded behind a rectangular block.',
+      'Play the latest black pink video on youtube. Change the styling on Youtube to match Coachella screen with animations and an eye catching festival feel. Emphasize the video (make it centered and wide) and make it move to the sound. Make sure the video is visible and Youtube elements are not on page.',
     tags: ['hero'],
   },
   {

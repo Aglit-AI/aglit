@@ -298,7 +298,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       streamKind: 'desktop',
       desktopStreamMode: 'desktop',
       desktopStreamDisplayIds: displayIds,
-      desktopStreamLabel: 'Desktop',
+      desktopStreamLabel: displayIds.length === 1 ? `Desktop #${displayIds[0]}` : 'Desktop',
     });
 
     const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)

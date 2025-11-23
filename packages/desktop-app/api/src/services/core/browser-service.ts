@@ -6723,9 +6723,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     try {
       if (session.runtime === 'electron') {
-        await this.ensureElectronDevtoolsVisible(session, {
-          waitMs: options?.waitMs,
-        });
+        // Temporarily disabled: await this.ensureElectronDevtoolsVisible(session, {
+        //   waitMs: options?.waitMs,
+        // });
         session.devtoolsShown = true;
         return;
       }

@@ -339,16 +339,6 @@ function SessionViewerLiveStreamWindowComponent({
                       return 'file' as const; // Safe fallback for unknown types
                     })());
 
-  // Debug: Log button visibility condition
-  useEffect(() => {
-    console.log('[Configure Credentials] Button visibility:', {
-      isRemoteChat,
-      liveStreamType,
-      shouldShow: !isRemoteChat && liveStreamType === 'browser',
-      agentId,
-    });
-  }, [isRemoteChat, liveStreamType, agentId]);
-
   const isConsoleStream =
     (stream.streamId ?? '').includes(':browser_console') ||
     (typeof mediaMetadata === 'object' &&
@@ -3101,15 +3091,10 @@ function SessionViewerLiveStreamWindowComponent({
           </div>
         </div>
         <div className="flex items-center gap-3">
-          {/* Configure Credentials button - only show for browser streams in desktop mode */}
           {!isRemoteChat && liveStreamType === 'browser' ? (
             <button
               type="button"
               onClick={async () => {
-                console.log('[Configure Credentials] Button clicked!');
-                console.log('[Configure Credentials] agentId from props:', agentId);
-                console.log('[Configure Credentials] agents array:', agents);
-
                 try {
                   // Use agentId prop passed from parent SessionDialog
                   if (!agentId) {
@@ -3194,7 +3179,7 @@ function SessionViewerLiveStreamWindowComponent({
                   d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"
                 />
               </svg>
-              Configure Credentials
+              Open Link
             </button>
           ) : null}
         </div>
