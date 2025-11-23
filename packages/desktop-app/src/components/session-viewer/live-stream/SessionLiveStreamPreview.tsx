@@ -813,7 +813,7 @@ export function SessionLiveStreamPreview({
       options?: { scrollable?: boolean; className?: string; bodyHeight?: number }
     ) => (
       <div
-        className={`relative flex-1 min-h-0 w-full p-1 ${options?.className ?? ''}`}
+        className={`relative flex-1 min-h-0 w-full p-1 cursor-pointer ${options?.className ?? ''}`}
         data-stream-preview-body="true"
       >
         <div
@@ -883,12 +883,22 @@ export function SessionLiveStreamPreview({
 
   const handleImageError = useCallback(() => {
     const currentSrc = resolvedImageSrc;
+
+    // If we have a last good image, don't show error - just silently keep the old frame
+    if (lastGoodImageSrc) {
+      // Don't retry or change anything - the imageSrcToShow useMemo will use lastGoodImageSrc
+      return;
+    }
+
+    // No last good image yet - try fallback thumbnail
     if (imageOverrideSrc === null && fallbackThumbnailSrc && fallbackThumbnailSrc !== currentSrc) {
       setImageOverrideSrc(fallbackThumbnailSrc);
       setAssetRetryCount(0);
       setAssetError(false);
       return;
     }
+
+    // Try retrying the same src with cache buster
     if (currentSrc && assetRetryCount < 2) {
       const joiner = currentSrc.includes('?') ? '&' : '?';
       const nextSrc = `${currentSrc}${joiner}retry=${Date.now()}`;
@@ -902,10 +912,9 @@ export function SessionLiveStreamPreview({
       setAssetError(false);
       return;
     }
-    // Don't set assetError if we have a last good image to show
-    if (!lastGoodImageSrc) {
-      setAssetError(true);
-    }
+
+    // All retries failed and no last good image - show error
+    setAssetError(true);
   }, [assetRetryCount, fallbackThumbnailSrc, imageOverrideSrc, resolvedImageSrc, lastGoodImageSrc]);
 
   const handleVideoError = useCallback(() => {
@@ -1120,7 +1129,7 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             <div
-              className="relative w-full flex-1 overflow-auto bg-black p-2"
+              className="relative w-full flex-1 overflow-auto bg-black p-2 cursor-pointer"
               data-stream-preview-body="true"
             >
               <img
@@ -1160,7 +1169,7 @@ export function SessionLiveStreamPreview({
                 ) : null}
               </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-hidden" data-stream-preview-body="true">
+            <div className="flex-1 min-h-0 overflow-hidden cursor-pointer" data-stream-preview-body="true">
               <TerminalStreamView
                 content={resolvedTerminalPreview}
                 chunk={terminalPreviewChunk}
@@ -1288,16 +1297,18 @@ export function SessionLiveStreamPreview({
                   </div>
                 );
               }
-              // Frame-based playback - show the image thumbnail
-              if (imageSrcToShow) {
+              // Frame-based playback - show the image thumbnail or last good frame
+              // Show image if we have a current frame OR a last good frame to hold
+              if (imageSrcToShow || lastGoodImageSrc) {
+                const srcToDisplay = imageSrcToShow || lastGoodImageSrc;
                 return renderMediaShell(
                   <div className="relative flex h-full w-full items-center justify-center">
                     <img
-                      src={imageSrcToShow}
-                      alt={imageMedia?.label ?? 'Browser stream preview'}
+                      src={srcToDisplay!}
+                      alt={imageMedia?.label ?? 'Desktop stream preview'}
                       className="h-full w-full rounded-lg object-contain transition-opacity duration-150"
                       onError={handleImageError}
-                      onLoad={() => handleImageLoad(imageSrcToShow)}
+                      onLoad={() => handleImageLoad(srcToDisplay!)}
                     />
                     {renderAnnotationButton()}
                   </div>

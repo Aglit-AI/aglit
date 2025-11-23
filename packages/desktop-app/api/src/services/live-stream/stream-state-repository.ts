@@ -49,6 +49,10 @@ interface FileStreamHistoryEntry {
 }
 
 const MAX_FILE_HISTORY_ENTRIES = 50;
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
 
 const normalizeRecordingAsset = (
   asset?: SnapshotRecordingAsset | null
@@ -384,7 +388,7 @@ export class StreamStateRepository {
       });
     }, StreamStateRepository.STATE_WRITE_DEBOUNCE_MS);
 
-    console.log(
+    verboseLog(
       `🔄 [StreamStateRepository] Started periodic flush timer (every ${StreamStateRepository.STATE_WRITE_DEBOUNCE_MS}ms)`
     );
   }
@@ -634,7 +638,7 @@ export class StreamStateRepository {
       const incomingMediaKind = update.media?.kind;
 
       if (finalizedWithVideo && incomingMediaKind && incomingMediaKind !== 'video') {
-        console.log(
+        verboseLog(
           `⏭️  [StreamStateRepository] Preserving finalized video snapshot for ${agent}/${session}/${streamId}; ignoring ${incomingMediaKind} media update`
         );
         nextMedia = existing.media as LiveStreamMedia | undefined;
@@ -772,7 +776,7 @@ export class StreamStateRepository {
         (existing.media.kind === 'image' || existing.media.kind === 'video')
       ) {
         // Merge image/video media to preserve paths while updating metadata
-        console.log(`🔄 [StreamStateRepository] Merging image/video media for ${streamId}`);
+        verboseLog(`🔄 [StreamStateRepository] Merging image/video media for ${streamId}`);
 
         const existingMetadata =
           (existing.media.metadata && typeof existing.media.metadata === 'object'
@@ -793,7 +797,7 @@ export class StreamStateRepository {
         const existingPath = typeof existing.media.path === 'string' ? existing.media.path : '';
         const resolvedPath = incomingPath.length > 0 ? incomingPath : existingPath;
 
-        console.log(
+        verboseLog(
           `🔍 [StreamStateRepository] Path resolution: incoming="${incomingPath}", existing="${existingPath}", resolved="${resolvedPath}"`
         );
 
@@ -1049,7 +1053,7 @@ export class StreamStateRepository {
       const shouldFlushImmediately = next.status !== 'running' || isFirstWrite;
 
       if (isFirstWrite) {
-        console.log(
+        verboseLog(
           `💾 [StreamStateRepository] Flushing initial state immediately for ${normalizedStreamId}`
         );
       }
@@ -1107,7 +1111,7 @@ export class StreamStateRepository {
       if (state) {
         this.writeStateToDisk(agentId, sessionId, state);
         this.dirtyKeys.delete(cacheKey);
-        console.log(
+        verboseLog(
           `💾 [StreamStateRepository] Flushed dirty state immediately for ${agentId}/${sessionId}`
         );
       }
@@ -1362,13 +1366,13 @@ export class StreamStateRepository {
       return;
     }
 
-    console.log(
+    verboseLog(
       `⏳ [StreamStateRepository] Waiting for ${pendingPromises.length} pending frame writes for ${streamId}...`
     );
 
     // Wait for all pending writes to complete
     await Promise.all(pendingPromises.map(p => p.catch(() => undefined)));
-    console.log(`✅ [StreamStateRepository] All frame writes completed for ${streamId}`);
+    verboseLog(`✅ [StreamStateRepository] All frame writes completed for ${streamId}`);
   }
 
   /**
@@ -1507,7 +1511,7 @@ export class StreamStateRepository {
         return;
       }
 
-      console.log(
+      verboseLog(
         `🔄 [StreamStateRepository] Promoting recording asset for ${streamId}: ${asset.recordingPath}`
       );
 
@@ -1597,7 +1601,7 @@ export class StreamStateRepository {
         recording: normalizedRecordingInfo ?? undefined,
       });
 
-      console.log(
+      verboseLog(
         `✅ [StreamStateRepository] Successfully promoted recording to video snapshot for ${streamId}, status: ended`
       );
     } catch (error) {
@@ -1803,9 +1807,9 @@ export class StreamStateRepository {
     if (allWrites.length === 0) {
       return;
     }
-    console.log(`🔄 [StreamStateRepository] Flushing ${allWrites.length} pending writes...`);
+    verboseLog(`🔄 [StreamStateRepository] Flushing ${allWrites.length} pending writes...`);
     await Promise.all(allWrites);
-    console.log(`✅ [StreamStateRepository] All pending writes flushed`);
+    verboseLog(`✅ [StreamStateRepository] All pending writes flushed`);
   }
 }
 

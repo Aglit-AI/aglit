@@ -31,6 +31,11 @@ import { DesktopViewTool } from './tools/view-desktop';
 /**
  * Desktop Provider - Provides desktop automation tools
  */
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const providerLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 @singleton()
 export class DesktopProvider {
   name = 'desktop';
@@ -227,9 +232,9 @@ export class DesktopProvider {
     userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    console.log(`🖥️  [DesktopProvider] executeTool called: ${toolName}`);
+    providerLog(`🖥️  [DesktopProvider] executeTool called: ${toolName}`);
     const result = await this.callTool(toolName, args, context);
-    console.log(`✅ [DesktopProvider] executeTool completed: ${toolName}`);
+    providerLog(`✅ [DesktopProvider] executeTool completed: ${toolName}`);
     return result;
   }
 

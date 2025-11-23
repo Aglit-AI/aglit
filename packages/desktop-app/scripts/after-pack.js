@@ -7,8 +7,6 @@
 
 const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install-python.js');
-const { CloudflaredInstaller } = require('../../../scripts/install-cloudflared.js');
-const { ensureProviderModules } = require('../../../scripts/install-provider-modules.js');
 const { ensurePlaywrightBrowsers } = require('../../../scripts/install-playwright-browsers.js');
 const path = require('path');
 const fs = require('fs');
@@ -53,28 +51,6 @@ module.exports = async function afterPack(context) {
         console.log('✅ Podman runtime ensured');
       } else {
         console.warn('⚠️  Podman installation skipped or failed during packaging');
-      }
-
-      // Install cloudflared for tunnel support
-      console.log('📦 Installing cloudflared...');
-      const installer = new CloudflaredInstaller();
-      const success = await installer.install();
-
-      if (success) {
-        console.log('✅ Cloudflared installed successfully');
-      } else {
-        console.warn('⚠️  Cloudflared installation failed, but continuing build');
-      }
-
-      // Install provider modules (Claude, Codex) to ~/.aglit-ai/provider-modules
-      console.log('📦 Installing provider modules...');
-      const providerSuccess = await ensureProviderModules({
-        logPrefix: '[ProviderInstaller:afterPack]',
-      });
-      if (providerSuccess) {
-        console.log('✅ Provider modules installed successfully');
-      } else {
-        console.warn('⚠️  Provider modules installation failed, but continuing build');
       }
 
       // Install Playwright browsers (Chromium) for browser automation

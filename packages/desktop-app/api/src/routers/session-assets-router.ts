@@ -159,11 +159,24 @@ export function createSessionAssetsRouter(
         },
         error => {
           if (error) {
-            console.error(
-              '❌ [SessionAssetsRouter] sendFile error:',
-              error,
-              JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
-            );
+            // Request aborted errors are expected for live streams (browser cancels when new frame arrives)
+            const isAborted = error.message === 'Request aborted' || (error as any).code === 'ECONNABORTED';
+
+            if (isAborted) {
+              // Only log aborted requests at verbose level since they're expected for live streams
+              verboseLog(
+                '🔄 [SessionAssetsRouter] Request aborted (likely new frame superseded this one):',
+                JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
+              );
+            } else {
+              // Log unexpected errors normally
+              console.error(
+                '❌ [SessionAssetsRouter] sendFile error:',
+                error,
+                JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
+              );
+            }
+
             if (!res.headersSent) {
               const status = typeof (error as any).status === 'number' ? (error as any).status : 500;
               res.status(status).json({ error: error.message || 'Failed to load asset' });

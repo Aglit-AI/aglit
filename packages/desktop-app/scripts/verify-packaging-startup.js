@@ -10,6 +10,7 @@ const path = require('path');
 const fs = require('fs');
 
 const APP_PATH = path.join(__dirname, '../../../release/mac-arm64/Aglit AI.app');
+const OPEN_CMD = '/usr/bin/open'; // Avoid node_modules open CLI shadowing macOS binary
 
 const STARTUP_TIMEOUT = 5000; // Wait 5 seconds to verify startup
 const CHECK_INTERVAL = 500; // Check every 500ms
@@ -26,7 +27,7 @@ async function verifyPackagedApp() {
 
   // Launch the app
   console.log('🚀 Launching app...');
-  const appProcess = spawn('open', ['-W', '-a', APP_PATH], {
+  const appProcess = spawn(OPEN_CMD, ['-W', '-a', APP_PATH], {
     detached: true,
     stdio: 'ignore',
   });

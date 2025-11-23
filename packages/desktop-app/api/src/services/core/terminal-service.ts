@@ -1080,7 +1080,7 @@ export class TerminalService {
             if (startDirectory) {
               const normalizedStartDir = this.normalizePath(startDirectory, process.cwd());
               resolvedWorkingDirectory = normalizedStartDir;
-              console.log(
+              verboseLog(
                 `📁 [TerminalService] Using agent start directory for ${normalizedAgentId}: ${normalizedStartDir}`
               );
             }
@@ -1101,7 +1101,7 @@ export class TerminalService {
           );
         }
         resolvedWorkingDirectory = agentSessionDir;
-        console.log(
+        verboseLog(
           `📁 [TerminalService] Using agent session directory: ${resolvedWorkingDirectory}`
         );
       }
@@ -4180,9 +4180,7 @@ This README is generated once per session and provides guidance for analyzing te
     const normalizedTerminalId = this.normalizeTerminalId(terminalId);
 
     if (normalizedTerminalId !== terminalId) {
-      console.log(
-        `🔄 [TerminalService] Normalized terminal ID: ${terminalId} → ${normalizedTerminalId}`
-      );
+      verboseLog(`🔄 [TerminalService] Normalized terminal ID: ${terminalId} → ${normalizedTerminalId}`);
     }
 
     const record = await this.getTerminalHistoryRecord(normalizedTerminalId, sessionId, agentId);
@@ -4201,7 +4199,7 @@ This README is generated once per session and provides guidance for analyzing te
         );
       }
     }
-    console.log(`🔍 [TerminalService] getTerminalBacklogSnapshot for ${normalizedTerminalId}:`, {
+    verboseLog(`🔍 [TerminalService] getTerminalBacklogSnapshot for ${normalizedTerminalId}:`, {
       contentLength: resolvedContent?.length ?? 0,
       hasContent: Boolean(resolvedContent && resolvedContent.trim().length > 0),
       sequence: record.sequence,

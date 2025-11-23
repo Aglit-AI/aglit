@@ -5479,35 +5479,10 @@ export function useSessionDialogController({
       }
       const key = deriveStreamKey(entry);
 
-      if (entry.streamType === 'terminal') {
-        console.log('[Terminal Deduplication]', {
-          streamId: entry.streamId,
-          derivedKey: key,
-          status: entry.status,
-          hasMetadata: !!(
-            entry.media &&
-            typeof entry.media === 'object' &&
-            'metadata' in entry.media
-          ),
-          metadata:
-            entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
-              ? (entry.media as { metadata?: Record<string, unknown> }).metadata
-              : null,
-        });
-      }
-
       const existing = merged.get(key);
       if (!existing) {
         merged.set(key, entry);
         return;
-      }
-
-      if (entry.streamType === 'terminal') {
-        console.log('[Terminal Deduplication] Found existing entry, will merge:', {
-          existingStreamId: existing.streamId,
-          incomingStreamId: entry.streamId,
-          key,
-        });
       }
 
       if (shouldPreferIncomingEntry(existing, entry)) {
