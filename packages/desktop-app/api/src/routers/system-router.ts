@@ -556,7 +556,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         env: {
           PATH: process.env.PATH,
           HOME: process.env.HOME,
-          ELECTRON_RUN_AS_NODE: '1',
         },
       });
       evidencePaths.push(`Bundled CLI: ${geminiCliPath}`);
@@ -979,7 +978,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           if (cliPath) {
             lines.push(`CLI_PATH=${quote(cliPath)}`);
             lines.push('run_cli() {');
-            lines.push('  ELECTRON_RUN_AS_NODE=1 "$NODE_PATH" "$CLI_PATH" "$@"');
+            lines.push('  "$NODE_PATH" "$CLI_PATH" "$@"');
             lines.push('}');
           } else {
             lines.push(`CLI_PATH=${quote(fallbackBinary)}`);

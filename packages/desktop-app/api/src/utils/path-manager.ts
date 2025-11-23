@@ -248,12 +248,35 @@ export class PathManager {
   }
 
   static getNodeExecutablePath(): string {
-    // In Electron apps, use the Electron binary itself which includes Node
-    // In packaged apps, process.execPath points to "Aglit AI.app/Contents/MacOS/Aglit AI"
-    // This executable can run Node.js code
-    const electronPath = process.execPath;
+    const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
+    const candidateSet = new Set<string>();
+    const pushCandidate = (value: string | null | undefined) => {
+      if (!value) {
+        return;
+      }
+      const resolved = path.resolve(value);
+      if (!candidateSet.has(resolved)) {
+        candidateSet.add(resolved);
+      }
+    };
 
-    verboseLog(`[PathManager] Using Electron's Node runtime: ${electronPath}`);
+    // Prefer the bundled Node runtime that ships with the desktop app
+    const bundledCandidates = this.getBundledResourceCandidates([
+      ['dist-electron', 'runtime', executableName],
+    ]);
+    bundledCandidates.forEach(candidate => pushCandidate(candidate));
+
+    for (const candidatePath of candidateSet) {
+      verboseLog(`[PathManager] Checking for bundled Node at: ${candidatePath}`);
+      if (fs.existsSync(candidatePath) && isUsableNodeBinary(candidatePath)) {
+        verboseLog(`[PathManager] ✅ Using bundled Node runtime: ${candidatePath}`);
+        return candidatePath;
+      }
+    }
+
+    // Fallback to Electron's Node runtime
+    const electronPath = process.execPath;
+    verboseLog(`[PathManager] ⚠️ Falling back to Electron's Node runtime: ${electronPath}`);
     return electronPath;
   }
 

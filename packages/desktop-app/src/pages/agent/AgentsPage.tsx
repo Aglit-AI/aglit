@@ -407,6 +407,10 @@ interface PublishingTabContentProps {
   canPublishLocal: boolean;
   isPublicChatPublished?: boolean;
   publicChatUrl?: string;
+  onCopyPublicChatUrl: () => void;
+  onOpenPublicChatUrl: () => void;
+  copiedPublicChatUrl: boolean;
+  agentId?: string | null;
 }
 
 const PublishingTabContent = ({
@@ -418,6 +422,10 @@ const PublishingTabContent = ({
   canPublishLocal,
   isPublicChatPublished,
   publicChatUrl,
+  onCopyPublicChatUrl,
+  onOpenPublicChatUrl,
+  copiedPublicChatUrl,
+  agentId,
 }: PublishingTabContentProps) => (
   <PublishingTab
     onOpenPublishDialog={onOpenPublishDialog}
@@ -428,6 +436,10 @@ const PublishingTabContent = ({
     canPublishLocal={canPublishLocal}
     isPublicChatPublished={isPublicChatPublished}
     publicChatUrl={publicChatUrl}
+    onCopyPublicChatUrl={onCopyPublicChatUrl}
+    onOpenPublicChatUrl={onOpenPublicChatUrl}
+    copiedPublicChatUrl={copiedPublicChatUrl}
+    agentId={agentId}
   />
 );
 
@@ -881,6 +893,7 @@ export function AgentsPage() {
   const [isImportingAgent, setIsImportingAgent] = useState(false);
   const [isLocalPublishLoading, setIsLocalPublishLoading] = useState(false);
   const [isLocalUnpublishLoading, setIsLocalUnpublishLoading] = useState(false);
+  const [localPublishStates, setLocalPublishStates] = useState<Record<string, boolean>>({});
 
   // Publish Dialog state - using useRemoteChatPublish hook
   const publishHook = useRemoteChatPublish({ agent: current ?? null });
@@ -1024,6 +1037,7 @@ export function AgentsPage() {
       toast.info('System agents cannot be published.');
       return;
     }
+    const agentId = current.id;
 
     setIsLocalPublishLoading(true);
     try {
@@ -1038,6 +1052,12 @@ export function AgentsPage() {
           ? `Agent published. Share this download link:\n${shareUrl}`
           : 'Agent published for download.'
       );
+      if (agentId) {
+        setLocalPublishStates(prev => ({
+          ...prev,
+          [agentId]: true,
+        }));
+      }
     } catch (error) {
       console.error('❌ [AgentsPage] Failed to publish agent:', error);
       const message =
@@ -1048,7 +1068,7 @@ export function AgentsPage() {
     } finally {
       setIsLocalPublishLoading(false);
     }
-  }, [current, isSystemAgent, toast]);
+  }, [current, isSystemAgent, toast, setLocalPublishStates]);
 
   const handleLocalAgentUnpublish = useCallback(async () => {
     if (!current) {
@@ -1059,6 +1079,7 @@ export function AgentsPage() {
       toast.info('System agents cannot be unpublished.');
       return;
     }
+    const agentId = current.id;
 
     setIsLocalUnpublishLoading(true);
     try {
@@ -1067,6 +1088,12 @@ export function AgentsPage() {
         path: `/agents/${current.id}/publish/local`,
       });
       toast.success('Agent unpublished.');
+      if (agentId) {
+        setLocalPublishStates(prev => ({
+          ...prev,
+          [agentId]: false,
+        }));
+      }
     } catch (error) {
       console.error('❌ [AgentsPage] Failed to unpublish agent:', error);
       const message = error instanceof Error ? error.message : 'Failed to unpublish agent archive.';
@@ -1074,9 +1101,10 @@ export function AgentsPage() {
     } finally {
       setIsLocalUnpublishLoading(false);
     }
-  }, [current, isSystemAgent, toast]);
+  }, [current, isSystemAgent, toast, setLocalPublishStates]);
 
   const canPublishLocalAgent = Boolean(current && !isSystemAgent);
+  const hasLocalAgentPublish = current?.id ? Boolean(localPublishStates[current.id]) : false;
 
   // Enhance session state
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
@@ -2384,7 +2412,7 @@ export function AgentsPage() {
     if (isDevEnvironment) {
       baseActions.push({
         id: 'manage-defaults',
-        label: current.isDefault ? 'Updated Default' : 'Create Default',
+        label: current.isDefault ? 'Update Default' : 'Create Default',
         variant: 'secondary',
         size: 'md',
         icon: <Copy size={16} />,
@@ -2517,6 +2545,8 @@ export function AgentsPage() {
         label: 'Publishing',
         icon: <Share2 size={16} />,
         component: PublishingTabContent,
+        statusIndicator:
+          isRemoteChatPublished || hasLocalAgentPublish ? renderTabOnlineIndicator() : undefined,
         additionalProps: {
           onOpenPublishDialog: handleOpenPublishDialog,
           onPublishLocalAgent: handleLocalAgentPublish,
@@ -2526,6 +2556,10 @@ export function AgentsPage() {
           canPublishLocal: canPublishLocalAgent,
           isPublicChatPublished: isRemoteChatPublished,
           publicChatUrl: publicChatUrl,
+          onCopyPublicChatUrl: handleCopyUrl,
+          onOpenPublicChatUrl: handleOpenUrl,
+          copiedPublicChatUrl: copiedUrl,
+          agentId: current?.id ?? null,
         },
       },
       {
@@ -2585,6 +2619,7 @@ export function AgentsPage() {
       handleToolTimeoutChange,
       handleEvaluationToolsToggle,
       current?.isDefault,
+      current?.id,
       handleLaunchAgent,
       onSecurityConfigChange,
       handleSecuritySave,
@@ -2598,6 +2633,12 @@ export function AgentsPage() {
       isLocalPublishLoading,
       isLocalUnpublishLoading,
       canPublishLocalAgent,
+      hasLocalAgentPublish,
+      isRemoteChatPublished,
+      publicChatUrl,
+      handleCopyUrl,
+      handleOpenUrl,
+      copiedUrl,
     ]
   );
 

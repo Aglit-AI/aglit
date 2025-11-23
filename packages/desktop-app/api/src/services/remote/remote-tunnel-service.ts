@@ -163,6 +163,7 @@ export class RemoteTunnelService {
       `🚀 [RemoteTunnelService] Starting gateway proxy on port ${this.publicPort} (target ${this.backendPort})`
     );
 
+    const nodeExecutable = PathManager.getNodeExecutablePath();
     const childEnv = {
       ...process.env,
       REMOTE_TUNNEL_PUBLIC_PORT: String(this.publicPort),
@@ -172,10 +173,9 @@ export class RemoteTunnelService {
       REMOTE_ACCESS_DESKTOP_ORIGIN:
         process.env.REMOTE_ACCESS_DESKTOP_ORIGIN || `http://localhost:${this.backendPort}`,
       REMOTE_TUNNEL_NAME: 'remote-access-gateway',
-      ELECTRON_RUN_AS_NODE: '1',
     };
 
-    const child = spawn(process.execPath, [this.proxyEntryPath], {
+    const child = spawn(nodeExecutable, [this.proxyEntryPath], {
       env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
@@ -227,7 +227,10 @@ export class RemoteTunnelService {
       return trimmed.startsWith('[') ? trimmed : `[${label}] ${trimmed}`;
     };
 
-    const forward = (chunk: Buffer | string, logger: (message?: any, ...optionalParams: any[]) => void) => {
+    const forward = (
+      chunk: Buffer | string,
+      logger: (message?: any, ...optionalParams: any[]) => void
+    ) => {
       const text = chunk.toString();
       for (const rawLine of text.split(/\r?\n/)) {
         const line = formatLine(rawLine);

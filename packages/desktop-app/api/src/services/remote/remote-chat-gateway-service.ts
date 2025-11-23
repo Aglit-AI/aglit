@@ -141,15 +141,15 @@ export class RemoteChatGatewayService {
       `🚀 [RemoteChatGateway] Starting proxy on port ${this.publicPort} (target ${this.targetPort})`
     );
 
+    const nodeExecutable = PathManager.getNodeExecutablePath();
     const childEnv = {
       ...process.env,
       REMOTE_TUNNEL_PUBLIC_PORT: String(this.publicPort),
       REMOTE_TUNNEL_TARGET_PORT: String(this.targetPort),
       REMOTE_TUNNEL_NAME: 'remote-chat-gateway',
-      ELECTRON_RUN_AS_NODE: '1',
     };
 
-    const child = spawn(process.execPath, [this.proxyEntryPath], {
+    const child = spawn(nodeExecutable, [this.proxyEntryPath], {
       env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
@@ -198,7 +198,10 @@ export class RemoteChatGatewayService {
       return trimmed.startsWith('[') ? trimmed : `[${label}] ${trimmed}`;
     };
 
-    const forward = (chunk: Buffer | string, logger: (message?: any, ...optionalParams: any[]) => void) => {
+    const forward = (
+      chunk: Buffer | string,
+      logger: (message?: any, ...optionalParams: any[]) => void
+    ) => {
       const text = chunk.toString();
       for (const rawLine of text.split(/\r?\n/)) {
         const line = formatLine(rawLine);
