@@ -29,6 +29,8 @@ interface PublishingTabProps {
   localPublishLoading: boolean;
   localUnpublishLoading: boolean;
   canPublishLocal: boolean;
+  isPublicChatPublished?: boolean;
+  publicChatUrl?: string;
 }
 
 export function PublishingTab({
@@ -38,6 +40,8 @@ export function PublishingTab({
   localPublishLoading,
   localUnpublishLoading,
   canPublishLocal,
+  isPublicChatPublished = false,
+  publicChatUrl = '',
 }: PublishingTabProps) {
   const [activeView, setActiveView] = useState<PublishingView>('public-chat');
 
@@ -46,10 +50,12 @@ export function PublishingTab({
       'public-chat': {
         title: 'Public Chat',
         description:
-          'Publish chats online for anyone to use while your computer is online and the Aglit AI desktop app is running.',
+          isPublicChatPublished && publicChatUrl
+            ? `Your agent is published at: ${publicChatUrl}`
+            : 'Publish chats online for anyone to use while your computer is online and the Aglit AI desktop app is running.',
         actions: [
           {
-            label: 'Publish',
+            label: isPublicChatPublished ? 'Configure' : 'Publish',
             onClick: onOpenPublishDialog,
             icon: <Sparkles className="h-4 w-4" />,
           },
@@ -86,6 +92,8 @@ export function PublishingTab({
       onOpenPublishDialog,
       onPublishLocalAgent,
       onUnpublishLocalAgent,
+      isPublicChatPublished,
+      publicChatUrl,
     ]
   );
 

@@ -348,6 +348,15 @@ export class DesktopService {
     try {
       const { agentId, sessionId, streamId, displayId } = params;
       const streamLabel = params.label ?? `Display ${displayId}`;
+      const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+
+      // Don't restart streams that were explicitly stopped
+      const wasExplicitlyStopped =
+        !this.activeDesktopStreams.has(key) && !this.desktopStreamCaptureTargets.has(key);
+      if (wasExplicitlyStopped) {
+        console.log(`[DesktopService] Skipping capture for stopped desktop stream: ${streamId}`);
+        return null;
+      }
 
       await this.ensureDesktopStreamStarted({
         agentId,
@@ -393,6 +402,15 @@ export class DesktopService {
     try {
       const { agentId, sessionId, streamId, bundleId, windowId } = params;
       const streamLabel = params.label ?? params.appName ?? bundleId ?? 'App';
+      const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+
+      // Don't restart streams that were explicitly stopped
+      const wasExplicitlyStopped =
+        !this.activeDesktopStreams.has(key) && !this.desktopStreamCaptureTargets.has(key);
+      if (wasExplicitlyStopped) {
+        console.log(`[DesktopService] Skipping capture for stopped app stream: ${streamId}`);
+        return null;
+      }
 
       await this.ensureDesktopStreamStarted({
         agentId,

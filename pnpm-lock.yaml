@@ -355,6 +355,9 @@ importers:
       playwright:
         specifier: ^1.55.0
         version: 1.56.1
+      playwright-core:
+        specifier: ^1.55.0
+        version: 1.56.1
       react:
         specifier: ^19.2.0
         version: 19.2.0

@@ -1268,57 +1268,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
             )}
 
             {activeProvider === 'chatgpt' && (
-              <div className="space-y-4">
-                {renderRemoteSection('chatgpt')}
-                <div>
-                  <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                    ChatGPT (Custom Instructions)
-                  </h3>
-                  <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-                    Generate custom GPT instructions that you can copy and paste into ChatGPT to
-                    create a custom GPT with this agent&apos;s capabilities.
-                  </p>
-
-                  {getProviderStatus(activeProvider) === 'success' && localInstructions && (
-                    <div className="mb-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
-                      <div className="flex items-center justify-between mb-2">
-                        <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                          Custom GPT Instructions
-                        </h4>
-                        <button
-                          onClick={() => navigator.clipboard.writeText(localInstructions)}
-                          className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
-                        >
-                          Copy
-                        </button>
-                      </div>
-                      <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
-                        {localInstructions}
-                      </pre>
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-                        Copy these instructions and paste them into a new Custom GPT in ChatGPT.
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Generate button */}
-                  <div className="flex justify-end">
-                    <GradientButton
-                      variant="primary"
-                      onClick={getProviderHandler(activeProvider)}
-                      disabled={getProviderStatus(activeProvider) === 'configuring'}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      <span>
-                        {getProviderStatus(activeProvider) === 'configuring' && 'Generating...'}
-                        {getProviderStatus(activeProvider) === 'success' && '✅ Generated'}
-                        {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                        {getProviderStatus(activeProvider) === 'idle' && 'Generate Instructions'}
-                      </span>
-                    </GradientButton>
-                  </div>
-                </div>
-              </div>
+              <div className="space-y-4">{renderRemoteSection('chatgpt')}</div>
             )}
 
             {activeProvider === 'codex' && (

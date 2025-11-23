@@ -414,7 +414,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       context,
       displayId: display.id,
       hostPath: screenshotPath,
-      label: `Display ${display.id}`,
+      label: `Desktop #${display.id}`,
       metadata: {
         toolId: this.id,
         displayBounds: display.bounds,

@@ -615,7 +615,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   }
 
   app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
-  app.use('/remote-access/public', requireApiKey, publicChatStaticRouter);
+  // Static chat pages must render even before an API key is provided so the user can submit one.
+  app.use('/remote-access/public', publicChatStaticRouter);
   app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userChatApiRouter);
   app.use('/remote-access/user', ensureAnywhereAccessEnabled, userChatStaticRouter);
 

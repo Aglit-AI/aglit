@@ -405,6 +405,8 @@ interface PublishingTabContentProps {
   localPublishLoading: boolean;
   localUnpublishLoading: boolean;
   canPublishLocal: boolean;
+  isPublicChatPublished?: boolean;
+  publicChatUrl?: string;
 }
 
 const PublishingTabContent = ({
@@ -414,6 +416,8 @@ const PublishingTabContent = ({
   localPublishLoading,
   localUnpublishLoading,
   canPublishLocal,
+  isPublicChatPublished,
+  publicChatUrl,
 }: PublishingTabContentProps) => (
   <PublishingTab
     onOpenPublishDialog={onOpenPublishDialog}
@@ -422,6 +426,8 @@ const PublishingTabContent = ({
     localPublishLoading={localPublishLoading}
     localUnpublishLoading={localUnpublishLoading}
     canPublishLocal={canPublishLocal}
+    isPublicChatPublished={isPublicChatPublished}
+    publicChatUrl={publicChatUrl}
   />
 );
 
@@ -2518,6 +2524,8 @@ export function AgentsPage() {
           localPublishLoading: isLocalPublishLoading,
           localUnpublishLoading: isLocalUnpublishLoading,
           canPublishLocal: canPublishLocalAgent,
+          isPublicChatPublished: isRemoteChatPublished,
+          publicChatUrl: publicChatUrl,
         },
       },
       {
