@@ -62,6 +62,28 @@ interface CurrentUserResult {
   accessToken: string;
 }
 
+const OAUTH_RESOLUTION_LOG_INTERVAL_MS = 60 * 1000;
+let lastOAuthResolutionUser: string | null = null;
+let lastOAuthResolutionEmail: string | null = null;
+let lastOAuthResolutionLoggedAt = 0;
+
+const logResolvedOAuthUser = (userId: string, email?: string | null) => {
+  const now = Date.now();
+  const sameUser =
+    lastOAuthResolutionUser === userId && (lastOAuthResolutionEmail ?? null) === (email ?? null);
+  if (sameUser && now - lastOAuthResolutionLoggedAt < OAUTH_RESOLUTION_LOG_INTERVAL_MS) {
+    return;
+  }
+  console.log(
+    `🔐 [SystemSettings] Resolved OAuth user for anywhere access state: ${userId}${
+      email ? ` (${email})` : ''
+    }`
+  );
+  lastOAuthResolutionUser = userId;
+  lastOAuthResolutionEmail = email ?? null;
+  lastOAuthResolutionLoggedAt = now;
+};
+
 export function createSystemRouter(deps?: SystemRouterDependencies, config?: BaseRouterConfig) {
   const baseRouter = new BaseRouter({
     ...config,
@@ -1444,9 +1466,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
           if (mostRecentSession?.user?.id) {
             userId = mostRecentSession.user.id;
-            console.log(
-              `🔐 [SystemSettings] Resolved OAuth user for anywhere access state: ${userId} (${mostRecentSession.user.email})`
-            );
+            logResolvedOAuthUser(userId, mostRecentSession.user.email);
           }
         }
       } catch (resolveError) {

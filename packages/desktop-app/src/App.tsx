@@ -9,7 +9,8 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateNotificationContainer } from './components/UpdateNotification';
-import { SetupStepperDialog } from './components/setup/SetupStepperDialog';
+import { DependencySetupDialog } from './components/setup/DependencySetupDialog';
+import { ProviderSetupDialog } from './components/setup/ProviderSetupDialog';
 import { getApiBaseUrl } from './config/api';
 import api from './hooks/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
@@ -96,9 +97,9 @@ export default function App() {
   const [pendingNavigationView, setPendingNavigationView] = useState<View | null>(null);
 
   // Guided setup stepper
-  const [showSetupStepper, setShowSetupStepper] = useState(false);
+  const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
+  const [showDependencySetupDialog, setShowDependencySetupDialog] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(false);
-  const [requestedSetupStep, setRequestedSetupStep] = useState<SetupStepKey>('provider');
   const [skipSetupFlag, setSkipSetupFlag] = useState(() => resolveSkipSetupFlag());
 
   // Console error toast notifications
@@ -137,8 +138,8 @@ export default function App() {
   // Evaluate whether the guided setup should be shown
   useEffect(() => {
     if (skipSetupFlag) {
-      setRequestedSetupStep('complete');
-      setShowSetupStepper(false);
+      setShowProviderSetupDialog(false);
+      setShowDependencySetupDialog(false);
       if (!initialSetupChecked) {
         setInitialSetupChecked(true);
       }
@@ -149,7 +150,6 @@ export default function App() {
       return;
     }
 
-    // Defer the setup check to not block initial render
     const setupCheckTimer = setTimeout(() => {
       const runInitialSetupCheck = async () => {
         try {
@@ -159,14 +159,17 @@ export default function App() {
           ]);
 
           const initialStep = determineInitialSetupStep(providerStatus, dependencyStatus);
-          setRequestedSetupStep(initialStep);
-          if (initialStep !== 'complete') {
-            setShowSetupStepper(true);
+          if (initialStep === 'provider') {
+            setShowProviderSetupDialog(true);
+          } else if (initialStep === 'dependencies') {
+            setShowDependencySetupDialog(true);
+          } else {
+            setShowProviderSetupDialog(false);
+            setShowDependencySetupDialog(false);
           }
         } catch (error) {
           console.warn('⚠️ [App] Failed to evaluate setup status:', error);
-          setRequestedSetupStep('provider');
-          setShowSetupStepper(true);
+          setShowProviderSetupDialog(true);
         } finally {
           setInitialSetupChecked(true);
         }
@@ -174,8 +177,7 @@ export default function App() {
 
       runInitialSetupCheck().catch(() => {
         setInitialSetupChecked(true);
-        setRequestedSetupStep('provider');
-        setShowSetupStepper(true);
+        setShowProviderSetupDialog(true);
       });
     }, 0);
 
@@ -540,15 +542,22 @@ export default function App() {
     setPendingNavigationView(null);
   }, []);
 
-  const handleCloseSetupStepper = useCallback(() => {
-    setShowSetupStepper(false);
-    setRequestedSetupStep('provider');
+  const handleCloseProviderSetup = useCallback(() => {
+    setShowProviderSetupDialog(false);
+  }, []);
+
+  const handleCloseDependencySetup = useCallback(() => {
+    setShowDependencySetupDialog(false);
   }, []);
 
   useEffect(() => {
     (window as any).openSetupStepper = (options?: { step?: SetupStepKey }) => {
-      setRequestedSetupStep(options?.step ?? 'provider');
-      setShowSetupStepper(true);
+      const target = options?.step ?? 'provider';
+      if (target === 'provider') {
+        setShowProviderSetupDialog(true);
+      } else if (target === 'dependencies') {
+        setShowDependencySetupDialog(true);
+      }
     };
 
     return () => {
@@ -817,12 +826,15 @@ export default function App() {
         onInstall={installUpdate}
       />
 
-      {/* Setup Stepper - Only show if user explicitly requests setup or certain conditions are met */}
-      {initialSetupChecked && showSetupStepper && (
-        <SetupStepperDialog
-          isOpen={showSetupStepper}
-          onClose={handleCloseSetupStepper}
-          initialStepKey={requestedSetupStep}
+      {initialSetupChecked && showProviderSetupDialog && (
+        <ProviderSetupDialog isOpen={showProviderSetupDialog} onClose={handleCloseProviderSetup} />
+      )}
+
+      {initialSetupChecked && showDependencySetupDialog && (
+        <DependencySetupDialog
+          isOpen={showDependencySetupDialog}
+          onClose={handleCloseDependencySetup}
+          onComplete={handleCloseDependencySetup}
         />
       )}
 
