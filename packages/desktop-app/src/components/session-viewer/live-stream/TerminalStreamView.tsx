@@ -106,18 +106,44 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       return;
     }
 
-    // To prevent intermittent timeout errors, we process data synchronously.
-    if (memoizedContent.length < oldContent.length || !memoizedContent.startsWith(oldContent)) {
-      terminal.write('\x1bc'); // Full reset
-      terminal.write(memoizedContent);
-    } else {
-      const diff = memoizedContent.slice(oldContent.length);
-      if (diff.length > 0) {
-        terminal.write(diff);
+    // Wrap terminal.write() calls in try-catch to handle "cursor position could not be set" errors
+    // This can happen when xterm tries to write before the terminal is fully initialized/sized
+    try {
+      // To prevent intermittent timeout errors, we process data synchronously.
+      if (memoizedContent.length < oldContent.length || !memoizedContent.startsWith(oldContent)) {
+        terminal.write('\x1bc'); // Full reset
+        terminal.write(memoizedContent);
+      } else {
+        const diff = memoizedContent.slice(oldContent.length);
+        if (diff.length > 0) {
+          terminal.write(diff);
+        }
       }
-    }
 
-    previousContentRef.current = memoizedContent;
+      previousContentRef.current = memoizedContent;
+    } catch (error) {
+      // Handle xterm write errors (e.g., "cursor position could not be set")
+      // This is usually a race condition - retry after a short delay
+      console.warn('[TerminalStreamView] Failed to write to terminal, will retry:', error);
+
+      setTimeout(() => {
+        try {
+          // Retry with full reset to ensure clean state
+          terminal.write('\x1bc');
+          terminal.write(memoizedContent);
+          previousContentRef.current = memoizedContent;
+        } catch (retryError) {
+          // If retry fails, just log and give up to avoid infinite loops
+          console.error(
+            '[TerminalStreamView] Failed to write to terminal after retry:',
+            retryError
+          );
+        }
+      }, 100);
+
+      // Early return - don't update previousContentRef or fit if write failed
+      return;
+    }
 
     // After content update, try to fit the terminal again
     setTimeout(() => {

@@ -132,6 +132,18 @@ export class DesktopCapturerService {
   private getSourcesQueue: Promise<any> = Promise.resolve();
   private cliCaptureQueue: Promise<void> = Promise.resolve();
 
+  // Cache getSources() results to reduce repeated calls
+  private getSourcesCache: {
+    result: Electron.DesktopCapturerSource[] | null;
+    timestamp: number;
+    cacheKey: string | null;
+  } = { result: null, timestamp: 0, cacheKey: null };
+  private readonly GET_SOURCES_CACHE_TTL_MS = 5000; // 5 seconds cache
+
+  // Exponential backoff for getSources() failures
+  private getSourcesFailureCount = 0;
+  private getSourcesBackoffUntil = 0;
+
   constructor() {
     try {
       // Check if we're in Electron context
@@ -157,11 +169,70 @@ export class DesktopCapturerService {
   private queueGetSources(
     options: Electron.SourcesOptions
   ): Promise<Electron.DesktopCapturerSource[]> {
-    const executeGetSources = () => {
+    const executeGetSources = async () => {
       if (!this.desktopCapturer) {
         throw new Error('desktopCapturer not available');
       }
-      return this.desktopCapturer.getSources(options);
+
+      // Create cache key from options
+      const cacheKey = JSON.stringify({
+        types: options.types,
+        thumbnailSize: options.thumbnailSize,
+      });
+
+      // Check if we have a valid cached result
+      const now = Date.now();
+      if (
+        this.getSourcesCache.cacheKey === cacheKey &&
+        this.getSourcesCache.result !== null &&
+        now - this.getSourcesCache.timestamp < this.GET_SOURCES_CACHE_TTL_MS
+      ) {
+        verboseLog(
+          `📦 [DesktopCapturerService] Using cached getSources() result (age: ${now - this.getSourcesCache.timestamp}ms)`
+        );
+        return this.getSourcesCache.result;
+      }
+
+      // Check exponential backoff
+      if (now < this.getSourcesBackoffUntil) {
+        const waitMs = this.getSourcesBackoffUntil - now;
+        verboseLog(
+          `⏸️  [DesktopCapturerService] getSources() in backoff, waiting ${waitMs}ms (failures: ${this.getSourcesFailureCount})`
+        );
+        throw new Error(
+          `getSources() in exponential backoff due to ${this.getSourcesFailureCount} consecutive failures. Retry after ${waitMs}ms.`
+        );
+      }
+
+      try {
+        const sources = await this.desktopCapturer.getSources(options);
+
+        // Success - reset failure count and update cache
+        this.getSourcesFailureCount = 0;
+        this.getSourcesBackoffUntil = 0;
+        this.getSourcesCache = {
+          result: sources,
+          timestamp: now,
+          cacheKey,
+        };
+
+        verboseLog(
+          `✅ [DesktopCapturerService] getSources() succeeded, cached ${sources.length} sources`
+        );
+        return sources;
+      } catch (error) {
+        // Failure - increment count and set backoff
+        this.getSourcesFailureCount++;
+        // Exponential backoff: 1s, 2s, 4s, 8s, 16s, max 30s
+        const backoffMs = Math.min(1000 * Math.pow(2, this.getSourcesFailureCount - 1), 30000);
+        this.getSourcesBackoffUntil = now + backoffMs;
+
+        console.warn(
+          `⚠️ [DesktopCapturerService] getSources() failed (attempt ${this.getSourcesFailureCount}), backing off for ${backoffMs}ms:`,
+          error
+        );
+        throw error;
+      }
     };
 
     this.getSourcesQueue = this.getSourcesQueue.then(executeGetSources, executeGetSources);
@@ -743,8 +814,8 @@ export class DesktopCapturerService {
       Number.isFinite(requested.height) &&
       requested.height > 0;
 
-    let width = hasRequestedWidth ? Math.round(requested!.width!) : bounds?.width ?? 0;
-    let height = hasRequestedHeight ? Math.round(requested!.height!) : bounds?.height ?? 0;
+    let width = hasRequestedWidth ? Math.round(requested!.width!) : (bounds?.width ?? 0);
+    let height = hasRequestedHeight ? Math.round(requested!.height!) : (bounds?.height ?? 0);
 
     const aspect =
       bounds && bounds.width > 0 && bounds.height > 0
@@ -796,8 +867,7 @@ export class DesktopCapturerService {
       };
     }
 
-    const aspect =
-      width > 0 && height > 0 ? width / Math.max(1, height) : 1;
+    const aspect = width > 0 && height > 0 ? width / Math.max(1, height) : 1;
     let scaledWidth = Math.round(width * scaleFactor);
     let scaledHeight = Math.round(height * scaleFactor);
 
@@ -959,6 +1029,18 @@ export class DesktopCapturerService {
   private async startCaptureLoop(session: CaptureSession): Promise<void> {
     if (session.isCapturing) {
       return;
+    }
+
+    // Check screen recording permission before starting capture loop
+    // This prevents repeated permission prompts from getSources() calls
+    const permissionStatus = await this.getScreenRecordingStatus();
+    if (permissionStatus !== 'granted') {
+      console.warn(
+        `⚠️ [DesktopCapturerService] Cannot start capture loop for ${session.sessionKey}: Screen recording permission not granted (status: ${permissionStatus})`
+      );
+      throw new Error(
+        `Screen recording permission required. Current status: ${permissionStatus}. Please grant permission in System Settings > Privacy & Security > Screen Recording.`
+      );
     }
 
     session.isCapturing = true;
@@ -1678,7 +1760,6 @@ export class DesktopCapturerService {
     }
   }
 
-
   /**
    * Capture a single screenshot of a display and save to file
    * This is a one-shot operation, not a continuous capture
@@ -1779,7 +1860,6 @@ export class DesktopCapturerService {
       throw error;
     }
   }
-
 
   private async encodeScreenshotWithSizeLimit(
     thumbnail: NativeImage,

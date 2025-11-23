@@ -289,6 +289,8 @@ trust_level = "trusted"
       CODEX_LOG_LEVEL: 'debug',
       // Enable MCP stdio server file logging to help diagnose process spawning issues
       AGLIT_ENABLE_MCP_FILE_LOG: '1',
+      // Set ELECTRON_RUN_AS_NODE so the MCP server runs as Node.js instead of launching GUI
+      ELECTRON_RUN_AS_NODE: '1',
     };
 
     if (context.terminalProfileSummary) {

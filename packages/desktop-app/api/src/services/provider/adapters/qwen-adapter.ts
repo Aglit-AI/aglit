@@ -324,6 +324,8 @@ export class QwenAdapter implements ProviderAdapter {
       AGLIT_SESSION_PATH: params.projectPath,
       AGLIT_AGENT_ID: params.agentId,
       AGLIT_SESSION_ID: params.sessionId,
+      // Set ELECTRON_RUN_AS_NODE so the MCP server runs as Node.js instead of launching GUI
+      ELECTRON_RUN_AS_NODE: '1',
     };
 
     if (params.env?.AGLIT_MODEL) {

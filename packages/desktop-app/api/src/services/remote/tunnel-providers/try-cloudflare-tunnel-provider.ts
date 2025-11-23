@@ -32,9 +32,11 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   private readonly autoInstall: boolean;
   private readonly binaryName: string;
   private readonly binaryPathCandidates: string[];
+  private readonly npmBinaryPath: string | null;
 
   constructor(options: TryCloudflareTunnelProviderOptions = {}) {
     this.binaryName = options.binaryName || 'cloudflared';
+    this.npmBinaryPath = this.detectNpmBinaryPath();
     this.binaryPathCandidates =
       options.binaryPathCandidates && options.binaryPathCandidates.length > 0
         ? options.binaryPathCandidates
@@ -56,6 +58,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public async ensureDependencies(): Promise<boolean> {
     try {
+      await this.ensureNpmBinaryReady();
       const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
       console.debug?.(`TryCloudflare binary resolved to: ${binaryPath}`);
       this.execVersion(binaryPath);
@@ -146,6 +149,9 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     if (process.resourcesPath) {
       candidates.push(path.join(process.resourcesPath, 'bin', this.binaryName));
     }
+    if (this.npmBinaryPath) {
+      candidates.push(this.npmBinaryPath);
+    }
     candidates.push(path.join(os.homedir(), '.aglit-ai', 'bin', this.binaryName));
     candidates.push(this.binaryName);
     return candidates;
@@ -194,6 +200,11 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   }
 
   private async installBinary(): Promise<void> {
+    const npmInstalled = await this.ensureNpmBinaryReady();
+    if (npmInstalled) {
+      this.resolvedBinaryPath = undefined;
+      return;
+    }
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const {
@@ -213,6 +224,52 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       throw new Error(
         `Automatic cloudflared installation failed: ${error instanceof Error ? error.message : error}`
       );
+    }
+  }
+
+  private detectNpmBinaryPath(): string | null {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { DEFAULT_CLOUDFLARED_BIN } = require('cloudflared/lib/constants.js');
+      return DEFAULT_CLOUDFLARED_BIN;
+    } catch {
+      return null;
+    }
+  }
+
+  private async ensureNpmBinaryReady(): Promise<boolean> {
+    if (!this.npmBinaryPath) {
+      return false;
+    }
+
+    if (fs.existsSync(this.npmBinaryPath)) {
+      return true;
+    }
+
+    if (!this.autoInstall) {
+      return false;
+    }
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { install } = require('cloudflared/lib/install.js');
+      if (typeof install !== 'function') {
+        console.warn('TryCloudflare npm installer missing install export');
+        return false;
+      }
+      await install(this.npmBinaryPath);
+      const installed = fs.existsSync(this.npmBinaryPath);
+      if (installed) {
+        console.log(`[TryCloudflare] Installed npm-managed binary to ${this.npmBinaryPath}`);
+      }
+      return installed;
+    } catch (error) {
+      console.warn(
+        `[TryCloudflare] Failed to install npm-managed cloudflared binary: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+      return false;
     }
   }
 }

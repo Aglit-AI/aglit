@@ -1205,17 +1205,19 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
 
       const environmentVars: Record<string, string> = {
         PATH: envPath,
+        // Set ELECTRON_RUN_AS_NODE so provider login terminal runs as Node.js instead of launching GUI
+        ELECTRON_RUN_AS_NODE: '1',
       };
       if (nodePathEntries.size > 0) {
         environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);
       }
 
+      // Pass command directly to startSetupTerminalSession so it runs without echoing
       const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
         terminalService,
         command,
         workingDirectory: os.homedir(),
         environment: environmentVars,
-        prefaceLines: [],
       });
 
       res.json({

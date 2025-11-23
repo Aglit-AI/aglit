@@ -197,6 +197,16 @@ export class PermissionManager {
       console.log(`🖥️ [PermissionManager] Requesting screen recording permission...`);
       const granted = await systemPreferences.askForMediaAccess('screen');
       console.log(`🔍 [PermissionManager] Permission request result: ${granted}`);
+
+      // Add a delay after permission is granted to allow macOS to fully process the change
+      // This prevents repeated permission prompts from getSources() calls
+      if (granted) {
+        console.log(
+          `⏳ [PermissionManager] Waiting 1 second for macOS to process permission grant...`
+        );
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+
       return { granted, attempted: true };
     } catch (error: any) {
       const errorMessage = error instanceof Error ? error.message : String(error);
