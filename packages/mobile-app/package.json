@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "0.1.28",
+  "version": "0.1.29",
   "private": true,
   "main": "./index.js",
   "scripts": {
@@ -11,7 +11,7 @@
     "dev:go": "node ./scripts/start-expo.js --expo-go",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "ios:device": "(nvm use || true) && node ./scripts/run-ios-device.js",
+    "ios:device": "bash -lc 'nvm use 2>/dev/null; node ./scripts/run-ios-device.js'",
     "ios:device:native": "expo run:ios --device",
     "web": "expo start --web",
     "deploy": "node scripts/deploy-ios.js",
