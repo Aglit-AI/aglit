@@ -1,0 +1,47 @@
+# Provider Modules & MCP Tooling
+
+We **must** keep installing provider CLIs (Gemini, Qwen, etc.) into
+`~/.aglit-ai/provider-modules` by running `scripts/install-provider-modules.js`
+at startup. We already tried bundling the providers directly inside
+`app.asar` with pnpm’s hoisted node\_modules layout, and it caused a long list
+of production issues:
+
+- The hoisted install stripped the CLI dependency trees (chalk v4, ink,
+  gradient-string, `@google/gemini-cli-core`, `tiktoken`, …) so Gemini and
+  Qwen crashed immediately when launched from the packaged app.
+- Codex lost MCP tool support because the standalone MCP server was missing
+  its stdio dependencies and started printing logs instead of JSON, so tool
+  invocations silently failed.
+- Every pnpm upgrade risked re-breaking the bundled copies, making packaging
+  extremely fragile.
+
+**Do not remove or bypass the provider-module installer again.** The only
+supported workflow is:
+
+1. Keep `scripts/install-provider-modules.js` in the runtime bundle.
+2. Ensure `ensureProviderModules()` runs during both Electron and pure Node
+   startup so the provider CLIs are copied to `~/.aglit-ai/provider-modules`.
+3. Launch providers from that stable path.
+
+If we want to revisit bundling later, we need a complete plan that preserves
+upstream dependency trees and keeps MCP tooling functional across macOS
+translocation. Until then, always install from this script and rely on the
+user-data copy.
+
+## Standalone MCP Server (stdio)
+
+Codex (and any provider using the stdio MCP bridge) expects **pure JSON-RPC on
+stdout**. When we previously logged “🔵 [MCP Stdio] …” banners to stdout we
+silently broke every tool invocation: the Rust MCP client saw the emoji banner,
+failed to parse JSON, and returned `serde error expected value at line 1 column 1`.
+
+- Keep all logging on stderr (or `mcp-stdio.log`). Nothing but JSON should ever
+  be written to stdout.
+- Do not add console logging to the MCP bridge without gating it behind
+  `AGLIT_ENABLE_MCP_FILE_LOG` and ensuring it writes to stderr or a file.
+- If the standalone server fails in production, check
+  `~/Library/Logs/@aglit-ai/desktop-app/mcp-stdio.log` before making changes.
+
+Any change that reintroduces stdout noise will break tools for Codex in the
+packaged build, so treat the current setup (stderr/file logging only) as
+non-negotiable.

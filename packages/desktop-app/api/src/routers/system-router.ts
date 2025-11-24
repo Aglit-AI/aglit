@@ -967,9 +967,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         ) => {
           const removeLines = [
             `echo "Removing existing ${providerLabel} MCP server (if present)..."`,
-            'run_cli mcp remove $SERVER_NAME || true',
+            'run_cli mcp remove --scope user $SERVER_NAME || true',
             `echo "Registering ${providerLabel} MCP server..."`,
-            'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"',
+            'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"',
             'echo',
             `echo "Launching ${providerLabel} CLI..."`,
             'run_cli',

@@ -1,3 +1,4 @@
+import { CallToolResult } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -143,46 +144,91 @@ export function createLiveStreamInteractionRouter(
   const desktopScrollTool = new AppScrollTool(desktopService);
   const toolsProviderService = deps.toolsProviderService ?? container.resolve(ToolsProviderService);
 
+  type BrowserToolRunStatus = 'success' | 'pending' | 'error';
+
   const runBrowserTool = async (
     res: Response,
     sessionId: string,
     toolId: string,
-    args: Record<string, any>
-  ): Promise<boolean> => {
+    args: Record<string, any>,
+    options?: { ackTimeoutMs?: number }
+  ): Promise<BrowserToolRunStatus> => {
     const sessionInfo = deps.browserService.getSessionInfo(sessionId);
     if (!sessionInfo) {
       res.status(410).json({
         success: false,
         error: 'This browser session has already closed.',
       });
-      return false;
+      return 'error';
     }
 
-    try {
-      const result = await toolsProviderService.executeTool(
-        toolId,
-        {
-          ...args,
-          sessionId: sessionInfo.sessionId,
-          initiatedBy: 'user',
-        },
-        {
-          agentId: sessionInfo.agentId,
-          sessionId: sessionInfo.sessionId,
-        }
-      );
+    const executionPromise = toolsProviderService.executeTool(
+      toolId,
+      {
+        ...args,
+        sessionId: sessionInfo.sessionId,
+        initiatedBy: 'user',
+      },
+      {
+        agentId: sessionInfo.agentId,
+        sessionId: sessionInfo.sessionId,
+      }
+    );
 
-      if (result?.isError) {
-        const firstContent = Array.isArray(result.content) ? result.content[0] : undefined;
-        const message =
-          firstContent && firstContent.type === 'text'
-            ? firstContent.text
-            : 'Tool execution failed';
-        res.status(500).json({ success: false, error: message });
-        return false;
+    const extractResultError = (result?: CallToolResult | null): string => {
+      if (!result) {
+        return 'Tool execution failed';
+      }
+      const firstContent = Array.isArray(result.content) ? result.content[0] : undefined;
+      if (firstContent && firstContent.type === 'text' && firstContent.text) {
+        return firstContent.text;
+      }
+      return 'Tool execution failed';
+    };
+
+    try {
+      let result: CallToolResult | symbol;
+      const ackTimeout = options?.ackTimeoutMs ?? 0;
+
+      if (ackTimeout > 0) {
+        const pendingToken = Symbol('browser-tool-in-flight');
+        const ackPromise = new Promise<symbol>(resolve => {
+          const timer = setTimeout(() => resolve(pendingToken), ackTimeout);
+          if (typeof timer.unref === 'function') {
+            timer.unref();
+          }
+        });
+        result = await Promise.race([executionPromise, ackPromise]);
+        if (result === pendingToken) {
+          executionPromise
+            .then(resolved => {
+              if (resolved?.isError) {
+                const message = extractResultError(resolved);
+                console.warn(
+                  `⚠️ [LiveStreamInteraction] Browser tool ${toolId} reported an error after ack: ${message}`
+                );
+              }
+            })
+            .catch(error => {
+              console.error(
+                `❌ [LiveStreamInteraction] Browser tool ${toolId} failed after ack:`,
+                error
+              );
+            });
+          return 'pending';
+        }
+      } else {
+        result = await executionPromise;
       }
 
-      return true;
+      const resolvedResult = result as CallToolResult;
+      if (resolvedResult?.isError) {
+        const message = extractResultError(resolvedResult);
+        res.status(500).json({ success: false, error: message });
+        return 'error';
+      }
+
+      return 'success';
     } catch (error) {
       console.error(`❌ [LiveStreamInteraction] Browser tool ${toolId} failed:`, error);
       const message = extractErrorMessage(error);
@@ -197,7 +243,7 @@ export function createLiveStreamInteractionRouter(
           error: message || `Failed to execute browser tool ${toolId}`,
         });
       }
-      return false;
+      return 'error';
     }
   };
 
@@ -215,12 +261,21 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const ok = await runBrowserTool(res, sessionId, 'p1_browser_click', {
-          x,
-          y,
-        });
-        if (ok) {
+        const status = await runBrowserTool(
+          res,
+          sessionId,
+          'p1_browser_click',
+          {
+            x,
+            y,
+          },
+          { ackTimeoutMs: 1200 }
+        );
+        if (status === 'success') {
           return res.json({ success: true });
+        }
+        if (status === 'pending') {
+          return res.json({ success: true, pending: true });
         }
       },
     },
@@ -245,8 +300,8 @@ export function createLiveStreamInteractionRouter(
           args.timeout_ms = timeoutMs;
         }
 
-        const ok = await runBrowserTool(res, sessionId, 'p1_browser_navigate', args);
-        if (ok) {
+        const status = await runBrowserTool(res, sessionId, 'p1_browser_navigate', args);
+        if (status === 'success') {
           return res.json({ success: true });
         }
       },
@@ -269,12 +324,12 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const ok = await runBrowserTool(res, sessionId, 'p1_browser_type', {
+        const status = await runBrowserTool(res, sessionId, 'p1_browser_type', {
           text,
           pressEnter,
           specialKeys,
         });
-        if (ok) {
+        if (status === 'success') {
           return res.json({ success: true });
         }
       },
@@ -296,11 +351,11 @@ export function createLiveStreamInteractionRouter(
           return res.status(200).json({ success: true });
         }
 
-        const ok = await runBrowserTool(res, sessionId, 'p1_browser_scroll', {
+        const status = await runBrowserTool(res, sessionId, 'p1_browser_scroll', {
           deltaX,
           deltaY,
         });
-        if (ok) {
+        if (status === 'success') {
           return res.json({ success: true });
         }
       },
@@ -318,11 +373,11 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const ok = await runBrowserTool(res, sessionId, 'p1_browser_move_pointer', {
+        const status = await runBrowserTool(res, sessionId, 'p1_browser_move_pointer', {
           x,
           y,
         });
-        if (ok) {
+        if (status === 'success') {
           return res.json({ success: true });
         }
       },

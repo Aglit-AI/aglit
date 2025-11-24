@@ -297,6 +297,35 @@ export function Sidebar({
     [refreshSetupStatus]
   );
 
+  React.useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleProviderSetupUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<ProviderSetupStatus | null>).detail;
+      if (!detail) {
+        return;
+      }
+      setProviderSetupStatus(detail);
+      providerSetupStatusRef.current = detail;
+      if (detail.provider) {
+        setProvider(detail.provider);
+      }
+      if (typeof detail.model === 'string') {
+        const trimmedModel = detail.model.trim();
+        setSavedModel(trimmedModel.length > 0 ? trimmedModel : null);
+      } else {
+        setSavedModel(null);
+      }
+    };
+
+    window.addEventListener('aglit-provider-setup-updated', handleProviderSetupUpdated);
+    return () => {
+      window.removeEventListener('aglit-provider-setup-updated', handleProviderSetupUpdated);
+    };
+  }, [setProviderSetupStatus, setProvider, setSavedModel]);
+
   const handleSignOut = async () => {
     try {
       // Call the proper logout API endpoint

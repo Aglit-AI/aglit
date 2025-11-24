@@ -80,6 +80,7 @@ export function PublishingTab({
               copied={copiedPublicChatUrl}
               onCopy={onCopyPublicChatUrl}
               onOpen={onOpenPublicChatUrl}
+              showOpenButton={false}
               extraActions={
                 agentId ? (
                   <ApiKeyGenerator

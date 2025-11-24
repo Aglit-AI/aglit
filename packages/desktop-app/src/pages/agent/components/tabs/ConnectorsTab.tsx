@@ -716,8 +716,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return [];
       }
 
-      const removeCmd = `${cliInvocation} mcp remove ${resolvedServer}`;
-      const addCmd = `${cliInvocation} mcp add ${resolvedServer} ${resolvedNode} -- ${resolvedMcp} --agent-id ${resolvedAgent}`;
+      const removeCmd = `${cliInvocation} mcp remove --scope user ${resolvedServer}`;
+      const addCmd = `${cliInvocation} mcp add --scope user ${resolvedServer} ${resolvedNode} -- ${resolvedMcp} --agent-id ${resolvedAgent}`;
       const launchCmd = cliInvocation;
       return [removeCmd, addCmd, launchCmd];
     },
@@ -758,10 +758,22 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return [];
       }
 
-      const replacements: Array<[string | null | undefined, string]> = [
-        [nodeExecutablePath, 'node'],
-        [mcpStandalonePath, formatPathForDisplay(mcpStandalonePath)],
-      ];
+      const replacements: Array<[string, string]> = [];
+
+      const addReplacement = (from: string | null | undefined, to: string) => {
+        if (!from || !to) {
+          return;
+        }
+        const variants = new Set<string>([from]);
+        const quoted = quoteForShell(from);
+        if (quoted !== from) {
+          variants.add(quoted);
+        }
+        variants.forEach(value => replacements.push([value, to]));
+      };
+
+      addReplacement(nodeExecutablePath, 'node');
+      addReplacement(mcpStandalonePath, formatPathForDisplay(mcpStandalonePath));
 
       const providerMap: Partial<
         Record<
@@ -780,7 +792,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
 
       const providerInfo = providerMap[provider];
       if (providerInfo) {
-        replacements.push([providerInfo.path, providerInfo.label]);
+        addReplacement(providerInfo.path, providerInfo.label);
       }
 
       const applyReplacements = (input: string): string => {
@@ -802,7 +814,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
 
       return commands
         .map(command => applyReplacements(command).replace(/\\"/g, '"'))
-        .map(cmd => (cliRegex ? cmd.replace(cliRegex, '$1$2') : cmd));
+        .map(cmd => (cliRegex ? cmd.replace(cliRegex, '$1$2') : cmd))
+        .map(cmd => cmd.replace(/^node\s+/, ''));
     },
     [
       claudeCliPath,
@@ -811,6 +824,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
       geminiCliPath,
       mcpStandalonePath,
       nodeExecutablePath,
+      quoteForShell,
       qwenCliPath,
     ]
   );
