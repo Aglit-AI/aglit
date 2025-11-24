@@ -17,10 +17,12 @@ import api from '../hooks/api';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
+import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 
 interface PersistedStreamSnapshot {
   kind: 'image' | 'video' | 'text';
   src?: string | null;
+  path?: string | null;
   mimeType?: string | null;
   text?: string | null;
   format?: 'plain' | 'ansi' | 'markdown';
@@ -53,6 +55,160 @@ interface RemoteChatConfigPayload {
   requireApiKey?: boolean;
   activeSessionId?: string | null;
 }
+
+const normalizeSnapshotCollection = (
+  collection: PersistedSnapshotCollection
+): PersistedStreamSnapshot[] => {
+  if (!collection) {
+    return [];
+  }
+  if (Array.isArray(collection)) {
+    return collection.filter((snapshot): snapshot is PersistedStreamSnapshot =>
+      Boolean(snapshot && snapshot.kind)
+    );
+  }
+  if (typeof collection === 'object') {
+    return Object.values(collection).filter((snapshot): snapshot is PersistedStreamSnapshot =>
+      Boolean(snapshot && snapshot.kind)
+    );
+  }
+  return [];
+};
+
+const inferImageMimeType = (value: string | null | undefined): string => {
+  if (!value) {
+    return 'image/png';
+  }
+  const lower = value.toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+    return 'image/jpeg';
+  }
+  if (lower.endsWith('.webp')) {
+    return 'image/webp';
+  }
+  if (lower.endsWith('.gif')) {
+    return 'image/gif';
+  }
+  return 'image/png';
+};
+
+const inferVideoMimeType = (value: string | null | undefined): string => {
+  if (!value) {
+    return 'video/mp4';
+  }
+  const lower = value.toLowerCase();
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.m4v')) return 'video/x-m4v';
+  if (lower.endsWith('.avi')) return 'video/x-msvideo';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  return 'video/mp4';
+};
+
+const snapshotToLiveStreamEntry = (
+  sessionId: string,
+  snapshot: PersistedStreamSnapshot,
+  streamType: LiveStreamEntry['streamType']
+): LiveStreamEntry | null => {
+  if (!snapshot || !snapshot.kind) {
+    return null;
+  }
+  const streamId =
+    (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+      ? snapshot.streamId.trim()
+      : null) ??
+    `${streamType}:${snapshot.kind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  const timestamp =
+    typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
+      ? snapshot.updatedAt
+      : Date.now();
+  const metadata =
+    snapshot.metadata && typeof snapshot.metadata === 'object'
+      ? (snapshot.metadata as Record<string, unknown>)
+      : null;
+  const metadataStreamType =
+    metadata && typeof metadata.streamType === 'string'
+      ? metadata.streamType.trim().toLowerCase()
+      : null;
+  const resolvedStreamType =
+    metadataStreamType &&
+    ['browser', 'desktop', 'app', 'terminal', 'file', 'image', 'video'].includes(metadataStreamType)
+      ? (metadataStreamType as LiveStreamEntry['streamType'])
+      : streamType;
+  const title =
+    (typeof snapshot.label === 'string' && snapshot.label.trim().length > 0
+      ? snapshot.label.trim()
+      : null) ?? (resolvedStreamType === 'terminal' ? 'Terminal' : 'Live Stream');
+
+  if (snapshot.kind === 'text') {
+    const textContent =
+      typeof snapshot.text === 'string' && snapshot.text.length > 0
+        ? snapshot.text
+        : '(no output captured)';
+    return {
+      streamId,
+      sessionId,
+      title,
+      streamType: resolvedStreamType,
+      status: 'running',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      interaction: snapshot.interaction ?? null,
+      media: {
+        kind: 'text',
+        text: textContent,
+        format: snapshot.format ?? 'plain',
+        metadata,
+      },
+      fileHistory:
+        Array.isArray(snapshot.fileHistory) && snapshot.fileHistory.length > 0
+          ? snapshot.fileHistory
+          : undefined,
+    };
+  }
+
+  const assetPath = snapshot.path ?? snapshot.src ?? null;
+  if (!assetPath) {
+    return null;
+  }
+  const resolvedPath = resolveSessionAssetSrc([assetPath]);
+  if (!resolvedPath) {
+    return null;
+  }
+
+  const mimeType =
+    snapshot.mimeType ??
+    (snapshot.kind === 'video' ? inferVideoMimeType(assetPath) : inferImageMimeType(assetPath));
+
+  return {
+    streamId,
+    sessionId,
+    title,
+    streamType: resolvedStreamType,
+    status: 'running',
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    interaction: snapshot.interaction ?? null,
+    media:
+      snapshot.kind === 'video'
+        ? {
+            kind: 'video',
+            path: resolvedPath,
+            mimeType,
+            metadata,
+          }
+        : {
+            kind: 'image',
+            path: resolvedPath,
+            mimeType,
+            metadata,
+          },
+    fileHistory:
+      Array.isArray(snapshot.fileHistory) && snapshot.fileHistory.length > 0
+        ? snapshot.fileHistory
+        : undefined,
+  };
+};
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -576,6 +732,38 @@ export function RemoteChatPage() {
   }, [agent?.model]);
 
   useActiveSessionsStream(isAuthenticated || allowLocalBypass);
+
+  useEffect(() => {
+    if (!persistedSnapshotConfig) {
+      return;
+    }
+    const hydrateCategory = (
+      mapping: Record<string, PersistedSnapshotCollection> | undefined,
+      fallbackType: LiveStreamEntry['streamType']
+    ) => {
+      if (!mapping) {
+        return;
+      }
+      const store = useSessionStreamingStore.getState();
+      Object.entries(mapping).forEach(([sessionKey, collection]) => {
+        const normalizedSessionId =
+          typeof sessionKey === 'string' && sessionKey.trim().length > 0 ? sessionKey.trim() : null;
+        if (!normalizedSessionId) {
+          return;
+        }
+        const snapshots = normalizeSnapshotCollection(collection);
+        snapshots.forEach(snapshot => {
+          const entry = snapshotToLiveStreamEntry(normalizedSessionId, snapshot, fallbackType);
+          if (entry) {
+            store.updateLiveStream(normalizedSessionId, entry);
+          }
+        });
+      });
+    };
+
+    hydrateCategory(persistedSnapshotConfig.browserSnapshotsBySession, 'desktop');
+    hydrateCategory(persistedSnapshotConfig.terminalSnapshotsBySession, 'terminal');
+  }, [persistedSnapshotConfig]);
 
   // Check for injected config first (always available, even without auth)
   useEffect(() => {

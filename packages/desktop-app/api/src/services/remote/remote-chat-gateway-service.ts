@@ -14,6 +14,7 @@ export class RemoteChatGatewayService {
   private readonly publicPort: number;
   private readonly targetPort: number;
   private readonly pidFilePath: string;
+  private readonly pidMetaPath: string;
   private proxyEntryPath: string | null = null;
   private managedProcess: ChildProcess | null = null;
   private adoptedPid: number | null = null;
@@ -38,6 +39,7 @@ export class RemoteChatGatewayService {
       ensureDirectory: true,
     });
     this.pidFilePath = path.join(pidDir, 'remote-chat-gateway.pid');
+    this.pidMetaPath = path.join(pidDir, 'remote-chat-gateway.meta.json');
     this.proxyEntryPath = this.resolveProxyEntryPath();
   }
 
@@ -90,6 +92,7 @@ export class RemoteChatGatewayService {
 
     try {
       await fs.promises.rm(this.pidFilePath, { force: true });
+      await fs.promises.rm(this.pidMetaPath, { force: true });
     } catch {
       /* ignore */
     }
@@ -119,7 +122,19 @@ export class RemoteChatGatewayService {
         return false;
       }
       process.kill(pid, 0);
+      // Check if port configuration has changed - if so, we need to restart the proxy
+      if (await this.isProxyConfigMismatch()) {
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {
+          /* ignore */
+        }
+        await fs.promises.rm(this.pidFilePath, { force: true }).catch(() => undefined);
+        await fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
+        return false;
+      }
       this.adoptedPid = pid;
+      await this.recordProxyMetadata(pid);
       console.log(
         `♻️  [RemoteChatGateway] Reusing existing proxy (PID ${pid}) on port ${this.publicPort}`
       );
@@ -127,9 +142,63 @@ export class RemoteChatGatewayService {
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === 'ESRCH') {
         await fs.promises.rm(this.pidFilePath, { force: true });
+        await fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
       }
       return false;
     }
+  }
+
+  private async isProxyConfigMismatch(): Promise<boolean> {
+    try {
+      if (!fs.existsSync(this.pidMetaPath)) {
+        // No metadata file means this is an old proxy, better restart to be safe
+        return true;
+      }
+      const raw = await fs.promises.readFile(this.pidMetaPath, 'utf-8');
+      const metadata = JSON.parse(raw) as {
+        targetPort?: number;
+        publicPort?: number;
+        helperPath?: string;
+      };
+      // Check if target port changed - this is critical for proper forwarding
+      if (metadata.targetPort !== undefined && metadata.targetPort !== this.targetPort) {
+        console.log(
+          `🔄 [RemoteChatGateway] Target port mismatch: proxy was configured for ${metadata.targetPort}, but current config expects ${this.targetPort}`
+        );
+        return true;
+      }
+      // Check if public port changed
+      if (metadata.publicPort !== undefined && metadata.publicPort !== this.publicPort) {
+        console.log(
+          `🔄 [RemoteChatGateway] Public port mismatch: proxy was configured for ${metadata.publicPort}, but current config expects ${this.publicPort}`
+        );
+        return true;
+      }
+      // Check if the helper script changed
+      if (metadata.helperPath !== undefined && metadata.helperPath !== this.proxyEntryPath) {
+        return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  private async recordProxyMetadata(pid: number | null): Promise<void> {
+    if (!pid) {
+      await fs.promises.rm(this.pidFilePath, { force: true }).catch(() => undefined);
+      await fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
+      return;
+    }
+    await fs.promises.writeFile(this.pidFilePath, String(pid), 'utf-8');
+    const meta = {
+      pid,
+      helperPath: this.proxyEntryPath,
+      targetPort: this.targetPort,
+      publicPort: this.publicPort,
+      updatedAt: Date.now(),
+    };
+    await fs.promises.writeFile(this.pidMetaPath, JSON.stringify(meta), 'utf-8');
   }
 
   private async spawnProxyProcess(): Promise<void> {
@@ -174,6 +243,7 @@ export class RemoteChatGatewayService {
       this.managedProcess = null;
       this.adoptedPid = null;
       void fs.promises.rm(this.pidFilePath, { force: true }).catch(() => undefined);
+      void fs.promises.rm(this.pidMetaPath, { force: true }).catch(() => undefined);
       if (code !== 0) {
         setTimeout(() => {
           void this.ensureProxyRunning().catch(error => {
@@ -183,9 +253,7 @@ export class RemoteChatGatewayService {
       }
     });
 
-    if (child.pid) {
-      await fs.promises.writeFile(this.pidFilePath, String(child.pid), 'utf-8');
-    }
+    await this.recordProxyMetadata(child.pid ?? null);
   }
 
   private resolveProxyEntryPath(): string | null {

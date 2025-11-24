@@ -267,8 +267,32 @@ export class RemoteTunnelService {
         return true;
       }
       const raw = await fs.promises.readFile(this.pidMetaPath, 'utf-8');
-      const metadata = JSON.parse(raw) as { helperPath?: string };
-      return metadata.helperPath !== this.proxyEntryPath;
+      const metadata = JSON.parse(raw) as {
+        helperPath?: string;
+        targetPort?: number;
+        publicPort?: number;
+      };
+      // Check if the proxy helper script changed
+      if (metadata.helperPath !== this.proxyEntryPath) {
+        return true;
+      }
+      // Check if the target port changed - this is critical for recovery after restart
+      // The proxy was spawned with a specific target port, and if the new instance expects
+      // a different target port, we must restart the proxy to forward to the correct port
+      if (metadata.targetPort !== undefined && metadata.targetPort !== this.backendPort) {
+        console.log(
+          `🔄 [RemoteTunnelService] Target port mismatch: proxy was configured for ${metadata.targetPort}, but current config expects ${this.backendPort}`
+        );
+        return true;
+      }
+      // Check if the public port changed
+      if (metadata.publicPort !== undefined && metadata.publicPort !== this.publicPort) {
+        console.log(
+          `🔄 [RemoteTunnelService] Public port mismatch: proxy was configured for ${metadata.publicPort}, but current config expects ${this.publicPort}`
+        );
+        return true;
+      }
+      return false;
     } catch {
       return true;
     }
@@ -353,6 +377,8 @@ export class RemoteTunnelService {
     const meta = {
       pid,
       helperPath: this.proxyEntryPath,
+      targetPort: this.backendPort,
+      publicPort: this.publicPort,
       updatedAt: Date.now(),
     };
     await fs.promises.writeFile(this.pidMetaPath, JSON.stringify(meta), 'utf-8');

@@ -427,7 +427,6 @@ const buildFileHistoryFromTimeline = (
 };
 
 type StoredStreamLayoutState = {
-  order?: string[];
   minimized?: string[];
   expanded?: string | null;
 };
@@ -448,12 +447,10 @@ const sanitizeStoredLayoutState = (
   if (!raw) {
     return null;
   }
-  const order = normalizeIdList(raw.order);
   const minimized = normalizeIdList(raw.minimized);
   const expandedValue =
     typeof raw.expanded === 'string' && raw.expanded.trim().length > 0 ? raw.expanded.trim() : null;
   return {
-    order: order.length > 0 ? order : undefined,
     minimized: minimized.length > 0 ? minimized : undefined,
     expanded: expandedValue,
   };
@@ -1257,7 +1254,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
-  const [streamOrder, setStreamOrder] = useState<string[]>([]);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
   const pendingExpandedStreamRef = useRef<string | null>(null);
   const lastPersistedLayoutRef = useRef<string>('');
@@ -1267,7 +1263,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     setLayoutHydrated(false);
     lastPersistedLayoutRef.current = '';
     if (!sessionId || !layoutAgentId) {
-      setStreamOrder([]);
       setMinimizedStreamIds(new Set());
       pendingExpandedStreamRef.current = null;
       return;
@@ -1278,7 +1273,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       if (disposed) {
         return;
       }
-      setStreamOrder(stored?.order ? [...stored.order] : []);
       setMinimizedStreamIds(new Set(stored?.minimized ?? []));
       pendingExpandedStreamRef.current = stored?.expanded ?? null;
       setLayoutHydrated(true);
@@ -1389,8 +1383,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     const rect = timelineContainerRef.current?.getBoundingClientRect();
     const containerHeight = rect?.height ?? window.innerHeight;
     const viewportHeight = window.innerHeight;
-    const minContainerHeight = layout === 'public' ? 520 : 440;
-    const minViewportHeight = layout === 'public' ? 620 : 520;
+    const minContainerHeight = 440;
+    const minViewportHeight = 520;
     const compactByContainer = containerHeight <= minContainerHeight;
     const compactByViewport = viewportHeight <= minViewportHeight;
     const shouldCompact = compactByContainer || compactByViewport;
@@ -1988,54 +1982,21 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   }, [derivedFileHistoryByPath, findDerivedHistoryForPath, liveStreams]);
 
   const orderedStreamCards = useMemo(() => {
-    if (streamOrder.length === 0) {
-      // Sort by most recent activity when no manual order is set
-      return [...streamCards].sort((a, b) => {
-        const aTime = a.lastUpdatedAt ?? a.timestamp?.getTime() ?? 0;
-        const bTime = b.lastUpdatedAt ?? b.timestamp?.getTime() ?? 0;
-        return bTime - aTime; // Most recent first
-      });
-    }
-    const orderMap = new Map(streamOrder.map((id, index) => [id, index]));
-    return [...streamCards].sort((a, b) => {
-      const aId = a.streamId ?? '';
-      const bId = b.streamId ?? '';
-      const aIndex = orderMap.get(aId);
-      const bIndex = orderMap.get(bId);
-      if (typeof aIndex === 'number' && typeof bIndex === 'number') {
-        return aIndex - bIndex;
+    // Always sort by recency (most recent first), with terminals prioritized
+    const sorted = [...streamCards].sort((a, b) => {
+      const isTerminalA = a.kind === 'terminal';
+      const isTerminalB = b.kind === 'terminal';
+      if (isTerminalA !== isTerminalB) {
+        return isTerminalA ? -1 : 1;
       }
-      if (typeof aIndex === 'number') {
-        return -1;
-      }
-      if (typeof bIndex === 'number') {
-        return 1;
-      }
-      return 0;
+      const aTime = a.lastUpdatedAt ?? a.timestamp?.getTime() ?? 0;
+      const bTime = b.lastUpdatedAt ?? b.timestamp?.getTime() ?? 0;
+      return bTime - aTime;
     });
-  }, [streamCards, streamOrder]);
+    return sorted;
+  }, [streamCards]);
 
   const deferredOrderedStreamCards = useDeferredValue(orderedStreamCards);
-
-  useEffect(() => {
-    if (!layoutHydrated) {
-      return;
-    }
-    setStreamOrder(prev => {
-      const streamIds = streamCards
-        .map(card => card.streamId)
-        .filter((id): id is string => Boolean(id));
-      if (streamIds.length === 0) {
-        return prev;
-      }
-      const retained = prev.filter(id => streamIds.includes(id));
-      const missing = streamIds.filter(id => !retained.includes(id));
-      if (missing.length === 0 && retained.length === prev.length) {
-        return prev;
-      }
-      return [...retained, ...missing];
-    });
-  }, [layoutHydrated, streamCards]);
 
   useEffect(() => {
     const pendingStreamId = pendingExpandedStreamRef.current;
@@ -2062,9 +2023,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     const cards = deferredOrderedStreamCards.filter(card => {
       const streamId = card.streamId;
       if (!streamId) {
-        return false;
-      }
-      if (expandedStreamId && streamId === expandedStreamId) {
         return false;
       }
       return !minimizedStreamIds.has(streamId);
@@ -2102,12 +2060,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
     const minimizedIds = Array.from(minimizedStreamIds.values());
     const payload: StoredStreamLayoutState = {
-      order: streamOrder.length > 0 ? streamOrder : undefined,
       minimized: minimizedIds.length > 0 ? minimizedIds : undefined,
       expanded: activeStreamCard?.streamId ?? null,
     };
     const serialized = JSON.stringify({
-      order: payload.order ?? [],
       minimized: payload.minimized ?? [],
       expanded: payload.expanded ?? null,
     });
@@ -2116,14 +2072,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
     lastPersistedLayoutRef.current = serialized;
     void persistStreamLayoutState(layoutAgentId, sessionId, payload);
-  }, [
-    layoutHydrated,
-    sessionId,
-    layoutAgentId,
-    streamOrder,
-    minimizedStreamIds,
-    activeStreamCard?.streamId,
-  ]);
+  }, [layoutHydrated, sessionId, layoutAgentId, minimizedStreamIds, activeStreamCard?.streamId]);
 
   const pendingStreamCards = useMemo(
     () => visibleStreamCards.filter(card => !isStreamCardReady(card)),
@@ -2268,40 +2217,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     });
   }, []);
 
-  const handleReorderStream = useCallback(
-    (streamId: string, direction: 'forward' | 'backward') => {
-      if (!layoutHydrated) {
-        return;
-      }
-      setStreamOrder(prev => {
-        const sourceOrder =
-          prev.length > 0
-            ? [...prev]
-            : streamCards.map(card => card.streamId).filter((id): id is string => Boolean(id));
-        if (sourceOrder.length === 0) {
-          return prev;
-        }
-        const currentIndex = sourceOrder.indexOf(streamId);
-        if (currentIndex === -1) {
-          return prev.length === 0 ? sourceOrder : prev;
-        }
-        const delta = direction === 'forward' ? -1 : 1;
-        const targetIndex = currentIndex + delta;
-        if (targetIndex < 0 || targetIndex >= sourceOrder.length) {
-          return prev;
-        }
-        const next = [...sourceOrder];
-        const [moved] = next.splice(currentIndex, 1);
-        next.splice(targetIndex, 0, moved);
-        if (prev.length === next.length && prev.every((value, idx) => value === next[idx])) {
-          return prev;
-        }
-        return next;
-      });
-    },
-    [layoutHydrated, streamCards]
-  );
-
   const handleRestoreStream = useCallback((streamId: string) => {
     setMinimizedStreamIds(prev => {
       const next = new Set(prev);
@@ -2404,9 +2319,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         onCloseStream={handleCloseStream}
         className="w-full"
         forceVisible
-        reorderable={readyStreamCards.length > 1}
-        onReorderStream={handleReorderStream}
-        streamOrder={streamOrder}
       />
     </div>
   ) : null;
@@ -2688,7 +2600,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
             className="pointer-events-none fixed right-4 bottom-4 z-[100000] hidden xl:flex"
             style={{ top: `${publicDockTop}px` }}
           >
-            <div className="pointer-events-auto flex h-full max-h-[calc(100vh-128px)]">
+            <div className="pointer-events-auto flex h-[calc(100vh-96px)] max-h-[calc(100vh-96px)]">
               <LiveStreamDock
                 streams={readyStreamCards}
                 placement="side"
@@ -2698,9 +2610,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                 className="flex w-[360px]"
                 stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                 forceVisible
-                reorderable={readyStreamCards.length > 1}
-                onReorderStream={handleReorderStream}
-                streamOrder={streamOrder}
               />
             </div>
           </div>
@@ -2751,9 +2660,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                     onCloseStream={handleCloseStream}
                     className="w-full"
                     forceVisible
-                    reorderable={readyStreamCards.length > 1}
-                    onReorderStream={handleReorderStream}
-                    streamOrder={streamOrder}
                   />
                 </div>
               </div>
@@ -2762,7 +2668,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                 className="pointer-events-none fixed right-6 bottom-6 z-[100000] hidden lg:flex"
                 style={{ top: `${desktopDockTop}px` }}
               >
-                <div className="pointer-events-auto flex h-full max-h-[calc(100vh-144px)]">
+                <div className="pointer-events-auto flex h-[calc(100vh-110px)] max-h-[calc(100vh-110px)]">
                   <LiveStreamDock
                     streams={readyStreamCards}
                     placement="side"
@@ -2772,9 +2678,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                     className="flex w-[384px]"
                     stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                     forceVisible
-                    reorderable={readyStreamCards.length > 1}
-                    onReorderStream={handleReorderStream}
-                    streamOrder={streamOrder}
                   />
                 </div>
               </div>

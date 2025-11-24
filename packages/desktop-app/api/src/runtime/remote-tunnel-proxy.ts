@@ -24,16 +24,17 @@ if (!Number.isFinite(targetPort) || targetPort <= 0) {
 
 const respondUnavailable = (res: http.ServerResponse, reason?: string) => {
   if (!res.headersSent) {
-    res.statusCode = 503;
-    res.setHeader('Retry-After', '5');
+    res.statusCode = 202;
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
   }
 
   const payload = {
-    error: 'remote_gateway_unavailable',
+    status: 'initializing',
+    error: 'remote_gateway_initializing',
     message:
-      reason || 'The remote agent gateway is temporarily restarting. Please retry in a moment.',
+      reason ||
+      'The remote agent gateway is restarting. Please retry in a few seconds while the desktop app comes back online.',
   };
 
   try {

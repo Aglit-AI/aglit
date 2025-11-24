@@ -36,6 +36,72 @@ const providerLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_P
   ? (...args) => console.log(...args)
   : () => {};
 
+const DISPLAY_IDENTIFIER_PATTERN = /display[:#\s-]*(\d+)/i;
+
+const coerceDisplayOrdinal = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const normalized = Math.trunc(value);
+    return normalized > 0 ? normalized : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const direct = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(direct) && direct > 0) {
+      return direct;
+    }
+    const match = trimmed.match(DISPLAY_IDENTIFIER_PATTERN);
+    if (match && match[1]) {
+      const parsed = Number.parseInt(match[1], 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    }
+  }
+  return null;
+};
+
+const buildDesktopLabelFromValues = (values: unknown[]): string | null => {
+  if (!values || values.length === 0) {
+    return null;
+  }
+
+  const ordinals = values
+    .map(value => coerceDisplayOrdinal(value))
+    .filter((value): value is number => typeof value === 'number');
+
+  if (ordinals.length > 0) {
+    const unique = Array.from(new Set(ordinals));
+    if (unique.length === 1) {
+      return `Desktop #${unique[0]}`;
+    }
+    return `Desktop ${unique.map(value => `#${value}`).join(', ')}`;
+  }
+
+  const textLabels = values
+    .map(value => (typeof value === 'string' ? value.trim() : ''))
+    .filter(label => label.length > 0);
+
+  if (textLabels.length > 0) {
+    if (textLabels.length === 1) {
+      return `Desktop ${textLabels[0]}`;
+    }
+    return `Desktop ${textLabels.join(', ')}`;
+  }
+
+  return null;
+};
+
+const resolveDisplayOrdinalFromCandidates = (...candidates: unknown[]): number | null => {
+  for (const candidate of candidates) {
+    const ordinal = coerceDisplayOrdinal(candidate);
+    if (ordinal !== null) {
+      return ordinal;
+    }
+  }
+  return null;
+};
+
 @singleton()
 export class DesktopProvider {
   name = 'desktop';
@@ -295,25 +361,74 @@ export class DesktopProvider {
         screenId: args?.screenId,
       });
 
-      const desktopLabel =
-        (typeof metadata.desktopStreamLabel === 'string' &&
-        metadata.desktopStreamLabel.trim().length > 0
-          ? metadata.desktopStreamLabel.trim()
-          : 'Desktop Stream') ?? 'Desktop Stream';
+      const desktopStreamDisplayIds =
+        Array.isArray((metadata as any).desktopStreamDisplayIds) &&
+        (metadata as any).desktopStreamDisplayIds.length > 0
+          ? (metadata as any).desktopStreamDisplayIds
+          : undefined;
+      const fallbackDisplayIds =
+        !desktopStreamDisplayIds &&
+        Array.isArray((metadata as any).displayIds) &&
+        (metadata as any).displayIds.length > 0
+          ? (metadata as any).displayIds
+          : undefined;
+      const combinedDisplayIds = desktopStreamDisplayIds ?? fallbackDisplayIds;
+
+      const primaryDisplayOrdinal = resolveDisplayOrdinalFromCandidates(
+        metadata.display,
+        metadata.displayId,
+        metadata.screenId,
+        combinedDisplayIds && combinedDisplayIds.length > 0 ? combinedDisplayIds[0] : undefined,
+        args?.display,
+        args?.displayId,
+        args?.screenId
+      );
+
+      const displayCandidate =
+        metadata.display ??
+        metadata.displayId ??
+        metadata.screenId ??
+        (combinedDisplayIds && combinedDisplayIds.length > 0 ? combinedDisplayIds[0] : undefined) ??
+        args?.display ??
+        args?.displayId ??
+        args?.screenId;
+
+      let desktopLabel: string | undefined;
+      if (typeof metadata.desktopStreamLabel === 'string') {
+        const trimmed = metadata.desktopStreamLabel.trim();
+        desktopLabel = trimmed.length > 0 ? trimmed : undefined;
+      }
+      if (!desktopLabel) {
+        const multiDisplayLabel =
+          combinedDisplayIds && combinedDisplayIds.length > 1
+            ? buildDesktopLabelFromValues(combinedDisplayIds)
+            : null;
+        if (multiDisplayLabel) {
+          desktopLabel = multiDisplayLabel;
+        } else if (primaryDisplayOrdinal !== null) {
+          desktopLabel = `Desktop #${primaryDisplayOrdinal}`;
+        } else if (typeof displayCandidate === 'string' && displayCandidate.trim().length > 0) {
+          desktopLabel = `Desktop ${displayCandidate.trim()}`;
+        } else {
+          desktopLabel = 'Desktop';
+        }
+      }
+
+      if (!metadata.desktopStreamLabel && desktopLabel) {
+        metadata.desktopStreamLabel = desktopLabel;
+      }
+      if (
+        primaryDisplayOrdinal !== null &&
+        (!Array.isArray((metadata as any).desktopStreamDisplayIds) ||
+          (metadata as any).desktopStreamDisplayIds.length === 0)
+      ) {
+        metadata.desktopStreamDisplayIds = [primaryDisplayOrdinal];
+      }
+      if (primaryDisplayOrdinal !== null && metadata.displayId === undefined) {
+        metadata.displayId = primaryDisplayOrdinal;
+      }
 
       if (agentId && sessionId) {
-        const displayCandidate =
-          metadata.display ??
-          metadata.displayId ??
-          metadata.screenId ??
-          (Array.isArray((metadata as any).desktopStreamDisplayIds) &&
-          (metadata as any).desktopStreamDisplayIds.length > 0
-            ? (metadata as any).desktopStreamDisplayIds[0]
-            : undefined) ??
-          args?.display ??
-          args?.displayId ??
-          args?.screenId;
-
         await this.desktopService.ensureDesktopStreamStarted({
           agentId,
           sessionId,

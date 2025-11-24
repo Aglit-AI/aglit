@@ -1,15 +1,9 @@
 import * as crypto from 'crypto';
-import { PathManager } from '../../../utils/path-manager';
 import * as fs from 'fs';
 import * as path from 'path';
+import { PathManager } from '../../../utils/path-manager';
 
 import type { ProviderIdentifier } from '../provider-invocation-service';
-import {
-  isAppToolEvent,
-  isBrowserToolEvent,
-  isDesktopToolEvent,
-  resolveToolIdentifier,
-} from '../utils/tool-event-service';
 import { stripAnsi } from '../utils/ansi-service';
 import type {
   AdapterInvocationContext,
@@ -173,7 +167,7 @@ export class CodexAdapter implements ProviderAdapter {
     console.log(`[CodexAdapter] getCommandSpec called`);
     console.log(`   Node executable: ${nodeExecutable}`);
     console.log(`   Codex CLI path: ${this.cliPath}`);
-    console.log(`   CLI args: ${sanitized.cliArgs.join(' ')}`);
+    // console.log(`   CLI args: ${sanitized.cliArgs.join(' ')}`);
 
     return {
       commandExecutable: nodeExecutable,
@@ -321,10 +315,32 @@ trust_level = "trusted"
   }
 
   attachImage(imagePath: string, _mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
-    // For Codex, add the -i flag with the image path
+    const cliArgs = [...sanitizedArgs.cliArgs];
+    let promptArg: string | undefined;
+
+    if (cliArgs.length > 0) {
+      promptArg = cliArgs[cliArgs.length - 1];
+      // Heuristic: prompt is the last argument and almost always multi-line text not starting with a dash
+      if (typeof promptArg === 'string' && !promptArg.startsWith('-')) {
+        cliArgs.pop();
+      } else {
+        promptArg = undefined;
+      }
+    }
+
+    const execIndex = cliArgs.indexOf('exec');
+    if (execIndex >= 0) {
+      cliArgs.splice(execIndex, 1);
+    }
+
+    const finalArgs = ['--image', imagePath, ...cliArgs];
+    if (promptArg) {
+      finalArgs.push(promptArg);
+    }
+
     return {
       ...sanitizedArgs,
-      cliArgs: ['-i', imagePath, ...sanitizedArgs.cliArgs],
+      cliArgs: finalArgs,
     };
   }
 
@@ -365,12 +381,15 @@ class CodexInvocationRuntime {
   private codexLineBuffer = '';
   private codexPendingTool: CodexToolExecutionState | null = null;
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
+  private hasEmittedAssistantMessage = false;
 
   constructor(private readonly context: AdapterInvocationContext) {}
 
   handleInvocationStart(payload: InvocationStartPayload): void {
     const { verboseLog, runtimeState, sessionPath } = this.context;
     const combinedPrompt = payload.prompt ?? '';
+
+    this.hasEmittedAssistantMessage = false;
 
     verboseLog(
       `📝 [CodexAdapter] Final prompt (${combinedPrompt.length} chars) prepared for Codex`
@@ -862,6 +881,7 @@ class CodexInvocationRuntime {
       }
 
       if (isAssistantMessage && typeof item.text === 'string') {
+        this.hasEmittedAssistantMessage = true;
         logAssistantMessage(item.text);
         appendAssistantOutput(item.text + '\n');
         safeWrite({
@@ -995,6 +1015,10 @@ class CodexInvocationRuntime {
         parsed ?? this.codexPendingTool.resultLines.join('\n')
       );
       this.codexPendingTool = null;
+    }
+
+    if (this.hasEmittedAssistantMessage) {
+      return undefined;
     }
 
     const assistantOutput = this.context.getAssistantOutput();

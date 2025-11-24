@@ -16,9 +16,6 @@ interface LiveStreamDockProps {
   stickyClassName?: string;
   forceVisible?: boolean;
   showInteractButton?: boolean;
-  reorderable?: boolean;
-  onReorderStream?: (streamId: string, direction: 'forward' | 'backward') => void;
-  streamOrder?: string[];
 }
 
 const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
@@ -33,9 +30,6 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   stickyClassName,
   forceVisible = false,
   showInteractButton = false,
-  reorderable = false,
-  onReorderStream,
-  streamOrder,
 }: LiveStreamDockProps) {
   const deferredStreams = useDeferredValue(streams);
   const validStreams = deferredStreams.filter(
@@ -56,30 +50,6 @@ export const LiveStreamDock = memo(function LiveStreamDock({
         .join('|'),
     [validStreams]
   );
-
-  const getReorderState = (streamId?: string | null) => {
-    if (!reorderable || !onReorderStream || !streamId) {
-      return { canMoveForward: false, canMoveBackward: false };
-    }
-    let orderIndex = -1;
-    if (Array.isArray(streamOrder) && streamOrder.length > 0) {
-      orderIndex = streamOrder.indexOf(streamId);
-    }
-    if (orderIndex === -1) {
-      orderIndex = validStreams.findIndex(card => card.streamId === streamId);
-    }
-    if (orderIndex === -1) {
-      return { canMoveForward: false, canMoveBackward: false };
-    }
-    const totalLength =
-      Array.isArray(streamOrder) && streamOrder.length > 0
-        ? streamOrder.length
-        : validStreams.length;
-    return {
-      canMoveForward: orderIndex > 0,
-      canMoveBackward: orderIndex < totalLength - 1,
-    };
-  };
 
   // Horizontal autoscroll for top placement when new streams are added
   useLayoutEffect(() => {
@@ -114,15 +84,6 @@ export const LiveStreamDock = memo(function LiveStreamDock({
           >
             {validStreams.map(card => {
               const streamId = card.streamId!;
-              const { canMoveForward, canMoveBackward } = getReorderState(streamId);
-              const moveForwardHandler =
-                reorderable && onReorderStream
-                  ? () => onReorderStream(streamId, 'forward')
-                  : undefined;
-              const moveBackwardHandler =
-                reorderable && onReorderStream
-                  ? () => onReorderStream(streamId, 'backward')
-                  : undefined;
               return (
                 <div
                   key={card.id}
@@ -143,10 +104,6 @@ export const LiveStreamDock = memo(function LiveStreamDock({
                       onCloseStream?.(streamKey);
                     }}
                     showInteractButton={showInteractButton}
-                    onMoveForward={moveForwardHandler}
-                    onMoveBackward={moveBackwardHandler}
-                    canMoveForward={canMoveForward}
-                    canMoveBackward={canMoveBackward}
                   />
                 </div>
               );
@@ -157,10 +114,15 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     );
   }
 
-  const baseSideClasses = forceVisible ? 'flex w-[384px]' : 'hidden shrink-0 lg:flex lg:w-[384px]';
+  const baseSideClasses = forceVisible
+    ? 'flex h-full w-[384px]'
+    : 'hidden shrink-0 lg:flex lg:w-[384px]';
   const outerClassName = mergeClasses(baseSideClasses, className);
-  const stickyClasses = mergeClasses('sticky top-6 w-full', stickyClassName);
-  const maxHeightClass = 'max-h-[calc(100vh-134px)]';
+  const stickyClasses = mergeClasses(
+    forceVisible ? 'sticky top-0 w-full h-full' : 'sticky top-6 w-full',
+    stickyClassName
+  );
+  const maxHeightClass = forceVisible ? 'h-full max-h-full' : 'max-h-[calc(100vh-134px)]';
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -197,15 +159,6 @@ export const LiveStreamDock = memo(function LiveStreamDock({
           >
             {validStreams.map(card => {
               const streamId = card.streamId!;
-              const { canMoveForward, canMoveBackward } = getReorderState(streamId);
-              const moveForwardHandler =
-                reorderable && onReorderStream
-                  ? () => onReorderStream(streamId, 'forward')
-                  : undefined;
-              const moveBackwardHandler =
-                reorderable && onReorderStream
-                  ? () => onReorderStream(streamId, 'backward')
-                  : undefined;
               return (
                 <SessionLiveStreamPreview
                   key={streamId}
@@ -223,10 +176,6 @@ export const LiveStreamDock = memo(function LiveStreamDock({
                     onCloseStream?.(streamKey);
                   }}
                   showInteractButton={showInteractButton}
-                  onMoveForward={moveForwardHandler}
-                  onMoveBackward={moveBackwardHandler}
-                  canMoveForward={canMoveForward}
-                  canMoveBackward={canMoveBackward}
                 />
               );
             })}

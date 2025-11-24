@@ -116,6 +116,14 @@ export class DesktopViewTool extends BaseDesktopTool {
         .map(frame => frame.displayId)
         .filter((id): id is number => typeof id === 'number');
 
+      // Generate desktop label from display IDs (e.g., "Desktop #1")
+      const desktopLabel =
+        displayIds.length === 1
+          ? `Desktop #${displayIds[0]}`
+          : displayIds.length > 1
+            ? `Desktop ${displayIds.map(id => `#${id}`).join(', ')}`
+            : 'Desktop';
+
       const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
         action: 'view_desktop',
         visualTarget: 'desktop',
@@ -123,7 +131,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         streamKind: 'desktop',
         desktopStreamMode: 'desktop',
         desktopStreamDisplayIds: displayIds.length > 0 ? displayIds : undefined,
-        desktopStreamLabel: 'Desktop Stream Snapshot',
+        desktopStreamLabel: desktopLabel,
         reusedFromLiveStream: true,
       });
 
@@ -274,6 +282,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     );
 
     const displayIds = captures.map(capture => capture.displayId);
+    const primaryDisplayId = displayIds.length === 1 ? displayIds[0] : undefined;
     const captureTimestamp = new Date();
     const timestampIso = captureTimestamp.toISOString();
     const streamLabel = `Desktop ${timestampIso.substring(11, 19)}`;
@@ -289,6 +298,9 @@ export class DesktopViewTool extends BaseDesktopTool {
       timestamp: timestampIso,
       streamLabel,
       visualTarget: 'desktop',
+      ...(primaryDisplayId !== undefined
+        ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
+        : {}),
     };
 
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
@@ -298,7 +310,10 @@ export class DesktopViewTool extends BaseDesktopTool {
       streamKind: 'desktop',
       desktopStreamMode: 'desktop',
       desktopStreamDisplayIds: displayIds,
-      desktopStreamLabel: displayIds.length === 1 ? `Desktop #${displayIds[0]}` : 'Desktop',
+      desktopStreamLabel:
+        displayIds.length === 1
+          ? `Desktop #${displayIds[0]}`
+          : `Desktop ${displayIds.map(id => `#${id}`).join(', ')}`,
     });
 
     const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
@@ -311,6 +326,10 @@ export class DesktopViewTool extends BaseDesktopTool {
       visualTarget: 'desktop',
       displayIds,
     };
+    if (primaryDisplayId !== undefined) {
+      finalMeta.displayId = primaryDisplayId;
+      finalMeta.screenId = primaryDisplayId;
+    }
     finalMeta.skipAutoAnnotation = true;
 
     const finalResult = {

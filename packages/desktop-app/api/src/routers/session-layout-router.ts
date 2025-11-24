@@ -41,7 +41,6 @@ const sanitizeLayoutPayload = (payload: unknown): StreamLayoutState => {
       : null;
 
   return {
-    order: normalizeList(record.order),
     minimized: normalizeList(record.minimized),
     expanded: expandedValue,
   };

@@ -35,6 +35,46 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
+/**
+ * Derives a desktop label like "Desktop #1" from metadata if display info is available.
+ * Falls back to 'Desktop' if no display info can be extracted.
+ */
+const deriveDesktopLabelFromMetadata = (metadata: Record<string, unknown> | null): string => {
+  if (!metadata) {
+    return 'Desktop';
+  }
+
+  // Check for explicit label first
+  const explicitLabel = metadata['desktopStreamLabel'];
+  if (typeof explicitLabel === 'string' && explicitLabel.trim()) {
+    return explicitLabel.trim();
+  }
+
+  // Try to extract display ID from various sources
+  const displayId =
+    metadata['displayId'] ??
+    metadata['display'] ??
+    metadata['screenId'] ??
+    (Array.isArray(metadata['desktopStreamDisplayIds']) &&
+    (metadata['desktopStreamDisplayIds'] as unknown[]).length > 0
+      ? (metadata['desktopStreamDisplayIds'] as unknown[])[0]
+      : undefined);
+
+  if (displayId !== undefined && displayId !== null) {
+    const numericId =
+      typeof displayId === 'number'
+        ? displayId
+        : typeof displayId === 'string'
+          ? parseInt(displayId, 10)
+          : null;
+    if (numericId !== null && !isNaN(numericId) && numericId > 0) {
+      return `Desktop #${numericId}`;
+    }
+  }
+
+  return 'Desktop';
+};
+
 export interface ReplaySnapshotOptions {
   agentId: string;
   sessionId: string;
@@ -501,7 +541,6 @@ export class LiveStreamControllerService {
       // Get all frame files sorted by timestamp (oldest first)
       const frameFiles = fs
         .readdirSync(sourcePath)
-        .filter(f => f.startsWith('frame-') && f.endsWith('.webp'))
         .map(filename => {
           const match = filename.match(/frame-([\d.]+)-/);
           const timestamp = match ? parseFloat(match[1]) : 0;
@@ -734,7 +773,7 @@ export class LiveStreamControllerService {
       const streamToUpdate = updatedState[streamId];
 
       if (streamToUpdate) {
-        const backlogPathUrl = `/session-assets/${agentId}/${sessionId}/terminal-assets/${backlogFilename}`;
+        const backlogPathUrl = this.buildTerminalBacklogPath(agentId, sessionId, streamId);
 
         if (!streamToUpdate.streamType) {
           console.warn(
@@ -742,6 +781,35 @@ export class LiveStreamControllerService {
           );
           return;
         }
+
+        const existingMedia = streamToUpdate.media as LiveStreamMedia | undefined;
+        const existingMetadata =
+          existingMedia && typeof existingMedia === 'object' && existingMedia.metadata
+            ? (existingMedia.metadata as Record<string, unknown>)
+            : {};
+        const mergedMetadata: Record<string, unknown> = {
+          ...existingMetadata,
+          terminalBacklogPath: backlogPathUrl,
+        };
+        if (
+          rawTerminalId &&
+          (typeof mergedMetadata.terminalSessionId !== 'string' ||
+            mergedMetadata.terminalSessionId.length === 0)
+        ) {
+          mergedMetadata.terminalSessionId = rawTerminalId;
+        }
+
+        const mergedMedia: LiveStreamMedia =
+          existingMedia !== undefined
+            ? {
+                ...existingMedia,
+                metadata: mergedMetadata,
+              }
+            : {
+                kind: 'text',
+                text: '',
+                metadata: mergedMetadata,
+              };
 
         await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: streamToUpdate.streamType,
@@ -753,13 +821,7 @@ export class LiveStreamControllerService {
           recording: streamToUpdate.recording,
           interaction: streamToUpdate.interaction,
           url: streamToUpdate.url,
-          media: {
-            ...streamToUpdate.media,
-            metadata: {
-              ...streamToUpdate.media?.metadata,
-              terminalBacklogPath: backlogPathUrl,
-            },
-          },
+          media: mergedMedia,
         });
       }
     } catch (error) {
@@ -768,6 +830,10 @@ export class LiveStreamControllerService {
         error
       );
     }
+  }
+
+  private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
+    return `/session-assets/${agentId}/${sessionId}/terminal-assets/${streamId}.ansi`;
   }
 
   private async annotateLiveStreamWithAction(
@@ -1689,7 +1755,6 @@ export class LiveStreamControllerService {
       // Collect all frame files and sort by timestamp
       const frameFiles = fs
         .readdirSync(sourcePath)
-        .filter(f => f.startsWith('frame-') && f.endsWith('.webp'))
         .map(filename => {
           const match = filename.match(/frame-([\d.]+)-/);
           const timestamp = match ? parseFloat(match[1]) : 0;
@@ -1883,9 +1948,21 @@ export class LiveStreamControllerService {
           : inferredType === 'app'
             ? 'app'
             : 'desktop';
-      const defaultLabel = entryStreamType === 'app' ? 'App Stream' : 'Desktop Stream';
       const statusMessage = 'Desktop stream ended.';
       const existingMedia = entry.media as Record<string, unknown> | null | undefined;
+
+      // Extract metadata for label derivation
+      const mediaMetadata =
+        existingMedia &&
+        typeof existingMedia === 'object' &&
+        existingMedia.metadata &&
+        typeof existingMedia.metadata === 'object'
+          ? (existingMedia.metadata as Record<string, unknown>)
+          : null;
+
+      // Derive default label: for desktop streams, try to get "Desktop #X" from metadata
+      const defaultLabel =
+        entryStreamType === 'app' ? 'App' : deriveDesktopLabelFromMetadata(mediaMetadata);
 
       const hasExistingMedia =
         existingMedia && typeof existingMedia === 'object' && existingMedia !== null;
@@ -2059,6 +2136,19 @@ export class LiveStreamControllerService {
         const hasExistingMedia =
           existingMedia && typeof existingMedia === 'object' && existingMedia !== null;
 
+        // Extract metadata for label derivation
+        const mediaMetadata =
+          existingMedia &&
+          typeof existingMedia === 'object' &&
+          existingMedia.metadata &&
+          typeof existingMedia.metadata === 'object'
+            ? (existingMedia.metadata as Record<string, unknown>)
+            : null;
+
+        // Derive default label: for desktop streams, try to get "Desktop #X" from metadata
+        const defaultLabel =
+          streamType === 'app' ? 'App' : deriveDesktopLabelFromMetadata(mediaMetadata);
+
         // Check if existing media has meaningful content
         const hasMeaningfulContent =
           hasExistingMedia &&
@@ -2081,13 +2171,11 @@ export class LiveStreamControllerService {
           }
           // Ensure label is set
           if (!sanitizedExistingMedia.label || typeof sanitizedExistingMedia.label !== 'string') {
-            const defaultLabel = streamType === 'app' ? 'App Stream' : 'Desktop Stream';
             sanitizedExistingMedia.label = entry.title ?? defaultLabel;
           }
         }
 
         if (!hasMeaningfulContent) {
-          const defaultLabel = streamType === 'app' ? 'App Stream' : 'Desktop Stream';
           const statusMessage = 'Desktop stream ended.';
           const existingMetadata =
             existingMedia &&

@@ -165,12 +165,19 @@ export function SessionLiveStreamPreview({
   );
 
   const fallbackCard: SessionScreenCard = useMemo(() => {
-    if (initialCard) {
-      return initialCard;
-    }
-
     const status = streamStatusToCardStatus(deferredLiveEntry?.status ?? 'running');
     const kind = streamTypeToKind(deferredLiveEntry?.streamType ?? null);
+
+    if (initialCard) {
+      // Use initialCard as base but update status and other live fields
+      return {
+        ...initialCard,
+        status,
+        isLive: deferredLiveEntry?.status === 'running',
+        lastUpdatedAt: deferredLiveEntry?.updatedAt ?? initialCard.lastUpdatedAt,
+      };
+    }
+
     return {
       id: streamId,
       streamId,
@@ -321,9 +328,11 @@ export function SessionLiveStreamPreview({
     isTerminal && textMedia ? stripTruncationNotice(textMedia.text ?? '') : '';
   const isLiveTerminalAvailable = Boolean(
     isTerminal &&
-      liveEntry &&
+      // Enable terminal stream if we have a liveEntry OR if we have persisted content
+      // This ensures terminals work even when loading sessions from mobile before store is hydrated
+      (liveEntry || persistedTerminalContent) &&
       // Treat anything except an explicit error as "live" so snapshot replays don't disable the stream
-      liveEntry.status !== 'error'
+      (!liveEntry || liveEntry.status !== 'error')
   );
 
   const {
@@ -1118,7 +1127,7 @@ export function SessionLiveStreamPreview({
       <div className="relative">
         {isAnnotation && imageMedia && annotationBox ? (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col min-h-0 overflow-hidden`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col overflow-hidden`}
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
@@ -1129,15 +1138,22 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             <div
-              className="relative w-full flex-1 overflow-auto bg-black p-2 cursor-pointer"
+              className="relative w-full overflow-auto bg-black p-2 cursor-pointer"
+              style={{ height: `${previewBodyHeightPx}px` }}
               data-stream-preview-body="true"
             >
-              <img
-                key={mediaKey}
-                src={imageMedia.src}
-                alt={annotationLabel}
-                className="block w-full h-auto object-contain"
-              />
+              {(() => {
+                const resolvedSrc =
+                  resolveSessionAssetSrc([imageMedia.src]) ?? imageMedia.src ?? '';
+                return (
+                  <img
+                    key={mediaKey}
+                    src={resolvedSrc}
+                    alt={annotationLabel}
+                    className="block w-full h-auto object-contain"
+                  />
+                );
+              })()}
               {renderAnnotationButton()}
             </div>
             {annotationText ? (
@@ -1148,7 +1164,7 @@ export function SessionLiveStreamPreview({
           </div>
         ) : isTerminal ? (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col min-h-0 overflow-hidden`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col overflow-hidden`}
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
@@ -1169,7 +1185,11 @@ export function SessionLiveStreamPreview({
                 ) : null}
               </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-hidden cursor-pointer" data-stream-preview-body="true">
+            <div
+              className="relative overflow-hidden cursor-pointer group"
+              style={{ height: `${previewBodyHeightPx}px` }}
+              data-stream-preview-body="true"
+            >
               <TerminalStreamView
                 content={resolvedTerminalPreview}
                 chunk={terminalPreviewChunk}
@@ -1181,6 +1201,11 @@ export function SessionLiveStreamPreview({
                 showHeader={false}
                 streamId={streamId}
               />
+              <div className="pointer-events-none absolute inset-0 flex items-end justify-end bg-gradient-to-t from-slate-950/60 via-slate-950/0 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                <div className="m-2 inline-flex items-center gap-2 rounded-full border border-slate-600/70 bg-slate-900/80 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-200">
+                  <span>Click to expand</span>
+                </div>
+              </div>
             </div>
             {displayCard.description ? (
               <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0 truncate">
@@ -1190,7 +1215,7 @@ export function SessionLiveStreamPreview({
           </div>
         ) : (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col min-h-0 ${displayCard.kind === 'file' ? '' : 'overflow-hidden'}`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col ${displayCard.kind === 'file' ? '' : 'overflow-hidden'}`}
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
@@ -1304,6 +1329,7 @@ export function SessionLiveStreamPreview({
                 return renderMediaShell(
                   <div className="relative flex h-full w-full items-center justify-center">
                     <img
+                      key={srcToDisplay}
                       src={srcToDisplay!}
                       alt={imageMedia?.label ?? 'Desktop stream preview'}
                       className="h-full w-full rounded-lg object-contain transition-opacity duration-150"

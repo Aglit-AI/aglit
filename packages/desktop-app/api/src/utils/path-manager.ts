@@ -423,6 +423,38 @@ export class PathManager {
     );
   }
 
+  static getProviderModuleInstallerPath(): string {
+    const candidates = this.getProviderModuleInstallerCandidates();
+
+    for (const candidatePath of candidates) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    throw new Error(
+      `Provider module installer not found.\n` + `Paths checked:\n${candidates.join('\n')}`
+    );
+  }
+
+  static getProviderModuleInstallerCandidates(): string[] {
+    return this.getBundledResourceCandidates([
+      ['dist-electron', 'desktop-app', 'scripts', 'install-provider-modules.js'],
+      ['dist-electron', 'runtime', 'scripts', 'install-provider-modules.js'],
+      ['dist-electron', 'runtime', 'install-provider-modules.js'],
+      ['desktop-app', 'scripts', 'install-provider-modules.js'],
+      ['scripts', 'install-provider-modules.js'],
+    ]);
+  }
+
+  static getCliCaptureHelperCandidates(): string[] {
+    return this.getBundledResourceCandidates([
+      ['dist-electron', 'desktop-app', 'scripts', 'cli-capture-helper.js'],
+      ['dist-electron', 'runtime', 'cli-capture-helper.js'],
+      ['desktop-app', 'scripts', 'cli-capture-helper.js'],
+    ]);
+  }
+
   private static getInstallationSearchRoots(): string[] {
     const candidates = new Set<string>();
     const installPath = this.getAppInstallationPath();

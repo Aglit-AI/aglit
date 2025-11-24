@@ -123,6 +123,103 @@ const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
   video: 'Video',
 };
 
+const DESKTOP_DISPLAY_REGEX = /display[:#\s-]*(\d+)/i;
+
+const coerceDesktopOrdinal = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const normalized = Math.trunc(value);
+    return normalized > 0 ? normalized : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+    const match = trimmed.match(DESKTOP_DISPLAY_REGEX);
+    if (match && match[1]) {
+      const ordinal = Number.parseInt(match[1], 10);
+      return Number.isFinite(ordinal) && ordinal > 0 ? ordinal : null;
+    }
+  }
+  return null;
+};
+
+const buildDesktopLabelFromList = (values: unknown[]): string | null => {
+  if (!values || values.length === 0) {
+    return null;
+  }
+
+  const ordinals = values
+    .map(value => coerceDesktopOrdinal(value))
+    .filter((value): value is number => typeof value === 'number');
+
+  if (ordinals.length > 0) {
+    const unique = Array.from(new Set(ordinals));
+    if (unique.length === 1) {
+      return `Desktop #${unique[0]}`;
+    }
+    return `Desktop ${unique.map(value => `#${value}`).join(', ')}`;
+  }
+
+  const textLabels = values
+    .map(value => (typeof value === 'string' ? value.trim() : ''))
+    .filter(label => label.length > 0);
+
+  if (textLabels.length > 0) {
+    if (textLabels.length === 1) {
+      return `Desktop ${textLabels[0]}`;
+    }
+    return `Desktop ${textLabels.join(', ')}`;
+  }
+
+  return null;
+};
+
+const deriveDesktopLabelFromMetadata = (
+  metadata: Record<string, unknown> | null
+): string | null => {
+  if (!metadata) {
+    return null;
+  }
+
+  const explicitLabelValue = metadata['desktopStreamLabel'];
+  const explicitLabel = typeof explicitLabelValue === 'string' ? explicitLabelValue.trim() : '';
+  if (explicitLabel) {
+    return explicitLabel;
+  }
+
+  const desktopStreamDisplayIds = metadata['desktopStreamDisplayIds'];
+  const displayIdsFallback = metadata['displayIds'];
+  const desktopIds = Array.isArray(desktopStreamDisplayIds)
+    ? (desktopStreamDisplayIds as unknown[])
+    : Array.isArray(displayIdsFallback as unknown[])
+      ? (displayIdsFallback as unknown[])
+      : null;
+
+  if (desktopIds && desktopIds.length > 0) {
+    const label = buildDesktopLabelFromList(desktopIds);
+    if (label) {
+      return label;
+    }
+  }
+
+  const ordinal =
+    coerceDesktopOrdinal(metadata['displayId']) ??
+    coerceDesktopOrdinal(metadata['display']) ??
+    coerceDesktopOrdinal(metadata['screenId']) ??
+    (desktopIds && desktopIds.length > 0 ? coerceDesktopOrdinal(desktopIds[0]) : null);
+
+  if (ordinal !== null) {
+    return `Desktop #${ordinal}`;
+  }
+
+  return null;
+};
+
 const FILE_TITLE_MAX_SEGMENTS = 1;
 
 const formatStreamTitle = (
@@ -329,7 +426,13 @@ export const mapLiveStreamEntryToScreenCard = (
         })()
       : null;
 
-  const resolvedTitle = terminalTurnLabel ?? formattedTitle;
+  const desktopMetadataLabel =
+    entry.streamType === 'desktop'
+      ? deriveDesktopLabelFromMetadata(effectiveMediaMetadataRecord)
+      : null;
+
+  // For desktop streams, always prefer the metadata-derived label (e.g., "Desktop #1")
+  const resolvedTitle = terminalTurnLabel ?? (desktopMetadataLabel || formattedTitle);
 
   if ((!effectiveMedia || effectiveMedia.kind === 'text') && resolvedThumbnailSrc) {
     const resolvedPreviewSrc =

@@ -497,9 +497,19 @@ const ensureDate = (value: Date | string | number): Date => {
   return new Date();
 };
 
+const isConversationMessageHidden = (message: SessionMessage | undefined | null): boolean => {
+  if (!message) {
+    return false;
+  }
+  return message.hidden === true;
+};
+
 const conversationToEvents = (conversation: SessionConversation): SessionEvent[] => {
   const events: SessionEvent[] = [];
   (conversation.messages ?? []).forEach(message => {
+    if (isConversationMessageHidden(message)) {
+      return;
+    }
     events.push({
       kind: 'message',
       timestamp: ensureDate(message.timestamp),
@@ -1349,20 +1359,14 @@ const snapshotToLiveStreamEntry = (
 
   const isComplete = normalizedStatus === 'ended';
   const isIncomplete = !isComplete;
-  const placeholderLabel =
-    snapshot.title ||
-    (streamType === 'browser'
-      ? BROWSER_STREAM_DEFAULT_LABEL
-      : streamType === 'app' || streamType === 'desktop'
-        ? APP_STREAM_DEFAULT_LABEL
-        : 'Live Stream');
+  const streamLabel = snapshot.title || 'Live Stream';
 
   let finalMedia: LiveStreamEntry['media'] =
     streamType === 'browser' && normalizedMedia.kind === 'image' && isIncomplete
       ? {
           kind: 'text',
           text: 'Connecting to browser stream…',
-          label: placeholderLabel,
+          label: streamLabel,
           format: 'plain',
           metadata: normalizedMedia.metadata ?? null,
         }
@@ -1372,7 +1376,7 @@ const snapshotToLiveStreamEntry = (
         ? {
             kind: 'text',
             text: 'Connecting to app stream…',
-            label: placeholderLabel,
+            label: streamLabel,
             format: 'plain',
             metadata: normalizedMedia.metadata ?? null,
           }
@@ -1384,7 +1388,7 @@ const snapshotToLiveStreamEntry = (
       streamType === 'browser'
         ? 'Browser recording unavailable. Screen recording may have failed or permissions are missing.'
         : 'App recording unavailable. Screen recording may have failed or permissions are missing.',
-    label: placeholderLabel,
+    label: streamLabel,
     format: 'plain',
     metadata: {
       ...(finalMedia.metadata ?? null),
@@ -1486,7 +1490,7 @@ const snapshotToLiveStreamEntry = (
         kind: targetKind,
         path: resolvedRecordingPath,
         mimeType: targetMime,
-        label: finalMedia.label ?? placeholderLabel,
+        label: finalMedia.label ?? streamLabel,
         metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
       };
     } else {
@@ -1566,19 +1570,7 @@ const inferImageMimeType = (value: string): string => {
   return 'image/png';
 };
 
-const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
 const BROWSER_CONSOLE_STREAM_DEFAULT_LABEL = 'Browser Console';
-const APP_STREAM_DEFAULT_LABEL = 'App Window';
-const GENERIC_STREAM_LABELS = new Set(
-  [
-    APP_STREAM_DEFAULT_LABEL,
-    'App Stream',
-    'App Capture',
-    'Desktop Stream',
-    'Desktop Capture',
-    'Application',
-  ].map(label => label.toLowerCase())
-);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -1589,21 +1581,6 @@ const coerceLabel = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-};
-
-const isMeaningfulLabel = (label: string | null | undefined): label is string => {
-  if (!label) {
-    return false;
-  }
-  const trimmed = label.trim();
-  if (!trimmed) {
-    return false;
-  }
-  const lower = trimmed.toLowerCase();
-  if (GENERIC_STREAM_LABELS.has(lower)) {
-    return false;
-  }
-  return !lower.startsWith('p1_') && !lower.startsWith('first-party');
 };
 
 const humanizeToolIdentifier = (value: unknown): string | null => {
@@ -3180,6 +3157,14 @@ export function useSessionDialogController({
 
   const effectiveLoading = loading || isStoreStreaming;
   // Note: Session snapshots removed - all data now fetched from backend on session open
+
+  useEffect(() => {
+    if (isStoreStreaming) {
+      setIsStreamActive(true);
+    } else if (!loading) {
+      setIsStreamActive(false);
+    }
+  }, [isStoreStreaming, loading]);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = {

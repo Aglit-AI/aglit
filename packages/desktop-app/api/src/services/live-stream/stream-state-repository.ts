@@ -30,7 +30,6 @@ export interface SnapshotRecordingInfo {
 }
 
 export interface StreamLayoutState {
-  order?: string[];
   minimized?: string[];
   expanded?: string | null;
   updatedAt?: number;
@@ -174,7 +173,6 @@ const sanitizeLayoutStateRecord = (value: unknown): StreamLayoutState | null => 
     return null;
   }
   const record = value as Record<string, unknown>;
-  const order = sanitizeLayoutIdList(record.order);
   const minimized = sanitizeLayoutIdList(record.minimized);
   const expandedRaw = typeof record.expanded === 'string' ? record.expanded.trim() : '';
   const expandedNormalized = expandedRaw ? normalizeTerminalStreamKey(expandedRaw) : '';
@@ -184,7 +182,6 @@ const sanitizeLayoutStateRecord = (value: unknown): StreamLayoutState | null => 
       ? record.updatedAt
       : Date.now();
   return {
-    order: order.length > 0 ? order : undefined,
     minimized: minimized.length > 0 ? minimized : undefined,
     expanded,
     updatedAt,
@@ -1454,13 +1451,11 @@ export class StreamStateRepository {
   persistStreamLayout(agent: string, session: string, layout: StreamLayoutState): void {
     try {
       const normalized = sanitizeLayoutStateRecord({
-        order: layout.order,
         minimized: layout.minimized,
         expanded: layout.expanded ?? null,
         updatedAt: Date.now(),
       });
       const payload: StreamLayoutState = normalized ?? {
-        order: undefined,
         minimized: undefined,
         expanded: null,
         updatedAt: Date.now(),

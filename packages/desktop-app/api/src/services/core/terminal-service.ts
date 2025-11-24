@@ -3690,6 +3690,10 @@ This README is generated once per session and provides guidance for analyzing te
     return { agentId, sessionId, streamId, streamName };
   }
 
+  private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
+    return `/session-assets/${agentId}/${sessionId}/terminal-assets/${streamId}.ansi`;
+  }
+
   private async publishTerminalEvent(
     session: TerminalSession,
     event: Pick<LiveStreamEvent, 'type' | 'frame' | 'timestamp' | 'metadata'> & {
@@ -3707,6 +3711,13 @@ This README is generated once per session and provides guidance for analyzing te
 
     if (session.terminalSequence !== undefined) {
       metadata.terminalSequence = session.terminalSequence;
+    }
+    if (context.agentId && context.sessionId) {
+      metadata.terminalBacklogPath = this.buildTerminalBacklogPath(
+        context.agentId,
+        context.sessionId,
+        context.streamId
+      );
     }
 
     const payload: LiveStreamEvent = {
@@ -4180,7 +4191,9 @@ This README is generated once per session and provides guidance for analyzing te
     const normalizedTerminalId = this.normalizeTerminalId(terminalId);
 
     if (normalizedTerminalId !== terminalId) {
-      verboseLog(`🔄 [TerminalService] Normalized terminal ID: ${terminalId} → ${normalizedTerminalId}`);
+      verboseLog(
+        `🔄 [TerminalService] Normalized terminal ID: ${terminalId} → ${normalizedTerminalId}`
+      );
     }
 
     const record = await this.getTerminalHistoryRecord(normalizedTerminalId, sessionId, agentId);

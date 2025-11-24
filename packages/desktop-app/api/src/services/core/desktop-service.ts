@@ -47,6 +47,7 @@ export class DesktopService {
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
   private static readonly STREAM_INACTIVITY_TIMEOUT_MS = 5000;
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
+  private readonly desktopStreamLabels = new Map<string, string>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
   private readonly streamLastActivity = new Map<string, number>();
   private automation: IDesktopAutomation;
@@ -156,6 +157,9 @@ export class DesktopService {
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
     const streamType = params.streamType ?? 'desktop';
     const wasActive = this.activeDesktopStreams.has(key);
+    const previousLabel = this.desktopStreamLabels.get(key);
+    const labelChanged = wasActive && previousLabel !== params.label;
+    this.desktopStreamLabels.set(key, params.label);
 
     if (!wasActive) {
       this.activeDesktopStreams.add(key);
@@ -178,6 +182,18 @@ export class DesktopService {
           status: 'running',
           updatedAt: Date.now(),
           ...(params.url ? { url: params.url } : {}),
+        },
+      });
+    } else if (labelChanged) {
+      await this.liveStreamControllerService.persistStreamSnapshot({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        streamId: params.streamId,
+        streamType,
+        snapshot: {
+          title: params.label,
+          status: 'running',
+          updatedAt: Date.now(),
         },
       });
     }
@@ -233,7 +249,19 @@ export class DesktopService {
     if (!agentId || !sessionId || !streamId) {
       return;
     }
-    const streamLabel = label ?? (streamType === 'app' ? 'App' : 'Desktop');
+    let streamLabel = label ?? (streamType === 'app' ? 'App' : 'Desktop');
+    if (!label && streamType === 'desktop' && metadata) {
+      const primaryDisplay =
+        (metadata.displayId as number | string | undefined) ??
+        (metadata.screenId as number | string | undefined) ??
+        (Array.isArray((metadata as any).desktopStreamDisplayIds) &&
+        (metadata as any).desktopStreamDisplayIds.length > 0
+          ? (metadata as any).desktopStreamDisplayIds[0]
+          : undefined);
+      if (primaryDisplay !== undefined) {
+        streamLabel = `Desktop #${primaryDisplay}`;
+      }
+    }
     await this.ensureDesktopStreamStarted({
       agentId,
       sessionId,
@@ -304,6 +332,7 @@ export class DesktopService {
     this.activeDesktopStreams.delete(key);
     this.desktopStreamCaptureTargets.delete(key);
     this.streamLastActivity.delete(key); // Cleanup activity tracking
+    this.desktopStreamLabels.delete(key);
     await this.stopDesktopCaptureForStream(key);
 
     const endMessage =
