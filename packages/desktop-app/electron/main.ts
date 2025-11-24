@@ -131,6 +131,20 @@ try {
   log.transports.console.level = consoleLevel;
   log.transports.file.maxSize = 5 * 1024 * 1024; // 5 MB rolling files (reduced from 10MB)
 
+  // Mirror packaged builds: always write logs to ~/Library/Logs/@aglit-ai/desktop-app/main.log on macOS
+  if (process.platform === 'darwin') {
+    const logDir = path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
+    try {
+      fs.mkdirSync(logDir, { recursive: true });
+      log.transports.file.resolvePath = () => path.join(logDir, 'main.log');
+    } catch (logPathError) {
+      console.warn(
+        '⚠️ [Logging] Failed to ensure desktop log directory, falling back to default path:',
+        logPathError instanceof Error ? logPathError.message : logPathError
+      );
+    }
+  }
+
   // Enable renderer process logging - forwards renderer logs to main log file
   log.transports.ipc.level = fileLevel;
 
@@ -1236,6 +1250,7 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
 }
 
 let runtimeEnsurePromise: Promise<boolean> | null = null;
+let providerModuleEnsurePromise: Promise<void> | null = null;
 
 async function ensureRuntime(stage: 'electron' | 'node') {
   if (runtimeEnsurePromise) {
@@ -1331,14 +1346,53 @@ async function ensureRuntime(stage: 'electron' | 'node') {
 }
 
 async function ensureProviderModules(stage: 'electron' | 'node') {
-  // No-op: Provider modules are now accessed directly from app bundle (app.asar.unpacked/node_modules)
-  // This function is kept for backward compatibility and will be removed in a future release
-  try {
-    console.log(`✅ Provider modules will be used from bundled resources (stage: ${stage})`);
-  } catch (error) {
-    console.error('Error in ensureProviderModules:', error);
-    throw error;
+  if (providerModuleEnsurePromise) {
+    return providerModuleEnsurePromise;
   }
+
+  providerModuleEnsurePromise = (async () => {
+    let installerPath: string;
+    try {
+      installerPath = PathManager.getProviderModuleInstallerPath();
+    } catch (error) {
+      console.error('❌ Failed to resolve provider module installer path:', error);
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+
+    let ensureFn: ((options?: Record<string, unknown>) => Promise<boolean>) | undefined;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const installerModule = require(installerPath);
+      ensureFn = installerModule?.ensureProviderModules;
+    } catch (error) {
+      console.error(`❌ Failed to load provider module installer at ${installerPath}:`, error);
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+
+    if (typeof ensureFn !== 'function') {
+      throw new Error(
+        `Provider module installer at ${installerPath} is missing an ensureProviderModules export`
+      );
+    }
+
+    console.log(`🔧 Ensuring provider modules during ${stage} startup via ${installerPath}`);
+    const success = await ensureFn({
+      logPrefix: `[ProviderModuleInstaller:${stage}]`,
+    });
+    if (!success) {
+      throw new Error(`Provider module installer reported failure during ${stage} startup`);
+    }
+    console.log(`✅ Provider modules ensured during ${stage} startup`);
+  })()
+    .catch(error => {
+      console.error('Error in ensureProviderModules:', error);
+      throw error;
+    })
+    .finally(() => {
+      providerModuleEnsurePromise = null;
+    });
+
+  return providerModuleEnsurePromise;
 }
 
 const isMCPOnly =

@@ -1,6 +1,6 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
-import { getApiUrl } from '../../config/api';
+import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
 import { sessionEventsManager } from './sessionEventsManager';
 
 /**
@@ -170,11 +170,13 @@ class SSESubscriptionManager {
     const connectToStream = async () => {
       try {
         const url = getApiUrl('/provider-invocations/active/stream');
+        const authHeaders = getRemoteUserAuthHeaders();
         const response = await fetch(url, {
           signal: controller.signal,
           credentials: 'include',
           headers: {
             Accept: 'text/event-stream',
+            ...authHeaders,
             ...(typeof window !== 'undefined' &&
             (window as any).__PUBLIC_CHAT_MODE__ &&
             typeof (window as any).__AGENT_ID__ === 'string'

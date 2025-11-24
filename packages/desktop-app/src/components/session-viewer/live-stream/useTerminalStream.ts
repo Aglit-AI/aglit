@@ -385,9 +385,18 @@ export function useTerminalStream({
     const fetchBacklogFromAsset = async () => {
       try {
         const normalized = buildSessionAssetUrl(backlogAssetPath) ?? backlogAssetPath;
+        // If path already has API routing prefix or is a session-assets path, use it directly
+        // buildSessionAssetUrl returns paths like /session-assets/, /api/session-assets/,
+        // or /remote-access/user/api/session-assets/ which should not have getApiUrl() applied
+        const isCompletePath =
+          normalized.startsWith('/session-assets/') ||
+          normalized.startsWith('/api/') ||
+          normalized.startsWith('/remote-access/');
         const assetUrl = /^https?:\/\//i.test(normalized)
           ? normalized
-          : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`);
+          : isCompletePath
+            ? normalized
+            : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`);
         const response = await fetch(assetUrl, {
           credentials: 'include',
         });

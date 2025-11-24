@@ -86,6 +86,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const latestOnInputRef = useRef<typeof onInput>(onInput);
   const latestOnReadyRef = useRef<typeof onReady>(onReady);
   const latestOnResizeRef = useRef<typeof onResize>(onResize);
+  const hasScrolledToBottomOnceRef = useRef<boolean>(false);
 
   const isCompact = variant === 'compact';
   const memoizedContent = useMemo(() => content, [content]);
@@ -93,6 +94,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
 
   useEffect(() => {
     lastChunkRevisionRef.current = 0;
+    hasScrolledToBottomOnceRef.current = false;
   }, [resolvedStreamId]);
 
   useEffect(() => {
@@ -153,6 +155,17 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         // Ignore fit errors
       }
     }, 0);
+
+    // Ensure view snaps to bottom after tool output when auto-scroll is enabled
+    // OR on the first content load (even if autoScroll is false, scroll to bottom once)
+    if (autoScrollRef.current || !hasScrolledToBottomOnceRef.current) {
+      try {
+        terminal.scrollToBottom();
+        hasScrolledToBottomOnceRef.current = true;
+      } catch (error) {
+        console.warn('[TerminalStreamView] scrollToBottom failed after content update:', error);
+      }
+    }
   }, [memoizedContent, resolvedStreamId]);
 
   const outerClasses = useMemo(() => {
@@ -282,12 +295,16 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
 
     scrollDisposableRef.current = terminal.onScroll(position => {
-      // Don't disable autoscroll when autoScroll prop is false - this was causing
-      // autoscroll to be permanently disabled after any scroll event
-      const buffer = terminal.buffer.active;
-      const maxScroll = buffer.length - terminal.rows;
-      // Allow autoscroll when within 10 rows of bottom (more lenient than 1 row)
-      autoScrollRef.current = position >= maxScroll - 10;
+      try {
+        const buffer = terminal.buffer.active;
+        const bufferLength = buffer?.length ?? 0;
+        const maxScroll = Math.max(bufferLength - terminal.rows, 0);
+        // Allow autoscroll when within 10 rows of bottom (more lenient than 1 row)
+        autoScrollRef.current = position >= maxScroll - 10;
+      } catch (error) {
+        console.warn('[TerminalStreamView] Failed to evaluate scroll position:', error);
+        autoScrollRef.current = false;
+      }
     });
 
     const handleFocusRequest = () => {

@@ -14,12 +14,9 @@ export class DefaultConfigurationService {
 
   static initializeDefaults() {
     const defaultAgents = this.getDefaults('agents');
-    console.log('Default agents:', defaultAgents);
 
     const defaultBrowsers = this.getDefaults('browsers');
-    console.log('Default browsers:', defaultBrowsers);
 
     const defaultContainers = this.getDefaults('containers');
-    console.log('Default containers:', defaultContainers);
   }
 }

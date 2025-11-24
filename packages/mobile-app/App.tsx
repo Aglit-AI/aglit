@@ -8,11 +8,13 @@ import type {
 import {
   ActivityIndicator,
   Animated,
+  Dimensions,
   Easing,
   Image,
+  InteractionManager,
   Modal,
-  Platform,
   PixelRatio,
+  Platform,
   RefreshControl,
   SafeAreaView,
   ScrollView,
@@ -22,8 +24,6 @@ import {
   TouchableWithoutFeedback,
   View,
   useWindowDimensions,
-  InteractionManager,
-  Dimensions,
 } from 'react-native';
 import Svg, { Defs, Line, Pattern, Rect } from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
@@ -31,10 +31,10 @@ import { WebView } from 'react-native-webview';
 
 import {
   BUILDER_SHORTCUT_COPY,
-  DEFAULT_BUILD_SHORTCUT_ORDER,
-  buildRootAgentSession,
   type BuilderShortcutKey,
+  DEFAULT_BUILD_SHORTCUT_ORDER,
   type RootAgentContextId,
+  buildRootAgentSession,
 } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -58,7 +58,7 @@ import {
   Terminal,
   UserCircle2,
   Wrench,
-  X
+  X,
 } from 'lucide-react-native';
 
 if (Platform.OS !== 'web') {
@@ -205,6 +205,7 @@ type FetchRetryOptions = {
 
 const DEFAULT_FETCH_RETRY_ATTEMPTS = 3;
 const DEFAULT_FETCH_RETRY_DELAY_MS = 600;
+const DEFAULT_FETCH_RETRY_STATUSES = [401];
 const CHAT_OPEN_FALLBACK_DELAY_MS = 320;
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -219,17 +220,16 @@ const fetchWithRetry = async (
 ) => {
   const attempts = Math.max(1, options.attempts ?? DEFAULT_FETCH_RETRY_ATTEMPTS);
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_FETCH_RETRY_DELAY_MS;
-  const hasExplicitRetryStatuses = Array.isArray(options.retryOnStatuses) && options.retryOnStatuses.length > 0;
-  const retryOnStatuses = new Set(options.retryOnStatuses ?? []);
+  const hasExplicitRetryStatuses =
+    Array.isArray(options.retryOnStatuses) && options.retryOnStatuses.length > 0;
+  const retryOnStatuses = new Set(
+    hasExplicitRetryStatuses ? options.retryOnStatuses : DEFAULT_FETCH_RETRY_STATUSES
+  );
   retryOnStatuses.add(401);
   const skipStatuses = new Set(options.skipStatuses ?? []);
 
   const initFactory: (() => FetchInit | undefined) | null =
-    typeof init === 'function'
-      ? (init as () => FetchInit | undefined)
-      : init
-        ? () => init
-        : null;
+    typeof init === 'function' ? (init as () => FetchInit | undefined) : init ? () => init : null;
 
   let lastError: unknown = null;
   let response: Response | null = null;
@@ -248,7 +248,7 @@ const fetchWithRetry = async (
         response.status >= 400 &&
         response.status <= 599 &&
         !skipStatuses.has(response.status) &&
-        (!hasExplicitRetryStatuses || retryOnStatuses.has(response.status));
+        retryOnStatuses.has(response.status);
 
       if (!shouldRetryStatus || attempt === attempts - 1) {
         return response;
@@ -348,9 +348,7 @@ const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) 
   if (!examplePhraseFilter) {
     return;
   }
-  const filters = Array.isArray(examplePhraseFilter)
-    ? examplePhraseFilter
-    : [examplePhraseFilter];
+  const filters = Array.isArray(examplePhraseFilter) ? examplePhraseFilter : [examplePhraseFilter];
   filters
     .map(filter => (typeof filter === 'string' ? filter.trim() : ''))
     .filter(Boolean)
@@ -384,7 +382,7 @@ const sanitizeRemoteChatHtml = (
 
   const targetPath = buildRemoteChatPath(agentId, options);
   const targetUrl = `${CHAT_HOST_URL.replace(/\/$/, '')}${targetPath}`;
-  const bootstrapScript = `\n<script>(function(){\n  try {\n    history.replaceState(null,'','${targetUrl.replace(/'/g, "\\u0027")}');\n    window.__AGLIT_EMBEDDED_REMOTE_CHAT__ = true;\n    var blockedPrefixes = ['devtools://', 'chrome://', 'intent://'];\n    var originalOpen = window.open;\n    window.open = function(url){\n      if (url && typeof url === 'string') {\n        for (var i = 0; i < blockedPrefixes.length; i += 1) {\n          if (url.startsWith(blockedPrefixes[i])) {\n            console.log('[mobile-remote-chat] blocked window.open for', url);\n            return null;\n          }\n        }\n      }\n      return originalOpen ? originalOpen.apply(this, arguments) : null;\n    };\n    if (typeof window.__AGLIT_OPEN_DEVTOOLS__ === 'function') {\n      window.__AGLIT_OPEN_DEVTOOLS__ = function(){\n        console.log('[mobile-remote-chat] suppressed devtools opener');\n      };\n    }\n  } catch (error) {\n    console.warn('remote chat bootstrap failed', error);\n  }\n})();</script>\n`;
+  const bootstrapScript = `\n<script>(function(){\n  try {\n    history.replaceState(null,'','${targetUrl.replace(/'/g, '\\u0027')}');\n    window.__AGLIT_EMBEDDED_REMOTE_CHAT__ = true;\n    var blockedPrefixes = ['devtools://', 'chrome://', 'intent://'];\n    var originalOpen = window.open;\n    window.open = function(url){\n      if (url && typeof url === 'string') {\n        for (var i = 0; i < blockedPrefixes.length; i += 1) {\n          if (url.startsWith(blockedPrefixes[i])) {\n            console.log('[mobile-remote-chat] blocked window.open for', url);\n            return null;\n          }\n        }\n      }\n      return originalOpen ? originalOpen.apply(this, arguments) : null;\n    };\n    if (typeof window.__AGLIT_OPEN_DEVTOOLS__ === 'function') {\n      window.__AGLIT_OPEN_DEVTOOLS__ = function(){\n        console.log('[mobile-remote-chat] suppressed devtools opener');\n      };\n    }\n  } catch (error) {\n    console.warn('remote chat bootstrap failed', error);\n  }\n})();</script>\n`;
 
   if (stripped.includes('</head>')) {
     return stripped.replace('</head>', `${bootstrapScript}</head>`);
@@ -531,7 +529,9 @@ export default function App(): JSX.Element {
   const refreshAccessTokenRef = useRef<() => Promise<void> | void>();
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const pendingChatTargetRef = useRef<ActiveChatTarget | null>(null);
-  const pendingChatInteractionRef = useRef<ReturnType<typeof InteractionManager.runAfterInteractions> | null>(null);
+  const pendingChatInteractionRef = useRef<ReturnType<
+    typeof InteractionManager.runAfterInteractions
+  > | null>(null);
   const pendingChatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [hasSession, setHasSession] = useState(false);
@@ -569,7 +569,10 @@ export default function App(): JSX.Element {
 
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
-    const drawerWidth = Math.min(windowWidth * (isTabletDevice ? 0.6 : 0.8), isTabletDevice ? 400 : 320);
+    const drawerWidth = Math.min(
+      windowWidth * (isTabletDevice ? 0.6 : 0.8),
+      isTabletDevice ? 400 : 320
+    );
     return (
       <SlideOver
         visible={showAccountDrawer}
@@ -577,7 +580,9 @@ export default function App(): JSX.Element {
         side="right"
         width={drawerWidth}
       >
-        <View style={[styles.accountDrawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}>
+        <View
+          style={[styles.accountDrawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}
+        >
           <View style={styles.accountDrawerHeader}>
             <Text style={styles.accountDrawerTitle}>Account</Text>
             <TouchableOpacity style={styles.menuCloseButton} onPress={closeAccountDrawer}>
@@ -694,18 +699,15 @@ export default function App(): JSX.Element {
     setWebViewReloadKey(prev => prev + 1);
   }, [activeChat?.agentId, activeChat?.sessionId, hasSession]);
 
-  const scheduleWebViewReload = useCallback(
-    (delayMs = 2000) => {
-      if (webViewRetryTimeoutRef.current) {
-        clearTimeout(webViewRetryTimeoutRef.current);
-      }
-      webViewRetryTimeoutRef.current = setTimeout(() => {
-        webViewRetryTimeoutRef.current = null;
-        setWebViewReloadKey(prev => prev + 1);
-      }, delayMs);
-    },
-    []
-  );
+  const scheduleWebViewReload = useCallback((delayMs = 2000) => {
+    if (webViewRetryTimeoutRef.current) {
+      clearTimeout(webViewRetryTimeoutRef.current);
+    }
+    webViewRetryTimeoutRef.current = setTimeout(() => {
+      webViewRetryTimeoutRef.current = null;
+      setWebViewReloadKey(prev => prev + 1);
+    }, delayMs);
+  }, []);
 
   const handleTransientWebViewError = useCallback(
     (statusCode?: number) => {
@@ -714,19 +716,7 @@ export default function App(): JSX.Element {
         return;
       }
       const transientStatuses = new Set([
-        0,
-        408,
-        425,
-        429,
-        500,
-        502,
-        503,
-        504,
-        522,
-        523,
-        524,
-        525,
-        530,
+        0, 408, 425, 429, 500, 502, 503, 504, 522, 523, 524, 525, 530,
       ]);
       if (transientStatuses.has(statusCode)) {
         scheduleWebViewReload();
@@ -1025,14 +1015,16 @@ true;
     [notificationsEnabled, setNotificationsEnabled]
   );
 
-  const updateAccessToken = useCallback((token: string | null | undefined) => {
-    const normalized =
-      typeof token === 'string' && token.trim().length > 0 ? token.trim() : null;
-    if (accessTokenRef.current !== normalized) {
-      accessTokenRef.current = normalized;
-      setAccessTokenVersion(version => version + 1);
-    }
-  }, [setAccessTokenVersion]);
+  const updateAccessToken = useCallback(
+    (token: string | null | undefined) => {
+      const normalized = typeof token === 'string' && token.trim().length > 0 ? token.trim() : null;
+      if (accessTokenRef.current !== normalized) {
+        accessTokenRef.current = normalized;
+        setAccessTokenVersion(version => version + 1);
+      }
+    },
+    [setAccessTokenVersion]
+  );
 
   const cancelPendingChatSchedule = useCallback(() => {
     const interactionHandle = pendingChatInteractionRef.current;
@@ -1079,7 +1071,10 @@ true;
       });
 
       pendingChatTimeoutRef.current = setTimeout(() => {
-        if (pendingChatInteractionRef.current && typeof pendingChatInteractionRef.current.cancel === 'function') {
+        if (
+          pendingChatInteractionRef.current &&
+          typeof pendingChatInteractionRef.current.cancel === 'function'
+        ) {
           pendingChatInteractionRef.current.cancel();
           pendingChatInteractionRef.current = null;
         }
@@ -1164,12 +1159,7 @@ true;
       return;
     }
     scheduleChatActivation(pending, CHAT_OPEN_FALLBACK_DELAY_MS);
-  }, [
-    showNavDrawer,
-    showToolBuilderModal,
-    showAccountDrawer,
-    scheduleChatActivation,
-  ]);
+  }, [showNavDrawer, showToolBuilderModal, showAccountDrawer, scheduleChatActivation]);
 
   const handleToolBuilderSelect = useCallback(
     (option: ToolBuilderOption) => {
@@ -1215,39 +1205,42 @@ true;
     [cancelPendingChatSchedule, clearRefreshTimer, updateAccessToken]
   );
 
-  const applyAuthPayload = useCallback(async (payload: AuthPayload) => {
-    if (payload.userEmail || payload.user?.email) {
-      const email = payload.userEmail ?? payload.user?.email ?? null;
-      setUserEmail(email ?? null);
-    }
+  const applyAuthPayload = useCallback(
+    async (payload: AuthPayload) => {
+      if (payload.userEmail || payload.user?.email) {
+        const email = payload.userEmail ?? payload.user?.email ?? null;
+        setUserEmail(email ?? null);
+      }
 
-    if (payload.refreshToken === null) {
-      refreshTokenRef.current = null;
-      setHasSession(false);
+      if (payload.refreshToken === null) {
+        refreshTokenRef.current = null;
+        setHasSession(false);
+        setIsRestoringSession(false);
+        await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+      } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
+        refreshTokenRef.current = payload.refreshToken;
+        setHasSession(true);
+        await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
+      }
+
+      if (payload.accessToken !== undefined) {
+        updateAccessToken(payload.accessToken);
+      }
+
+      let expiresAt: number | null = null;
+      if (typeof payload.accessTokenExpiresAt === 'number') {
+        expiresAt = payload.accessTokenExpiresAt;
+      } else if (typeof payload.accessTokenExpiresAt === 'string') {
+        const parsed = Number(payload.accessTokenExpiresAt);
+        expiresAt = Number.isFinite(parsed) ? parsed : null;
+      }
+
+      accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
+
       setIsRestoringSession(false);
-      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
-    } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
-      refreshTokenRef.current = payload.refreshToken;
-      setHasSession(true);
-      await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
-    }
-
-    if (payload.accessToken !== undefined) {
-      updateAccessToken(payload.accessToken);
-    }
-
-    let expiresAt: number | null = null;
-    if (typeof payload.accessTokenExpiresAt === 'number') {
-      expiresAt = payload.accessTokenExpiresAt;
-    } else if (typeof payload.accessTokenExpiresAt === 'string') {
-      const parsed = Number(payload.accessTokenExpiresAt);
-      expiresAt = Number.isFinite(parsed) ? parsed : null;
-    }
-
-    accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
-
-    setIsRestoringSession(false);
-  }, [updateAccessToken]);
+    },
+    [updateAccessToken]
+  );
 
   const scheduleRefresh = useCallback(
     (maybeExpiresAt: number | null | undefined) => {
@@ -1284,18 +1277,22 @@ true;
     setIsRestoringSession(true);
 
     try {
-      const response = await fetchWithRetry(
-        `${API_BASE_URL}/users/refresh-token`,
-        () => ({
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
-          credentials: 'include',
-          body: JSON.stringify({
-            refreshToken,
-            userEmail: userEmail ?? undefined,
-          }),
-        })
+      // Add 10-second timeout to prevent hanging on 502 errors
+      const timeout = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Token refresh timeout')), 10000)
       );
+
+      const fetchPromise = fetchWithRetry(`${API_BASE_URL}/users/refresh-token`, () => ({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+        credentials: 'include',
+        body: JSON.stringify({
+          refreshToken,
+          userEmail: userEmail ?? undefined,
+        }),
+      }));
+
+      const response = await Promise.race([fetchPromise, timeout]);
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -1611,10 +1608,7 @@ true;
   }, [hasSession, builderAgentIds, buildAuthHeaders, refreshAccessTokenSafely]);
 
   const loadChats = useCallback(
-    async (
-      limit?: number,
-      options: { incremental?: boolean; reset?: boolean } = {}
-    ) => {
+    async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
       if (!hasSession) {
         setChats([]);
         setTotalChatCount(0);
@@ -1828,6 +1822,13 @@ true;
     }
   }, [hasSession, loadAgents, loadChats]);
 
+  // Reset refreshing state when returning from chat modal to fix stuck RefreshControl
+  useEffect(() => {
+    if (!activeChat) {
+      setRefreshing(false);
+    }
+  }, [activeChat]);
+
   useEffect(() => {
     if (chatFetchInFlightRef.current) {
       return;
@@ -1836,17 +1837,35 @@ true;
     setChatPage(prev => (prev > maxPageIndex ? maxPageIndex : prev));
   }, [totalChatPages]);
 
+  const refreshingRef = useRef(false);
   const handlePullToRefresh = useCallback(async () => {
-    if (!hasSession || refreshing) {
+    if (!hasSession || refreshingRef.current) {
       return;
     }
+    refreshingRef.current = true;
     setRefreshing(true);
     try {
-      await Promise.all([loadAgents(), loadChats(chatFetchLimit)]);
+      const timeout = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Refresh timeout')), 10000)
+      );
+      await Promise.race([
+        Promise.all([
+          loadAgents().catch(err => {
+            console.warn('[handlePullToRefresh] loadAgents failed:', err);
+          }),
+          loadChats(chatFetchLimit).catch(err => {
+            console.warn('[handlePullToRefresh] loadChats failed:', err);
+          }),
+        ]),
+        timeout,
+      ]).catch(err => {
+        console.warn('[handlePullToRefresh] timed out or failed:', err);
+      });
     } finally {
+      refreshingRef.current = false;
       setRefreshing(false);
     }
-  }, [chatFetchLimit, hasSession, refreshing, loadAgents, loadChats]);
+  }, [chatFetchLimit, hasSession, loadAgents, loadChats]);
 
   const toolBuilderOptions = useMemo<ToolBuilderOption[]>(
     () => [
@@ -2013,8 +2032,7 @@ true;
     }
     return chats.length >= chatFetchLimit;
   }, [chatFetchLimit, chats.length, totalChatCount]);
-  const reachedLastLoadedChatPage =
-    chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
+  const reachedLastLoadedChatPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
   const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
 
   const agentsPagerRef = useRef<ScrollViewType | null>(null);
@@ -2051,18 +2069,21 @@ true;
     });
   }, [queueActiveChat]);
 
-  const openConversationChat = useCallback((conversation: ConversationSummary) => {
-    console.log('Opening conversation:', {
-      agentId: conversation.agentId,
-      sessionId: conversation.id,
-      title: conversation.title || conversation.agentName,
-    });
-    queueActiveChat({
-      agentId: conversation.agentId,
-      sessionId: conversation.id,
-      title: conversation.title || conversation.agentName,
-    });
-  }, [queueActiveChat]);
+  const openConversationChat = useCallback(
+    (conversation: ConversationSummary) => {
+      console.log('Opening conversation:', {
+        agentId: conversation.agentId,
+        sessionId: conversation.id,
+        title: conversation.title || conversation.agentName,
+      });
+      queueActiveChat({
+        agentId: conversation.agentId,
+        sessionId: conversation.id,
+        title: conversation.title || conversation.agentName,
+      });
+    },
+    [queueActiveChat]
+  );
 
   const handleChatPagePrev = useCallback(() => {
     setChatPage(prev => Math.max(0, prev - 1));
@@ -2120,16 +2141,13 @@ true;
 
   const renderNavigationDrawer = () => {
     const isTabletDevice = isTablet();
-    const drawerWidth = Math.min(windowWidth * (isTabletDevice ? 0.5 : 0.88), isTabletDevice ? 420 : 360);
+    const drawerWidth = Math.min(
+      windowWidth * (isTabletDevice ? 0.5 : 0.88),
+      isTabletDevice ? 420 : 360
+    );
     return (
-      <SlideOver
-        visible={showNavDrawer}
-        onClose={closeNavDrawer}
-        side="left"
-        width={drawerWidth}
-      >
-        <View style={[styles.drawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}
-        >
+      <SlideOver visible={showNavDrawer} onClose={closeNavDrawer} side="left" width={drawerWidth}>
+        <View style={[styles.drawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}>
           <View style={styles.drawerHeader}>
             <View>
               <Text style={styles.drawerTitle}>Chat Library</Text>
@@ -2201,7 +2219,8 @@ true;
                             {conversation.preview || 'Continue the conversation from any device.'}
                           </Text>
                           <Text style={styles.menuItemMeta}>
-                            {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
+                            {conversation.agentName} •{' '}
+                            {formatRelativeTime(conversation.lastActivity)}
                           </Text>
                         </View>
                         <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
@@ -2273,7 +2292,10 @@ true;
 
   const renderToolBuilderModal = () => {
     const isTabletDevice = isTablet();
-    const sheetHeight = Math.min(windowHeight * (isTabletDevice ? 0.7 : 0.9), isTabletDevice ? 650 : 600);
+    const sheetHeight = Math.min(
+      windowHeight * (isTabletDevice ? 0.7 : 0.9),
+      isTabletDevice ? 650 : 600
+    );
     return (
       <SlideOver
         visible={showToolBuilderModal}
@@ -2336,17 +2358,9 @@ true;
                       {option.tags.map(tag => (
                         <View
                           key={tag}
-                          style={[
-                            styles.toolBuilderTag,
-                            { borderColor: option.borderColor },
-                          ]}
+                          style={[styles.toolBuilderTag, { borderColor: option.borderColor }]}
                         >
-                          <Text
-                            style={[
-                              styles.toolBuilderTagLabel,
-                              { color: option.accentColor },
-                            ]}
-                          >
+                          <Text style={[styles.toolBuilderTagLabel, { color: option.accentColor }]}>
                             {tag}
                           </Text>
                         </View>
@@ -2434,7 +2448,9 @@ true;
               onError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
                 console.error('WebView error:', nativeEvent);
-                handleTransientWebViewError(nativeEvent?.code ? Number(nativeEvent.code) : undefined);
+                handleTransientWebViewError(
+                  nativeEvent?.code ? Number(nativeEvent.code) : undefined
+                );
               }}
               onHttpError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
@@ -2767,7 +2783,10 @@ true;
                                   style={[
                                     styles.agentCard,
                                     {
-                                      width: Math.min(Math.max(agentPageWidth - 32, 280), isTablet() ? 650 : 520),
+                                      width: Math.min(
+                                        Math.max(agentPageWidth - 32, 280),
+                                        isTablet() ? 650 : 520
+                                      ),
                                     },
                                   ]}
                                 >
@@ -2814,7 +2833,7 @@ true;
                           </View>
                         ))}
                       </ScrollView>
-                      </View>
+                    </View>
                     {totalAgentPages > 1 && (
                       <View style={styles.agentsPagination}>
                         <View style={styles.agentsPaginationMeta}>
@@ -2864,12 +2883,11 @@ true;
               colors={['#38bdf8', '#2563eb']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={[
-                styles.assistantFabGradient,
-                isTablet() && styles.assistantFabGradientTablet
-              ]}
+              style={[styles.assistantFabGradient, isTablet() && styles.assistantFabGradientTablet]}
             >
-              <View style={[styles.assistantFabInner, isTablet() && styles.assistantFabInnerTablet]}>
+              <View
+                style={[styles.assistantFabInner, isTablet() && styles.assistantFabInnerTablet]}
+              >
                 <Image
                   source={{ uri: AGLIT_LOGO_URI }}
                   style={[styles.assistantFabLogo, isTablet() && styles.assistantFabLogoTablet]}

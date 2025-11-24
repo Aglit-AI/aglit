@@ -1,13 +1,12 @@
-import { exec, execFile } from 'child_process';
+import { exec } from 'child_process';
 import { nativeImage, type NativeImage, type Screen } from 'electron';
 import { promises as fs } from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import sharp from 'sharp';
 import { container, singleton } from 'tsyringe';
 import { promisify } from 'util';
 
 import { enumerateWindows } from './window-enumerator';
+import { CliCaptureWorker } from './cli-capture-worker';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -15,7 +14,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 const execAsync = promisify(exec);
-const execFileAsync = promisify(execFile);
 const EMPTY_FRAME_WARNING_THRESHOLD = 5;
 const EMPTY_FRAME_ABORT_THRESHOLD = 15;
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024; // 5 MB per MCP limits
@@ -131,6 +129,7 @@ export class DesktopCapturerService {
 
   private getSourcesQueue: Promise<any> = Promise.resolve();
   private cliCaptureQueue: Promise<void> = Promise.resolve();
+  private cliCaptureWorker: CliCaptureWorker | null = null;
 
   // Cache getSources() results to reduce repeated calls
   private getSourcesCache: {
@@ -1226,6 +1225,21 @@ export class DesktopCapturerService {
               console.warn(
                 `⚠️ [DesktopCapturerService] ${session.sessionKey} has ${session.consecutiveFailures} consecutive empty frames – ${reason}`
               );
+
+              if (screenRecordingStatus && screenRecordingStatus !== 'granted') {
+                const permissionWarning =
+                  `Screen Recording permission is "${screenRecordingStatus}". ` +
+                  'Grant access in System Settings → Privacy & Security → Screen Recording (enable "Aglit AI") and restart the app.';
+                console.warn(
+                  `⚠️ [DesktopCapturerService] Skipping CLI fallback because ${permissionWarning}`
+                );
+                this.logCaptureEvent(session, 'cli_fallback_skipped_permission', {
+                  screenRecordingStatus,
+                });
+                this.updateCaptureHealth(session.sessionKey, 'degraded', permissionWarning);
+                session.suspendedUntil = Date.now() + 5000;
+                return;
+              }
             }
 
             const cliStart = Date.now();
@@ -1273,16 +1287,13 @@ export class DesktopCapturerService {
           session.suspendedUntil = undefined;
           this.updateCaptureHealth(session.sessionKey, 'healthy');
 
+          // For video recordings, avoid Sharp to prevent memory leaks
+          // Just use native Electron encoding which is faster and doesn't accumulate memory
           let buffer: Buffer;
-          if (session.format === 'webp') {
-            // Use Sharp for WebP encoding
-            const pngBuffer = thumbnail.toPNG();
-            buffer = await sharp(pngBuffer)
-              .webp({ quality: session.quality, effort: 4 })
-              .toBuffer();
-          } else if (session.format === 'jpeg') {
+          if (session.format === 'jpeg') {
             buffer = thumbnail.toJPEG(session.quality);
           } else {
+            // Default to PNG for webp requests - PNG is already compressed by Electron
             buffer = thumbnail.toPNG();
           }
 
@@ -1866,12 +1877,9 @@ export class DesktopCapturerService {
     format: 'webp' | 'jpeg' | 'png',
     requestedQuality: number
   ): Promise<Buffer> {
-    if (format === 'webp') {
-      const pngBuffer = thumbnail.toPNG();
-      return await sharp(pngBuffer).webp({ quality: requestedQuality, effort: 4 }).toBuffer();
-    }
-
-    if (format === 'jpeg') {
+    // Avoid Sharp to prevent memory issues - use native Electron encoding
+    // For webp requests, fall back to JPEG which has good compression
+    if (format === 'webp' || format === 'jpeg') {
       return this.encodeJpegWithFixedCompression(thumbnail, requestedQuality);
     }
 
@@ -2022,56 +2030,31 @@ export class DesktopCapturerService {
     return this.latestFrames.get(sessionKey) ?? null;
   }
 
-  private buildTempCapturePath(extension = 'png'): string {
-    const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    return path.join(os.tmpdir(), `aglit-capture-${process.pid}-${unique}.${extension}`);
+  private getCliCaptureWorker(): CliCaptureWorker {
+    if (!this.cliCaptureWorker) {
+      this.cliCaptureWorker = new CliCaptureWorker();
+    }
+    return this.cliCaptureWorker;
   }
 
-  private async runScreencapture(args: string[]): Promise<Buffer> {
+  private async runCliCaptureCommand(
+    args: string[],
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number
+  ): Promise<Buffer> {
     if (!this.isCliCaptureSupported()) {
       throw new Error('CLI capture not supported on this platform');
     }
-
-    const tmpPath = this.buildTempCapturePath();
-    const commandLabel = `screencapture ${args.join(' ')} ${tmpPath}`;
-    const executeCapture = async (): Promise<Buffer> => {
-      const startTime = Date.now();
-      try {
-        verboseLog(`📸 [DesktopCapturerService] Executing ${commandLabel}`);
-        await execFileAsync('screencapture', [...args, tmpPath], {
-          timeout: CLI_CAPTURE_TIMEOUT_MS,
-          maxBuffer: 1024 * 128,
-        });
-        const buffer = await fs.readFile(tmpPath);
-        if (!buffer || buffer.length === 0) {
-          throw new Error('screencapture produced an empty buffer');
-        }
-        return buffer;
-      } catch (error) {
-        const elapsedMs = Date.now() - startTime;
-        const screenRecordingStatus = this.getScreenRecordingStatus();
-        console.error('❌ [DesktopCapturerService] screencapture command failed', {
-          args,
-          tmpPath,
-          elapsedMs,
-          screenRecordingStatus,
-          errorMessage: error instanceof Error ? error.message : String(error),
-        });
-
-        if (error && typeof error === 'object') {
-          (error as Record<string, any>).cliArgs = args;
-          (error as Record<string, any>).cliTmpPath = tmpPath;
-          (error as Record<string, any>).cliElapsedMs = elapsedMs;
-          (error as Record<string, any>).screenRecordingStatus = screenRecordingStatus;
-        }
-
-        throw error;
-      } finally {
-        await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-      }
-    };
-
-    return this.enqueueCliCapture(commandLabel, executeCapture);
+    const label = `screencapture ${args.join(' ')}`;
+    return this.enqueueCliCapture(label, () =>
+      this.getCliCaptureWorker().capture({
+        args,
+        format,
+        quality,
+        timeoutMs: CLI_CAPTURE_TIMEOUT_MS,
+        maxBytes: MAX_SCREENSHOT_BYTES,
+      })
+    );
   }
 
   private resolveNumericWindowIdFromAny(
@@ -2140,35 +2123,6 @@ export class DesktopCapturerService {
     }
   }
 
-  private async convertCliBufferToFormat(
-    buffer: Buffer,
-    format: 'webp' | 'jpeg' | 'png',
-    quality: number
-  ): Promise<Buffer | null> {
-    if (format === 'png') {
-      return buffer;
-    }
-    try {
-      if (format === 'webp') {
-        // Convert to WebP using Sharp directly from PNG buffer
-        return await sharp(buffer).webp({ quality, effort: 4 }).toBuffer();
-      }
-
-      // JPEG conversion
-      const image = nativeImage.createFromBuffer(buffer);
-      if (image.isEmpty()) {
-        return null;
-      }
-      return this.encodeJpegWithFixedCompression(image, quality);
-    } catch (error) {
-      console.warn(
-        `⚠️ [DesktopCapturerService] Failed to convert CLI capture buffer to ${format.toUpperCase()}:`,
-        error
-      );
-      return null;
-    }
-  }
-
   private hasViableWindowBounds(bounds?: { width: number; height: number } | null): boolean {
     if (!bounds) {
       return true;
@@ -2221,10 +2175,12 @@ export class DesktopCapturerService {
         bounds: windowInfo.bounds,
         onScreen: windowInfo.isOnScreen,
       });
-      const rawBuffer = await this.runScreencapture(['-x', '-l', String(windowNumericId)]);
-      const converted =
-        (await this.convertCliBufferToFormat(rawBuffer, format, quality)) ?? rawBuffer;
-      return converted;
+      const buffer = await this.runCliCaptureCommand(
+        ['-x', '-l', String(windowNumericId)],
+        format,
+        quality
+      );
+      return buffer;
     } catch (error) {
       // Enhanced CLI failure logging
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -2289,10 +2245,12 @@ export class DesktopCapturerService {
         displayId,
         displayIndex,
       });
-      const rawBuffer = await this.runScreencapture(['-x', '-D', String(displayIndex)]);
-      const converted =
-        (await this.convertCliBufferToFormat(rawBuffer, format, quality)) ?? rawBuffer;
-      return converted;
+      const buffer = await this.runCliCaptureCommand(
+        ['-x', '-D', String(displayIndex)],
+        format,
+        quality
+      );
+      return buffer;
     } catch (error) {
       // Enhanced CLI failure logging
       const errorMessage = error instanceof Error ? error.message : String(error);

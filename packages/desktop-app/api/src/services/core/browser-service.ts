@@ -129,10 +129,10 @@ export interface BrowserSession {
   sessionProfilePath?: string;
   profileSourcePath?: string;
   latestStreamFrame?: {
-    data: string;
     mimeType: string;
     capturedAt: number;
   };
+  captureLoggingEnabled?: boolean;
   selfAutomationAppId?: string;
 }
 
@@ -2924,6 +2924,7 @@ app.on('window-all-closed', () => {
       startedAt: Date.now(),
       browserId: session.browserId,
     });
+    session.captureLoggingEnabled = true;
     console.log(`🎬 [BrowserService] Manual capture started for session ${sessionId}`);
   }
 
@@ -2952,6 +2953,8 @@ app.on('window-all-closed', () => {
 
     const artifacts = await this.describeManualCaptureArtifacts(session, capturePath, traceZipPath);
     this.manualCaptureSessions.delete(sessionId);
+    session.captureLoggingEnabled = false;
+    session.networkLogs = [];
     return artifacts;
   }
 
@@ -4255,6 +4258,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Listen for responses
     session.page.on('response', async response => {
+      if (!session.captureLoggingEnabled) {
+        return;
+      }
       const request = response.request();
       const requestId = request.url() + '-' + Date.now();
 
@@ -4321,6 +4327,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
     });
 
     session.page.on('requestfailed', request => {
+      if (!session.captureLoggingEnabled) {
+        return;
+      }
       const logEntry: NetworkLogEntry = {
         id: request.url() + '-' + Date.now(),
         timestamp: Date.now(),
@@ -4829,15 +4838,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     await fs.promises.mkdir(path.dirname(screenshotPath), { recursive: true });
 
-    // Convert JPEG to WebP if the path requests webp
-    if (screenshotPath.endsWith('.webp')) {
-      // Use quality 60 with effort 4 for fast compression that typically stays under 100KB
-      // Single compression attempt instead of iterative loop for better performance
-      const webpBuffer = await sharp(buffer).webp({ quality: 60, effort: 4 }).toBuffer();
-      await fs.promises.writeFile(screenshotPath, webpBuffer);
-    } else {
-      await fs.promises.writeFile(screenshotPath, buffer);
-    }
+    // Skip Sharp compression - just save the raw buffer from Playwright/CDP
+    // It's already in an efficient format (JPEG by default)
+    await fs.promises.writeFile(screenshotPath, buffer);
 
     return true;
   }
@@ -4981,7 +4984,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
             };
 
             session.latestStreamFrame = {
-              data: frameData,
               mimeType: format === 'png' ? 'image/png' : 'image/jpeg',
               capturedAt: metadata.timestamp,
             };
@@ -6817,21 +6819,22 @@ Remember: This data persists until the browser session is closed. Use it to unde
             return { success: false, reason: 'no_target_window' };
           }
 
-          const isOpen = target.webContents.isDevToolsOpened();
-          if (!isOpen) {
-            target.webContents.openDevTools({ mode: 'right' });
-          } else {
-            const devtools = target.webContents.devToolsWebContents;
-            if (devtools && !devtools.isDestroyed()) {
-              devtools.focus();
-            }
-          }
+          // Disabled: DevTools auto-open
+          // const isOpen = target.webContents.isDevToolsOpened();
+          // if (!isOpen) {
+          //   target.webContents.openDevTools({ mode: 'right' });
+          // } else {
+          //   const devtools = target.webContents.devToolsWebContents;
+          //   if (devtools && !devtools.isDestroyed()) {
+          //     devtools.focus();
+          //   }
+          // }
 
           target.focus();
           return {
             success: true,
-            wasOpen: isOpen,
-            isOpen: target.webContents.isDevToolsOpened(),
+            wasOpen: false,
+            isOpen: false,
           };
         } catch (error) {
           return { success: false, reason: (error as Error).message ?? 'unknown_error' };
@@ -8505,8 +8508,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
           });
         },
         {
-          format: 'png',
-          everyNthFrame: 2,
+          format: 'jpeg',
+          quality: 60, // Lower quality to reduce file size from ~3MB to ~300-500KB
+          everyNthFrame: 30, // Capture every 30th frame (~1-2 FPS at typical 60fps browser rendering)
           maxWidth: 1280,
           maxHeight: 720,
         }
@@ -8591,23 +8595,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return {};
     }
 
-    let bufferToWrite: Uint8Array = rawBuffer;
-    let extension = format === 'png' ? 'png' : 'jpg';
-    let mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
-
-    try {
-      // Use quality 60 with effort 4 for fast compression that typically stays under 100KB
-      // Single compression attempt instead of iterative loop for better performance
-      const webpBuffer = await sharp(rawBuffer).webp({ quality: 60, effort: 4 }).toBuffer();
-      bufferToWrite = webpBuffer;
-      extension = 'webp';
-      mimeType = 'image/webp';
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Failed to convert browser frame to webp; falling back to raw format (${extension}):`,
-        error
-      );
-    }
+    // For live streams, skip sharp compression to avoid memory leaks and OOMEs
+    // Sharp creates native buffers that accumulate faster than GC can clean them up
+    // Instead, save the raw JPEG/PNG frames directly - they're already compressed by CDP
+    const bufferToWrite: Uint8Array = rawBuffer;
+    const extension = format === 'png' ? 'png' : 'jpg';
+    const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
 
     const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
     const hostPath = path.join(framesDir, filename);
@@ -8631,7 +8624,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       typeof frame.metadata?.timestamp === 'number' ? frame.metadata.timestamp : Date.now();
     const initialMimeType = frame.format === 'png' ? 'image/png' : 'image/jpeg';
     session.latestStreamFrame = {
-      data: frame.data,
       mimeType: initialMimeType,
       capturedAt: timestamp,
     };
@@ -8646,7 +8638,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const mimeType =
       persistedFrame?.mimeType ??
       (frame.format === 'png' ? 'image/png' : frame.format === 'jpeg' ? 'image/jpeg' : 'image/png');
-    session.latestStreamFrame.mimeType = mimeType;
+    if (session.latestStreamFrame) {
+      session.latestStreamFrame.mimeType = mimeType;
+    }
 
     const liveEvent: LiveStreamEvent = {
       type: 'browser',

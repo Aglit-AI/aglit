@@ -1062,7 +1062,7 @@ export class SessionOrchestratorService {
 
     const invocationEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
-      AGLIT_MCP_USE_LOCAL_SERVICES: '0', // Use remote mode: forward to Desktop app HTTP API
+      AGLIT_MCP_USE_LOCAL_SERVICES: '1', // Prefer local MCP services within the desktop app sandbox
     };
 
     const appNodeModules = path.join(appPath, 'node_modules');
@@ -1164,7 +1164,7 @@ export class SessionOrchestratorService {
     adapter.prepareSession(agentId, sessionId, sessionPath, cwd);
 
     const configEnv: Record<string, string> = {
-      AGLIT_MCP_USE_LOCAL_SERVICES: '0', // Use remote mode: forward to Desktop app HTTP API
+      AGLIT_MCP_USE_LOCAL_SERVICES: '1', // Prefer local MCP services within the desktop app sandbox
     };
     for (const [key, value] of Object.entries(providerEnv)) {
       if (typeof value === 'string') {
@@ -1258,19 +1258,29 @@ export class SessionOrchestratorService {
       : null;
 
     if (stdinContent) {
+      const attachmentPrompt = sanitized.imageAttachment?.prompt ?? effectivePrompt ?? undefined;
       console.log('[SessionOrchestrator] Built stdin content for image attachment:', {
         length: stdinContent.length,
-        preview: stdinContent.substring(0, 300),
-        prompt: sanitized.imageAttachment?.prompt || effectivePrompt,
+        promptLength: attachmentPrompt ? attachmentPrompt.length : 0,
       });
     }
+
+    const redactedArgsForLog = commandArgs.map(arg =>
+      arg.length > 0 ? `[string:${arg.length} chars]` : '[string:empty]'
+    );
+
+    const promptLength = effectivePrompt ? effectivePrompt.length : 0;
+    const promptSummary = promptLength > 0 ? `[suppressed:${promptLength} chars]` : null;
 
     console.log('[SessionOrchestrator] Spawning provider invocation:', {
       provider,
       command: commandExecutable,
-      args: commandArgs,
+      argsCount: commandArgs.length,
+      argsPreview: redactedArgsForLog,
       hasStdinContent: !!stdinContent,
       stdinContentLength: stdinContent?.length,
+      promptLength: promptLength || undefined,
+      promptPreview: promptSummary,
     });
 
     const normalizedProvider = provider.toLowerCase();

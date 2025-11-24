@@ -494,6 +494,12 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
+    // Wait for remote gateway to be ready before starting tunnels
+    if (!this.remoteGatewayReady) {
+      this.log(`⏳ [RemoteAccess] Deferring tunnel initialization until gateway is ready`);
+      return;
+    }
+
     try {
       await this.ensureUserRemoteAccessForOwner();
       if (!this.agentTunnelProvisioningAllowed) {
@@ -842,6 +848,17 @@ export class RemoteAccessService extends EventEmitter {
       this.log(
         `ℹ️ [RemoteAccess] Remote MCP gateway state updated: ${isReady ? 'ready' : 'initializing'}`
       );
+
+      // When gateway becomes ready, clear all cooldowns and initialize deferred tunnels
+      if (isReady && this.workerModeEnabled) {
+        this.log(
+          `✅ [RemoteAccess] Gateway ready, clearing cooldowns and initializing deferred tunnels...`
+        );
+        // Clear all cooldowns so agents can create tunnels immediately
+        this.agentTunnelCooldowns.clear();
+        this.userTunnelCooldownUntil = null;
+        void this.setWorkerModeEnabled(true);
+      }
     }
   }
 
@@ -2046,7 +2063,7 @@ export class RemoteAccessService extends EventEmitter {
             error
           );
           if (this.isRateLimitedError(error)) {
-            this.setAgentTunnelCooldown(agentId, 2 * 60 * 1000);
+            this.setAgentTunnelCooldown(agentId, 15 * 1000);
           }
           // Don't throw - heartbeat will retry
         }
@@ -3583,6 +3600,12 @@ export class RemoteAccessService extends EventEmitter {
               verboseLog(
                 `🔄 [RemoteAccess] Restored tunnel entry with PID ${mapping.tunnelPid} for agent ${mapping.agentId}`
               );
+              // Don't set cooldown on restored tunnels - let the health check verify they're working
+              // If the tunnel is healthy, it will be detected immediately
+              // If the tunnel is broken, it needs to be recreated immediately
+              verboseLog(
+                `✅ [RemoteAccess] Skipping cooldown for restored tunnel ${mapping.agentId}; health check will verify connectivity`
+              );
             }
 
             // Register agent-specific routing during recovery (for stable domains and tunnel URLs)
@@ -3714,7 +3737,11 @@ export class RemoteAccessService extends EventEmitter {
     clearTimeout(pending.timer);
 
     try {
-      await this.storageManager.put('remote-access/mappings', agentId, pending.latest);
+      // Strip ephemeral snapshot data before persisting - these accumulate over time
+      // and should not be stored in the config file (causes 50MB+ bloat)
+      const { browserSnapshotsBySession, terminalSnapshotsBySession, ...persistableMapping } =
+        pending.latest;
+      await this.storageManager.put('remote-access/mappings', agentId, persistableMapping);
       verboseLog(`💾 [RemoteAccess] Saved remote access mapping for agent: ${agentId}`);
       pending.resolve();
     } catch (error) {
@@ -4398,6 +4425,15 @@ export class RemoteAccessService extends EventEmitter {
         return;
       }
 
+      // If both MCP and public chat are disabled, treat as disabled (no tunnel needed)
+      if (!mapping.remoteMcpEnabled && !mapping.publicChatEnabled) {
+        console.log(`❌ [Monitor] Both MCP and public chat disabled, no tunnel needed`);
+        this.enabledAgents.delete(agentId);
+        this.stopAgentHeartbeat(agentId);
+        void this.cleanupAgentTunnel(agentId);
+        return;
+      }
+
       console.log(
         `🔍 [Monitor] Mapping loaded - remoteMcpEnabled: ${mapping.remoteMcpEnabled}, publicChatEnabled: ${mapping.publicChatEnabled}`
       );
@@ -4524,7 +4560,7 @@ export class RemoteAccessService extends EventEmitter {
           );
 
           if (registrationResult.error && this.isRateLimitedError(registrationResult.error)) {
-            this.setAgentTunnelCooldown(agentId, 2 * 60 * 1000);
+            this.setAgentTunnelCooldown(agentId, 15 * 1000);
             return;
           }
 
@@ -4557,7 +4593,7 @@ export class RemoteAccessService extends EventEmitter {
       console.error(`❌ [Monitor] Error monitoring agent ${agentId}:`, error);
 
       if (this.isRateLimitedError(error)) {
-        this.setAgentTunnelCooldown(agentId, 2 * 60 * 1000);
+        this.setAgentTunnelCooldown(agentId, 15 * 1000);
         return;
       }
 
@@ -4799,6 +4835,9 @@ export class RemoteAccessService extends EventEmitter {
       process: managedProcess,
       info: tunnelInfo,
     };
+
+    this.userTunnelCooldownUntil = Date.now() + 60000;
+    verboseLog('⏳ [UserRemoteAccess] Warming restored tunnel; skipping restarts for 30s');
 
     await this.saveUserTunnelState(userId, {
       tunnelUrl: tunnelInfo.url,
@@ -5202,8 +5241,8 @@ export class RemoteAccessService extends EventEmitter {
                 );
                 this.userRemoteAccessFailureCount = 0;
                 await this.cleanupUserRemoteAccessTunnel();
-                this.setUserTunnelCooldown(10 * 60 * 1000);
-                return;
+                this.setUserTunnelCooldown(60 * 1000);
+                needsNewTunnel = true;
               }
             }
           }

@@ -256,7 +256,8 @@ const toAbsolutePath = (path: string): string => {
 };
 
 export const resolveSessionAssetSrc = (
-  candidates: Array<string | null | undefined>
+  candidates: Array<string | null | undefined>,
+  options?: { cacheBust?: boolean }
 ): string | undefined => {
   for (const candidate of candidates) {
     if (!candidate || typeof candidate !== 'string') {
@@ -268,14 +269,25 @@ export const resolveSessionAssetSrc = (
       continue;
     }
 
+    let resolved: string;
     if (/^https?:\/\//i.test(trimmed)) {
-      return rewriteForBrowserCsp(trimmed);
+      resolved = rewriteForBrowserCsp(trimmed);
+    } else {
+      const built = buildSessionAssetUrl(trimmed);
+      if (!built) {
+        continue;
+      }
+      resolved = toAbsolutePath(built);
     }
 
-    const resolved = buildSessionAssetUrl(trimmed);
-    if (resolved) {
-      return toAbsolutePath(resolved);
+    // Add cache control for remote chat mode to ensure images are properly cached
+    if (isRemoteChatMode() && resolved) {
+      const joiner = resolved.includes('?') ? '&' : '?';
+      // Use stale-while-revalidate pattern - browser will cache but check for updates
+      resolved = `${resolved}${joiner}cache=swr`;
     }
+
+    return resolved;
   }
   return undefined;
 };

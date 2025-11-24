@@ -15,6 +15,10 @@ const filesToCopy = [
     source: path.join(packageDir, 'scripts', 'install-podman.js'),
     target: path.join(runtimeScriptsDir, 'install-podman.js'),
   },
+  {
+    source: path.join(projectRoot, 'scripts', 'install-provider-modules.js'),
+    target: path.join(runtimeScriptsDir, 'install-provider-modules.js'),
+  },
   // API scripts
   {
     source: path.join(packageDir, 'api', 'scripts', 'whisper_transcribe.py'),
@@ -48,6 +52,10 @@ const filesToCopy = [
       'setup-python-deps.js'
     ),
     target: path.join(runtimeScriptsDir, 'setup-python-deps.js'),
+  },
+  {
+    source: path.join(packageDir, 'api', 'dist', 'runtime', 'cli-capture-helper.js'),
+    target: path.join(runtimeScriptsDir, 'cli-capture-helper.js'),
   },
 ];
 
@@ -99,11 +107,33 @@ function copyFile(source, target) {
   fs.copyFileSync(source, target);
 }
 
+function safeRemoveDirectory(target) {
+  if (!fs.existsSync(target)) {
+    return;
+  }
+
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+    return;
+  } catch (error) {
+    if (error && error.code !== 'ENOTEMPTY') {
+      throw error;
+    }
+  }
+
+  // Fallback: manually clear contents before trying again. This handles macOS
+  // directory handles that can temporarily report ENOTEMPTY even with force=true.
+  for (const entry of fs.readdirSync(target)) {
+    const entryPath = path.join(target, entry);
+    fs.rmSync(entryPath, { recursive: true, force: true });
+  }
+
+  fs.rmSync(target, { recursive: true, force: true });
+}
+
 function copyDirectory(source, target) {
   // Remove target directory if it exists to avoid symlink issues
-  if (fs.existsSync(target)) {
-    fs.rmSync(target, { recursive: true, force: true });
-  }
+  safeRemoveDirectory(target);
   fs.cpSync(source, target, {
     recursive: true,
     force: true,

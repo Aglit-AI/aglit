@@ -101,7 +101,7 @@ const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      'Download Blender if it\'s not installed already. I want you to make a makers mark in an artistic format that says "Shiki" and has the Aglit AI logo to the left of it (you can find the favico icon at aglit.ai). It should be a stamp. Open it for me to see in Blender and make sure it\'s extruded behind a rectangular block.',
+      'Download Blender if it\'s not installed already. I want you to make a makers mark in an artistic format that says "Allen" and has the Aglit AI logo to the left of it (you can get the favicon icon by visiting aglit.ai with the browser tool and using Blender to vector trace it). Open it for me to see in Blender and make sure it\'s extruded behind a rectangular block.  It MUST be a stamp that I can print. ',
     tags: ['hero'],
   },
   {

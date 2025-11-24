@@ -5,6 +5,11 @@ const ENABLE_TERMINAL_EVENT_LOGS = false;
 
 const TERMINAL_EVENT_TOKENS = ['terminal_stream', 'terminal'];
 
+// Reconnection configuration
+const MIN_RETRY_DELAY_MS = 1000;
+const MAX_RETRY_DELAY_MS = 30000;
+const MAX_RETRY_ATTEMPTS = 10;
+
 const isTerminalEvent = (event: any): boolean => {
   if (!event || typeof event !== 'object') {
     return false;
@@ -74,6 +79,8 @@ interface SessionEventsStore {
   agentId: string;
   events: SessionEvent[];
   lastEventTime: number;
+  connectionState: 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
+  retryAttempt: number;
 }
 
 /**
@@ -87,8 +94,12 @@ class SessionEventsManager {
   private subscriptions: Map<string, AbortController> = new Map();
   private electronUnsubscribes: Map<string, () => void> = new Map();
   private listeners: Set<(sessionId: string) => void> = new Set();
+  private connectionStateListeners: Set<
+    (sessionId: string, state: SessionEventsStore['connectionState']) => void
+  > = new Set();
   private isElectron = false;
   private notifyTimers: Map<string, number> = new Map();
+  private retryTimers: Map<string, number> = new Map();
   private readonly NOTIFY_THROTTLE_MS = 100; // Throttle notifications to max 10/sec per session
   private readonly MAX_EVENTS_PER_SESSION = 2500;
 

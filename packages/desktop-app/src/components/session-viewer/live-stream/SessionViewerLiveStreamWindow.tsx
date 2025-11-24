@@ -4180,8 +4180,6 @@ const InteractiveTerminalStream = memo(function InteractiveTerminalStream({
   isLive = true,
   initialContent,
 }: InteractiveTerminalStreamProps) {
-  const seedContent = isLive ? undefined : initialContent;
-
   const { content, lastChunk, lastChunkRevision, sendInput, resize } = useTerminalStream({
     sessionId,
     streamId,
@@ -4189,7 +4187,7 @@ const InteractiveTerminalStream = memo(function InteractiveTerminalStream({
     terminalSessionId,
     metadata: metadata ?? null,
     agentId,
-    initialContent: seedContent,
+    initialContent: initialContent ?? '',
   });
 
   const interactive = Boolean(isLive);

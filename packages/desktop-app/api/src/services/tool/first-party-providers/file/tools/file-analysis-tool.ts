@@ -225,11 +225,12 @@ export class ImageAnalysisTool {
       const buffer = fs.readFileSync(filePath);
       const textContent = !isBinary ? buffer.toString('utf-8') : undefined;
       const base64Content = isBinary ? buffer.toString('base64') : undefined;
+      const mimeType = inferMimeTypeFromPath(filePath);
       const prompt = this.buildPrompt({
         query: args.query.trim(),
         displayPath,
         filePath,
-        mimeType: inferMimeTypeFromPath(filePath),
+        mimeType,
         formatHint: inferTextFormatFromPath(filePath),
         isBinary,
         sizeLabel: formatFileSize(stats.size),
@@ -238,6 +239,8 @@ export class ImageAnalysisTool {
         base64Content,
       });
 
+      const imageAttachmentPath = this.prepareImageAttachmentFile(filePath, sessionPath);
+
       const answer = await this.invokeProvider({
         provider,
         agentId,
@@ -245,6 +248,10 @@ export class ImageAnalysisTool {
         sessionPath,
         prompt,
         agentConfig,
+        imageAttachment: {
+          path: imageAttachmentPath,
+          mimeType,
+        },
       });
 
       console.log(`✅ [ImageAnalysisTool:${executionId}] Successfully analyzed image: ${filePath}`);
@@ -339,7 +346,20 @@ export class ImageAnalysisTool {
 
   private resolveProvider(candidate?: string | null): Provider {
     const normalized = typeof candidate === 'string' ? candidate.trim().toLowerCase() : '';
-    return normalized === 'codex' ? 'codex' : 'claude';
+    if (normalized === 'codex') {
+      // Codex CLI vision support is unstable in the desktop runtime; fall back to Claude for now.
+      return 'claude';
+    }
+
+    switch (normalized) {
+      case 'claude':
+      case 'gemini':
+      case 'qwen':
+      case 'mock':
+        return normalized as Provider;
+      default:
+        return 'claude';
+    }
   }
 
   private buildPrompt(params: {
@@ -372,8 +392,12 @@ export class ImageAnalysisTool {
     );
 
     if (params.isBinary) {
-      sections.push('Image provided as base64 (analyze visually):');
-      sections.push(params.base64Content ?? '(no data)');
+      sections.push(
+        'Image content is attached separately for the provider to inspect. Use that attachment (not inline text) when reasoning about the visual details.'
+      );
+      if (params.base64Content && params.base64Content.length > 0) {
+        sections.push('Note: inline base64 omitted to keep prompts small.');
+      }
     } else {
       const fence = params.formatHint || 'text';
       sections.push(
@@ -392,6 +416,7 @@ export class ImageAnalysisTool {
     sessionPath: string;
     prompt: string;
     agentConfig: AgentConfig;
+    imageAttachment?: { path: string; mimeType?: string };
   }): Promise<string> {
     const orchestrator = this.getSessionOrchestratorService();
     const handle = await orchestrator.startInvocation({
@@ -402,6 +427,12 @@ export class ImageAnalysisTool {
       prompt: options.prompt,
       workingDirectory: options.sessionPath,
       agentConfig: options.agentConfig,
+      imageAttachment: options.imageAttachment
+        ? {
+            path: options.imageAttachment.path,
+            mimeType: options.imageAttachment.mimeType || 'application/octet-stream',
+          }
+        : undefined,
     });
 
     try {
@@ -538,4 +569,18 @@ export class ImageAnalysisTool {
 
   private agentService?: AgentManagementService;
   private orchestratorService?: SessionOrchestratorService;
+
+  private prepareImageAttachmentFile(sourcePath: string, sessionPath: string): string {
+    try {
+      const attachmentsDir = path.join(sessionPath, 'image-analyze');
+      fs.mkdirSync(attachmentsDir, { recursive: true });
+      const fileName = `${Date.now()}-${path.basename(sourcePath)}`;
+      const destinationPath = path.join(attachmentsDir, fileName);
+      fs.copyFileSync(sourcePath, destinationPath);
+      return destinationPath;
+    } catch (error) {
+      console.warn('[ImageAnalysisTool] Failed to copy image into session directory:', error);
+      return sourcePath;
+    }
+  }
 }

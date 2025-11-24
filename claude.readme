@@ -45,3 +45,17 @@ failed to parse JSON, and returned `serde error expected value at line 1 column 
 Any change that reintroduces stdout noise will break tools for Codex in the
 packaged build, so treat the current setup (stderr/file logging only) as
 non-negotiable.
+
+### Desktop Logs (Dev + Bundled)
+
+Electron now writes its main-process log to
+`~/Library/Logs/@aglit-ai/desktop-app/main.log` **even when running `pnpm run
+dev`**. When debugging Anywhere Access, MCP, or provider startup issues, tail
+that file so the logs match what we see in packaged builds.
+
+### Codex Shell Guidance
+
+Codex blocks direct shell commands and emits guidance about using MCP terminal
+tools. Set `AGLIT_HIDE_DIRECT_SHELL_MESSAGE=0` before launching the desktop
+app if you want that instructional message to appear; it is hidden by default
+to keep session logs focused on user-visible output.
