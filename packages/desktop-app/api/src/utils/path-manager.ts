@@ -28,6 +28,15 @@ function isUsableNodeBinary(candidatePath: string): boolean {
   }
 }
 
+type ProviderCliConfig = {
+  providerId: string;
+  providerName: string;
+  packageSegments: string[];
+  legacyRelatives: string[][];
+  packageRelatives?: string[][];
+  installationHint?: string;
+};
+
 export class PathManager {
   static findWorkspaceRoot(): string | null {
     let currentDir = process.cwd();
@@ -281,84 +290,52 @@ export class PathManager {
   }
 
   static getClaudeCliPath(): string {
-    const userDataPath = this.getUserDataPath();
-    const candidatePaths = [
-      path.join(userDataPath, 'provider-modules', 'claude', 'cli.js'),
-      path.join(userDataPath, 'provider-modules', 'claude', 'bin', 'claude'),
-    ];
-
-    for (const candidatePath of candidatePaths) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    throw new Error(
-      `Claude CLI executable not found under ~/.aglit-ai/provider-modules.\n` +
-        `Expected files:\n${candidatePaths.join('\n')}\nRun the desktop app to reinstall provider modules.`
-    );
+    return this.resolveProviderCliPath({
+      providerId: 'claude',
+      providerName: 'Claude',
+      packageSegments: ['@anthropic-ai', 'claude-code'],
+      legacyRelatives: [['cli.js'], ['bin', 'claude']],
+      packageRelatives: [['cli.js']],
+    });
   }
 
   static getCodexCliPath(): string {
-    const userDataPath = this.getUserDataPath();
-    const candidatePaths = [
-      path.join(userDataPath, 'provider-modules', 'codex', 'bin', 'codex.js'),
-      path.join(userDataPath, 'provider-modules', 'codex', 'codex.js'),
-    ];
-
-    for (const candidatePath of candidatePaths) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    throw new Error(
-      `Codex CLI executable not found under ~/.aglit-ai/provider-modules.\n` +
-        `Expected files:\n${candidatePaths.join('\n')}\nRun the desktop app to reinstall provider modules.`
-    );
+    return this.resolveProviderCliPath({
+      providerId: 'codex',
+      providerName: 'Codex',
+      packageSegments: ['@openai', 'codex'],
+      legacyRelatives: [['bin', 'codex.js'], ['codex.js']],
+      packageRelatives: [['bin', 'codex.js']],
+    });
   }
 
   static getGeminiCliPath(): string {
-    const userDataPath = this.getUserDataPath();
-    const candidatePaths = [
-      path.join(userDataPath, 'provider-modules', 'gemini', 'cli.js'),
-      path.join(userDataPath, 'provider-modules', 'gemini', 'bin', 'gemini'),
-      path.join(userDataPath, 'provider-modules', 'gemini', 'dist', 'index.js'),
-      path.join(userDataPath, 'provider-modules', 'gemini', 'dist', 'cli.js'),
-      path.join(userDataPath, 'provider-modules', 'gemini', 'index.js'),
-    ];
-
-    for (const candidatePath of candidatePaths) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    throw new Error(
-      `Gemini CLI executable not found under ~/.aglit-ai/provider-modules.\n` +
-        `Expected files:\n${candidatePaths.join('\n')}\nRun the desktop app to reinstall provider modules.`
-    );
+    return this.resolveProviderCliPath({
+      providerId: 'gemini',
+      providerName: 'Gemini',
+      packageSegments: ['@google', 'gemini-cli'],
+      legacyRelatives: [
+        ['cli.js'],
+        ['bin', 'gemini'],
+        ['dist', 'index.js'],
+        ['dist', 'cli.js'],
+        ['index.js'],
+      ],
+      packageRelatives: [
+        ['dist', 'index.js'],
+        ['dist', 'cli.js'],
+      ],
+    });
   }
 
   static getQwenCliPath(): string {
-    const userDataPath = this.getUserDataPath();
-    const candidatePaths = [
-      path.join(userDataPath, 'provider-modules', 'qwen', 'cli.js'),
-      path.join(userDataPath, 'provider-modules', 'qwen', 'bin', 'qwen'),
-      path.join(userDataPath, 'provider-modules', 'qwen', 'index.js'),
-      path.join(userDataPath, 'provider-modules', 'qwen', 'dist', 'cli.js'),
-    ];
-
-    for (const candidatePath of candidatePaths) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    throw new Error(
-      `Qwen CLI executable not found under ~/.aglit-ai/provider-modules.\n` +
-        `Expected files:\n${candidatePaths.join('\n')}\nRun the desktop app to reinstall provider modules.`
-    );
+    return this.resolveProviderCliPath({
+      providerId: 'qwen',
+      providerName: 'Qwen',
+      packageSegments: ['@qwen-code', 'qwen-code'],
+      legacyRelatives: [['cli.js'], ['bin', 'qwen'], ['index.js'], ['dist', 'cli.js']],
+      packageRelatives: [['cli.js']],
+    });
   }
 
   static createEnvironmentWithPath(): Record<string, string> {
@@ -458,5 +435,34 @@ export class PathManager {
     }
 
     return Array.from(candidates);
+  }
+
+  private static resolveProviderCliPath(config: ProviderCliConfig): string {
+    const userDataPath = this.getUserDataPath();
+    const legacyCandidates = config.legacyRelatives.map(relative =>
+      path.join(userDataPath, 'provider-modules', config.providerId, ...relative)
+    );
+
+    const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
+    const bundledCandidates = this.getBundledResourceCandidates(
+      packageRelatives.map(relative => ['node_modules', ...config.packageSegments, ...relative])
+    );
+
+    const candidatePaths = [...legacyCandidates, ...bundledCandidates];
+
+    for (const candidatePath of candidatePaths) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    const installationHint =
+      config.installationHint ??
+      'Re-run the desktop app installer or run `pnpm install` from the workspace to restore provider CLIs.';
+
+    throw new Error(
+      `${config.providerName} CLI executable not found.\n` +
+        `Paths checked:\n${candidatePaths.join('\n')}\n${installationHint}`
+    );
   }
 }

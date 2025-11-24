@@ -2912,6 +2912,7 @@ export type SessionDialogController = {
   clearErrorBanner: () => void;
   abortStreaming: () => Promise<void>;
   isStreamActive: boolean;
+  isBackendSessionActive: boolean;
   streamPreferences: StreamPreferences;
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
@@ -3111,6 +3112,9 @@ export function useSessionDialogController({
   const storeSessionStopped =
     Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
   const isStoppedSession = storeSessionEnded || storeSessionStopped;
+  const storeSessionActiveStatus =
+    Boolean(storeActiveSession && (storeActiveSession.status ?? 'active') === 'active') &&
+    !storeSessionEnded;
 
   const lastLiveStreamMapRef = useRef<SessionLiveStreamMap | null>(null);
   const liveStreamMap = useMemo(() => {
@@ -5915,6 +5919,7 @@ export function useSessionDialogController({
     clearErrorBanner,
     abortStreaming,
     isStreamActive,
+    isBackendSessionActive: storeSessionActiveStatus,
     streamPreferences,
     reconnectSession,
     handleQueueMessage,

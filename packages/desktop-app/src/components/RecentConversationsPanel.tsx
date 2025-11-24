@@ -78,6 +78,16 @@ const normalizeMetadataValue = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed.toLowerCase() : undefined;
 };
 
+const isPublicChannelValue = (value?: string | null): boolean => {
+  if (!value) {
+    return false;
+  }
+  const normalized = value.replace(/[\s_-]+/g, '').toLowerCase();
+  return (
+    normalized === 'publicchat' || normalized === 'public' || normalized === 'remotepublicchat'
+  );
+};
+
 const resolveConversationChannel = (
   metadata?: Record<string, any>,
   activeEntry?: ActiveSessionEntry
@@ -85,18 +95,29 @@ const resolveConversationChannel = (
   const provider =
     normalizeMetadataValue(metadata?.provider) ?? normalizeMetadataValue(activeEntry?.provider);
   const mode = normalizeMetadataValue(metadata?.mode);
-  const source = normalizeMetadataValue(metadata?.source);
+  const sourceValue = normalizeMetadataValue(metadata?.source);
 
   if (provider === 'remote-mcp' || mode === 'remote-mcp') {
     return 'remote-mcp';
   }
 
-  if (
-    provider === 'public-chat' ||
-    provider === 'remote-public-chat' ||
-    mode === 'public-chat' ||
-    source === 'public_chat'
-  ) {
+  const visibility = normalizeMetadataValue(metadata?.visibility);
+  const audience = normalizeMetadataValue(metadata?.audience);
+  const channelLabel = normalizeMetadataValue(metadata?.channel);
+  const explicitPublicFlag =
+    metadata?.public === true ||
+    metadata?.publicChat === true ||
+    metadata?.isPublic === true ||
+    metadata?.public_chat === true;
+  const matchesPublic =
+    isPublicChannelValue(provider) ||
+    isPublicChannelValue(mode) ||
+    isPublicChannelValue(sourceValue) ||
+    isPublicChannelValue(visibility) ||
+    isPublicChannelValue(audience) ||
+    isPublicChannelValue(channelLabel);
+
+  if (matchesPublic || explicitPublicFlag) {
     return 'public-chat';
   }
 
@@ -577,41 +598,41 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     setIsStoppingAll(true);
-    const results = await Promise.allSettled(
-      entries.map(async ([sessionId, session]) => {
-        const cancellationActions = [];
+    try {
+      const results = await Promise.allSettled(
+        entries.map(async ([sessionId, session]) => {
+          const cancellationActions = [];
 
-        // Cancel by streamId if available
-        if (session.streamId) {
-          cancellationActions.push(cancelProviderStream(session.streamId));
-        }
+          if (session.streamId) {
+            cancellationActions.push(cancelProviderStream(session.streamId));
+          }
 
-        // Cancel by sessionId
-        cancellationActions.push(cancelProviderSession(sessionId));
+          cancellationActions.push(cancelProviderSession(sessionId));
 
-        const streamResults = await Promise.allSettled(cancellationActions);
-        const hasStreamFailures = streamResults.some(result => result.status === 'rejected');
-        if (hasStreamFailures) {
-          throw new Error('Failed to cancel one or more streams');
-        }
+          const streamResults = await Promise.allSettled(cancellationActions);
+          if (streamResults.some(result => result.status === 'rejected')) {
+            throw new Error('Failed to cancel one or more streams');
+          }
+        })
+      );
 
-        // Backend will update session status via SSE stream
-        // No need to manually update frontend state
-      })
-    );
+      const rejected = results.filter(result => result.status === 'rejected');
+      if (rejected.length > 0) {
+        console.error('Failed to stop some sessions:', rejected);
+        showError('Failed to stop some sessions. Check logs and try again.');
+      } else {
+        showSuccess('All sessions stopped successfully.');
+      }
 
-    setIsStoppingAll(false);
-    setShowStopConfirm(false);
-
-    const rejected = results.filter(result => result.status === 'rejected');
-    if (rejected.length > 0) {
-      showError('Failed to stop some sessions. Check logs and try again.');
-    } else {
-      showSuccess('All sessions stopped successfully.');
-    }
-
-    if (includeRecentHistory) {
-      void fetchSummaries(requestedLimit);
+      if (includeRecentHistory) {
+        await fetchSummaries(requestedLimit);
+      }
+    } catch (error) {
+      console.error('Failed to stop all sessions:', error);
+      showError('Stopping sessions failed. Check logs and try again.');
+    } finally {
+      setIsStoppingAll(false);
+      setShowStopConfirm(false);
     }
   }, [
     cancelProviderSession,
@@ -621,6 +642,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     requestedLimit,
     showError,
     showSuccess,
+    streamingSessionEntries,
   ]);
 
   const handleConversationClick = (

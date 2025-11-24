@@ -189,9 +189,6 @@ export class CodexAdapter implements ProviderAdapter {
 
     // Build environment section including model if specified
     const envEntries: [string, string | undefined][] = Object.entries(params.env || {});
-    if (params.env?.AGLIT_MODEL) {
-      envEntries.push(['AGLIT_MODEL', params.env.AGLIT_MODEL]);
-    }
 
     const envSection = envEntries
       .filter(([, value]) => value !== undefined && value !== null && value !== '')

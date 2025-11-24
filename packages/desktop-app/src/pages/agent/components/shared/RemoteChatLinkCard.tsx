@@ -13,6 +13,7 @@ interface RemoteChatLinkCardProps {
   placeholder?: string;
   className?: string;
   extraActions?: ReactNode;
+  showOpenButton?: boolean;
 }
 
 /**
@@ -29,6 +30,7 @@ export function RemoteChatLinkCard({
   placeholder = 'Publish to generate a shareable link.',
   className = '',
   extraActions,
+  showOpenButton = true,
 }: RemoteChatLinkCardProps) {
   const trimmedUrl = (url ?? '').trim();
   const shareReady = isReady && trimmedUrl.length > 0;
@@ -55,15 +57,17 @@ export function RemoteChatLinkCard({
               <Share2 className="h-3 w-3" />
               {copied ? 'Copied!' : 'Copy'}
             </button>
-            <button
-              type="button"
-              onClick={onOpen}
-              disabled={!shareReady || busy}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <ExternalLink className="h-3 w-3" />
-              Open
-            </button>
+            {showOpenButton ? (
+              <button
+                type="button"
+                onClick={onOpen}
+                disabled={!shareReady || busy}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <ExternalLink className="h-3 w-3" />
+                Open
+              </button>
+            ) : null}
             {extraActions ? <div className="flex-shrink-0">{extraActions}</div> : null}
           </div>
         </div>

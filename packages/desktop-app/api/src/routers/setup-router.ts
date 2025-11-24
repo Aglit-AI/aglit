@@ -1122,25 +1122,33 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         return;
       }
 
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const nodeBinaryDir = path.dirname(nodeExecutable);
+      const wrapWithNode = (cliPath: string): string => {
+        const quotedNode = `"${nodeExecutable}"`;
+        const quotedCli = `"${cliPath}"`;
+        return `${quotedNode} ${quotedCli}`;
+      };
+
       let command: string;
       let providerLabel: string;
 
       if (providerId === 'anthropic' || providerId === 'claude') {
         providerLabel = 'Claude Code';
         const cliPath = PathManager.getClaudeCliPath();
-        command = `"${cliPath}"`;
+        command = wrapWithNode(cliPath);
       } else if (providerId === 'openai' || providerId === 'codex') {
         providerLabel = 'Codex';
         const cliPath = PathManager.getCodexCliPath();
-        command = `"${cliPath}"`;
+        command = wrapWithNode(cliPath);
       } else if (providerId === 'google' || providerId === 'gemini') {
         providerLabel = 'Gemini';
         const cliPath = PathManager.getGeminiCliPath();
-        command = `"${cliPath}"`;
+        command = wrapWithNode(cliPath);
       } else if (providerId === 'qwen') {
         providerLabel = 'Qwen';
         const cliPath = PathManager.getQwenCliPath();
-        command = `"${cliPath}"`;
+        command = wrapWithNode(cliPath);
       } else {
         res.status(400).json({
           success: false,
@@ -1150,6 +1158,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       }
 
       const envPath = [
+        nodeBinaryDir,
         path.join(os.homedir(), '.aglit-ai', 'bin'),
         path.join(os.homedir(), '.local', 'bin'),
         '/usr/local/bin',

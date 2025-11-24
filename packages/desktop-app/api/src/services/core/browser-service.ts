@@ -8664,12 +8664,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Update URL metadata - preserve annotations while updating URL
     const streamStateRepository = container.resolve<any>('StreamStateRepository');
+    const currentUrl = safePageUrl(session.page);
     streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
+      title: streamLabel,
       updatedAt: timestamp,
-      url: safePageUrl(session.page),
+      url: currentUrl,
       media: {
         metadata: {
-          url: safePageUrl(session.page),
+          url: currentUrl,
+          streamLabel,
         },
       },
     });

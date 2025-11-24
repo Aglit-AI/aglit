@@ -45,7 +45,7 @@ const resolveLogDirectory = (): string => {
 
 const originalStderrWrite = process.stderr.write.bind(process.stderr);
 const logDirectory = resolveLogDirectory();
-const enableFileLogging = process.env.AGLIT_ENABLE_MCP_FILE_LOG === '1';
+const enableFileLogging = process.env.AGLIT_ENABLE_MCP_FILE_LOG !== '0';
 let logStream: fs.WriteStream | null = null;
 if (enableFileLogging) {
   try {

@@ -20,7 +20,7 @@ export function createGeminiRouter(): Router {
       if (!agentId) {
         return res.status(400).json({
           success: false,
-          error: 'Agent ID is required'
+          error: 'Agent ID is required',
         });
       }
 
@@ -45,7 +45,7 @@ export function createGeminiRouter(): Router {
             '# Install Gemini CLI globally',
             'npm install -g @google-ai/generative-ai-cli',
             '# Set GEMINI_API_KEY (replace YOUR_API_KEY with actual key)',
-            'setx GEMINI_API_KEY "YOUR_API_KEY"'
+            'setx GEMINI_API_KEY "YOUR_API_KEY"',
           ];
         } else {
           installCommands = [
@@ -61,7 +61,7 @@ export function createGeminiRouter(): Router {
             '# Set GEMINI_API_KEY (replace YOUR_API_KEY with actual key)',
             'export GEMINI_API_KEY="YOUR_API_KEY"',
             '# Add to your shell profile (~/.bashrc, ~/.zshrc, etc.) for persistence:',
-            'echo "export GEMINI_API_KEY=\"YOUR_API_KEY\"" >> ~/.bashrc'
+            'echo "export GEMINI_API_KEY=\"YOUR_API_KEY\"" >> ~/.bashrc',
           ];
         }
       }
@@ -73,7 +73,7 @@ export function createGeminiRouter(): Router {
       // Check if MCP server is configured
       let serverConfigured = false;
       try {
-        const { stdout } = await execAsync('gemini mcp list');
+        const { stdout } = await execAsync('gemini mcp list --scope user');
         serverConfigured = stdout.includes(mcpServerName);
       } catch (error) {
         console.warn('Failed to check MCP server status:', error);
@@ -82,15 +82,20 @@ export function createGeminiRouter(): Router {
       // If not configured, configure it first (with cleanup)
       if (!serverConfigured) {
         try {
-          const configResponse = await fetch(`http://localhost:8081/gemini/mcp-configure/${agentId}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ cleanupOthers: true })
-          });
+          const configResponse = await fetch(
+            `http://localhost:8081/gemini/mcp-configure/${agentId}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ cleanupOthers: true }),
+            }
+          );
 
           if (!configResponse.ok) {
             const configError = await configResponse.json();
-            throw new Error(`Failed to configure MCP server: ${configError.error || 'Unknown error'}`);
+            throw new Error(
+              `Failed to configure MCP server: ${configError.error || 'Unknown error'}`
+            );
           }
         } catch (configError) {
           console.error('Failed to configure MCP server:', configError);
@@ -100,8 +105,12 @@ export function createGeminiRouter(): Router {
             fallbackInstructions: {
               message: 'Please configure the MCP server first using the Configure button.',
               command: 'Configure the agent first, then try starting again.',
-              steps: ['1. Click Configure Gemini button', '2. Wait for configuration to complete', '3. Try Start Gemini again']
-            }
+              steps: [
+                '1. Click Configure Gemini button',
+                '2. Wait for configuration to complete',
+                '3. Try Start Gemini again',
+              ],
+            },
           });
         }
       }
@@ -147,32 +156,34 @@ export function createGeminiRouter(): Router {
         }
 
         if (!foundTerminal) {
-          const instructions = setupRequired ? {
-            message: 'Gemini CLI setup required. Please run these commands in your terminal:',
-            installCommands: installCommands,
-            command: geminiCommand,
-            steps: [
-              '1. Run the installation commands above first',
-              '2. Restart your terminal or reload your shell profile',
-              '3. Run the Gemini command above',
-              '4. Gemini CLI will start with your agent\'s tools available'
-            ]
-          } : {
-            message: 'Please run this command manually in your terminal:',
-            command: geminiCommand,
-            steps: [
-              '1. Open your terminal application',
-              '2. Copy and paste the command above',
-              '3. Press Enter to start Gemini CLI with MCP server'
-            ]
-          };
+          const instructions = setupRequired
+            ? {
+                message: 'Gemini CLI setup required. Please run these commands in your terminal:',
+                installCommands: installCommands,
+                command: geminiCommand,
+                steps: [
+                  '1. Run the installation commands above first',
+                  '2. Restart your terminal or reload your shell profile',
+                  '3. Run the Gemini command above',
+                  "4. Gemini CLI will start with your agent's tools available",
+                ],
+              }
+            : {
+                message: 'Please run this command manually in your terminal:',
+                command: geminiCommand,
+                steps: [
+                  '1. Open your terminal application',
+                  '2. Copy and paste the command above',
+                  '3. Press Enter to start Gemini CLI with MCP server',
+                ],
+              };
 
           return res.json({
             success: false,
             error: 'No compatible terminal emulator found',
             fallbackInstructions: instructions,
             agentId,
-            setupRequired
+            setupRequired,
           });
         }
       }
@@ -182,7 +193,7 @@ export function createGeminiRouter(): Router {
         return res.json({
           success: false,
           error: 'No terminal command could be generated for this platform',
-          agentId
+          agentId,
         });
       }
 
@@ -196,33 +207,34 @@ export function createGeminiRouter(): Router {
           message: `Gemini CLI launched successfully for agent ${agentId}`,
           agentId,
           command: geminiCommand,
-          platform: process.platform
+          platform: process.platform,
         });
 
         console.log(`✅ [Gemini Router] Successfully launched Gemini CLI for agent: ${agentId}`);
-
       } catch (execError) {
         console.error(`❌ [Gemini Router] Failed to launch terminal:`, execError);
 
-        const instructions = setupRequired ? {
-          message: 'Gemini CLI setup required. Please run these commands in your terminal:',
-          installCommands: installCommands,
-          command: geminiCommand,
-          steps: [
-            '1. Run the installation commands above first',
-            '2. Restart your terminal or reload your shell profile',
-            '3. Run the Gemini command above',
-            '4. Gemini CLI will start with your agent\'s tools available'
-          ]
-        } : {
-          message: 'Please run this command manually in your terminal:',
-          command: geminiCommand,
-          steps: [
-            '1. Open your terminal application',
-            '2. Copy and paste the command above',
-            '3. Press Enter to start Gemini CLI with MCP server'
-          ]
-        };
+        const instructions = setupRequired
+          ? {
+              message: 'Gemini CLI setup required. Please run these commands in your terminal:',
+              installCommands: installCommands,
+              command: geminiCommand,
+              steps: [
+                '1. Run the installation commands above first',
+                '2. Restart your terminal or reload your shell profile',
+                '3. Run the Gemini command above',
+                "4. Gemini CLI will start with your agent's tools available",
+              ],
+            }
+          : {
+              message: 'Please run this command manually in your terminal:',
+              command: geminiCommand,
+              steps: [
+                '1. Open your terminal application',
+                '2. Copy and paste the command above',
+                '3. Press Enter to start Gemini CLI with MCP server',
+              ],
+            };
 
         // Provide fallback instructions with success status (not an error - just different workflow)
         res.json({
@@ -230,17 +242,16 @@ export function createGeminiRouter(): Router {
           error: 'Failed to launch terminal automatically',
           fallbackInstructions: instructions,
           agentId,
-          setupRequired
+          setupRequired,
         });
       }
-
     } catch (error) {
       console.error('❌ [Gemini Router] Error in start-gemini route:', error);
 
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error occurred',
-        agentId: req.params.agentId
+        agentId: req.params.agentId,
       });
     }
   });
@@ -254,13 +265,13 @@ export function createGeminiRouter(): Router {
     if (!agentId) {
       return res.status(400).json({
         success: false,
-        error: 'Agent ID is required'
+        error: 'Agent ID is required',
       });
     }
 
     const mcpServerPath = PathManager.getMCPStandalonePath();
     const mcpServerName = `agent-${agentId}`;
-    const addServerCommand = `gemini mcp add ${mcpServerName} "node ${mcpServerPath} --agent-id ${agentId}"`;
+    const addServerCommand = `gemini mcp add --scope user ${mcpServerName} "node ${mcpServerPath} --agent-id ${agentId}"`;
     const command = `${addServerCommand} && gemini`;
 
     // Check if setup is required
@@ -278,7 +289,7 @@ export function createGeminiRouter(): Router {
           '# Install Gemini CLI globally',
           'npm install -g @google-ai/generative-ai-cli',
           '# Set GEMINI_API_KEY (replace YOUR_API_KEY with actual key)',
-          'setx GEMINI_API_KEY "YOUR_API_KEY"'
+          'setx GEMINI_API_KEY "YOUR_API_KEY"',
         ];
       } else {
         installCommands = [
@@ -294,47 +305,53 @@ export function createGeminiRouter(): Router {
           '# Set GEMINI_API_KEY (replace YOUR_API_KEY with actual key)',
           'export GEMINI_API_KEY="YOUR_API_KEY"',
           '# Add to your shell profile (~/.bashrc, ~/.zshrc, etc.) for persistence:',
-          'echo "export GEMINI_API_KEY=\"YOUR_API_KEY\"" >> ~/.bashrc'
+          'echo "export GEMINI_API_KEY=\"YOUR_API_KEY\"" >> ~/.bashrc',
         ];
       }
     }
 
     const instructions = {
       title: `Gemini CLI Setup for Agent: ${agentId}`,
-      description: setupRequired ? 'Gemini CLI installation and setup required' : 'Manual setup instructions for Gemini CLI with MCP server',
+      description: setupRequired
+        ? 'Gemini CLI installation and setup required'
+        : 'Manual setup instructions for Gemini CLI with MCP server',
       setupRequired,
       installCommands: setupRequired ? installCommands : undefined,
-      prerequisites: setupRequired ? [
-        'Follow the installation commands below',
-        'Ensure your GEMINI_API_KEY environment variable is set'
-      ] : [
-        'Install Gemini CLI: npm install -g @google-ai/generative-ai-cli',
-        'Ensure your GEMINI_API_KEY environment variable is set'
-      ],
+      prerequisites: setupRequired
+        ? [
+            'Follow the installation commands below',
+            'Ensure your GEMINI_API_KEY environment variable is set',
+          ]
+        : [
+            'Install Gemini CLI: npm install -g @google-ai/generative-ai-cli',
+            'Ensure your GEMINI_API_KEY environment variable is set',
+          ],
       command,
-      steps: setupRequired ? [
-        '1. Run the installation commands above first',
-        '2. Restart your terminal or reload your shell profile',
-        '3. Copy and paste the Gemini command above',
-        '4. Gemini CLI will start with your agent\'s tools available'
-      ] : [
-        '1. Open your terminal application',
-        '2. Copy the command above',
-        '3. Paste and run it in your terminal',
-        '4. Gemini CLI will start with your agent\'s tools available'
-      ],
+      steps: setupRequired
+        ? [
+            '1. Run the installation commands above first',
+            '2. Restart your terminal or reload your shell profile',
+            '3. Copy and paste the Gemini command above',
+            "4. Gemini CLI will start with your agent's tools available",
+          ]
+        : [
+            '1. Open your terminal application',
+            '2. Copy the command above',
+            '3. Paste and run it in your terminal',
+            "4. Gemini CLI will start with your agent's tools available",
+          ],
       platform: process.platform,
       troubleshooting: [
         'If command not found: Follow installation steps above',
         'If API key error: Set GEMINI_API_KEY environment variable',
-        'If MCP server error: Ensure the enterprise desktop app is running'
-      ]
+        'If MCP server error: Ensure the enterprise desktop app is running',
+      ],
     };
 
     res.json({
       success: true,
       agentId,
-      instructions
+      instructions,
     });
   });
 
@@ -360,7 +377,7 @@ export function createGeminiRouter(): Router {
           success: true,
           configured: false,
           available: false,
-          reason: 'Gemini CLI not installed'
+          reason: 'Gemini CLI not installed',
         });
       }
 
@@ -369,18 +386,22 @@ export function createGeminiRouter(): Router {
       let agentConfigured = false;
 
       try {
-        const { stdout } = await execAsync('gemini mcp list');
+        const { stdout } = await execAsync('gemini mcp list --scope user');
         // Parse the output to check if our agent is configured
         agentConfigured = stdout.includes(mcpServerName);
 
         // Count total configured servers (strip ANSI color codes)
-        const lines = stdout.split('\n').filter(line => line.trim() && !line.includes('Configured MCP servers:'));
-        mcpServers = lines.map(line => {
-          // Remove ANSI color codes first
-          const cleanLine = line.replace(/\x1B\[[0-9;]*m/g, '');
-          const match = cleanLine.match(/^[\s\S]*?([^:]+):/);
-          return match ? match[1].trim() : null;
-        }).filter(Boolean);
+        const lines = stdout
+          .split('\n')
+          .filter(line => line.trim() && !line.includes('Configured MCP servers:'));
+        mcpServers = lines
+          .map(line => {
+            // Remove ANSI color codes first
+            const cleanLine = line.replace(/\x1B\[[0-9;]*m/g, '');
+            const match = cleanLine.match(/^[\s\S]*?([^:]+):/);
+            return match ? match[1].trim() : null;
+          })
+          .filter(Boolean);
       } catch (error) {
         // Error listing servers
       }
@@ -391,13 +412,12 @@ export function createGeminiRouter(): Router {
         available: geminiAvailable,
         serverName: mcpServerName,
         totalServers: mcpServers.length,
-        otherServers: mcpServers.filter(name => name !== mcpServerName)
+        otherServers: mcpServers.filter(name => name !== mcpServerName),
       });
-
     } catch (error) {
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: error instanceof Error ? error.message : 'Unknown error occurred',
       });
     }
   });
@@ -421,17 +441,19 @@ export function createGeminiRouter(): Router {
         return res.status(400).json({
           success: false,
           error: 'Gemini CLI not installed',
-          installInstructions: 'Run: npm install -g @google-ai/generative-ai-cli'
+          installInstructions: 'Run: npm install -g @google-ai/generative-ai-cli',
         });
       }
 
-      let removedServers: string[] = [];
+      const removedServers: string[] = [];
 
       // Remove other MCP servers if requested
       if (cleanupOthers) {
         try {
-          const { stdout } = await execAsync('gemini mcp list');
-          const lines = stdout.split('\n').filter(line => line.trim() && !line.includes('Configured MCP servers:'));
+          const { stdout } = await execAsync('gemini mcp list --scope user');
+          const lines = stdout
+            .split('\n')
+            .filter(line => line.trim() && !line.includes('Configured MCP servers:'));
 
           for (const line of lines) {
             // Remove ANSI color codes first
@@ -441,7 +463,7 @@ export function createGeminiRouter(): Router {
               const serverName = match[1].trim();
               if (serverName !== mcpServerName) {
                 try {
-                  await execAsync(`gemini mcp remove "${serverName}"`);
+                  await execAsync(`gemini mcp remove --scope user "${serverName}"`);
                   removedServers.push(serverName);
                 } catch (removeError) {
                   console.warn(`Failed to remove MCP server ${serverName}:`, removeError);
@@ -455,7 +477,7 @@ export function createGeminiRouter(): Router {
       }
 
       // Add our MCP server
-      const addCommand = `gemini mcp add "${mcpServerName}" "${mcpServerPath}" "--agent-id" "${agentId}"`;
+      const addCommand = `gemini mcp add --scope user "${mcpServerName}" "${mcpServerPath}" "--agent-id" "${agentId}"`;
 
       try {
         await execAsync(addCommand);
@@ -465,21 +487,19 @@ export function createGeminiRouter(): Router {
           message: `MCP server configured for agent ${agentId}`,
           serverName: mcpServerName,
           removedServers,
-          isolationCommand: `gemini --allowed-mcp-server-names ${mcpServerName}`
+          isolationCommand: `gemini --allowed-mcp-server-names ${mcpServerName}`,
         });
-
       } catch (addError) {
         res.status(500).json({
           success: false,
           error: `Failed to add MCP server: ${addError instanceof Error ? addError.message : addError}`,
-          removedServers // Still report what we cleaned up
+          removedServers, // Still report what we cleaned up
         });
       }
-
     } catch (error) {
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: error instanceof Error ? error.message : 'Unknown error occurred',
       });
     }
   });
@@ -498,31 +518,29 @@ export function createGeminiRouter(): Router {
       } catch (error) {
         return res.status(400).json({
           success: false,
-          error: 'Gemini CLI not installed'
+          error: 'Gemini CLI not installed',
         });
       }
 
       // Remove the MCP server
       try {
-        await execAsync(`gemini mcp remove "${mcpServerName}"`);
+        await execAsync(`gemini mcp remove --scope user "${mcpServerName}"`);
 
         res.json({
           success: true,
           message: `MCP server removed for agent ${agentId}`,
-          serverName: mcpServerName
+          serverName: mcpServerName,
         });
-
       } catch (removeError) {
         res.status(500).json({
           success: false,
-          error: `Failed to remove MCP server: ${removeError instanceof Error ? removeError.message : removeError}`
+          error: `Failed to remove MCP server: ${removeError instanceof Error ? removeError.message : removeError}`,
         });
       }
-
     } catch (error) {
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred'
+        error: error instanceof Error ? error.message : 'Unknown error occurred',
       });
     }
   });
@@ -535,7 +553,7 @@ export function createGeminiRouter(): Router {
       success: true,
       service: 'gemini-router',
       timestamp: new Date().toISOString(),
-      platform: process.platform
+      platform: process.platform,
     });
   });
 
