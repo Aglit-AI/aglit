@@ -29,6 +29,19 @@ type ConnectorProvider =
   | 'gemini-web'
   | 'qwen-code';
 
+const providerAccessPlan: Record<ConnectorProvider, 'free' | 'subscription'> = {
+  'gemini-code': 'free',
+  'gemini-web': 'subscription',
+  'claude-code': 'free',
+  'claude-desktop': 'subscription',
+  'claude-web': 'subscription',
+  codex: 'free',
+  'qwen-code': 'free',
+  chatgpt: 'subscription',
+  mcp: 'subscription',
+  stdio: 'free',
+};
+
 interface ConnectorsTabProps {
   item: AgentConfig;
   onLaunchAgent: (agentId: string, message?: string) => void;
@@ -60,7 +73,7 @@ const TerminalPreview = ({ commands, loading, emptyMessage }: TerminalPreviewPro
     if (!commands.length) {
       return '';
     }
-    return commands.map(cmd => `$ ${cmd}`).join('\n');
+    return commands.join('\n');
   }, [commands]);
 
   if (!commands.length) {
@@ -587,15 +600,16 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   };
 
   const allProviders: ConnectorProvider[] = [
-    'mcp',
-    'stdio',
+    'gemini-code',
+    'gemini-web',
     'claude-code',
     'claude-desktop',
     'claude-web',
     'codex',
-    'chatgpt',
-    'gemini-code',
     'qwen-code',
+    'chatgpt',
+    'mcp',
+    'stdio',
   ];
 
   const remoteEndpointUrl = useMemo(() => {
@@ -698,6 +712,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
 
   const buildCliCommands = useCallback(
     (
+      provider: Provider,
       cliPath: string | null,
       serverName: string,
       agentIdentifier: string,
@@ -716,8 +731,29 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         return [];
       }
 
-      const removeCmd = `${cliInvocation} mcp remove --scope user ${resolvedServer}`;
-      const addCmd = `${cliInvocation} mcp add --scope user ${resolvedServer} ${resolvedNode} -- ${resolvedMcp} --agent-id ${resolvedAgent}`;
+      const scopeArgs = provider === 'codex' ? [] : ['--scope', 'user'];
+      const buildCommand = (parts: string[]): string =>
+        parts.filter(part => part && part.trim().length > 0).join(' ');
+
+      const removeCmd = buildCommand([
+        cliInvocation,
+        'mcp',
+        'remove',
+        ...scopeArgs,
+        resolvedServer,
+      ]);
+      const addCmd = buildCommand([
+        cliInvocation,
+        'mcp',
+        'add',
+        ...scopeArgs,
+        resolvedServer,
+        resolvedNode,
+        '--',
+        resolvedMcp,
+        '--agent-id',
+        resolvedAgent,
+      ]);
       const launchCmd = cliInvocation;
       return [removeCmd, addCmd, launchCmd];
     },
@@ -725,19 +761,47 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   );
 
   const claudeCliCommands = useMemo(() => {
-    return buildCliCommands(claudeCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'claude');
+    return buildCliCommands(
+      'claude',
+      claudeCliPath,
+      stdioServerKey,
+      agent.id,
+      nodeExecutablePath,
+      'claude'
+    );
   }, [agent.id, buildCliCommands, claudeCliPath, nodeExecutablePath, stdioServerKey]);
 
   const codexCliCommands = useMemo(() => {
-    return buildCliCommands(codexCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'codex');
+    return buildCliCommands(
+      'codex',
+      codexCliPath,
+      stdioServerKey,
+      agent.id,
+      nodeExecutablePath,
+      'codex'
+    );
   }, [agent.id, buildCliCommands, codexCliPath, nodeExecutablePath, stdioServerKey]);
 
   const geminiCliCommands = useMemo(() => {
-    return buildCliCommands(geminiCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'gemini');
+    return buildCliCommands(
+      'gemini',
+      geminiCliPath,
+      stdioServerKey,
+      agent.id,
+      nodeExecutablePath,
+      'gemini'
+    );
   }, [agent.id, buildCliCommands, geminiCliPath, nodeExecutablePath, stdioServerKey]);
 
   const qwenCliCommands = useMemo(() => {
-    return buildCliCommands(qwenCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'qwen');
+    return buildCliCommands(
+      'qwen',
+      qwenCliPath,
+      stdioServerKey,
+      agent.id,
+      nodeExecutablePath,
+      'qwen'
+    );
   }, [agent.id, buildCliCommands, qwenCliPath, nodeExecutablePath, stdioServerKey]);
 
   const formatPathForDisplay = useCallback((value: string | null | undefined) => {
@@ -815,7 +879,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
       return commands
         .map(command => applyReplacements(command).replace(/\\"/g, '"'))
         .map(cmd => (cliRegex ? cmd.replace(cliRegex, '$1$2') : cmd))
-        .map(cmd => cmd.replace(/^node\s+/, ''));
+        .map(cmd => cmd.replace(/^["']?node["']?\s+/, ''));
     },
     [
       claudeCliPath,
@@ -1515,6 +1579,20 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                 </div>
               </div>
             )}
+
+            <div className="flex justify-end pt-4">
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                  providerAccessPlan[activeProvider] === 'subscription'
+                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-200'
+                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200'
+                }`}
+              >
+                {providerAccessPlan[activeProvider] === 'subscription'
+                  ? 'Subscription Required'
+                  : 'Free'}
+              </span>
+            </div>
           </div>
         </div>
       </DetailSectionCard>

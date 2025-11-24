@@ -1743,6 +1743,10 @@ export class SessionOrchestratorService {
       PYTHONUNBUFFERED: '1',
       NODE_NO_READLINE: '1',
     };
+    const logDir = PathManager.getDesktopLogDirectory();
+    if (logDir) {
+      base.AGLIT_DESKTOP_LOG_DIR = logDir;
+    }
 
     if (!base.TERM) {
       base.TERM = 'dumb';

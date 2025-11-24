@@ -1226,17 +1226,15 @@ const snapshotToLiveStreamEntry = (
     Boolean(metadataStreamSubtype && metadataStreamSubtype.toLowerCase().includes('terminal'));
 
   const rawStreamId = typeof snapshot.streamId === 'string' ? snapshot.streamId : '';
-  const normalizedToolName =
-    typeof snapshot.toolName === 'string' ? snapshot.toolName.toLowerCase() : '';
+  const normalizedStreamType =
+    typeof snapshot.streamType === 'string' ? snapshot.streamType.toLowerCase() : '';
   const streamIdSegments = rawStreamId.toLowerCase().split(':').filter(Boolean);
   const streamIdIndicatesTerminal = streamIdSegments.some(
     segment =>
       segment === 'terminal' || segment.startsWith('terminal_') || segment.startsWith('terminal-')
   );
   const looksTerminal =
-    normalizedToolName.includes('terminal') ||
-    streamIdIndicatesTerminal ||
-    metadataIndicatesTerminal;
+    normalizedStreamType === 'terminal' || streamIdIndicatesTerminal || metadataIndicatesTerminal;
   let normalizedStreamId = rawStreamId;
 
   let terminalMetadata: Record<string, unknown> | null = null;

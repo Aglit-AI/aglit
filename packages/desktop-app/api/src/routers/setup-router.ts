@@ -1116,6 +1116,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
 
   const launchProviderLoginHandler = async (req: Request, res: Response) => {
     try {
+      const activeTerminalService = getTerminalServiceOrRespond(res);
+      if (!activeTerminalService) {
+        return;
+      }
+
       const providerId = normalizeProviderId(req.params.providerId);
       if (!providerId) {
         res.status(400).json({ success: false, error: 'Invalid provider id' });
@@ -1203,15 +1208,17 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       // Don't pass the command - let it start an interactive shell
       // Then we'll write the command to the terminal
       const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
-        terminalService,
+        terminalService: activeTerminalService,
         workingDirectory: os.homedir(),
         environment: environmentVars,
       });
 
       // Write the command to the terminal after a brief delay
       setTimeout(() => {
-        if (terminalService) {
-          terminalService.writeToTerminal(terminalId, `${command}\n`);
+        try {
+          activeTerminalService.writeToTerminal(terminalId, `${command}\n`);
+        } catch (writeError) {
+          console.warn('⚠️ [Setup] Failed to send provider login command to terminal:', writeError);
         }
       }, 500);
 

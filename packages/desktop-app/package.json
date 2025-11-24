@@ -9,7 +9,7 @@
   "scripts": {
     "install:sharp": "node scripts/install-sharp.js",
     "preinstall": "node ../../scripts/ensure-pnpm.js",
-    "predev": "pnpm run rebuild && pnpm run install:electron && node scripts/fix-node-pty-debug.js && node scripts/build-mcp-stdio-server.js && pnpm run sync:runtime-scripts",
+    "predev": "node ../../scripts/install-node-runtime.js && node ../../scripts/install-mcp-server.js && pnpm run rebuild && pnpm run install:electron && node scripts/fix-node-pty-debug.js && node scripts/build-mcp-stdio-server.js && pnpm run sync:runtime-scripts",
     "dev": "pnpm run rebuild && pnpm run install:electron && AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist AGLIT_DISABLE_DIST_CACHE=1 concurrently -k \"pnpm run dev:electron\" \"wait-on tcp:49117 && pnpm run dev:web\" \"pnpm run dev:interfaces\" \"pnpm run dev:public-chat\" \"pnpm run type-check:watch\"",
     "dev:public-chat": "vite build --mode development --watch --emptyOutDir=false",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",

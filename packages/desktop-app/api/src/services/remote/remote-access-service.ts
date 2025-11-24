@@ -374,7 +374,7 @@ export class RemoteAccessService extends EventEmitter {
   // When the app runs inside a VM, the host switches to "thin proxy" mode and turns
   // worker mode off so only the VM advertises remote access endpoints.
   private workerModeEnabled = true;
-  private remoteGatewayReady = true;
+  private remoteGatewayReady = false;
 
   private async getPrimaryUserId(): Promise<string | null> {
     // Prefer the actively authenticated OAuth user so Cloudflare registrations line up
@@ -4042,6 +4042,13 @@ export class RemoteAccessService extends EventEmitter {
         // Test if PID still exists (throws if dead)
         process.kill(existing.process.pid, 0);
 
+        if (!this.remoteGatewayReady) {
+          verboseLog(
+            `⏳ [Tunnel] Gateway initializing; trusting existing tunnel ${existing.info.url}`
+          );
+          return existing.info.url;
+        }
+
         // PID exists, but also check if tunnel URL is reachable
         const isReachable = await this.checkTunnelReachability(existing.info.url, agentId);
         if (isReachable) {
@@ -4143,6 +4150,8 @@ export class RemoteAccessService extends EventEmitter {
         localPort: agentPort,
         metadata: { purpose: 'agent' },
       });
+      // Allow the tunnel process to outlive the Electron parent so Anywhere Access keeps working.
+      tunnelProcess.unref();
 
       // Track newly created tunnel to prevent premature cleanup
       if (tunnelProcess.pid) {
@@ -4347,6 +4356,11 @@ export class RemoteAccessService extends EventEmitter {
     try {
       console.log(`🔍 [Monitor] Starting tunnel monitoring for ${agentId}`);
 
+      if (!this.remoteGatewayReady) {
+        console.log(`⏳ [Monitor] Remote gateway not ready; deferring tunnel check for ${agentId}`);
+        return;
+      }
+
       // Check if this agent requires a dedicated tunnel (MCP/public chat)
       const mapping = await this.getRemoteAccessMapping(agentId);
       const needsDedicatedTunnel = mapping && this.requiresDedicatedAgentTunnel(mapping);
@@ -4425,16 +4439,22 @@ export class RemoteAccessService extends EventEmitter {
       } else if (!tunnelEntry.process?.pid || tunnelEntry.process.pid === 0) {
         // pid 0 means placeholder entry from heartbeat, check if actual tunnel exists
         if (mapping.tunnelUrl) {
-          const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
-          if (!isReachable) {
+          if (!this.remoteGatewayReady) {
             verboseLog(
-              `🔍 [Monitor] Placeholder tunnel entry exists but tunnel ${mapping.tunnelUrl} unreachable, creating new one`
+              `⏳ [Monitor] Gateway initializing; deferring health check for ${mapping.tunnelUrl}`
             );
-            needsNewTunnel = true;
           } else {
-            verboseLog(
-              `🔍 [Monitor] Placeholder tunnel entry exists and tunnel ${mapping.tunnelUrl} is reachable, skipping creation`
-            );
+            const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
+            if (!isReachable) {
+              verboseLog(
+                `🔍 [Monitor] Placeholder tunnel entry exists but tunnel ${mapping.tunnelUrl} unreachable, creating new one`
+              );
+              needsNewTunnel = true;
+            } else {
+              verboseLog(
+                `🔍 [Monitor] Placeholder tunnel entry exists and tunnel ${mapping.tunnelUrl} is reachable, skipping creation`
+              );
+            }
           }
         } else {
           verboseLog(`🔍 [Monitor] No tunnel URL for agent ${agentId}, creating new one`);
@@ -4446,12 +4466,18 @@ export class RemoteAccessService extends EventEmitter {
           process.kill(tunnelEntry.process.pid, 0);
           // Process is alive, check if tunnel URL responds (NXDOMAIN check)
           if (mapping.tunnelUrl) {
-            const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
-            if (!isReachable) {
+            if (!this.remoteGatewayReady) {
               verboseLog(
-                `🔍 [Monitor] Tunnel ${mapping.tunnelUrl} returns NXDOMAIN, creating new tunnel`
+                `⏳ [Monitor] Gateway initializing; skipping reachability check for ${mapping.tunnelUrl}`
               );
-              needsNewTunnel = true;
+            } else {
+              const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
+              if (!isReachable) {
+                verboseLog(
+                  `🔍 [Monitor] Tunnel ${mapping.tunnelUrl} returns NXDOMAIN, creating new tunnel`
+                );
+                needsNewTunnel = true;
+              }
             }
           }
         } catch (error) {
@@ -4730,10 +4756,17 @@ export class RemoteAccessService extends EventEmitter {
       }
     }
 
-    const reachable = await this.checkTunnelReachability(
-      storedState.tunnelUrl,
-      USER_REMOTE_ACCESS_AGENT_ID
-    );
+    let reachable = true;
+    if (!this.remoteGatewayReady) {
+      verboseLog(
+        `⏳ [UserRemoteAccess] Gateway initializing; trusting stored tunnel ${storedState.tunnelUrl}`
+      );
+    } else {
+      reachable = await this.checkTunnelReachability(
+        storedState.tunnelUrl,
+        USER_REMOTE_ACCESS_AGENT_ID
+      );
+    }
 
     if (!reachable) {
       if (storedState.pid) {
@@ -4802,6 +4835,13 @@ export class RemoteAccessService extends EventEmitter {
           );
           await this.cleanupUserRemoteAccessTunnel();
         } else {
+          if (!this.remoteGatewayReady) {
+            verboseLog(
+              `⏳ [RemoteAccess] Gateway initializing; trusting existing tunnel ${currentEntry.info.url}`
+            );
+            return currentEntry.info;
+          }
+
           const reachable = await this.checkTunnelReachability(
             currentEntry.info.url,
             USER_REMOTE_ACCESS_AGENT_ID
@@ -4861,6 +4901,8 @@ export class RemoteAccessService extends EventEmitter {
         localPort,
         metadata: { purpose: 'user-remote-access', userId: normalizedUserId ?? undefined },
       });
+      // Detach so the tunnel keeps running even if the desktop process exits.
+      tunnelProcess.unref();
 
       if (tunnelProcess.pid) {
         this.recentlyCreatedTunnels.set(tunnelProcess.pid, {
@@ -5072,6 +5114,11 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessMonitorRunning = true;
 
     try {
+      if (!this.remoteGatewayReady) {
+        verboseLog('[UserRemoteAccess] Remote gateway not ready; skipping heartbeat run');
+        return;
+      }
+
       let tunnelEntry = this.userRemoteAccessTunnel;
       let tunnelUrl = tunnelEntry?.info.url;
       let needsNewTunnel = false;

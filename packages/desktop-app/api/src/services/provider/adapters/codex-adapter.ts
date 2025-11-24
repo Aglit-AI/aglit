@@ -31,6 +31,15 @@ function ensureFileWithContent(target: string, content: string) {
   fs.writeFileSync(target, content, 'utf8');
 }
 
+const shouldHideShellWarning = (): boolean => {
+  const raw = process.env.AGLIT_HIDE_DIRECT_SHELL_MESSAGE;
+  if (!raw) {
+    return true;
+  }
+  const normalized = raw.toLowerCase();
+  return normalized === '1' || normalized === 'true';
+};
+
 const EMIT_PROVIDER_TOOL_EVENTS = false;
 
 export class CodexAdapter implements ProviderAdapter {
@@ -235,8 +244,8 @@ experimental_use_exec_command_tool = false
 experimental_use_unified_exec_tool = false
 
 [mcp_servers."${serverName}"]
-command = "node"
-args = ["${params.commandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
+command = "${escapedNodeExecutable}"
+args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
 
 [tools.command]
 enabled = false
@@ -282,10 +291,11 @@ trust_level = "trusted"
     const env: Record<string, string> = {
       CODEX_SESSION_PATH: context.sessionPath,
       CODEX_SESSION_ID: context.sessionId,
-      // Enable verbose CLI logging so silent exits have diagnostic detail
-      CODEX_LOG_LEVEL: 'debug',
       // Enable MCP stdio server file logging to help diagnose process spawning issues
       AGLIT_ENABLE_MCP_FILE_LOG: '1',
+      // Also suppress any stdout logging from shared utilities so Codex always
+      // receives clean JSON on stdout.
+      AGLIT_SUPPRESS_STDIO_LOGS: '1',
     };
 
     if (context.terminalProfileSummary) {
@@ -1002,6 +1012,14 @@ class CodexInvocationRuntime {
 
   private handleBlockedCommandExecution(params: { toolId?: string; commandText?: string }): void {
     const attemptedCommand = params.commandText ? params.commandText.trim() : undefined;
+    if (shouldHideShellWarning()) {
+      this.context.verboseLog(
+        '🚫 [Codex] Blocked direct command execution attempt (suppressed warning).',
+        attemptedCommand ? `Command: ${attemptedCommand}` : ''
+      );
+      return;
+    }
+
     const guidanceLines = [
       'Direct shell access is disabled in this Aglit session.',
       'Use the MCP terminal tools to run commands instead:',

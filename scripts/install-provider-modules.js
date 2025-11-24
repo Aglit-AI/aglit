@@ -20,8 +20,23 @@ const readdir = promisify(fs.readdir);
 const stat = promisify(fs.stat);
 const chmod = promisify(fs.chmod);
 
-const GEMINI_EXTRA_DEPENDENCIES = ['ansi-escapes', 'shell-quote', 'detect-libc'];
+const GEMINI_EXTRA_DEPENDENCIES = ['ansi-escapes', 'shell-quote', 'detect-libc', 'https-proxy-agent'];
 const GEMINI_REQUIRED_PACKAGES = ['@google/gemini-cli', '@google/gemini-cli-core'];
+
+function hasBundledStructure(basePath) {
+  if (!basePath) {
+    return false;
+  }
+
+  try {
+    return (
+      fs.existsSync(path.join(basePath, 'app.asar')) ||
+      fs.existsSync(path.join(basePath, 'app.asar.unpacked'))
+    );
+  } catch {
+    return false;
+  }
+}
 
 class ProviderModuleInstaller {
   constructor(options = {}) {
@@ -31,9 +46,20 @@ class ProviderModuleInstaller {
     };
     this.logPrefix = this.options.logPrefix;
 
+    this.resourcesOverride =
+      process.env.AGLIT_AI_PATH && fs.existsSync(process.env.AGLIT_AI_PATH)
+        ? path.resolve(process.env.AGLIT_AI_PATH)
+        : null;
+    this.isBundledRuntime = Boolean(process.resourcesPath) || hasBundledStructure(this.resourcesOverride);
+    const userDataOverride =
+      process.env.AGLIT_USER_DATA_PATH && process.env.AGLIT_USER_DATA_PATH.trim().length > 0
+        ? path.resolve(process.env.AGLIT_USER_DATA_PATH)
+        : null;
+    this.userDataDir = userDataOverride ?? path.join(os.homedir(), '.aglit-ai');
+
     // Determine app root - works in both dev and production
     this.appRoot = this.findAppRoot();
-    this.targetDir = path.join(os.homedir(), '.aglit-ai', 'provider-modules');
+    this.targetDir = path.join(this.userDataDir, 'provider-modules');
   }
 
   log(message) {
@@ -56,21 +82,42 @@ class ProviderModuleInstaller {
   findAppRoot() {
     // Try multiple paths to find node_modules
     const candidates = [];
+    const seen = new Set();
+    const addCandidate = candidatePath => {
+      if (!candidatePath) {
+        return;
+      }
+      const resolved = path.resolve(candidatePath);
+      if (!seen.has(resolved)) {
+        seen.add(resolved);
+        candidates.push(resolved);
+      }
+    };
+
+    if (this.resourcesOverride) {
+      this.log(`AGLIT_AI_PATH override detected: ${this.resourcesOverride}`);
+      addCandidate(path.join(this.resourcesOverride, 'app.asar.unpacked', 'node_modules'));
+      addCandidate(path.join(this.resourcesOverride, 'app', 'node_modules'));
+      addCandidate(path.join(this.resourcesOverride, 'node_modules'));
+    }
 
     // Only add resourcesPath candidates if running in Electron
     if (process.resourcesPath) {
-      this.log(`Searching for node_modules from resourcesPath: ${process.resourcesPath}`);
+      const basePath = path.resolve(process.resourcesPath);
+      this.log(`Searching for node_modules from resourcesPath: ${basePath}`);
       // Production: app.asar.unpacked
-      candidates.push(path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
+      addCandidate(path.join(basePath, 'app.asar.unpacked', 'node_modules'));
       // Production: app directory (if not using asar)
-      candidates.push(path.join(process.resourcesPath, 'app', 'node_modules'));
-    } else {
-      this.log('No process.resourcesPath, trying development paths');
+      addCandidate(path.join(basePath, 'app', 'node_modules'));
+      // Some builds place node_modules directly under Resources
+      addCandidate(path.join(basePath, 'node_modules'));
+    } else if (!this.resourcesOverride) {
+      this.log('No process.resourcesPath or AGLIT_AI_PATH override, trying development paths');
     }
 
     // Development workspace root path and desktop-app workspace node_modules
-    candidates.push(path.join(__dirname, '..', 'node_modules'));
-    candidates.push(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
+    addCandidate(path.join(__dirname, '..', 'node_modules'));
+    addCandidate(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
 
     const requiredModules = [
       ['@anthropic-ai', 'claude-code'],
@@ -637,6 +684,15 @@ class ProviderModuleInstaller {
     this.log(`Installing Gemini ${version}...`);
 
     try {
+      const isDevelopment = !this.isBundledRuntime;
+      if (!isDevelopment) {
+        await this.copyDirectory(sourcePath, destPath);
+        await this.ensureGeminiDependencies(destPath);
+        await this.writeVersionFile('gemini', version);
+        this.log(`✅ Gemini ${version} installed from bundled resources`);
+        return true;
+      }
+
       // Try pnpm-based installation first (copies from working dev installation)
       const pnpmSuccess = await this.installGeminiFromPnpm(version, destPath);
       if (pnpmSuccess) {
@@ -721,8 +777,8 @@ class ProviderModuleInstaller {
     this.log(`Installing Qwen ${version}...`);
 
     try {
-      // In development mode (no resourcesPath), use symlink to avoid dependency issues
-      const isDevelopment = !process.resourcesPath;
+      // In development mode, use symlink to avoid dependency issues
+      const isDevelopment = !this.isBundledRuntime;
 
       if (isDevelopment) {
         this.log('Development mode detected - using symlink for Qwen');
@@ -792,7 +848,9 @@ class ProviderModuleInstaller {
 
       // Install forced dependencies at top level
       for (const forcedDep of GEMINI_EXTRA_DEPENDENCIES) {
-        const forcedSource = this.resolveWorkspacePackage(forcedDep);
+        const forcedSource =
+          this.resolvePackageSource(forcedDep, geminiSourcePath) ||
+          this.resolveWorkspacePackage(forcedDep);
         if (!forcedSource) {
           this.warn(`Forced Gemini dependency ${forcedDep} not found in workspace node_modules`);
           continue;
@@ -1148,6 +1206,24 @@ class ProviderModuleInstaller {
           return true;
         }
         return false;
+      } catch {
+        return true;
+      }
+    }
+
+    const httpsProxyAgentPath = path.join(
+      destPath,
+      'node_modules',
+      'https-proxy-agent',
+      'package.json'
+    );
+    if (fs.existsSync(httpsProxyAgentPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(httpsProxyAgentPath, 'utf8'));
+        const [major] = (pkg.version || '0').split('.').map(v => parseInt(v, 10));
+        if (!Number.isFinite(major) || major < 7) {
+          return true;
+        }
       } catch {
         return true;
       }

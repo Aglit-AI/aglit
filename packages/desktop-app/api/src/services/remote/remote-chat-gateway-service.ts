@@ -141,7 +141,17 @@ export class RemoteChatGatewayService {
       `🚀 [RemoteChatGateway] Starting proxy on port ${this.publicPort} (target ${this.targetPort})`
     );
 
-    const nodeExecutable = PathManager.getNodeExecutablePath();
+    let nodeExecutable: string;
+    try {
+      nodeExecutable = PathManager.getNodeExecutablePath();
+    } catch (error) {
+      console.error(
+        '❌ [RemoteChatGateway] Failed to resolve Node runtime for proxy:',
+        error instanceof Error ? error.message : error
+      );
+      return;
+    }
+
     const childEnv = {
       ...process.env,
       REMOTE_TUNNEL_PUBLIC_PORT: String(this.publicPort),

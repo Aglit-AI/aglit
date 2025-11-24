@@ -47,7 +47,21 @@ class NodeRuntimeInstaller {
       candidates.push(
         path.join(process.resourcesPath, 'runtime', executableName),
         path.join(process.resourcesPath, 'app.asar.unpacked', 'runtime', executableName),
-        path.join(process.resourcesPath, '..', 'app.asar.unpacked', 'runtime', executableName)
+        path.join(process.resourcesPath, '..', 'app.asar.unpacked', 'runtime', executableName),
+        path.join(
+          process.resourcesPath,
+          'app.asar.unpacked',
+          'dist-electron',
+          'runtime',
+          executableName
+        ),
+        path.join(
+          process.resourcesPath,
+          'app',
+          'dist-electron',
+          'runtime',
+          executableName
+        )
       );
     } else {
       this.log('No process.resourcesPath available, trying development paths');

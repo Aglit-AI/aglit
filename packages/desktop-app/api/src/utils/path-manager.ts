@@ -156,6 +156,24 @@ export class PathManager {
     return basePath;
   }
 
+  static getDesktopLogDirectory(): string {
+    const override = process.env.AGLIT_DESKTOP_LOG_DIR;
+    if (override && override.trim().length > 0) {
+      return path.resolve(override);
+    }
+
+    if (process.platform === 'darwin') {
+      return path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
+    }
+
+    if (process.platform === 'win32') {
+      const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+      return path.join(localAppData, '@aglit-ai', 'desktop-app', 'logs');
+    }
+
+    return path.join(this.getUserDataPath(), 'logs');
+  }
+
   static normalizeSelfAutomationAppId(value?: string | null): string {
     const raw = (value ?? '').trim().toLowerCase();
     if (!raw) {
@@ -210,18 +228,31 @@ export class PathManager {
         candidates.push(normalized);
       }
     };
+
+    // Prefer user runtime copies first
+    const userDataRuntimeDir = path.join(this.getUserDataPath(), 'runtime');
+    const userCandidates = [
+      path.join(
+        userDataRuntimeDir,
+        'dist-electron',
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(userDataRuntimeDir, 'mcp-stdio-server.js'),
+    ];
+    userCandidates.forEach(candidate => pushCandidate(candidate));
+
     const appInstallationPath = this.getAppInstallationPath();
     if (appInstallationPath) {
-      pushCandidate(
+      [
         path.join(
           appInstallationPath,
           'dist-electron',
           'desktop-app',
           'standalone',
           'mcp-stdio-server.js'
-        )
-      );
-      pushCandidate(
+        ),
         path.join(
           appInstallationPath,
           'app.asar.unpacked',
@@ -229,25 +260,36 @@ export class PathManager {
           'desktop-app',
           'standalone',
           'mcp-stdio-server.js'
-        )
-      );
+        ),
+      ].forEach(candidate => pushCandidate(candidate));
     }
 
-    const bundledCandidates = this.getBundledResourceCandidates([
-      ['dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
-    ]);
-    bundledCandidates.forEach(candidate => pushCandidate(candidate));
+    const runtimeDir = path.join(this.getUserDataPath(), 'runtime');
+    const preferredPath = path.join(
+      runtimeDir,
+      'dist-electron',
+      'desktop-app',
+      'standalone',
+      'mcp-stdio-server.js'
+    );
+    if (fs.existsSync(preferredPath)) {
+      return path.resolve(preferredPath);
+    }
 
-    // No longer checking ~/.aglit-ai/runtime - everything runs from asar
-
-    for (const candidatePath of candidates) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
+    if (!process.resourcesPath) {
+      const devCandidates = this.getBundledResourceCandidates([
+        ['dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
+      ]);
+      for (const candidate of devCandidates) {
+        if (fs.existsSync(candidate)) {
+          return path.resolve(candidate);
+        }
       }
     }
 
     throw new Error(
-      `MCP standalone server not found.\n` + `Paths checked:\n${candidates.join('\n')}`
+      `MCP standalone server not found at ${preferredPath}.\n` +
+        `Launch the desktop app to reinstall the runtime (removing ~/.aglit-ai/runtime will force it).`
     );
   }
 
@@ -258,35 +300,34 @@ export class PathManager {
 
   static getNodeExecutablePath(): string {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-    const candidateSet = new Set<string>();
-    const pushCandidate = (value: string | null | undefined) => {
-      if (!value) {
-        return;
-      }
-      const resolved = path.resolve(value);
-      if (!candidateSet.has(resolved)) {
-        candidateSet.add(resolved);
-      }
-    };
+    const override = process.env.AGLIT_NODE_RUNTIME_PATH;
+    const candidates: string[] = [];
 
-    // Prefer the bundled Node runtime that ships with the desktop app
+    if (override) {
+      candidates.push(path.resolve(override));
+    }
+
+    const userRuntimePath = path.join(this.getUserDataPath(), 'runtime', executableName);
+    candidates.push(userRuntimePath);
+
     const bundledCandidates = this.getBundledResourceCandidates([
       ['dist-electron', 'runtime', executableName],
+      ['runtime', executableName],
     ]);
-    bundledCandidates.forEach(candidate => pushCandidate(candidate));
+    candidates.push(...bundledCandidates);
 
-    for (const candidatePath of candidateSet) {
-      verboseLog(`[PathManager] Checking for bundled Node at: ${candidatePath}`);
-      if (fs.existsSync(candidatePath) && isUsableNodeBinary(candidatePath)) {
-        verboseLog(`[PathManager] ✅ Using bundled Node runtime: ${candidatePath}`);
-        return candidatePath;
+    for (const candidate of candidates) {
+      if (isUsableNodeBinary(candidate)) {
+        verboseLog(`[PathManager] Using Node runtime from ${candidate}`);
+        return candidate;
       }
     }
 
-    // Fallback to Electron's Node runtime
-    const electronPath = process.execPath;
-    verboseLog(`[PathManager] ⚠️ Falling back to Electron's Node runtime: ${electronPath}`);
-    return electronPath;
+    throw new Error(
+      `Bundled Node runtime not found. Paths checked:\n${candidates.join(
+        '\n'
+      )}\nLaunch the desktop app to reinstall the runtime (removing ~/.aglit-ai/runtime will force it).`
+    );
   }
 
   static getClaudeCliPath(): string {
@@ -340,9 +381,14 @@ export class PathManager {
 
   static createEnvironmentWithPath(): Record<string, string> {
     const appPath = this.getAppInstallationPath();
-    return {
+    const env: Record<string, string> = {
       AGLIT_AI_PATH: appPath,
     };
+    const logDir = this.getDesktopLogDirectory();
+    if (logDir) {
+      env.AGLIT_DESKTOP_LOG_DIR = logDir;
+    }
+    return env;
   }
 
   static getRemoteTunnelProxyPath(): string {
@@ -423,7 +469,7 @@ export class PathManager {
       if (Array.isArray(relative)) {
         return relative;
       }
-      return relative.split(/[\\/]+/).filter(segment => segment.length > 0);
+      return relative.split(/[\/]+/).filter(segment => segment.length > 0);
     });
 
     const candidates = new Set<string>();

@@ -625,6 +625,70 @@ export class GeminiAdapter implements ProviderAdapter {
     return merged;
   }
 
+  private isAglitManagedServer(name: unknown): name is string {
+    return typeof name === 'string' && name.startsWith('aglit-');
+  }
+
+  private pruneAglitServersInPlace(
+    servers: Record<string, any> | undefined,
+    serverNameToKeep: string
+  ): number {
+    if (!servers || typeof servers !== 'object') {
+      return 0;
+    }
+
+    let removed = 0;
+    for (const key of Object.keys(servers)) {
+      if (this.isAglitManagedServer(key) && key !== serverNameToKeep) {
+        delete servers[key];
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  private cleanupOldAglitMcpServers(
+    projectEntry: any,
+    serverName: string,
+    projectPath: string
+  ): void {
+    if (!projectEntry || typeof projectEntry !== 'object') {
+      return;
+    }
+
+    if (!projectEntry.mcpServers || typeof projectEntry.mcpServers !== 'object') {
+      projectEntry.mcpServers = {};
+    }
+
+    let removed = this.pruneAglitServersInPlace(projectEntry.mcpServers, serverName);
+
+    const cleanupArray = (key: string) => {
+      const data = projectEntry[key];
+      if (!Array.isArray(data)) {
+        return 0;
+      }
+      const filtered = data.filter(
+        (entry: unknown) => !this.isAglitManagedServer(entry) || entry === serverName
+      );
+      if (filtered.length !== data.length) {
+        projectEntry[key] = filtered;
+        return data.length - filtered.length;
+      }
+      return 0;
+    };
+
+    removed += cleanupArray('enabledMcpServers');
+    removed += cleanupArray('enabledMcpjsonServers');
+    removed += cleanupArray('disabledMcpServers');
+    removed += cleanupArray('disabledMcpjsonServers');
+
+    if (removed > 0) {
+      console.log(
+        `[GeminiAdapter] Removed ${removed} stale Aglit MCP server entries from ${projectPath}`
+      );
+    }
+  }
+
   buildConfig(params: ConfigParams): object {
     const serverName = this.generateServerName(params.agentId, params.env);
     const configDir = this.resolveHostConfigDir(params.env?.GEMINI_CONFIG_DIR);
@@ -642,6 +706,8 @@ export class GeminiAdapter implements ProviderAdapter {
     };
 
     const env = this.buildServerEnvironment(params.projectPath, params.env);
+
+    this.cleanupOldAglitMcpServers(projectEntry, serverName, params.projectPath);
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
     projectEntry.mcpServers = projectEntry.mcpServers ?? {};
@@ -774,7 +840,16 @@ export class GeminiAdapter implements ProviderAdapter {
         env,
       };
 
-      const existingServers: Record<string, any> = settings.mcpServers ?? {};
+      const existingServers: Record<string, any> =
+        settings.mcpServers && typeof settings.mcpServers === 'object'
+          ? { ...settings.mcpServers }
+          : {};
+      const removedOldServers = this.pruneAglitServersInPlace(existingServers, serverName);
+      if (removedOldServers > 0) {
+        console.log(
+          `[GeminiAdapter] Pruned ${removedOldServers} stale Aglit MCP servers from settings.json`
+        );
+      }
       const previous = existingServers[serverName];
       const nextServers = {
         ...existingServers,
@@ -783,7 +858,7 @@ export class GeminiAdapter implements ProviderAdapter {
 
       const prevSerialized = previous ? JSON.stringify(previous) : null;
       const nextSerialized = JSON.stringify(serverConfig);
-      const serversChanged = prevSerialized !== nextSerialized;
+      const serversChanged = removedOldServers > 0 || prevSerialized !== nextSerialized;
 
       let settingsUpdated = false;
       if (serversChanged) {
