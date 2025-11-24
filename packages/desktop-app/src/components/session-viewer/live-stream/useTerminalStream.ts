@@ -317,52 +317,53 @@ export function useTerminalStream({
     return numericCandidates.length > 0 ? Math.max(...numericCandidates) : undefined;
   }, [metadataRecord, liveStreamEntry]);
 
-  const [content, setContent] = useState<string>(
-    shouldPrefetchBacklogAsset ? '' : (initialContent ?? '')
-  );
+  const initialSeed = initialContent ?? '';
+  const [content, setContent] = useState<string>(initialSeed);
+  const contentRef = useRef(content);
+  useEffect(() => {
+    contentRef.current = content;
+  }, [content]);
   const [status, setStatus] = useState<TerminalStreamStatus>('running');
   const [lastChunk, setLastChunk] = useState<string | null>(null);
   const [lastChunkRevision, setLastChunkRevision] = useState(0);
   const lastSequenceRef = useRef<number>(0);
   const historyHydratedRef = useRef(false);
   const hasRealtimeUpdatesRef = useRef(false);
-  const latestInitialContentRef = useRef(shouldPrefetchBacklogAsset ? '' : (initialContent ?? ''));
-  const lastAppliedContentRef = useRef(shouldPrefetchBacklogAsset ? '' : (initialContent ?? ''));
+  const latestInitialContentRef = useRef(initialSeed);
+  const lastAppliedContentRef = useRef(initialSeed);
 
-  useEffect(() => {
-    if (shouldPrefetchBacklogAsset) {
-      latestInitialContentRef.current = '';
-      if (!hasRealtimeUpdatesRef.current && !historyHydratedRef.current) {
-        lastAppliedContentRef.current = '';
-        setContent('');
-      }
+  const applyContentUpdate = useCallback((nextValue: string, options?: { force?: boolean }) => {
+    if (!options?.force && contentRef.current === nextValue) {
       return;
     }
-    latestInitialContentRef.current = initialContent ?? '';
+    lastAppliedContentRef.current = nextValue;
+    latestInitialContentRef.current = nextValue;
+    setContent(nextValue);
+  }, []);
+
+  useEffect(() => {
+    const nextSeed = initialContent ?? '';
+    latestInitialContentRef.current = nextSeed;
     if (hasRealtimeUpdatesRef.current || historyHydratedRef.current) {
       return;
     }
-    setContent(prev => {
-      const next = latestInitialContentRef.current;
-      if (prev === next) {
-        return prev;
-      }
-      lastAppliedContentRef.current = next;
-      return next;
-    });
-  }, [initialContent, shouldPrefetchBacklogAsset]);
+    if (lastAppliedContentRef.current === nextSeed) {
+      return;
+    }
+    lastAppliedContentRef.current = nextSeed;
+    applyContentUpdate(nextSeed, { force: true });
+  }, [initialContent, applyContentUpdate]);
 
   const resetStreamState = useCallback(() => {
     const seedContent = latestInitialContentRef.current;
     hasRealtimeUpdatesRef.current = false;
     historyHydratedRef.current = false;
     lastSequenceRef.current = 0;
-    setContent(seedContent);
-    lastAppliedContentRef.current = seedContent;
+    applyContentUpdate(seedContent, { force: true });
     setStatus('running');
     setLastChunk(null);
     setLastChunkRevision(0);
-  }, []);
+  }, [applyContentUpdate]);
 
   useEffect(() => {
     resetStreamState();
@@ -401,8 +402,7 @@ export function useTerminalStream({
         }
         historyHydratedRef.current = true;
         hasRealtimeUpdatesRef.current = false;
-        setContent(text);
-        lastAppliedContentRef.current = text;
+        applyContentUpdate(text, { force: true });
         if (typeof backlogSequenceHint === 'number' && Number.isFinite(backlogSequenceHint)) {
           lastSequenceRef.current = backlogSequenceHint;
         }
@@ -440,11 +440,18 @@ export function useTerminalStream({
         typeof liveStreamEntry.media.text === 'string'
       ) {
         const accumulatedText = liveStreamEntry.media.text;
-        // Only update if the text has actually changed
-        if (accumulatedText && accumulatedText !== lastAppliedContentRef.current) {
-          setContent(accumulatedText);
-          lastAppliedContentRef.current = accumulatedText;
+        // Update if the text has changed OR if we haven't hydrated yet and there's content
+        // This ensures terminal state shows immediately when loading a session from mobile
+        if (
+          accumulatedText &&
+          (accumulatedText !== lastAppliedContentRef.current ||
+            (!hasRealtimeUpdatesRef.current &&
+              !historyHydratedRef.current &&
+              accumulatedText.length > 0))
+        ) {
+          applyContentUpdate(accumulatedText, { force: true });
           hasRealtimeUpdatesRef.current = true;
+          historyHydratedRef.current = true;
         }
       }
     } else {
@@ -456,11 +463,10 @@ export function useTerminalStream({
         !hasRealtimeUpdatesRef.current &&
         !historyHydratedRef.current
       ) {
-        setContent(fallbackContent);
-        lastAppliedContentRef.current = fallbackContent;
+        applyContentUpdate(fallbackContent, { force: true });
       }
     }
-  }, [enabled, liveStreamEntry, sessionId, streamId]);
+  }, [enabled, liveStreamEntry, sessionId, streamId, applyContentUpdate]);
 
   useEffect(() => {
     if (!enabled) {
@@ -589,6 +595,12 @@ export function useTerminalStream({
       return;
     }
 
+    // Skip history fetch if we already have content from the live stream store
+    // This prevents overwriting the store content with potentially stale history
+    if (hasRealtimeUpdatesRef.current || historyHydratedRef.current) {
+      return;
+    }
+
     let cancelled = false;
 
     void apiClient
@@ -625,8 +637,7 @@ export function useTerminalStream({
           if (record.rawContentEncoding === 'base64' && typeof record.rawContent === 'string') {
             hydratedContent = decodeBase64TerminalHistory(record.rawContent) ?? hydratedContent;
           }
-          setContent(hydratedContent);
-          lastAppliedContentRef.current = hydratedContent;
+          applyContentUpdate(hydratedContent, { force: true });
           if (typeof record.sequence === 'number' && Number.isFinite(record.sequence)) {
             lastSequenceRef.current = record.sequence;
             commandHistorySequenceRef.current = record.sequence;
@@ -644,7 +655,14 @@ export function useTerminalStream({
     return () => {
       cancelled = true;
     };
-  }, [apiClient, enabled, resolvedAgentId, resolvedTerminalSessionId, sessionId]);
+  }, [
+    apiClient,
+    enabled,
+    resolvedAgentId,
+    resolvedTerminalSessionId,
+    sessionId,
+    applyContentUpdate,
+  ]);
 
   const sendInput = useCallback(
     (data: string) => {
