@@ -150,9 +150,18 @@ export class BrowserViewTool extends BaseBrowserTool {
 
       sessionId = session.sessionId;
 
-      // Capture screenshot
-      console.log(`📸 [BrowserView] Capturing screenshot for session: ${sessionId}`);
-      const screenshotPath = await this.browserService.captureScreenshot(sessionId);
+      // Try to get the latest live stream frame first (much faster than capturing a new screenshot)
+      let screenshotPath = await this.browserService.getLatestLiveStreamFrame(sessionId);
+
+      if (screenshotPath) {
+        console.log(`📸 [BrowserView] Using latest live stream frame for session: ${sessionId}`);
+      } else {
+        // Fall back to capturing a new screenshot if no live stream frame is available
+        console.log(
+          `📸 [BrowserView] No live stream frame available, capturing screenshot for session: ${sessionId}`
+        );
+        screenshotPath = await this.browserService.captureScreenshot(sessionId);
+      }
 
       if (!screenshotPath) {
         const result: CallToolResult = {

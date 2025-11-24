@@ -1062,7 +1062,6 @@ export class SessionOrchestratorService {
 
     const invocationEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
-      AGLIT_MCP_USE_LOCAL_SERVICES: '1', // Prefer local MCP services within the desktop app sandbox
     };
 
     const appNodeModules = path.join(appPath, 'node_modules');
@@ -1163,9 +1162,7 @@ export class SessionOrchestratorService {
 
     adapter.prepareSession(agentId, sessionId, sessionPath, cwd);
 
-    const configEnv: Record<string, string> = {
-      AGLIT_MCP_USE_LOCAL_SERVICES: '1', // Prefer local MCP services within the desktop app sandbox
-    };
+    const configEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(providerEnv)) {
       if (typeof value === 'string') {
         configEnv[key] = value;

@@ -132,7 +132,6 @@ export interface BrowserSession {
     mimeType: string;
     capturedAt: number;
   };
-  captureLoggingEnabled?: boolean;
   selfAutomationAppId?: string;
 }
 
@@ -1764,7 +1763,7 @@ export class BrowserService {
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
           '--disable-renderer-backgrounding',
-          '--auto-open-devtools-for-tabs',
+          // '--auto-open-devtools-for-tabs',
           `--window-size=${BrowserService.DEFAULT_WINDOW_BOUNDS.width},${BrowserService.DEFAULT_WINDOW_BOUNDS.height}`,
         ];
 
@@ -2924,7 +2923,6 @@ app.on('window-all-closed', () => {
       startedAt: Date.now(),
       browserId: session.browserId,
     });
-    session.captureLoggingEnabled = true;
     console.log(`🎬 [BrowserService] Manual capture started for session ${sessionId}`);
   }
 
@@ -2953,8 +2951,6 @@ app.on('window-all-closed', () => {
 
     const artifacts = await this.describeManualCaptureArtifacts(session, capturePath, traceZipPath);
     this.manualCaptureSessions.delete(sessionId);
-    session.captureLoggingEnabled = false;
-    session.networkLogs = [];
     return artifacts;
   }
 
@@ -4258,9 +4254,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Listen for responses
     session.page.on('response', async response => {
-      if (!session.captureLoggingEnabled) {
-        return;
-      }
       const request = response.request();
       const requestId = request.url() + '-' + Date.now();
 
@@ -4327,9 +4320,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     });
 
     session.page.on('requestfailed', request => {
-      if (!session.captureLoggingEnabled) {
-        return;
-      }
       const logEntry: NetworkLogEntry = {
         id: request.url() + '-' + Date.now(),
         timestamp: Date.now(),
@@ -6213,6 +6203,39 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return screenshotPath;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to capture screenshot: ${error}`);
+      return null;
+    }
+  }
+
+  /**
+   * Get the latest live stream frame for a browser session.
+   * Returns the path to the most recent frame if the live stream is active.
+   */
+  async getLatestLiveStreamFrame(sessionId: string): Promise<string | null> {
+    const session = this.requireSession(sessionId);
+
+    if (!session.liveStream) {
+      return null;
+    }
+
+    const { streamId } = session.liveStream;
+    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+    const framesDir = path.join(sessionPath, 'live-stream', 'browser', streamId);
+
+    try {
+      const files = await fs.promises.readdir(framesDir);
+      const frameFiles = files
+        .filter(f => f.startsWith('frame-') && (f.endsWith('.jpg') || f.endsWith('.png')))
+        .sort()
+        .reverse(); // Most recent first (sorted by timestamp in filename)
+
+      if (frameFiles.length === 0) {
+        return null;
+      }
+
+      return path.join(framesDir, frameFiles[0]);
+    } catch (error) {
+      // Directory doesn't exist or other error
       return null;
     }
   }

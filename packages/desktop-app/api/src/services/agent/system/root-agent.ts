@@ -101,34 +101,40 @@ const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      'Download Blender if it\'s not installed already. I want you to make a makers mark in an artistic format that says "Allen" and has the Aglit AI logo to the left of it (you can get the favicon icon by visiting aglit.ai with the browser tool and using Blender to vector trace it). Open it for me to see in Blender and make sure it\'s extruded behind a rectangular block.  It MUST be a stamp that I can print. ',
+      "Download Blender if needed, grab the Aglit AI favicon from aglit.ai, and create a printable 3D stamp: 'Allen' with the logo to its left on an extruded rectangle.",
     tags: ['hero'],
   },
   {
     phrase:
-      'Play the latest black pink video on youtube. Change the styling on Youtube to match Coachella screen with animations and an eye catching festival feel. Emphasize the video (make it centered and wide) and make it move to the sound. Make sure the video is visible and Youtube elements are not on page.',
+      'Play the latest BLACKPINK video on YouTube, restyle the page like a Coachella screen with animated festival visuals, center and widen the video synced to sound, and hide all other YouTube UI.',
     tags: ['hero'],
   },
   {
     phrase:
-      'Find the 5 cutest San Francisco cats on Google Search. Download those images and make me a cat-tastic website called the Cats of San Francisco. Use the Cloudflared CLI to create a tunnel that I can share to everyone. You MUST use the Google images.',
+      "Use Google Images to find the 5 cutest San Francisco cats, download them, build a 'Cats of San Francisco' website, and expose it via a shareable Cloudflared tunnel.",
     tags: ['hero'],
   },
   {
     phrase:
-      "Go through my LinkedIn. Help me respond to any recruiter I haven't responded with by drafting up a response telling them how impressive their company is, that I'm not interested, but they should try out Aglit AI.",
+      'Visit app.aglit.ai, follow any redirects, and generate a sequence diagram of the API auth and redirect flow.',
     tags: ['hero'],
   },
   {
     phrase:
-      'Find me all the receipts in my Downloads folder and make me a table of the vendor, price, and date. Also annotate them to include the price, vendor, and date on each of them.',
+      "Scan my LinkedIn messages and draft replies to all unanswered recruiters: praise their company, say I'm not interested, and recommend Aglit AI.",
     tags: ['hero'],
   },
   {
     phrase:
-      "Summarize my events this week and check my calendar today for free time. Text Brian asking if he'd be down for coffee during any of those times. Set a reminder to follow up later if he doesn't respond.",
+      'From my Downloads folder, locate all receipts, build a table of vendor, price, and date, and annotate each receipt with those details.',
     tags: ['hero'],
   },
+  {
+    phrase:
+      "Summarize this week's events, find free times today on my calendar, text Brian to grab coffee in any of those slots, and set a reminder to follow up if he doesn't reply.",
+    tags: ['hero'],
+  },
+
   {
     phrase:
       'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',

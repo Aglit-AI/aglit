@@ -1822,11 +1822,17 @@ true;
     }
   }, [hasSession, loadAgents, loadChats]);
 
-  // Reset refreshing state when returning from chat modal to fix stuck RefreshControl
+  // Reset loading states when returning from chat modal to fix stuck indicators
+  const prevActiveChatRef = useRef(activeChat);
   useEffect(() => {
-    if (!activeChat) {
+    // Only reset when transitioning from chat open -> closed
+    if (prevActiveChatRef.current && !activeChat) {
       setRefreshing(false);
+      setIsRestoringSession(false);
+      setAgentsLoading(false);
+      setChatsLoading(false);
     }
+    prevActiveChatRef.current = activeChat;
   }, [activeChat]);
 
   useEffect(() => {
