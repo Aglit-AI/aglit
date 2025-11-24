@@ -19,7 +19,15 @@ class MCPServerInstaller {
     };
     this.logPrefix = this.options.logPrefix;
 
-    this.targetPath = path.join(os.homedir(), '.aglit-ai', 'runtime', 'mcp-stdio-server.js');
+    const homeRuntimeDir = path.join(os.homedir(), '.aglit-ai', 'runtime');
+    this.targetPath = path.join(
+      homeRuntimeDir,
+      'dist-electron',
+      'desktop-app',
+      'standalone',
+      'mcp-stdio-server.js'
+    );
+    this.legacyTargetPath = path.join(homeRuntimeDir, 'mcp-stdio-server.js');
   }
 
   log(message) {
@@ -104,8 +112,23 @@ class MCPServerInstaller {
         fs.mkdirSync(targetDir, { recursive: true });
       }
 
-      // Copy MCP server
+      // Copy MCP server to the structured runtime directory
       fs.copyFileSync(sourcePath, this.targetPath);
+
+      // Maintain legacy location for backwards compatibility (best-effort)
+      try {
+        const legacyDir = path.dirname(this.legacyTargetPath);
+        if (!fs.existsSync(legacyDir)) {
+          fs.mkdirSync(legacyDir, { recursive: true });
+        }
+        fs.copyFileSync(sourcePath, this.legacyTargetPath);
+      } catch (legacyError) {
+        this.warn(
+          `Failed to update legacy MCP path: ${
+            legacyError instanceof Error ? legacyError.message : String(legacyError)
+          }`
+        );
+      }
 
       this.log(`✅ MCP stdio server installed successfully to ${this.targetPath}`);
       return true;

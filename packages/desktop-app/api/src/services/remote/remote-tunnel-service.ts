@@ -163,7 +163,17 @@ export class RemoteTunnelService {
       `🚀 [RemoteTunnelService] Starting gateway proxy on port ${this.publicPort} (target ${this.backendPort})`
     );
 
-    const nodeExecutable = PathManager.getNodeExecutablePath();
+    let nodeExecutable: string;
+    try {
+      nodeExecutable = PathManager.getNodeExecutablePath();
+    } catch (error) {
+      console.error(
+        '❌ [RemoteTunnelService] Failed to resolve Node runtime for proxy:',
+        error instanceof Error ? error.message : error
+      );
+      return;
+    }
+
     const childEnv = {
       ...process.env,
       REMOTE_TUNNEL_PUBLIC_PORT: String(this.publicPort),

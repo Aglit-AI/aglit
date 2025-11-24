@@ -27,6 +27,14 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'install-python.js'),
   },
   {
+    source: path.join(projectRoot, 'scripts', 'install-node-runtime.js'),
+    target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
+  },
+  {
+    source: path.join(projectRoot, 'scripts', 'install-mcp-server.js'),
+    target: path.join(runtimeScriptsDir, 'install-mcp-server.js'),
+  },
+  {
     source: path.join(projectRoot, 'scripts', 'install-whisper.js'),
     target: path.join(runtimeScriptsDir, 'install-whisper.js'),
   },

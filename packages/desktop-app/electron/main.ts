@@ -1235,7 +1235,7 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
   }
 }
 
-const runtimeEnsurePromise: Promise<boolean> | null = null;
+let runtimeEnsurePromise: Promise<boolean> | null = null;
 
 async function ensureRuntime(stage: 'electron' | 'node') {
   if (runtimeEnsurePromise) {
@@ -1247,7 +1247,87 @@ async function ensureRuntime(stage: 'electron' | 'node') {
     return;
   }
 
-  console.log(`✅ Runtime assets will be used from bundled resources`);
+  runtimeEnsurePromise = (async () => {
+    type InstallerEntry = {
+      name: string;
+      installer: () => Promise<boolean>;
+    };
+
+    const installers: InstallerEntry[] = [];
+
+    try {
+      const { ensureNodeRuntime } = require('../scripts/install-node-runtime.js') as {
+        ensureNodeRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
+      };
+      if (typeof ensureNodeRuntime === 'function') {
+        installers.push({
+          name: 'Node runtime',
+          installer: () => ensureNodeRuntime({ logPrefix: `[NodeRuntime:${stage}]` }),
+        });
+      } else {
+        console.warn(`⚠️  Node runtime installer export missing during ${stage} startup`);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️  Failed to load Node runtime installer during ${stage} startup:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+
+    try {
+      const { ensureMCPServer } = require('../scripts/install-mcp-server.js') as {
+        ensureMCPServer?: (options?: Record<string, unknown>) => Promise<boolean>;
+      };
+      if (typeof ensureMCPServer === 'function') {
+        installers.push({
+          name: 'MCP stdio server',
+          installer: () => ensureMCPServer({ logPrefix: `[MCPServer:${stage}]` }),
+        });
+      } else {
+        console.warn(`⚠️  MCP server installer export missing during ${stage} startup`);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️  Failed to load MCP server installer during ${stage} startup:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+
+    if (installers.length === 0) {
+      console.warn(`⚠️  No runtime installers available during ${stage} startup`);
+      return false;
+    }
+
+    let overallSuccess = true;
+    for (const entry of installers) {
+      try {
+        const success = await entry.installer();
+        if (!success) {
+          overallSuccess = false;
+          console.warn(`⚠️  ${entry.name} installer reported failure during ${stage} startup`);
+        }
+      } catch (error) {
+        overallSuccess = false;
+        console.warn(
+          `⚠️  ${entry.name} installer failed during ${stage} startup:`,
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+
+    return overallSuccess;
+  })();
+
+  try {
+    const success = await runtimeEnsurePromise;
+    if (success) {
+      console.log(`✅ Runtime assets ensured during ${stage} startup`);
+    } else {
+      console.warn(`⚠️  Runtime assets may be incomplete after ${stage} startup`);
+    }
+  } finally {
+    runtimeEnsurePromise = null;
+  }
 }
 
 async function ensureProviderModules(stage: 'electron' | 'node') {

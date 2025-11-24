@@ -1387,12 +1387,13 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
 
     const rect = timelineContainerRef.current?.getBoundingClientRect();
-    const containerWidth = rect?.width ?? window.innerWidth;
     const containerHeight = rect?.height ?? window.innerHeight;
-    const compactByViewport =
-      layout === 'public' && (window.innerHeight <= 780 || window.innerWidth <= 720);
-    const compactByContainer = containerWidth <= 560 || containerHeight <= 440;
-    const shouldCompact = compactByViewport || compactByContainer;
+    const viewportHeight = window.innerHeight;
+    const minContainerHeight = layout === 'public' ? 520 : 440;
+    const minViewportHeight = layout === 'public' ? 620 : 520;
+    const compactByContainer = containerHeight <= minContainerHeight;
+    const compactByViewport = viewportHeight <= minViewportHeight;
+    const shouldCompact = compactByContainer || compactByViewport;
 
     setExampleCarouselVariant(prev => {
       const next = shouldCompact ? 'compact' : 'default';

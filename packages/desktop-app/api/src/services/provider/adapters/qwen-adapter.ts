@@ -1,6 +1,7 @@
 import { PathManager } from '../../../utils/path-manager';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 
 import type { ProviderIdentifier } from '../provider-invocation-service';
 import type {
@@ -374,6 +375,14 @@ export class QwenAdapter implements ProviderAdapter {
       ...(existing || {}),
     };
 
+    if (merged.mcpServers && typeof merged.mcpServers === 'object') {
+      for (const key of Object.keys(merged.mcpServers)) {
+        if (key.startsWith('aglit-')) {
+          delete merged.mcpServers[key];
+        }
+      }
+    }
+
     merged.$version = typeof merged.$version === 'number' ? merged.$version : 2;
 
     if (additions.workspace) {
@@ -430,6 +439,12 @@ export class QwenAdapter implements ProviderAdapter {
     this.writeSettingsFile(sessionSettingsPath, config as Record<string, any>);
     console.log(
       `[QwenAdapter] Updated Qwen settings at ${sessionSettingsPath} for session ${params.sessionId}`
+    );
+
+    const hostSettingsPath = path.join(os.homedir(), '.qwen', 'settings.json');
+    this.writeSettingsFile(hostSettingsPath, config as Record<string, any>);
+    console.log(
+      `[QwenAdapter] Updated host Qwen settings at ${hostSettingsPath} with server ${params.agentId}`
     );
   }
 
