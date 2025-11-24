@@ -31,6 +31,8 @@ function generateStreamId(): string {
   return `active-sessions:${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
+export type SSEConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+
 /**
  * SSESubscriptionManager maintains a single SSE connection to the backend
  * and provides the latest active sessions data to React hooks.
@@ -41,12 +43,14 @@ function generateStreamId(): string {
 class SSESubscriptionManager {
   private sessions: Map<string, ActiveSession> = new Map();
   private listeners: Set<(immediate?: boolean) => void> = new Set();
+  private connectionStateListeners: Set<(state: SSEConnectionState) => void> = new Set();
   private abortController: AbortController | null = null;
   private electronUnsubscribe: (() => void) | null = null;
   private isConnecting = false;
   private isElectron = false;
   private retryTimer: number | null = null;
   private retryAttempt = 0;
+  private connectionState: SSEConnectionState = 'connecting'; // Start as connecting since we auto-connect
   private readonly MIN_RETRY_DELAY_MS = 1000;
   private readonly MAX_RETRY_DELAY_MS = 30000;
 
@@ -79,6 +83,42 @@ class SSESubscriptionManager {
         this.disconnect();
       }
     };
+  }
+
+  /**
+   * Subscribe to connection state changes. Returns unsubscribe function.
+   */
+  subscribeToConnectionState(callback: (state: SSEConnectionState) => void): () => void {
+    this.connectionStateListeners.add(callback);
+    // Immediately notify the new subscriber of current state
+    callback(this.connectionState);
+    return () => {
+      this.connectionStateListeners.delete(callback);
+    };
+  }
+
+  /**
+   * Get current connection state
+   */
+  getConnectionState(): SSEConnectionState {
+    return this.connectionState;
+  }
+
+  /**
+   * Update connection state and notify listeners
+   */
+  private updateConnectionState(state: SSEConnectionState): void {
+    if (this.connectionState === state) {
+      return;
+    }
+    this.connectionState = state;
+    for (const listener of this.connectionStateListeners) {
+      try {
+        listener(state);
+      } catch (error) {
+        console.warn('⚠️ [SSEManager] Connection state listener error:', error);
+      }
+    }
   }
 
   /**
@@ -115,6 +155,7 @@ class SSESubscriptionManager {
     }
 
     this.isConnecting = true;
+    this.updateConnectionState(this.retryAttempt > 0 ? 'reconnecting' : 'connecting');
     console.log('🔌 [SSEManager] Connecting to active sessions stream...');
 
     if (this.isElectron) {
@@ -157,6 +198,7 @@ class SSESubscriptionManager {
 
     console.log('✅ [SSEManager] Connected via Electron IPC');
     this.isConnecting = false;
+    this.updateConnectionState('connected');
     this.resetRetryState();
   }
 
@@ -191,6 +233,7 @@ class SSESubscriptionManager {
 
         console.log('✅ [SSEManager] Connected via HTTP SSE');
         this.isConnecting = false;
+        this.updateConnectionState('connected');
         this.resetRetryState();
 
         const reader = response.body.getReader();
@@ -430,6 +473,7 @@ class SSESubscriptionManager {
 
   private scheduleReconnect(): void {
     if (this.listeners.size === 0) {
+      this.updateConnectionState('disconnected');
       return;
     }
 
@@ -442,12 +486,14 @@ class SSESubscriptionManager {
       this.MIN_RETRY_DELAY_MS * Math.pow(2, this.retryAttempt)
     );
     this.retryAttempt = Math.min(this.retryAttempt + 1, 6);
+    this.updateConnectionState('reconnecting');
 
     console.warn(`⚠️ [SSEManager] Retrying connection in ${delay}ms`);
 
     this.retryTimer = window.setTimeout(() => {
       this.retryTimer = null;
       if (this.listeners.size === 0) {
+        this.updateConnectionState('disconnected');
         return;
       }
       this.connect();
@@ -477,6 +523,7 @@ class SSESubscriptionManager {
     }
 
     this.isConnecting = false;
+    this.updateConnectionState('disconnected');
   }
 }
 

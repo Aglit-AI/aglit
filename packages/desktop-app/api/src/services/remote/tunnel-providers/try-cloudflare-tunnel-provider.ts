@@ -89,7 +89,9 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   public spawnTunnel(options: TunnelSpawnOptions): ChildProcess {
     const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
     const targetUrl = options.targetHost ?? `http://localhost:${this.resolveTargetPort(options)}`;
-    const args = ['tunnel', '--url', targetUrl];
+    // Use HTTP/2 protocol instead of QUIC - QUIC is often blocked by firewalls/VPNs
+    // and causes "control stream encountered a failure while serving" errors
+    const args = ['tunnel', '--protocol', 'http2', '--url', targetUrl];
     console.log(
       `🌐 [TryCloudflare] Spawning tunnel via ${binaryPath} -> ${targetUrl} ${
         options.agentId ? `(agent ${options.agentId})` : ''

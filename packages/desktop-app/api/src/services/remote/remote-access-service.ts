@@ -4768,9 +4768,11 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     let managedProcess: ManagedTunnelProcess | null = null;
+    let processIsRunning = false;
     if (storedState.pid && Number.isFinite(storedState.pid)) {
       try {
         process.kill(storedState.pid, 0);
+        processIsRunning = true;
         managedProcess = {
           pid: storedState.pid,
           kill: (signal?: NodeJS.Signals) => {
@@ -4792,12 +4794,27 @@ export class RemoteAccessService extends EventEmitter {
       }
     }
 
-    let reachable = true;
-    if (!this.remoteGatewayReady) {
-      verboseLog(
-        `⏳ [UserRemoteAccess] Gateway initializing; trusting stored tunnel ${storedState.tunnelUrl}`
-      );
+    // If the cloudflared process is not running, we MUST verify reachability
+    // We cannot blindly trust a stored URL without an active process
+    let reachable = false;
+    if (processIsRunning) {
+      // Process is running, check reachability if gateway is ready
+      if (!this.remoteGatewayReady) {
+        verboseLog(
+          `⏳ [UserRemoteAccess] Gateway initializing; trusting running tunnel process ${storedState.pid}`
+        );
+        reachable = true;
+      } else {
+        reachable = await this.checkTunnelReachability(
+          storedState.tunnelUrl,
+          USER_REMOTE_ACCESS_AGENT_ID
+        );
+      }
     } else {
+      // No running process - must verify tunnel is actually reachable (e.g., external tunnel management)
+      verboseLog(
+        `🔍 [UserRemoteAccess] No running cloudflared process found, verifying tunnel reachability...`
+      );
       reachable = await this.checkTunnelReachability(
         storedState.tunnelUrl,
         USER_REMOTE_ACCESS_AGENT_ID
@@ -4968,7 +4985,7 @@ export class RemoteAccessService extends EventEmitter {
 
       let urlFound = false;
 
-      const handleUrlFound = (rawUrl: string) => {
+      const handleUrlFound = async (rawUrl: string) => {
         if (urlFound) return;
         urlFound = true;
         clearTimeout(timeoutId);
@@ -4998,6 +5015,23 @@ export class RemoteAccessService extends EventEmitter {
             savedAt: tunnelInfo.startedAt ?? new Date().toISOString(),
             lastSeenAt: tunnelInfo.lastHeartbeat,
           });
+        }
+
+        // Check if tunnel is immediately reachable, warn if not (Cloudflare edge propagation can take up to 60s)
+        try {
+          const isReachable = await this.checkTunnelReachability(
+            normalizedTunnelUrl,
+            USER_REMOTE_ACCESS_AGENT_ID
+          );
+          if (!isReachable) {
+            console.warn(
+              `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} not yet reachable - Cloudflare edge propagation may take up to 60 seconds`
+            );
+          }
+        } catch {
+          console.warn(
+            `⚠️ [UserRemoteAccess] Could not verify tunnel reachability - Cloudflare edge propagation may take up to 60 seconds`
+          );
         }
 
         verboseLog(

@@ -1329,10 +1329,10 @@ export function SessionLiveStreamPreview({
                 return renderMediaShell(
                   <div className="relative flex h-full w-full items-center justify-center">
                     <img
-                      key={srcToDisplay}
+                      key={streamKey}
                       src={srcToDisplay!}
                       alt={imageMedia?.label ?? 'Desktop stream preview'}
-                      className="h-full w-full rounded-lg object-contain transition-opacity duration-150"
+                      className="h-full w-full rounded-lg object-contain"
                       onError={handleImageError}
                       onLoad={() => handleImageLoad(srcToDisplay!)}
                     />

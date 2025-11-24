@@ -29,7 +29,9 @@ const OUTER_BASE_CLASSES =
   'relative flex h-full w-full flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
 const HEADER_CLASSES =
   'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-2 text-[#b7bac2]';
-const BODY_BASE_CLASSES = 'relative flex-1 bg-[#181a1e]';
+// min-h-0 is required for flex children to shrink below content size
+// overflow-hidden prevents terminal from overflowing container bounds
+const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-[#181a1e]';
 const CONTROL_COLORS = ['#ff5f56', '#ffbd2e', '#27c93f'];
 
 const TERMINAL_THEME = {
@@ -95,7 +97,9 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   useEffect(() => {
     lastChunkRevisionRef.current = 0;
     hasScrolledToBottomOnceRef.current = false;
-  }, [resolvedStreamId]);
+    // Reset autoscroll state when stream changes to ensure new streams scroll to bottom
+    autoScrollRef.current = autoScroll;
+  }, [resolvedStreamId, autoScroll]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -147,25 +151,32 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       return;
     }
 
-    // After content update, try to fit the terminal again
+    // Ensure view snaps to bottom after tool output when auto-scroll is enabled
+    // OR on the first content load (even if autoScroll is false, scroll to bottom once)
+    const shouldScroll = autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
+
+    // After content update, fit the terminal and then scroll to bottom
+    // Using setTimeout to ensure the write has been processed before fitting
     setTimeout(() => {
       try {
         fitAddonRef.current?.fit();
       } catch {
         // Ignore fit errors
       }
-    }, 0);
 
-    // Ensure view snaps to bottom after tool output when auto-scroll is enabled
-    // OR on the first content load (even if autoScroll is false, scroll to bottom once)
-    if (autoScrollRef.current || !hasScrolledToBottomOnceRef.current) {
-      try {
-        terminal.scrollToBottom();
-        hasScrolledToBottomOnceRef.current = true;
-      } catch (error) {
-        console.warn('[TerminalStreamView] scrollToBottom failed after content update:', error);
+      // Scroll after fit to ensure we're at the actual bottom
+      if (shouldScroll) {
+        try {
+          terminal.scrollToBottom();
+          hasScrolledToBottomOnceRef.current = true;
+        } catch (scrollError) {
+          console.warn(
+            '[TerminalStreamView] scrollToBottom failed after content update:',
+            scrollError
+          );
+        }
       }
-    }
+    }, 0);
   }, [memoizedContent, resolvedStreamId]);
 
   const outerClasses = useMemo(() => {
@@ -303,7 +314,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         autoScrollRef.current = position >= maxScroll - 10;
       } catch (error) {
         console.warn('[TerminalStreamView] Failed to evaluate scroll position:', error);
-        autoScrollRef.current = false;
+        // Don't disable autoscroll on error - preserve previous state
       }
     });
 

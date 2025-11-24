@@ -3100,8 +3100,9 @@ export function useSessionDialogController({
     }
 
     if (storeSessionEnded || storeSessionStopped) {
-      lastLiveStreamMapRef.current = candidate ?? null;
-      return candidate ?? null;
+      // When session ends/stops, preserve the cached streams instead of clearing them
+      // This prevents the terminal stream from disappearing before the session data is fully loaded
+      return lastLiveStreamMapRef.current ?? candidate ?? null;
     }
 
     return lastLiveStreamMapRef.current ?? candidate ?? null;
@@ -4433,10 +4434,10 @@ export function useSessionDialogController({
             }
             const nextStatus = entry.status === 'error' ? 'error' : 'ended';
             if (entry.status !== nextStatus) {
+              // Don't update updatedAt when just changing status - this preserves stream order
               streamingStore.updateLiveStream(trackedSessionId, {
                 ...entry,
                 status: nextStatus,
-                updatedAt: Date.now(),
               });
             }
           });
@@ -5439,7 +5440,9 @@ export function useSessionDialogController({
       };
     };
 
-    const storeEntries = deferredLiveStreamMap ? Object.values(deferredLiveStreamMap) : [];
+    // Use liveStreamMap (which has caching logic) instead of deferredLiveStreamMap directly
+    // This ensures streams are preserved when the session stops
+    const storeEntries = liveStreamMap ? Object.values(liveStreamMap) : [];
     const snapshotEntries =
       currentSession?.liveStreamSnapshots && currentSession?.id
         ? Object.values(currentSession.liveStreamSnapshots)
@@ -5489,7 +5492,7 @@ export function useSessionDialogController({
     // No live streams available
 
     return [];
-  }, [deferredLiveStreamMap, currentSession?.liveStreamSnapshots, sessionId, currentSession?.id]);
+  }, [liveStreamMap, currentSession?.liveStreamSnapshots, sessionId, currentSession?.id]);
 
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? null;

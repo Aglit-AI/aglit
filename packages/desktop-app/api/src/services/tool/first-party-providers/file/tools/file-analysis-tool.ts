@@ -531,6 +531,9 @@ export class ImageAnalysisTool {
         }
       };
 
+      // Check for Claude stream-json "result" event which contains the final response
+      push(parsed.result);
+
       push(parsed.text);
       push(parsed.completion);
       push(parsed.response);
@@ -543,6 +546,17 @@ export class ImageAnalysisTool {
             push(item);
           } else if (item && typeof item.text === 'string') {
             push(item.text);
+          }
+        });
+      }
+
+      // Check for Claude stream-json "assistant" event: message.content[].text
+      if (parsed.message && Array.isArray(parsed.message.content)) {
+        parsed.message.content.forEach((entry: any) => {
+          if (typeof entry === 'string') {
+            push(entry);
+          } else if (entry && typeof entry.text === 'string') {
+            push(entry.text);
           }
         });
       }

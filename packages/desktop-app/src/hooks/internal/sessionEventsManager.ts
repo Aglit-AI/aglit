@@ -119,6 +119,26 @@ class SessionEventsManager {
   }
 
   /**
+   * Subscribe to connection state changes for sessions
+   * Returns unsubscribe function
+   */
+  subscribeToConnectionState(
+    callback: (sessionId: string, state: SessionEventsStore['connectionState']) => void
+  ): () => void {
+    this.connectionStateListeners.add(callback);
+    return () => {
+      this.connectionStateListeners.delete(callback);
+    };
+  }
+
+  /**
+   * Get connection state for a session
+   */
+  getConnectionState(sessionId: string): SessionEventsStore['connectionState'] | null {
+    return this.sessions.get(sessionId)?.connectionState ?? null;
+  }
+
+  /**
    * Get all events for a specific session
    */
   getSessionEvents(sessionId: string): SessionEvent[] {
@@ -156,6 +176,8 @@ class SessionEventsManager {
         agentId,
         events: [],
         lastEventTime: Date.now(),
+        connectionState: 'connecting',
+        retryAttempt: 0,
       });
     }
 
@@ -198,6 +220,87 @@ class SessionEventsManager {
   }
 
   /**
+   * Update connection state and notify listeners
+   */
+  private updateConnectionState(
+    sessionId: string,
+    state: SessionEventsStore['connectionState']
+  ): void {
+    const store = this.sessions.get(sessionId);
+    if (store) {
+      store.connectionState = state;
+    }
+    for (const listener of this.connectionStateListeners) {
+      try {
+        listener(sessionId, state);
+      } catch (error) {
+        console.warn('⚠️ [SessionEventsManager] Connection state listener error:', error);
+      }
+    }
+  }
+
+  /**
+   * Schedule reconnection with exponential backoff
+   */
+  private scheduleReconnect(sessionId: string, agentId: string): void {
+    // Clear any existing retry timer
+    const existingTimer = this.retryTimers.get(sessionId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+    }
+
+    const store = this.sessions.get(sessionId);
+    if (!store) {
+      return; // Session was unsubscribed
+    }
+
+    // Check if session ended - don't reconnect for ended sessions
+    const lastEvent = store.events[store.events.length - 1];
+    if (lastEvent) {
+      const eventType = lastEvent.type as string;
+      if (
+        eventType === 'session_stop' ||
+        eventType === 'stopped' ||
+        eventType === 'session_end' ||
+        eventType === 'ended'
+      ) {
+        console.log(`🔌 [SessionEventsManager] Session ${sessionId} ended, not reconnecting`);
+        this.updateConnectionState(sessionId, 'disconnected');
+        return;
+      }
+    }
+
+    // Check retry limit
+    if (store.retryAttempt >= MAX_RETRY_ATTEMPTS) {
+      console.warn(
+        `⚠️ [SessionEventsManager] Max retry attempts (${MAX_RETRY_ATTEMPTS}) reached for session ${sessionId}`
+      );
+      this.updateConnectionState(sessionId, 'disconnected');
+      return;
+    }
+
+    const delay = Math.min(
+      MAX_RETRY_DELAY_MS,
+      MIN_RETRY_DELAY_MS * Math.pow(2, store.retryAttempt)
+    );
+    store.retryAttempt++;
+    this.updateConnectionState(sessionId, 'reconnecting');
+
+    console.log(
+      `🔄 [SessionEventsManager] Scheduling reconnect for session ${sessionId} in ${delay}ms (attempt ${store.retryAttempt}/${MAX_RETRY_ATTEMPTS})`
+    );
+
+    const timer = window.setTimeout(() => {
+      this.retryTimers.delete(sessionId);
+      if (this.sessions.has(sessionId) && !this.subscriptions.has(sessionId)) {
+        this.subscribeHTTP(sessionId, agentId);
+      }
+    }, delay);
+
+    this.retryTimers.set(sessionId, timer);
+  }
+
+  /**
    * Subscribe via HTTP SSE
    */
   private subscribeHTTP(sessionId: string, agentId: string): void {
@@ -205,6 +308,14 @@ class SessionEventsManager {
     this.subscriptions.set(sessionId, controller);
 
     const connectToStream = async () => {
+      const store = this.sessions.get(sessionId);
+      if (store) {
+        this.updateConnectionState(
+          sessionId,
+          store.retryAttempt > 0 ? 'reconnecting' : 'connecting'
+        );
+      }
+
       try {
         const url = getApiUrl(
           `/provider-invocations/sessions/${encodeURIComponent(sessionId)}/events/stream`
@@ -251,9 +362,12 @@ class SessionEventsManager {
           throw new Error(`Failed to connect to session events stream: ${response.status}`);
         }
 
-        if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
-          console.log(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
+        // Successfully connected - reset retry state
+        if (store) {
+          store.retryAttempt = 0;
         }
+        this.updateConnectionState(sessionId, 'connected');
+        console.log(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -263,12 +377,13 @@ class SessionEventsManager {
         while (true) {
           const { done, value } = await reader.read();
           if (done) {
-            if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
-              console.log(
-                `✅ [SessionEventsManager] Stream ended for session: ${sessionId} (received ${eventCount} events)`
-              );
-            }
-            break;
+            console.log(
+              `✅ [SessionEventsManager] Stream ended for session: ${sessionId} (received ${eventCount} events)`
+            );
+            // Stream ended cleanly - schedule reconnect unless session completed
+            this.subscriptions.delete(sessionId);
+            this.scheduleReconnect(sessionId, agentId);
+            return;
           }
 
           const chunk = decoder.decode(value, { stream: true });
@@ -311,15 +426,19 @@ class SessionEventsManager {
           }
         }
       } catch (error) {
+        this.subscriptions.delete(sessionId);
+
         if (controller.signal.aborted) {
           if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
             console.log(`🔌 [SessionEventsManager] Connection aborted for session: ${sessionId}`);
           }
-        } else {
-          console.error(`❌ [SessionEventsManager] Stream error for session ${sessionId}:`, error);
+          // Don't reconnect if intentionally aborted
+          return;
         }
-      } finally {
-        this.subscriptions.delete(sessionId);
+
+        console.error(`❌ [SessionEventsManager] Stream error for session ${sessionId}:`, error);
+        // Schedule reconnect on error
+        this.scheduleReconnect(sessionId, agentId);
       }
     };
 
@@ -420,6 +539,13 @@ class SessionEventsManager {
   unsubscribeFromSession(sessionId: string): void {
     console.log(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
 
+    // Clear any pending retry timer
+    const retryTimer = this.retryTimers.get(sessionId);
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      this.retryTimers.delete(sessionId);
+    }
+
     // Unsubscribe from stream
     this.unsubscribeFromStream(sessionId);
 
@@ -484,6 +610,12 @@ class SessionEventsManager {
       clearTimeout(timer);
     }
     this.notifyTimers.clear();
+
+    // Clear all retry timers
+    for (const timer of this.retryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.retryTimers.clear();
 
     for (const sessionId of Array.from(this.sessions.keys())) {
       this.unsubscribeFromSession(sessionId);

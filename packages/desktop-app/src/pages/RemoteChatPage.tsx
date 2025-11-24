@@ -2,7 +2,7 @@ import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } f
 
 import { AgentConfig, Provider } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
-import { Loader2, ShieldCheck } from 'lucide-react';
+import { Loader2, RefreshCw, ShieldCheck, WifiOff } from 'lucide-react';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
@@ -15,6 +15,7 @@ import {
 } from '../config/api';
 import api from '../hooks/api';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
+import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
@@ -733,6 +734,9 @@ export function RemoteChatPage() {
 
   useActiveSessionsStream(isAuthenticated || allowLocalBypass);
 
+  // Track connection state for reconnection indicator
+  const { connectionState, isReconnecting } = useActiveSessionsConnectionState();
+
   useEffect(() => {
     if (!persistedSnapshotConfig) {
       return;
@@ -1249,6 +1253,22 @@ export function RemoteChatPage() {
   return (
     <div className="remote-chat-page safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
+
+      {/* Connection status indicator - shows when reconnecting */}
+      {isAuthenticated && isReconnecting && (
+        <div className="fixed top-0 inset-x-0 z-50 flex items-center justify-center px-4 py-2 bg-amber-500/90 text-amber-950 text-sm font-medium backdrop-blur-sm">
+          <RefreshCw className="h-4 w-4 animate-spin mr-2" />
+          Reconnecting to server...
+        </div>
+      )}
+
+      {/* Disconnected indicator - shows when fully disconnected after retries */}
+      {isAuthenticated && connectionState === 'disconnected' && (
+        <div className="fixed top-0 inset-x-0 z-50 flex items-center justify-center px-4 py-2 bg-red-500/90 text-white text-sm font-medium backdrop-blur-sm">
+          <WifiOff className="h-4 w-4 mr-2" />
+          Connection lost. Please refresh the page.
+        </div>
+      )}
 
       {isAuthenticated && agent && agentId ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
