@@ -679,7 +679,7 @@ function MarketingHomePage() {
                   className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-2 overflow-visible"
                   style={{ animationDelay: '0.1s' }}
                 >
-                  Build agents in
+                  Let your
                 </span>
                 <span
                   className="block relative animate-fade-in-up my-2"
@@ -694,14 +694,14 @@ function MarketingHomePage() {
                   ></span>
                   {/* Main text with animated gradient */}
                   <span className="relative text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] drop-shadow-[0_0_60px_rgba(56,189,248,1)] hover:scale-105 transition-transform duration-300 inline-block pb-4 overflow-visible">
-                    minutes
+                    computer
                   </span>
                 </span>
                 <span
                   className="block text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)] pb-2 overflow-visible"
                   style={{ animationDelay: '0.5s' }}
                 >
-                  not months
+                  work for you
                 </span>
               </h1>
 
@@ -710,7 +710,7 @@ function MarketingHomePage() {
                 style={{ animationDelay: '0.7s' }}
               >
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">
-                  One click. Production-ready AI agents.
+                  With Aglit Assistant, you can do anything anywhere anytime
                 </span>
               </p>
 

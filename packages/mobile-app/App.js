@@ -2175,12 +2175,12 @@ true;
               <View style={styles.heroContent}>
                 <LogoBadge variant="hero" />
                 <Text style={styles.heroTitle}>
-                  Build agents in <Text style={styles.heroTitleAccent}>minutes</Text>
-                  {'\n'}not months.
+                  Let your <Text style={styles.heroTitleAccent}>computer</Text>
+                  {'\n'}work for you.
                 </Text>
                 <Text style={styles.heroSubtitle}>
-                  <Text style={styles.heroSubtitleAccent}>One click.</Text> Production-ready AI
-                  agents that you can use anywhere
+                  <Text style={styles.heroSubtitleAccent}>With Aglit Assistant, you can do</Text>{' '}
+                  anything anywhere anytime
                 </Text>
                 <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
 
