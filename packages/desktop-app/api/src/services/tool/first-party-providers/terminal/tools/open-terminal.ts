@@ -5,6 +5,7 @@ import { TerminalService } from '../../../../core/terminal-service';
 import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
+import { annotateTerminalToolResult, applyTerminalReasonMetadata } from './terminal-tool-utils';
 
 @singleton()
 export class OpenTerminalTool {
@@ -39,12 +40,24 @@ export class OpenTerminalTool {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {},
-      required: [],
+      properties: {
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation for why this terminal is being opened (e.g., "start build", "new debugging session"). Displayed in the live stream footer.',
+        },
+      },
+      required: ['reason'],
     };
   }
 
   validateArgs(args: any): void {
+    if (!args || typeof args !== 'object') {
+      throw new Error('Arguments must be an object and include a reason.');
+    }
+    if (typeof args.reason !== 'string' || !args.reason.trim()) {
+      throw new Error('reason is required and must be a non-empty string.');
+    }
     if (args.headless !== undefined && typeof args.headless !== 'boolean') {
       throw new Error('headless must be a boolean');
     }
@@ -59,6 +72,7 @@ export class OpenTerminalTool {
       this.validateArgs(args);
 
       console.log(`🚀 [OpenTerminalTool] Creating terminal session with args:`, args);
+      const reason = (args.reason as string).trim();
 
       const sessionId = context?.sessionId;
       if (!sessionId) {
@@ -70,6 +84,12 @@ export class OpenTerminalTool {
             },
           ],
           isError: true,
+          _meta: {
+            toolName: 'open_terminal',
+            reason,
+            toolReason: reason,
+            action: 'open_terminal',
+          },
         };
       }
 
@@ -241,6 +261,8 @@ export class OpenTerminalTool {
 **Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
 
+**Reason:** ${reason}
+
 
 Available terminal apps on this system: ${availableApps.join(', ')}
 
@@ -255,19 +277,35 @@ Available terminal apps on this system: ${availableApps.join(', ')}
           shell: session.shell,
           executionMode: session.executionMode,
           browserProfile: browserProfile, // Include browserProfile from agent context for security section display
+          action: 'open_terminal',
+          reason,
+          toolReason: reason,
         },
       };
 
-      return augmentResultWithTerminalHistory(
+      applyTerminalReasonMetadata(baseResult, reason, 'open_terminal');
+
+      const augmentedResult = augmentResultWithTerminalHistory(
         baseResult,
         session.sessionId,
         session.terminalId,
         context?.agentId
       );
+
+      await annotateTerminalToolResult({
+        agentId: context?.agentId ?? session.agentId,
+        sessionId: session.sessionId,
+        terminalId: session.terminalId,
+        toolResult: augmentedResult,
+        loggerPrefix: 'OpenTerminalTool',
+      });
+
+      return augmentedResult;
     } catch (error: any) {
       console.error(`❌ [OpenTerminalTool] Error creating terminal session:`, error);
+      const reason = typeof args?.reason === 'string' ? args.reason.trim() : '';
 
-      return {
+      const errorResult: CallToolResult = {
         content: [
           {
             type: 'text',
@@ -290,8 +328,14 @@ Please check your configuration and try again.`,
           toolName: 'open_terminal',
           headless: true,
           browserProfile: context?.toolContext?.securitySettings?.browserProfile,
+          action: 'open_terminal',
+          reason,
+          toolReason: reason,
         },
       };
+
+      applyTerminalReasonMetadata(errorResult, reason, 'open_terminal');
+      return errorResult;
     }
   }
 }

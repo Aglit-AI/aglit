@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { promisify } from 'util';
 import type { TerminalEvent } from '../terminal-events';
+import { annotateTerminalToolResult, applyTerminalReasonMetadata } from './terminal-tool-utils';
 
 const MAX_TERMINAL_OUTPUT_CHARS = 1024; // limit terminal snapshots to ~1KB to keep responses lightweight
 
@@ -77,6 +78,11 @@ export class ViewTerminalTool {
     return {
       type: 'object' as const,
       properties: {
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation for why you are viewing the terminal (e.g., "Review test logs"). Displayed in the live stream footer.',
+        },
         listSessions: {
           type: 'boolean',
           description:
@@ -89,11 +95,17 @@ export class ViewTerminalTool {
             'Optional terminal ID to inspect. Defaults to the most recently used terminal for this session context.',
         },
       },
-      required: [],
+      required: ['reason'],
     };
   }
 
   validateArgs(args: any): void {
+    if (!args || typeof args !== 'object') {
+      throw new Error('Arguments must be an object and include a reason.');
+    }
+    if (typeof args.reason !== 'string' || !args.reason.trim()) {
+      throw new Error('reason is required and must be a non-empty string.');
+    }
     if (args?.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
       throw new Error('terminal_id must be a string when provided.');
     }
@@ -110,11 +122,13 @@ export class ViewTerminalTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    let reason = '';
     try {
       this.validateArgs(args);
+      reason = (args.reason as string).trim();
 
       if (args.listSessions) {
-        return this.listActiveSessions(terminalService);
+        return this.listActiveSessions(terminalService, reason);
       }
 
       const conversationSessionId = context?.sessionId?.trim();
@@ -136,7 +150,7 @@ export class ViewTerminalTool {
       }
 
       if (!terminalId) {
-        return {
+        const missingTerminalResult: CallToolResult = {
           content: [
             {
               type: 'text',
@@ -144,7 +158,15 @@ export class ViewTerminalTool {
             },
           ],
           isError: true,
+          _meta: {
+            toolName: 'view_terminal',
+            action: 'view_terminal',
+            reason,
+            toolReason: reason,
+          },
         };
+        applyTerminalReasonMetadata(missingTerminalResult, reason, 'view_terminal');
+        return missingTerminalResult;
       }
 
       const resolvedSessionId = conversationSessionId ?? terminalId;
@@ -166,7 +188,7 @@ export class ViewTerminalTool {
       }
 
       if (!session) {
-        return {
+        const notFoundResult: CallToolResult = {
           content: [
             {
               type: 'text',
@@ -184,8 +206,13 @@ Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`
             toolName: 'view_terminal',
             sessionId: resolvedSessionId,
             terminalId,
+            action: 'view_terminal',
+            reason,
+            toolReason: reason,
           },
         };
+        applyTerminalReasonMetadata(notFoundResult, reason, 'view_terminal');
+        return notFoundResult;
       }
 
       return this.captureTerminalOutput(
@@ -193,12 +220,13 @@ Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`
         session,
         resolvedSessionId,
         terminalId,
+        reason,
         context
       );
     } catch (error: any) {
       console.error(`❌ [ViewTerminalTool] Error:`, error);
 
-      return {
+      const errorResult: CallToolResult = {
         content: [
           {
             type: 'text',
@@ -223,16 +251,22 @@ Use \`{"listSessions": true}\` to list available terminals.`,
             typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0
               ? args.terminal_id.trim()
               : context?.terminalId,
+          action: 'view_terminal',
+          reason,
+          toolReason: reason,
         },
       };
+
+      applyTerminalReasonMetadata(errorResult, reason, 'view_terminal');
+      return errorResult;
     }
   }
 
-  private listActiveSessions(terminalService: TerminalService): CallToolResult {
+  private listActiveSessions(terminalService: TerminalService, reason: string): CallToolResult {
     const sessions: TerminalSession[] = terminalService.listSessions();
 
     if (sessions.length === 0) {
-      return {
+      const emptyResult: CallToolResult = {
         content: [
           {
             type: 'text',
@@ -251,8 +285,12 @@ No terminal sessions are currently running.
           toolName: 'view_terminal',
           action: 'list_sessions',
           sessionCount: 0,
+          reason,
+          toolReason: reason,
         },
       };
+      applyTerminalReasonMetadata(emptyResult, reason, 'view_terminal');
+      return emptyResult;
     }
 
     const activeSessions = sessions.filter((s: TerminalSession) => s.isActive);
@@ -280,7 +318,7 @@ No terminal sessions are currently running.
         ? `**Active Terminal Sessions** (${sessions.length})`
         : `**Terminal Sessions** (${activeSessions.length} active, ${inactiveSessions.length} inactive)`;
 
-    return {
+    const sessionsResult: CallToolResult = {
       content: [
         {
           type: 'text',
@@ -310,8 +348,12 @@ Use \`view_terminal\` with \`{"terminal_id": "<terminal-id>"}\` to pull the late
           agentId: s.agentId,
           headless: s.headless,
         })),
+        reason,
+        toolReason: reason,
       },
     };
+    applyTerminalReasonMetadata(sessionsResult, reason, 'view_terminal');
+    return sessionsResult;
   }
 
   private async captureTerminalOutput(
@@ -319,6 +361,7 @@ Use \`view_terminal\` with \`{"terminal_id": "<terminal-id>"}\` to pull the late
     session: TerminalSession,
     sessionId: string,
     terminalId: string,
+    reason: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     if (!session.headless) {
@@ -343,11 +386,13 @@ The headless stream remains the source of truth. Please recreate the session wit
         },
       };
 
-      return augmentResultWithTerminalHistory(
+      return this.finalizeTerminalResult(
         baseResult,
         sessionId,
         session.terminalId,
-        session.agentId
+        session.agentId,
+        reason,
+        context
       );
     }
 
@@ -473,11 +518,13 @@ _Source: persisted backlog_
           },
         };
 
-        return augmentResultWithTerminalHistory(
+        return this.finalizeTerminalResult(
           backlogResult,
           sessionId,
           session.terminalId,
-          session.agentId
+          session.agentId,
+          reason,
+          context
         );
       }
 
@@ -502,11 +549,13 @@ Use \`terminal_type\` to send input (include \\n for Enter), or call \`terminal_
         },
       };
 
-      return augmentResultWithTerminalHistory(
+      return this.finalizeTerminalResult(
         baseResult,
         sessionId,
         session.terminalId,
-        session.agentId
+        session.agentId,
+        reason,
+        context
       );
     }
 
@@ -545,11 +594,13 @@ Run another command or wait for more output before calling \`view_terminal\` aga
         },
       };
 
-      return augmentResultWithTerminalHistory(
+      return this.finalizeTerminalResult(
         baseResult,
         sessionId,
         session.terminalId,
-        session.agentId
+        session.agentId,
+        reason,
+        context
       );
     }
 
@@ -615,12 +666,43 @@ ${terminalBuffer || '(terminal is empty)'}
       },
     };
 
-    return augmentResultWithTerminalHistory(
+    return this.finalizeTerminalResult(
       baseResult,
       sessionId,
       session.terminalId,
-      session.agentId
+      session.agentId,
+      reason,
+      context
     );
+  }
+
+  private async finalizeTerminalResult(
+    baseResult: CallToolResult,
+    sessionId: string,
+    terminalId: string,
+    sessionAgentId: string | undefined,
+    reason: string,
+    context?: ToolExecutionContext,
+    action = 'view_terminal'
+  ): Promise<CallToolResult> {
+    applyTerminalReasonMetadata(baseResult, reason, action);
+
+    const augmentedResult = augmentResultWithTerminalHistory(
+      baseResult,
+      sessionId,
+      terminalId,
+      sessionAgentId
+    );
+
+    await annotateTerminalToolResult({
+      agentId: context?.agentId ?? sessionAgentId,
+      sessionId,
+      terminalId,
+      toolResult: augmentedResult,
+      loggerPrefix: 'ViewTerminalTool',
+    });
+
+    return augmentedResult;
   }
 
   /**

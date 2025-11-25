@@ -4,6 +4,7 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-service';
+import { annotateTerminalToolResult, applyTerminalReasonMetadata } from './terminal-tool-utils';
 
 export class CloseTerminalTool {
   get name(): string {
@@ -34,18 +35,34 @@ export class CloseTerminalTool {
     return {
       type: 'object' as const,
       properties: {
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation for why this terminal is being closed. Displayed in the live stream footer.',
+        },
         terminal_id: {
           type: 'string',
           description:
             'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
       },
-      required: [],
+      required: ['reason'],
     };
   }
 
   validateArgs(args: any): void {
-    // No arguments to validate
+    if (!args || typeof args !== 'object') {
+      throw new Error('Arguments must be an object and include a reason.');
+    }
+    if (typeof args.reason !== 'string' || !args.reason.trim()) {
+      throw new Error('reason is required and must be a non-empty string.');
+    }
+    if (args.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
+      throw new Error('terminal_id must be a string when provided.');
+    }
+    if (typeof args.terminal_id === 'string' && !args.terminal_id.trim()) {
+      throw new Error('terminal_id cannot be an empty string.');
+    }
   }
 
   async execute(
@@ -62,6 +79,8 @@ export class CloseTerminalTool {
 
     try {
       this.validateArgs(args);
+
+      const reason = (args.reason as string).trim();
 
       if (typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0) {
         requestedTerminalId = args.terminal_id.trim();
@@ -87,7 +106,7 @@ export class CloseTerminalTool {
       });
 
       if (!resolvedTerminalId) {
-        return {
+        const missingResult: CallToolResult = {
           content: [
             {
               type: 'text',
@@ -95,7 +114,15 @@ export class CloseTerminalTool {
             },
           ],
           isError: true,
+          _meta: {
+            reason,
+            toolReason: reason,
+            action: 'close_terminal',
+            toolName: 'close_terminal',
+          },
         };
+        applyTerminalReasonMetadata(missingResult, reason, 'close_terminal');
+        return missingResult;
       }
 
       if (!sessionId) {
@@ -109,7 +136,7 @@ export class CloseTerminalTool {
       // Check if session exists
       const session = terminalService.getSession(resolvedTerminalId);
       if (!session) {
-        return {
+        const alreadyClosedResult: CallToolResult = {
           content: [
             {
               type: 'text',
@@ -125,8 +152,13 @@ No action needed - the session is already unavailable.`,
             sessionId,
             terminalId: resolvedTerminalId,
             alreadyClosed: true,
+            action: 'close_terminal',
+            reason,
+            toolReason: reason,
           },
         };
+        applyTerminalReasonMetadata(alreadyClosedResult, reason, 'close_terminal');
+        return alreadyClosedResult;
       }
 
       // Capture session info before closing
@@ -157,6 +189,8 @@ No action needed - the session is already unavailable.`,
 **Execution Mode:** ${sessionInfo.executionMode}
 **Duration:** ${sessionInfo.createdAt} → ${sessionInfo.lastActivity}
 
+**Reason:** ${reason}
+
 The terminal session has been successfully closed and all resources have been cleaned up. Session data has been preserved for future analysis.
 
 To start a new terminal session, use \`open_terminal\`.`,
@@ -169,22 +203,39 @@ To start a new terminal session, use \`open_terminal\`.`,
           sessionClosed: true,
           sessionInfo,
           timestamp: new Date().toISOString(),
+          action: 'close_terminal',
+          reason,
+          toolReason: reason,
         },
       };
 
-      return augmentResultWithTerminalHistory(
+      applyTerminalReasonMetadata(baseResult, reason, 'close_terminal');
+
+      const augmentedResult = augmentResultWithTerminalHistory(
         baseResult,
         sessionId,
         resolvedTerminalId,
         session.agentId
       );
+
+      await annotateTerminalToolResult({
+        agentId: context?.agentId ?? session.agentId,
+        sessionId,
+        terminalId: resolvedTerminalId,
+        toolResult: augmentedResult,
+        loggerPrefix: 'CloseTerminalTool',
+      });
+
+      return augmentedResult;
     } catch (error: any) {
       console.error(`❌ [CloseTerminalTool] Error closing session:`, error);
 
       // Check if error is due to pending operations
       const isPendingOperationsError = error.message?.includes('operation(s) still in progress');
 
-      return {
+      const reason = typeof args?.reason === 'string' ? args.reason.trim() : '';
+
+      const errorResult: CallToolResult = {
         content: [
           {
             type: 'text',
@@ -223,8 +274,14 @@ The session may still be removed from active sessions despite the error.`,
           sessionId,
           terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
           pendingOperationsError: isPendingOperationsError,
+          action: 'close_terminal',
+          reason,
+          toolReason: reason,
         },
       };
+
+      applyTerminalReasonMetadata(errorResult, reason, 'close_terminal');
+      return errorResult;
     }
   }
 }
