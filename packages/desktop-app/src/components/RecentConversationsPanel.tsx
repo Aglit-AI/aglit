@@ -286,6 +286,19 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE);
   }, [fetchSummaries, includeRecentHistory]);
 
+  // Fallback polling to ensure remote/mobile sessions appear even if SSE misses updates
+  React.useEffect(() => {
+    if (!includeRecentHistory) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      void fetchSummaries(requestedLimit);
+    }, 5000);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [includeRecentHistory, fetchSummaries, requestedLimit]);
+
   // Track previous active session count to detect when sessions complete
   const prevActiveCountRef = React.useRef<number>(0);
 

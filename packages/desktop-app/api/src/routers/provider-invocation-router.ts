@@ -28,6 +28,7 @@ import {
   removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback,
+  type ActiveSessionsChangeReason,
 } from '../services/session/session-orchestrator-service';
 import { SessionQueueService } from '../services/session/session-queue-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -174,7 +175,9 @@ export function createProviderInvocationRouter(
       systemSettingsService,
     });
   // Active sessions stream subscribers
-  const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();
+  const activeSessionsStreamSubscribers = new Set<
+    (sessions: any[], reason: ActiveSessionsChangeReason) => void
+  >();
 
   const resolveAgentIdForSession = (
     sessionId: string,
@@ -224,14 +227,14 @@ export function createProviderInvocationRouter(
   };
 
   // Helper to broadcast active sessions to all subscribers
-  const broadcastActiveSessions = () => {
+  const broadcastActiveSessions = (reason: ActiveSessionsChangeReason = 'session-refresh') => {
     const sessions = getActiveProviderInvocations();
     verboseLog(
       `📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers, ${sessions.length} sessions`
     );
     for (const subscriber of activeSessionsStreamSubscribers) {
       try {
-        subscriber(sessions);
+        subscriber(sessions, reason);
       } catch (error) {
         console.warn('⚠️ [ActiveSessionsStream] Failed to send to subscriber:', error);
       }
@@ -348,7 +351,7 @@ export function createProviderInvocationRouter(
         safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
 
         // Create subscriber for updates (also filtered)
-        const subscriber = (sessions: any[]) => {
+        const subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
           if (!res.writableEnded && req.socket?.writable) {
             const filteredSessions = filterAgentId
               ? sessions.filter(s => s.agentId === filterAgentId)
@@ -356,6 +359,14 @@ export function createProviderInvocationRouter(
             safeWrite(
               `data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`
             );
+            if (changeReason !== 'session-refresh') {
+              safeWrite(
+                `data: ${JSON.stringify({
+                  type: 'history_refresh',
+                  reason: changeReason,
+                })}\n\n`
+              );
+            }
           }
         };
 

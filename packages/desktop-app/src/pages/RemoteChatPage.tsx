@@ -2,7 +2,7 @@ import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } f
 
 import { AgentConfig, Provider } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
-import { Loader2, RefreshCw, ShieldCheck, WifiOff } from 'lucide-react';
+import { Loader2, ShieldCheck, WifiOff } from 'lucide-react';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
@@ -737,6 +737,10 @@ export function RemoteChatPage() {
   // Track connection state for reconnection indicator
   const { connectionState, isReconnecting } = useActiveSessionsConnectionState();
 
+  const handleReconnectClick = useCallback(() => {
+    window.location.reload();
+  }, []);
+
   useEffect(() => {
     if (!persistedSnapshotConfig) {
       return;
@@ -1254,19 +1258,26 @@ export function RemoteChatPage() {
     <div className="remote-chat-page safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
-      {/* Connection status indicator - shows when reconnecting */}
-      {isAuthenticated && isReconnecting && (
-        <div className="fixed top-0 inset-x-0 z-50 flex items-center justify-center px-4 py-2 bg-amber-500/90 text-amber-950 text-sm font-medium backdrop-blur-sm">
-          <RefreshCw className="h-4 w-4 animate-spin mr-2" />
-          Reconnecting to server...
-        </div>
-      )}
-
-      {/* Disconnected indicator - shows when fully disconnected after retries */}
-      {isAuthenticated && connectionState === 'disconnected' && (
-        <div className="fixed top-0 inset-x-0 z-50 flex items-center justify-center px-4 py-2 bg-red-500/90 text-white text-sm font-medium backdrop-blur-sm">
-          <WifiOff className="h-4 w-4 mr-2" />
-          Connection lost. Please refresh the page.
+      {/* Connection status indicator - shows when reconnecting or fully disconnected */}
+      {isAuthenticated && (isReconnecting || connectionState === 'disconnected') && (
+        <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-slate-950/85 backdrop-blur-sm px-4">
+          <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-2xl border border-white/15 bg-slate-900/90 px-8 py-6 text-center text-white shadow-2xl">
+            <div className="flex items-center gap-3 text-white">
+              <WifiOff className="h-5 w-5" />
+              <span className="text-lg font-semibold">Disconnected from desktop app</span>
+            </div>
+            <p className="text-sm text-white/70">
+              Your remote session lost its connection. Reconnect when the desktop app is back
+              online.
+            </p>
+            <button
+              type="button"
+              onClick={handleReconnectClick}
+              className="inline-flex w-full items-center justify-center rounded-xl bg-white/90 px-4 py-2.5 text-base font-semibold text-slate-900 transition hover:bg-white"
+            >
+              Reconnect
+            </button>
+          </div>
         </div>
       )}
 

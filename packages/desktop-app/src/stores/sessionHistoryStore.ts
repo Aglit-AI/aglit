@@ -113,3 +113,24 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     set({ currentConversation: null });
   },
 }));
+
+const AUTO_REFRESH_INTERVAL_MS = 5000;
+let autoRefreshTimer: number | null = null;
+
+const startAutoRefresh = () => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  if (autoRefreshTimer) {
+    return;
+  }
+  autoRefreshTimer = window.setInterval(() => {
+    const store = useSessionHistoryStore.getState();
+    if (store.loading) {
+      return;
+    }
+    void store.loadRecentConversations();
+  }, AUTO_REFRESH_INTERVAL_MS);
+};
+
+startAutoRefresh();

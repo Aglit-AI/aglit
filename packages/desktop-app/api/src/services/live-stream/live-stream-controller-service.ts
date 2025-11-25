@@ -376,6 +376,45 @@ export class LiveStreamControllerService {
     await this.annotateLiveStreamWithAction(agentId, sessionId, streamId, toolResult, streamType);
   }
 
+  private normalizeReason(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private extractActionReason(toolResult: {
+    _meta?: Record<string, unknown>;
+    metadata?: unknown;
+  }): string | null {
+    if (!toolResult) {
+      return null;
+    }
+    const metaRecord = toolResult._meta ?? {};
+    const metadataRecord =
+      toolResult && typeof toolResult === 'object' && 'metadata' in toolResult
+        ? ((toolResult as { metadata?: Record<string, unknown> }).metadata ?? null)
+        : null;
+
+    const reasonCandidates: Array<unknown> = [
+      metaRecord.reason,
+      metaRecord.toolReason,
+      (metaRecord.metadata as Record<string, unknown> | undefined)?.toolReason,
+      (metaRecord.metadata as Record<string, unknown> | undefined)?.reason,
+      metadataRecord && metadataRecord.toolReason,
+      metadataRecord && metadataRecord.reason,
+    ];
+
+    for (const candidate of reasonCandidates) {
+      const normalized = this.normalizeReason(candidate);
+      if (normalized) {
+        return normalized;
+      }
+    }
+    return null;
+  }
+
   async persistStreamSnapshot(params: PersistParams): Promise<void> {
     const { agentId, sessionId, streamId, streamType, snapshot } = params;
     if (!agentId || !sessionId || !streamId) {
@@ -854,6 +893,8 @@ export class LiveStreamControllerService {
     if (!actionDescription) {
       return;
     }
+    const actionReason = this.extractActionReason(toolResult);
+    const statusLabel = actionReason ?? actionDescription;
 
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     let resolvedStreamId = streamId;
@@ -925,7 +966,7 @@ export class LiveStreamControllerService {
     }
 
     const currentStatusMessage = currentStream.media?.metadata?.statusMessage;
-    if (currentStatusMessage === actionDescription) {
+    if (currentStatusMessage === statusLabel) {
       return;
     }
 
@@ -954,6 +995,7 @@ export class LiveStreamControllerService {
       description: actionDescription,
       toolId: toolResult._meta?.toolId || toolResult._meta?.toolName || null,
       executionId: toolResult._meta?.executionId || null,
+      ...(actionReason ? { reason: actionReason } : {}),
     };
 
     const existingActions = Array.isArray(currentStream.media?.metadata?.actionHistory)
@@ -963,13 +1005,15 @@ export class LiveStreamControllerService {
 
     // Scroll actions are tracked in history but don't update lastAction/statusMessage
     // This prevents noisy scroll actions from hiding meaningful actions (click, navigate, etc.)
+    const metadataUpdate: Record<string, unknown> = {
+      actionHistory,
+      ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
+      ...(actionReason ? { toolReason: actionReason } : {}),
+    };
     const updatePayload: any = {
       updatedAt: now,
       media: {
-        metadata: {
-          actionHistory,
-          ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
-        },
+        metadata: metadataUpdate,
       },
     };
     if (!currentStream.streamType) {
@@ -978,8 +1022,11 @@ export class LiveStreamControllerService {
 
     // Only update lastAction and statusMessage for non-scroll actions
     if (!isScrollAction) {
-      updatePayload.media.metadata.statusMessage = actionDescription;
+      updatePayload.media.metadata.statusMessage = statusLabel;
       updatePayload.media.metadata.lastAction = actionData;
+      if (actionReason) {
+        updatePayload.media.metadata.toolReason = actionReason;
+      }
     }
 
     // Update stream state with new annotation
@@ -994,10 +1041,11 @@ export class LiveStreamControllerService {
     // Scroll actions are too noisy and hide meaningful user actions
     if (!isScrollAction) {
       await this.broadcastAnnotationEvent(agentId, sessionId, resolvedStreamId, currentStream, {
-        statusMessage: actionDescription,
+        statusMessage: statusLabel,
         lastAction: actionData,
         actionHistory,
         ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
+        ...(actionReason ? { toolReason: actionReason } : {}),
       });
     }
   }

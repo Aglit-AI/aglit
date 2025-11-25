@@ -1,4 +1,5 @@
 import {
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   useCallback,
@@ -153,8 +154,12 @@ export function SessionLiveStreamPreview({
   canMoveForward = false,
   canMoveBackward = false,
 }: LiveStreamPreviewProps) {
-  const previewHeightPx = appearance === 'compact' ? 180 : 260;
-  const previewBodyHeightPx = Math.max(appearance === 'compact' ? 120 : 180, previewHeightPx - 44);
+  const previewHeightPx = appearance === 'compact' ? 180 : 280;
+  const previewFooterHeightPx = appearance === 'compact' ? 26 : 34;
+  const previewBodyHeightPx = Math.max(
+    appearance === 'compact' ? 120 : 180,
+    previewHeightPx - previewFooterHeightPx
+  );
   const liveEntry = useSessionStreamingStore(
     useCallback(state => state.liveStreams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
@@ -298,6 +303,20 @@ export function SessionLiveStreamPreview({
     combinedMetadata && typeof combinedMetadata === 'object'
       ? (combinedMetadata as Record<string, unknown>)
       : null;
+  const lastActionMetadata =
+    combinedMetadataRecord &&
+    typeof combinedMetadataRecord.lastAction === 'object' &&
+    combinedMetadataRecord.lastAction !== null
+      ? (combinedMetadataRecord.lastAction as Record<string, unknown>)
+      : null;
+  const lastActionDescription =
+    lastActionMetadata && typeof lastActionMetadata.description === 'string'
+      ? lastActionMetadata.description
+      : null;
+  const lastActionReason =
+    lastActionMetadata && typeof lastActionMetadata.reason === 'string'
+      ? lastActionMetadata.reason
+      : null;
   const normalizedTargetStreamId =
     typeof streamId === 'string' && streamId.trim().length > 0 ? streamId.trim() : null;
   const sanitizedTargetStreamId = sanitizeIdentifier(normalizedTargetStreamId);
@@ -324,13 +343,19 @@ export function SessionLiveStreamPreview({
       : null;
   const terminalSessionId = metadataTerminalSessionId ?? liveEntryTerminalSessionId ?? null;
 
+  const hasTerminalBacklogPath = Boolean(
+    terminalMetadata &&
+      typeof terminalMetadata['terminalBacklogPath'] === 'string' &&
+      terminalMetadata['terminalBacklogPath'].trim().length > 0
+  );
+
   const persistedTerminalContent =
     isTerminal && textMedia ? stripTruncationNotice(textMedia.text ?? '') : '';
   const isLiveTerminalAvailable = Boolean(
     isTerminal &&
       // Enable terminal stream if we have a liveEntry OR if we have persisted content
       // This ensures terminals work even when loading sessions from mobile before store is hydrated
-      (liveEntry || persistedTerminalContent) &&
+      (liveEntry || persistedTerminalContent || hasTerminalBacklogPath) &&
       // Treat anything except an explicit error as "live" so snapshot replays don't disable the stream
       (!liveEntry || liveEntry.status !== 'error')
   );
@@ -821,10 +846,7 @@ export function SessionLiveStreamPreview({
       child: ReactNode,
       options?: { scrollable?: boolean; className?: string; bodyHeight?: number }
     ) => (
-      <div
-        className={`relative flex-1 min-h-0 w-full p-1 cursor-pointer ${options?.className ?? ''}`}
-        data-stream-preview-body="true"
-      >
+      <div className={`relative flex-1 min-h-0 w-full p-1 ${options?.className ?? ''}`}>
         <div
           className={
             options?.scrollable
@@ -871,16 +893,22 @@ export function SessionLiveStreamPreview({
   }, [displayCard.description, imageMedia?.metadata, mediaMetadata]);
 
   const renderAssetPlaceholder = useCallback(
-    (message?: string) =>
-      renderMediaShell(
+    (message?: string) => {
+      const trimmed = message && message.trim().length > 0 ? message.trim() : null;
+      const showDefault = !trimmed;
+      return renderMediaShell(
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center">
-          <span className="text-sm font-medium text-slate-200">Stream preview unavailable.</span>
-          {message ? <span className="text-xs text-slate-400">{message}</span> : null}
-          <span className="text-xs text-slate-500">
-            Open the stream fullscreen to review the recorded session.
+          <span className="text-sm font-medium text-slate-200">
+            {showDefault ? 'Stream preview unavailable.' : trimmed}
           </span>
+          {showDefault ? (
+            <span className="text-xs text-slate-500">
+              Open the stream fullscreen to review the recorded session.
+            </span>
+          ) : null}
         </div>
-      ),
+      );
+    },
     [renderMediaShell]
   );
 
@@ -955,12 +983,31 @@ export function SessionLiveStreamPreview({
     });
   }, [streamFinished, recordingAvailable, pollAttempts]);
 
-  const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
+  const openStream = useCallback(() => {
     if (!canOpenStream) {
       return;
     }
     onOpen?.(streamKey);
+  }, [canOpenStream, onOpen, streamKey]);
+
+  const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    openStream();
+  };
+
+  const handleBodyClick = (event: MouseEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    openStream();
+  };
+
+  const handleBodyKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!canOpenStream) {
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openStream();
+    }
   };
 
   const handleClose = (event: MouseEvent<HTMLButtonElement>) => {
@@ -1006,12 +1053,76 @@ export function SessionLiveStreamPreview({
     return () => clearTimeout(timeout);
   }, [hasAnnotationOverlay, annotationId, mediaKey]);
 
+  const previewDescriptionRaw =
+    typeof displayCard.description === 'string' ? displayCard.description : null;
+  const previewDescription =
+    previewDescriptionRaw && previewDescriptionRaw.trim().length > 0
+      ? previewDescriptionRaw.trim()
+      : null;
+
   const rootClasses =
     appearance === 'compact'
       ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden'
       : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden';
   const previewHeightClass =
-    appearance === 'compact' ? 'h-[180px] min-h-[180px]' : 'h-[260px] min-h-[260px]';
+    appearance === 'compact' ? 'h-[180px] min-h-[180px]' : 'h-[280px] min-h-[280px]';
+  const renderFooter = useCallback(
+    (text?: string | null) => (
+      <div
+        className="flex items-center border-t border-slate-800/80 bg-slate-900/60 px-3 text-xs text-slate-200 shrink-0"
+        style={{ height: `${previewFooterHeightPx}px` }}
+      >
+        <span
+          className="block w-full truncate leading-tight"
+          title={text && text.trim().length > 0 ? text.trim() : undefined}
+        >
+          {text && text.trim().length > 0 ? text.trim() : '\u00A0'}
+        </span>
+      </div>
+    ),
+    [previewFooterHeightPx]
+  );
+  const terminalFooterText = useMemo(() => {
+    const pieces: string[] = [];
+    if (previewDescription) {
+      pieces.push(previewDescription);
+    } else if (lastActionReason && lastActionReason.trim().length > 0) {
+      pieces.push(lastActionReason.trim());
+    }
+    if (lastActionDescription && lastActionDescription.trim().length > 0) {
+      const normalized = lastActionDescription.trim();
+      if (!pieces.includes(normalized)) {
+        pieces.push(normalized);
+      }
+    }
+    return pieces.length > 0 ? pieces.join(' • ') : null;
+  }, [lastActionDescription, lastActionReason, previewDescription]);
+  const interactiveWrapperClass = canOpenStream
+    ? 'cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60'
+    : '';
+  const bodyWrapperClassName = [
+    'relative w-full',
+    displayCard.kind === 'file' ? '' : 'overflow-hidden',
+    interactiveWrapperClass,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const bodyInteractionProps = canOpenStream
+    ? {
+        onClick: handleBodyClick,
+        onKeyDown: handleBodyKeyDown,
+        role: 'button' as const,
+        tabIndex: 0,
+        'aria-label': 'Expand stream preview',
+      }
+    : undefined;
+  const expandOverlay = canOpenStream ? (
+    <div className="pointer-events-none absolute inset-0 flex items-end justify-end bg-gradient-to-t from-slate-950/60 via-slate-950/0 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+      <div className="m-2 inline-flex items-center gap-2 rounded-full border border-slate-600/70 bg-slate-900/80 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-200">
+        <span>Click to expand</span>
+      </div>
+    </div>
+  ) : null;
 
   const renderWindowControlButtons = () => (
     <>
@@ -1099,30 +1210,11 @@ export function SessionLiveStreamPreview({
     );
   };
 
-  const handlePreviewClick = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (!canOpenStream) {
-        return;
-      }
-      const target = event.target as HTMLElement | null;
-      if (!target) {
-        return;
-      }
-      const previewBody = target.closest('[data-stream-preview-body="true"]');
-      if (!previewBody) {
-        return;
-      }
-      onOpen?.(streamKey);
-    },
-    [canOpenStream, onOpen, streamKey]
-  );
-
   return (
     <div
       className={`${rootClasses} min-h-0 shrink-0 transition-all duration-300 ease-out transform ${
         isEntering ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-[0.98]'
       }`}
-      onClick={handlePreviewClick}
     >
       <div className="relative">
         {isAnnotation && imageMedia && annotationBox ? (
@@ -1138,9 +1230,10 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             <div
-              className="relative w-full overflow-auto bg-black p-2 cursor-pointer"
+              className={`relative w-full overflow-auto bg-black p-2 ${interactiveWrapperClass}`.trim()}
               style={{ height: `${previewBodyHeightPx}px` }}
               data-stream-preview-body="true"
+              {...(bodyInteractionProps ?? {})}
             >
               {(() => {
                 const resolvedSrc =
@@ -1155,12 +1248,9 @@ export function SessionLiveStreamPreview({
                 );
               })()}
               {renderAnnotationButton()}
+              {expandOverlay}
             </div>
-            {annotationText ? (
-              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
-                {annotationText}
-              </div>
-            ) : null}
+            {renderFooter(annotationText ?? previewDescription)}
           </div>
         ) : isTerminal ? (
           <div
@@ -1186,9 +1276,10 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             <div
-              className="relative overflow-hidden cursor-pointer group"
+              className={bodyWrapperClassName}
               style={{ height: `${previewBodyHeightPx}px` }}
               data-stream-preview-body="true"
+              {...(bodyInteractionProps ?? {})}
             >
               <TerminalStreamView
                 content={resolvedTerminalPreview}
@@ -1201,17 +1292,9 @@ export function SessionLiveStreamPreview({
                 showHeader={false}
                 streamId={streamId}
               />
-              <div className="pointer-events-none absolute inset-0 flex items-end justify-end bg-gradient-to-t from-slate-950/60 via-slate-950/0 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                <div className="m-2 inline-flex items-center gap-2 rounded-full border border-slate-600/70 bg-slate-900/80 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-200">
-                  <span>Click to expand</span>
-                </div>
-              </div>
+              {expandOverlay}
             </div>
-            {displayCard.description ? (
-              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0 truncate">
-                {displayCard.description}
-              </div>
-            ) : null}
+            {renderFooter(terminalFooterText)}
           </div>
         ) : (
           <div
@@ -1236,161 +1319,165 @@ export function SessionLiveStreamPreview({
                 ) : null}
               </div>
             </div>
-            {(() => {
-              // Show "Generating" message if stream finished but no recording yet
-              // (but not for file/terminal streams, which don't have video recordings)
-              // Also don't show for desktop/app/browser with frame-based playback (imageSrcToShow means frames exist)
-              const isNonVideoStream =
-                displayCard.kind === 'file' || displayCard.kind === 'terminal';
-              const isFrameBasedStream =
-                (displayCard.kind === 'desktop' ||
-                  displayCard.kind === 'app' ||
-                  displayCard.kind === 'browser') &&
-                imageSrcToShow;
-              if (
-                streamFinished &&
-                !recordingAvailable &&
-                !isNonVideoStream &&
-                !isFrameBasedStream
-              ) {
-                return renderAssetPlaceholder('Generating desktop replay…');
-              }
-              if (displayCard.kind === 'file' && filePreviewUri && preferFilePreviewEmbed) {
-                const normalizedMime = (filePreviewMimeType || '').toLowerCase();
-                if (normalizedMime.startsWith('image/')) {
+            <div
+              className={bodyWrapperClassName}
+              style={{ height: `${previewBodyHeightPx}px` }}
+              data-stream-preview-body="true"
+              {...(bodyInteractionProps ?? {})}
+            >
+              {(() => {
+                // Show "Generating" message if stream finished but no recording yet
+                // (but not for file/terminal streams, which don't have video recordings)
+                // Also don't show for desktop/app/browser with frame-based playback (imageSrcToShow means frames exist)
+                const isNonVideoStream =
+                  displayCard.kind === 'file' || displayCard.kind === 'terminal';
+                const isFrameBasedStream =
+                  (displayCard.kind === 'desktop' ||
+                    displayCard.kind === 'app' ||
+                    displayCard.kind === 'browser') &&
+                  imageSrcToShow;
+                if (
+                  streamFinished &&
+                  !recordingAvailable &&
+                  !isNonVideoStream &&
+                  !isFrameBasedStream
+                ) {
+                  return renderAssetPlaceholder('Generating desktop replay…');
+                }
+                if (displayCard.kind === 'file' && filePreviewUri && preferFilePreviewEmbed) {
+                  const normalizedMime = (filePreviewMimeType || '').toLowerCase();
+                  if (normalizedMime.startsWith('image/')) {
+                    return renderMediaShell(
+                      <div className="relative flex h-full w-full items-center justify-center">
+                        <img
+                          src={filePreviewUri}
+                          alt={filePreviewDisplayName}
+                          className="h-full w-full rounded-lg object-contain transition-opacity duration-150"
+                          onError={handleImageError}
+                          onLoad={() => handleImageLoad(filePreviewUri)}
+                        />
+                      </div>
+                    );
+                  }
+                  if (normalizedMime.startsWith('video/')) {
+                    return renderMediaShell(
+                      <video
+                        src={filePreviewUri}
+                        className="h-full w-full rounded-lg object-contain"
+                        controls
+                      />
+                    );
+                  }
+                  if (normalizedMime === 'application/pdf') {
+                    return renderMediaShell(
+                      <iframe
+                        src={filePreviewUri}
+                        title={filePreviewDisplayName}
+                        className="h-full w-full rounded-lg border-0"
+                      />
+                    );
+                  }
+                  return renderMediaShell(
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-slate-200">
+                      <span>Preview available for {filePreviewDisplayName}.</span>
+                      <a
+                        href={filePreviewUri}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-full border border-slate-700/70 bg-slate-800/70 px-4 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90"
+                      >
+                        Open File
+                      </a>
+                    </div>
+                  );
+                }
+                if (
+                  displayCard.kind === 'file' &&
+                  filePreviewUri &&
+                  !preferFilePreviewEmbed &&
+                  !isText
+                ) {
+                  return renderMediaShell(
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-slate-200">
+                      <span>Preview ready for {filePreviewDisplayName}.</span>
+                      <a
+                        href={filePreviewUri}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-full border border-slate-700/70 bg-slate-800/70 px-4 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90"
+                      >
+                        Download
+                      </a>
+                    </div>
+                  );
+                }
+                // Frame-based playback - show the image thumbnail or last good frame
+                // Show image if we have a current frame OR a last good frame to hold
+                if (imageSrcToShow || lastGoodImageSrc) {
+                  const srcToDisplay = imageSrcToShow || lastGoodImageSrc;
                   return renderMediaShell(
                     <div className="relative flex h-full w-full items-center justify-center">
                       <img
-                        src={filePreviewUri}
-                        alt={filePreviewDisplayName}
-                        className="h-full w-full rounded-lg object-contain transition-opacity duration-150"
+                        key={streamKey}
+                        src={srcToDisplay!}
+                        alt={imageMedia?.label ?? 'Desktop stream preview'}
+                        className="h-full w-full rounded-lg object-contain"
                         onError={handleImageError}
-                        onLoad={() => handleImageLoad(filePreviewUri)}
+                        onLoad={() => handleImageLoad(srcToDisplay!)}
                       />
+                      {renderAnnotationButton()}
                     </div>
                   );
                 }
-                if (normalizedMime.startsWith('video/')) {
+
+                if (isText && textPreview) {
+                  if (displayCard.kind === 'file') {
+                    return (
+                      <div className="relative flex-1 min-h-0 w-full p-1 flex flex-col">
+                        <CodePreview
+                          value={textPreview}
+                          language={textMedia?.format ?? undefined}
+                          className="flex-1 min-h-0 rounded-xl"
+                          scrollable
+                          textSize="xxs"
+                        />
+                      </div>
+                    );
+                  }
+                  // Render plain text status messages as centered text
+                  if (textMedia?.format === 'plain') {
+                    return renderMediaShell(
+                      <div className="flex h-full w-full items-center justify-center p-4 text-center">
+                        <span className="text-sm font-medium text-slate-200">{textPreview}</span>
+                      </div>
+                    );
+                  }
+                  // Render ANSI terminal output via TerminalStreamView
                   return renderMediaShell(
-                    <video
-                      src={filePreviewUri}
-                      className="h-full w-full rounded-lg object-contain"
-                      controls
+                    <TerminalStreamView
+                      content={textPreview}
+                      className="h-full w-full"
+                      variant="compact"
+                      showHeader={false}
+                      streamId={`${streamId}-preview`}
+                      interactive={false}
                     />
                   );
                 }
-                if (normalizedMime === 'application/pdf') {
-                  return renderMediaShell(
-                    <iframe
-                      src={filePreviewUri}
-                      title={filePreviewDisplayName}
-                      className="h-full w-full rounded-lg border-0"
-                    />
-                  );
+
+                if (assetError || (!videoMedia && !imageMedia && !isText)) {
+                  return renderAssetPlaceholder(streamStatusMessage ?? undefined);
                 }
+
                 return renderMediaShell(
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-slate-200">
-                    <span>Preview available for {filePreviewDisplayName}.</span>
-                    <a
-                      href={filePreviewUri}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded-full border border-slate-700/70 bg-slate-800/70 px-4 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90"
-                    >
-                      Open File
-                    </a>
+                  <div className="flex h-full w-full items-center justify-center px-4 py-8 text-center text-sm text-slate-400">
+                    Live preview unavailable.
                   </div>
                 );
-              }
-              if (
-                displayCard.kind === 'file' &&
-                filePreviewUri &&
-                !preferFilePreviewEmbed &&
-                !isText
-              ) {
-                return renderMediaShell(
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-slate-200">
-                    <span>Preview ready for {filePreviewDisplayName}.</span>
-                    <a
-                      href={filePreviewUri}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded-full border border-slate-700/70 bg-slate-800/70 px-4 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90"
-                    >
-                      Download
-                    </a>
-                  </div>
-                );
-              }
-              // Frame-based playback - show the image thumbnail or last good frame
-              // Show image if we have a current frame OR a last good frame to hold
-              if (imageSrcToShow || lastGoodImageSrc) {
-                const srcToDisplay = imageSrcToShow || lastGoodImageSrc;
-                return renderMediaShell(
-                  <div className="relative flex h-full w-full items-center justify-center">
-                    <img
-                      key={streamKey}
-                      src={srcToDisplay!}
-                      alt={imageMedia?.label ?? 'Desktop stream preview'}
-                      className="h-full w-full rounded-lg object-contain"
-                      onError={handleImageError}
-                      onLoad={() => handleImageLoad(srcToDisplay!)}
-                    />
-                    {renderAnnotationButton()}
-                  </div>
-                );
-              }
-
-              if (isText && textPreview) {
-                if (displayCard.kind === 'file') {
-                  return (
-                    <div className="relative flex-1 min-h-0 w-full p-1 flex flex-col">
-                      <CodePreview
-                        value={textPreview}
-                        language={textMedia?.format ?? undefined}
-                        className="flex-1 min-h-0 rounded-xl"
-                        scrollable
-                        textSize="xxs"
-                      />
-                    </div>
-                  );
-                }
-                // Render plain text status messages as centered text
-                if (textMedia?.format === 'plain') {
-                  return renderMediaShell(
-                    <div className="flex h-full w-full items-center justify-center p-4 text-center">
-                      <span className="text-sm font-medium text-slate-200">{textPreview}</span>
-                    </div>
-                  );
-                }
-                // Render ANSI terminal output via TerminalStreamView
-                return renderMediaShell(
-                  <TerminalStreamView
-                    content={textPreview}
-                    className="h-full w-full"
-                    variant="compact"
-                    showHeader={false}
-                    streamId={`${streamId}-preview`}
-                    interactive={false}
-                  />
-                );
-              }
-
-              if (assetError || (!videoMedia && !imageMedia && !isText)) {
-                return renderAssetPlaceholder(streamStatusMessage ?? undefined);
-              }
-
-              return renderMediaShell(
-                <div className="flex h-full w-full items-center justify-center px-4 py-8 text-center text-sm text-slate-400">
-                  Live preview unavailable.
-                </div>
-              );
-            })()}
-            {displayCard.description ? (
-              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0 truncate">
-                {displayCard.description}
-              </div>
-            ) : null}
+              })()}
+              {expandOverlay}
+            </div>
+            {renderFooter(isTerminal ? terminalFooterText : previewDescription)}
           </div>
         )}
       </div>

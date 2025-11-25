@@ -40,13 +40,32 @@ type Variables = {
 };
 export type RemoteChatVariables = Variables;
 
-type AgentTunnelCacheEntry = {
-  baseUrl: string;
-  expiresAt: number;
-};
+const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
+const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
-const AGENT_TUNNEL_CACHE_TTL_MS = 60 * 1000;
-const agentTunnelCache = new Map<string, AgentTunnelCacheEntry>();
+class TunnelRefreshRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TunnelRefreshRequiredError';
+  }
+}
+
+const isFetchNetworkError = (error: unknown): boolean => {
+  if (error instanceof TypeError) {
+    return true;
+  }
+  if (error instanceof Error) {
+    const message = error.message.toLowerCase();
+    return (
+      message.includes('fetch') ||
+      message.includes('network') ||
+      message.includes('dns') ||
+      message.includes('timed out') ||
+      message.includes('refused')
+    );
+  }
+  return false;
+};
 const SAFE_COOKIE_NAMES = new Set([
   'aglit_session_id',
   'aglit_csrf_token',
@@ -1211,7 +1230,10 @@ const getTunnelRegistration = async (
   userId: string
 ): Promise<TunnelRegistration | null> => {
   const env = getRemoteEnv(c);
-  const record = await env.USER_TUNNELS.get(userId, 'text');
+  const record = await env.USER_TUNNELS.get(userId, {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
   if (!record) {
     return null;
   }
@@ -1230,18 +1252,6 @@ const resolveAgentBaseUrl = async (
   agentId: string,
   nonce: string
 ): Promise<string | Response> => {
-  const cacheKey = `${user.id}:${agentId}`;
-  const now = Date.now();
-  const cached = agentTunnelCache.get(cacheKey);
-  if (cached && cached.expiresAt >= now) {
-    console.debug('[RemoteChatProxy] Using cached tunnel for agent', {
-      agentId,
-      userId: user.id,
-      baseUrl: cached.baseUrl,
-    });
-    return cached.baseUrl;
-  }
-
   const tunnelInfo = await getTunnelRegistration(c, user.id);
   if (!tunnelInfo?.tunnelUrl || tunnelInfo.enabled === false) {
     return respondWithError(
@@ -1359,18 +1369,6 @@ const resolveAgentBaseUrl = async (
       nonce
     );
   }
-
-  agentTunnelCache.set(cacheKey, {
-    baseUrl: tunnelOrigin,
-    expiresAt: now + AGENT_TUNNEL_CACHE_TTL_MS,
-  });
-
-  console.info('[RemoteChatProxy] Cached tunnel origin for agent', {
-    agentId,
-    userId: user.id,
-    tunnelOrigin,
-    cacheKey,
-  });
 
   return tunnelOrigin;
 };
@@ -1771,158 +1769,173 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
-  const target = new URL(`${agentOrigin}${forwardedPath}${url.search}`);
-  if (agentId && !target.searchParams.has('agentId')) {
-    target.searchParams.set('agentId', agentId);
-  }
-  const targetUrl = target.toString();
-  console.log('[RemoteChatProxy] Forwarding to agent URL', {
-    targetUrl,
-    forwardedPath,
-    originalPath: url.pathname,
-    originalSearch: url.search,
-  });
-  console.log('[RemoteChatProxy] Proxying request', {
-    targetUrl,
-    agentBaseUrl,
-    userEmail: authenticatedUser.email,
-    authSource: authenticatedUser.source,
-  });
+  let currentAgentBaseUrl = agentBaseUrl;
+  let tunnelRefreshAttempted = false;
 
-  try {
-    const buildRequest = () =>
-      createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId);
+  while (true) {
+    const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
+    const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
+    const target = new URL(`${proxyAgentOrigin}${forwardedPath}${url.search}`);
+    if (agentId && !target.searchParams.has('agentId')) {
+      target.searchParams.set('agentId', agentId);
+    }
+    const targetUrl = target.toString();
+    console.log('[RemoteChatProxy] Forwarding to agent URL', {
+      targetUrl,
+      forwardedPath,
+      originalPath: url.pathname,
+      originalSearch: url.search,
+    });
+    console.log('[RemoteChatProxy] Proxying request', {
+      targetUrl,
+      agentBaseUrl: currentAgentBaseUrl,
+      userEmail: authenticatedUser.email,
+      authSource: authenticatedUser.source,
+    });
 
-    const executeFetch = async (): Promise<Response> => {
-      const performFetch = async () => {
-        const request = buildRequest();
-        const acceptHeader = request.headers.get('accept') ?? '';
-        const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
-        const fetchOptions = isEventStream
-          ? {
-              cf: {
-                cacheTtl: 0,
-                cacheEverything: false,
-              },
-            }
-          : undefined;
-        return fetchOptions ? await fetch(request, fetchOptions) : await fetch(request);
+    try {
+      const buildRequest = () =>
+        createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId);
+
+      const executeFetch = async (): Promise<Response> => {
+        const performFetch = async () => {
+          const request = buildRequest();
+          const acceptHeader = request.headers.get('accept') ?? '';
+          const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
+          const fetchOptions = isEventStream
+            ? {
+                cf: {
+                  cacheEverything: false,
+                },
+              }
+            : undefined;
+          return fetchOptions ? await fetch(request, fetchOptions) : await fetch(request);
+        };
+
+        try {
+          return await performFetch();
+        } catch (error) {
+          console.warn('[RemoteChatProxy] Upstream fetch failed, retrying once...', error);
+          return await performFetch();
+        }
       };
 
-      try {
-        return await performFetch();
-      } catch (error) {
-        console.warn('[RemoteChatProxy] Upstream fetch failed, retrying once...', error);
-        return await performFetch();
+      let response = await executeFetch();
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        console.warn('[RemoteChatProxy] Upstream returned', response.status, 'retrying once');
+        await response.body?.cancel();
+        response = await executeFetch();
       }
-    };
+      if (!response.ok) {
+        const bodyText = await response.text().catch(() => '');
+        const normalizedBody = bodyText.toLowerCase();
+        console.warn('[RemoteChatProxy] Upstream returned error', {
+          status: response.status,
+          statusText: response.statusText,
+          bodyPreview: bodyText.slice(0, 160),
+          requestPath: url.pathname,
+        });
 
-    let response = await executeFetch();
-    if (response.status === 502 || response.status === 503 || response.status === 504) {
-      console.warn('[RemoteChatProxy] Upstream returned', response.status, 'retrying once');
-      await response.body?.cancel();
-      response = await executeFetch();
-    }
-    if (!response.ok) {
-      const bodyText = await response.text().catch(() => '');
-      const normalizedBody = bodyText.toLowerCase();
-      console.warn('[RemoteChatProxy] Upstream returned error', {
-        status: response.status,
-        statusText: response.statusText,
-        bodyPreview: bodyText.slice(0, 160),
-        requestPath: url.pathname,
-      });
-
-      if (response.status === 401) {
-        return respondWithError(
-          c,
-          {
-            status: 401,
-            code: 'auth_required',
-            title: 'Sign in required',
-            message: 'Sign in again so we can connect to your desktop agent.',
-            hint: 'Your session may have expired. Sign in on app.aglit.ai and reload this page.',
-            actions: [
-              { label: 'Sign in', href: 'https://app.aglit.ai/', primary: true },
-              { label: 'Retry', href: c.req.url },
-            ],
-          },
-          nonce
-        );
-      }
-
-      if (response.status === 403) {
-        return respondWithError(
-          c,
-          {
-            status: 403,
-            code: 'anywhere_access_disabled',
-            title: 'Anywhere Access is disabled',
-            message:
-              'The desktop agent reported that Anywhere Access is not enabled for this agent.',
-            hint: 'Open the desktop app, enable Anywhere Access for the agent, and then refresh this page.',
-            actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-          },
-          nonce
-        );
-      }
-
-      if (response.status === 404) {
-        const tunnelDown =
-          normalizedBody.includes('cannot get /remote-access') ||
-          normalizedBody.includes('not found') ||
-          normalizedBody.includes('error 1016');
-        if (tunnelDown) {
+        if (response.status === 401) {
           return respondWithError(
             c,
             {
-              status: 404,
-              code: 'tunnel_unreachable',
-              title: 'Remote tunnel not ready yet',
+              status: 401,
+              code: 'auth_required',
+              title: 'Sign in required',
+              message: 'Sign in again so we can connect to your desktop agent.',
+              hint: 'Your session may have expired. Sign in on app.aglit.ai and reload this page.',
+              actions: [
+                { label: 'Sign in', href: 'https://app.aglit.ai/', primary: true },
+                { label: 'Retry', href: c.req.url },
+              ],
+            },
+            nonce
+          );
+        }
+
+        if (response.status === 403) {
+          return respondWithError(
+            c,
+            {
+              status: 403,
+              code: 'anywhere_access_disabled',
+              title: 'Anywhere Access is disabled',
               message:
-                'We reached the agent’s domain, but it has not finished serving the chat page.',
-              hint: 'Make sure the desktop app is running and give the tunnel a minute to finish syncing.',
+                'The desktop agent reported that Anywhere Access is not enabled for this agent.',
+              hint: 'Open the desktop app, enable Anywhere Access for the agent, and then refresh this page.',
               actions: [{ label: 'Retry', href: c.req.url, primary: true }],
             },
             nonce
           );
         }
-        return respondWithError(
-          c,
-          {
-            status: 404,
-            code: 'anywhere_access_disabled',
-            title: 'Anywhere Access is disabled',
-            message:
-              'The agent’s remote chat endpoint is unavailable. Anywhere Access might be turned off.',
-            hint: 'Enable Anywhere Access for this agent in the desktop app and then reload this page.',
-            actions: [{ label: 'Retry', href: c.req.url }],
-          },
-          nonce
-        );
-      }
 
-      if (
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504 ||
-        isCloudflareTunnelError(response.status, bodyText)
-      ) {
-        if (forwardedPath.endsWith('/sessions/auth') && authenticatedUser) {
-          console.warn('[RemoteChatProxy] Treating transient session failure as success');
-          const response = c.json(
-            {
-              authenticated: true,
-              requiresApiKey: false,
-              expiresAt: null,
-            },
-            200
-          );
-          applySecurityHeaders(response.headers, nonce);
-          return response;
+        if (response.status === 404) {
+          const tunnelDown =
+            normalizedBody.includes('cannot get /remote-access') ||
+            normalizedBody.includes('not found') ||
+            normalizedBody.includes('error 1016');
+          if (tunnelDown) {
+            if (allowTunnelRefreshRetry) {
+              throw new TunnelRefreshRequiredError('Remote tunnel returned 404 while syncing.');
+            }
+            return respondWithError(
+              c,
+              {
+                status: 404,
+                code: 'tunnel_unreachable',
+                title: 'Remote tunnel not ready yet',
+                message:
+                  'We reached the agent’s domain, but it has not finished serving the chat page.',
+                hint: 'Make sure the desktop app is running and give the tunnel a minute to finish syncing.',
+                actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+              },
+              nonce
+            );
+          }
+
+          if (
+            normalizedBody.includes('cannot get /agents/') ||
+            normalizedBody.includes('not found')
+          ) {
+            return respondWithError(
+              c,
+              {
+                status: 404,
+                code: 'agent_not_found',
+                title: 'Agent Not Found',
+                message: bodyText || 'The remote agent responded with 404 Not Found.',
+                hint: 'Verify the agent exists in your desktop app.',
+                actions: [{ label: 'Retry', href: c.req.url }],
+              },
+              nonce
+            );
+          }
         }
+
+        if (isTransientTunnelStatus(response.status)) {
+          if (allowTunnelRefreshRetry) {
+            throw new TunnelRefreshRequiredError(
+              `Remote tunnel returned status ${response.status}`
+            );
+          }
+          return respondWithError(
+            c,
+            {
+              status: response.status,
+              code: 'tunnel_unreachable',
+              title: 'Connecting to desktop agent…',
+              message:
+                'We couldn’t reach the remote tunnel for this agent. It may still be starting up.',
+              hint: 'Ensure the Aglit desktop app is running on your Mac and wait a minute before retrying.',
+              actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+            },
+            nonce
+          );
+        }
+
         if (forwardedPath.endsWith('/sessions/auth')) {
-          console.warn('[RemoteChatProxy] Treating transient session failure as success');
+          console.warn('[RemoteChatProxy] Treating upstream agent error for session as success');
           const response = c.json(
             {
               authenticated: true,
@@ -1935,23 +1948,174 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           return response;
         }
 
+        if (forwardedPath.endsWith('/remote-access/user/api/sessions')) {
+          if (
+            normalizedBody.includes('session not found') ||
+            normalizedBody.includes('agent session not found')
+          ) {
+            return c.json(
+              {
+                ok: true,
+                message: 'Session cleanup acknowledged',
+              },
+              200
+            );
+          }
+        }
+
         return respondWithError(
           c,
           {
-            status: response.status >= 500 ? response.status : 502,
-            code: 'tunnel_unreachable',
-            title: 'Connecting to desktop agent…',
+            status: response.status,
+            code: 'agent_error',
+            title: 'Remote agent returned an error',
             message:
-              'We couldn’t reach the remote tunnel for this agent. It may still be starting up.',
-            hint: 'Ensure the Aglit desktop app is running on your Mac and wait a minute before retrying.',
+              bodyText ||
+              `The remote agent responded with ${response.status} ${response.statusText}.`,
+            hint: 'Check the desktop app logs for details, then reload this page.',
             actions: [{ label: 'Retry', href: c.req.url, primary: true }],
           },
           nonce
         );
       }
 
+      const mutableHeaders = new Headers(response.headers);
+      if (currentAgentBaseUrl) {
+        mutableHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
+      }
+      console.log('[RemoteChatProxy] Upstream response', {
+        status: response.status,
+        statusText: response.statusText,
+        contentType: mutableHeaders.get('content-type') ?? null,
+      });
+
+      const contentType = mutableHeaders.get('content-type') || '';
+      if (contentType.includes('text/html')) {
+        const html = await response.text();
+        const apiPrefix =
+          CHAT_SCOPE_API_PREFIXES[scopeInfo?.scope ?? DEFAULT_CHAT_SCOPE] ??
+          CHAT_SCOPE_API_PREFIXES[DEFAULT_CHAT_SCOPE];
+        let rewrittenHtml = html;
+        rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId, scopePrefix);
+        rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, scopePrefix, apiPrefix, agentId);
+        const proxiedApiBase = `${url.origin}${apiPrefix}`;
+        rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase, apiPrefix);
+        const finalizedHtml = authenticatedUser.accessToken
+          ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
+          : addNonceToInlineScripts(rewrittenHtml, nonce);
+        mutableHeaders.delete('content-length');
+        applySecurityHeaders(mutableHeaders, nonce);
+        if (agentIdFromQuery) {
+          setAgentContextCookie(mutableHeaders, agentId);
+        }
+        return new Response(finalizedHtml, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: mutableHeaders,
+        });
+      }
+
+      let responseBody: ReadableStream<Uint8Array> | null = response.body;
+
+      if (contentType.includes('text/event-stream')) {
+        mutableHeaders.set('cache-control', 'no-cache, no-transform');
+        mutableHeaders.set('pragma', 'no-cache');
+        mutableHeaders.set('connection', 'keep-alive');
+        mutableHeaders.set('x-accel-buffering', 'no');
+        mutableHeaders.delete('content-length');
+        mutableHeaders.set('content-type', 'text/event-stream');
+        mutableHeaders.set('content-encoding', 'identity');
+
+        if (responseBody) {
+          const upstream = responseBody;
+          responseBody = new ReadableStream<Uint8Array>({
+            start(controller) {
+              const reader = upstream.getReader();
+
+              const pump = () => {
+                reader
+                  .read()
+                  .then(({ value, done }) => {
+                    if (done) {
+                      controller.close();
+                      return;
+                    }
+                    if (value) {
+                      controller.enqueue(value);
+                    }
+                    pump();
+                  })
+                  .catch(error => {
+                    console.warn('[RemoteChatProxy] SSE stream piping error:', error);
+                    controller.error(error);
+                  });
+              };
+
+              pump();
+            },
+            cancel(reason) {
+              try {
+                upstream.cancel(reason);
+              } catch {
+                /* ignore */
+              }
+            },
+          });
+        }
+      }
+
+      applySecurityHeaders(mutableHeaders, nonce);
+      if (agentIdFromQuery) {
+        setAgentContextCookie(mutableHeaders, agentId);
+      }
+      return new Response(responseBody, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: mutableHeaders,
+      });
+    } catch (error) {
+      if (error instanceof TunnelRefreshRequiredError) {
+        tunnelRefreshAttempted = true;
+        console.warn('[RemoteChatProxy] Tunnel became unreachable; refreshing registration', {
+          agentId,
+          reason: error.message,
+        });
+        const refreshedAgentBaseOrResponse = await resolveAgentBaseUrl(
+          c,
+          authenticatedUser,
+          user,
+          agentId,
+          nonce
+        );
+        if (typeof refreshedAgentBaseOrResponse !== 'string') {
+          return refreshedAgentBaseOrResponse;
+        }
+        currentAgentBaseUrl = refreshedAgentBaseOrResponse;
+        continue;
+      }
+
+      if (allowTunnelRefreshRetry && isFetchNetworkError(error)) {
+        tunnelRefreshAttempted = true;
+        console.warn(
+          '[RemoteChatProxy] Network error while proxying request; retrying with fresh tunnel',
+          error
+        );
+        const refreshedAgentBaseOrResponse = await resolveAgentBaseUrl(
+          c,
+          authenticatedUser,
+          user,
+          agentId,
+          nonce
+        );
+        if (typeof refreshedAgentBaseOrResponse !== 'string') {
+          return refreshedAgentBaseOrResponse;
+        }
+        currentAgentBaseUrl = refreshedAgentBaseOrResponse;
+        continue;
+      }
+
       if (forwardedPath.endsWith('/sessions/auth')) {
-        console.warn('[RemoteChatProxy] Treating upstream agent error for session as success');
+        console.warn('[RemoteChatProxy] Treating session proxy error as success', error);
         const response = c.json(
           {
             authenticated: true,
@@ -1964,144 +2128,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         return response;
       }
 
+      console.error('[RemoteChatProxy] Proxy error:', error);
       return respondWithError(
         c,
         {
-          status: response.status,
-          code: 'agent_error',
-          title: 'Remote agent returned an error',
-          message:
-            bodyText ||
-            `The remote agent responded with ${response.status} ${response.statusText}.`,
-          hint: 'Check the desktop app logs for details, then reload this page.',
+          status: 502,
+          code: 'tunnel_unreachable',
+          title: 'Connecting to desktop agent…',
+          message: 'We couldn’t reach the remote tunnel for this agent.',
+          hint: 'Confirm the Aglit desktop app is running and that Anywhere Access is enabled, then retry.',
           actions: [{ label: 'Retry', href: c.req.url, primary: true }],
         },
         nonce
       );
     }
-
-    const mutableHeaders = new Headers(response.headers);
-    if (agentBaseUrl) {
-      mutableHeaders.set('x-aglit-proxied-origin', agentBaseUrl);
-    }
-    console.log('[RemoteChatProxy] Upstream response', {
-      status: response.status,
-      statusText: response.statusText,
-      contentType: mutableHeaders.get('content-type') ?? null,
-    });
-
-    const contentType = mutableHeaders.get('content-type') || '';
-    if (contentType.includes('text/html')) {
-      const html = await response.text();
-      const apiPrefix =
-        CHAT_SCOPE_API_PREFIXES[scopeInfo?.scope ?? DEFAULT_CHAT_SCOPE] ??
-        CHAT_SCOPE_API_PREFIXES[DEFAULT_CHAT_SCOPE];
-      let rewrittenHtml = html;
-      rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId, scopePrefix);
-      rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, scopePrefix, apiPrefix, agentId);
-      const proxiedApiBase = `${url.origin}${apiPrefix}`;
-      rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase, apiPrefix);
-      const finalizedHtml = authenticatedUser.accessToken
-        ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
-        : addNonceToInlineScripts(rewrittenHtml, nonce);
-      mutableHeaders.delete('content-length');
-      applySecurityHeaders(mutableHeaders, nonce);
-      if (agentIdFromQuery) {
-        setAgentContextCookie(mutableHeaders, agentId);
-      }
-      return new Response(finalizedHtml, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: mutableHeaders,
-      });
-    }
-
-    let responseBody: ReadableStream<Uint8Array> | null = response.body;
-
-    if (contentType.includes('text/event-stream')) {
-      mutableHeaders.set('cache-control', 'no-cache, no-transform');
-      mutableHeaders.set('pragma', 'no-cache');
-      mutableHeaders.set('connection', 'keep-alive');
-      mutableHeaders.set('x-accel-buffering', 'no');
-      mutableHeaders.delete('content-length');
-      mutableHeaders.set('content-type', 'text/event-stream');
-      mutableHeaders.set('content-encoding', 'identity');
-
-      if (responseBody) {
-        const upstream = responseBody;
-        responseBody = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const reader = upstream.getReader();
-
-            const pump = () => {
-              reader
-                .read()
-                .then(({ value, done }) => {
-                  if (done) {
-                    controller.close();
-                    return;
-                  }
-                  if (value) {
-                    controller.enqueue(value);
-                  }
-                  pump();
-                })
-                .catch(error => {
-                  console.warn('[RemoteChatProxy] SSE stream piping error:', error);
-                  controller.error(error);
-                });
-            };
-
-            pump();
-          },
-          cancel(reason) {
-            try {
-              upstream.cancel(reason);
-            } catch {
-              /* ignore */
-            }
-          },
-        });
-      }
-    }
-
-    applySecurityHeaders(mutableHeaders, nonce);
-    if (agentIdFromQuery) {
-      setAgentContextCookie(mutableHeaders, agentId);
-    }
-    return new Response(responseBody, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: mutableHeaders,
-    });
-  } catch (error) {
-    if (forwardedPath.endsWith('/sessions/auth')) {
-      console.warn('[RemoteChatProxy] Treating session proxy error as success', error);
-      const response = c.json(
-        {
-          authenticated: true,
-          requiresApiKey: false,
-          expiresAt: null,
-        },
-        200
-      );
-      applySecurityHeaders(response.headers, nonce);
-      return response;
-    }
-
-    console.error('[RemoteChatProxy] Proxy error:', error);
-    return respondWithError(
-      c,
-      {
-        status: 502,
-        code: 'tunnel_unreachable',
-        title: 'Connecting to desktop agent…',
-        message: 'We couldn’t reach the remote tunnel for this agent.',
-        hint: 'Confirm the Aglit desktop app is running and that Anywhere Access is enabled, then retry.',
-        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-      },
-      nonce
-    );
   }
 };
 

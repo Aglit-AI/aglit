@@ -102,6 +102,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       filename?: string;
       format?: 'webp' | 'png' | 'jpg';
       generateVision?: boolean;
+      deferVision?: boolean;
     }
   ): Promise<{
     outputPath: string;
@@ -166,6 +167,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       dimensions?: { width?: number; height?: number };
       quality?: number;
       generateVision?: boolean;
+      deferVision?: boolean;
     }
   ): Promise<{
     outputPath: string;
@@ -285,15 +287,18 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     const shouldGenerateVision = options?.generateVision !== false; // Default to true
     const vision = shouldGenerateVision
-      ? await this.generateVisionIndex({
-          screenshotPath,
-          artifactPath,
-          metadata: {
-            bundleId,
-            windowId: window.id,
-            appName,
+      ? await this.generateVisionIndex(
+          {
+            screenshotPath,
+            artifactPath,
+            metadata: {
+              bundleId,
+              windowId: window.id,
+              appName,
+            },
           },
-        })
+          { defer: options?.deferVision === true }
+        )
       : null;
 
     return {
@@ -733,33 +738,79 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
   }
 
-  protected async generateVisionIndex(params: {
-    screenshotPath: string;
-    artifactPath: string;
-    metadata?: Record<string, unknown>;
-  }): Promise<ScreenVisionAttachment | null> {
+  protected async generateVisionIndex(
+    params: {
+      screenshotPath: string;
+      artifactPath: string;
+      metadata?: Record<string, unknown>;
+    },
+    options?: { defer?: boolean }
+  ): Promise<ScreenVisionAttachment | null> {
     const service = this.getVisionService();
     if (!service || !params.screenshotPath || !params.artifactPath) {
       return null;
     }
-    try {
-      const result = await service.analyzeScreenshot({
-        imagePath: params.screenshotPath,
-        outputDir: params.artifactPath,
-        metadata: params.metadata,
-      });
-      if (!result) {
+    const analyze = async (): Promise<ScreenVisionAttachment | null> => {
+      try {
+        const result = await service.analyzeScreenshot({
+          imagePath: params.screenshotPath,
+          outputDir: params.artifactPath,
+          metadata: params.metadata,
+        });
+        if (!result) {
+          return null;
+        }
+        return {
+          indexPath: result.indexPath,
+          sessionAssetUri: this.toSessionAssetUri(result.indexPath),
+          payload: result.payload,
+        };
+      } catch (error) {
+        console.warn('⚠️ [DesktopTool] Vision analysis failed:', error);
         return null;
       }
-      return {
-        indexPath: result.indexPath,
-        sessionAssetUri: this.toSessionAssetUri(result.indexPath),
-        payload: result.payload,
-      };
-    } catch (error) {
-      console.warn('⚠️ [DesktopTool] Vision analysis failed:', error);
-      return null;
+    };
+
+    if (!options?.defer) {
+      return await analyze();
     }
+
+    const placeholderPayload: ScreenVisionPayload = {
+      version: 1,
+      generatedAt: new Date().toISOString(),
+      imagePath: params.screenshotPath,
+      imageSize: { width: 0, height: 0 },
+      elements: [],
+      analysisSummary: {
+        status: 'pending',
+        notes: ['Vision analysis running in the background. Refresh index.json for updates.'],
+      },
+      metadata: params.metadata,
+    };
+    const placeholderPath = path.join(params.artifactPath, 'index.json');
+    try {
+      await fs.promises.writeFile(
+        placeholderPath,
+        JSON.stringify(placeholderPayload, null, 2),
+        'utf8'
+      );
+    } catch (error) {
+      console.warn(
+        '⚠️ [DesktopTool] Failed to write deferred vision placeholder, falling back to synchronous analysis:',
+        error
+      );
+      return await analyze();
+    }
+
+    void analyze().catch(error => {
+      console.warn('⚠️ [DesktopTool] Deferred vision analysis failed:', error);
+    });
+
+    return {
+      indexPath: placeholderPath,
+      sessionAssetUri: this.toSessionAssetUri(placeholderPath),
+      payload: placeholderPayload,
+    };
   }
 
   /**
