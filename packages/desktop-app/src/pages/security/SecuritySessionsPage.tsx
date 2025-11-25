@@ -6,16 +6,17 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
-import { Laptop, MapPin, RefreshCcw, Smartphone, Tablet } from 'lucide-react';
+import { BookOpen, Laptop, MapPin, RefreshCcw, Smartphone, Sparkles, Tablet } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
+import { Dialog } from '../../components/Dialog';
 import {
   ActionConfig,
   BaseListItem,
   DetailView,
   FilterPill,
-  ListSidebar,
-  TwoPaneLayout,
+  SearchList,
+  SearchListLayout,
 } from '../../components/layouts';
 import { getApiBaseUrl } from '../../config/api';
 import api from '../../hooks/api';
@@ -250,6 +251,7 @@ export function SecuritySessionsPage() {
   const [error, setError] = useState<string | null>(null);
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
   const [cancellingChallengeId, setCancellingChallengeId] = useState<string | null>(null);
+  const [showSessionDocs, setShowSessionDocs] = useState(false);
   const streamRef = useRef<EventSource | null>(null);
 
   const applySummary = useCallback((summary: RemoteSessionSummary) => {
@@ -263,6 +265,12 @@ export function SecuritySessionsPage() {
       }
       return null;
     });
+  }, []);
+  const handleOpenSessionDocs = useCallback(() => {
+    setShowSessionDocs(true);
+  }, []);
+  const handleCloseSessionDocs = useCallback(() => {
+    setShowSessionDocs(false);
   }, []);
 
   const refreshSessions = useCallback(async () => {
@@ -566,8 +574,8 @@ export function SecuritySessionsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <TwoPaneLayout selectedId={selectedSessionId} onBack={() => setSelectedSessionId(null)}>
-        <ListSidebar<SessionListItem>
+      <SearchListLayout selectedId={selectedSessionId} onBack={() => setSelectedSessionId(null)}>
+        <SearchList<SessionListItem>
           items={filteredSessions}
           selectedId={selectedSessionId}
           onSelect={handleSelectSession}
@@ -584,14 +592,24 @@ export function SecuritySessionsPage() {
           noResultsTitle="No sessions match your search"
           noResultsDescription="Try a different device name or email address."
           headerActions={
-            <button
-              type="button"
-              onClick={() => void refreshSessions()}
-              className="rounded-full border border-blue-400/40 p-2 text-blue-100 transition hover:border-blue-300 hover:text-white"
-              title="Refresh sessions"
-            >
-              <RefreshCcw className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOpenSessionDocs}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+              >
+                <BookOpen size={14} />
+                Documentation
+              </button>
+              <button
+                type="button"
+                onClick={() => void refreshSessions()}
+                className="rounded-full border border-blue-400/40 p-2 text-blue-100 transition hover:border-blue-300 hover:text-white"
+                title="Refresh sessions"
+              >
+                <RefreshCcw className="h-4 w-4" />
+              </button>
+            </div>
           }
         />
 
@@ -612,7 +630,48 @@ export function SecuritySessionsPage() {
           emptyStateDescription="Choose an active session from the sidebar to inspect activity."
           onBack={() => setSelectedSessionId(null)}
         />
-      </TwoPaneLayout>
+      </SearchListLayout>
+
+      {showSessionDocs && (
+        <Dialog
+          isOpen={showSessionDocs}
+          onClose={handleCloseSessionDocs}
+          maxWidth="2xl"
+          headerContent={
+            <div className="flex items-center gap-3">
+              <Sparkles className="h-5 w-5 text-cyan-300" />
+              <div>
+                <h2 className="text-xl font-semibold text-white">Sessions overview</h2>
+                <p className="text-xs text-slate-400">
+                  Device inventory for every client that authenticates with the desktop app.
+                </p>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-4 text-slate-200">
+            <p>
+              The <strong>Sessions</strong> page is a live feed of every browser, desktop, or mobile
+              device that has connected to your desktop app. Each entry tracks the device
+              fingerprint, recent IP, approximate location, and any pending two-factor prompts so
+              you can quickly revoke compromised hardware.
+            </p>
+            <p>
+              Updates arrive through the streaming endpoint at{' '}
+              <code className="rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
+                /system/security/remote-sessions/stream
+              </code>
+              , which means the list mirrors what Anywhere Access clients see. If a teammate reports
+              an unknown login, search here by email or city and revoke the matching session before
+              auditing the host.
+            </p>
+            <p className="text-xs text-slate-400">
+              Historical entries stay until the device signs out or you revoke it manually. Use the
+              refresh icon if you pause the SSE connection during heavy debugging.
+            </p>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

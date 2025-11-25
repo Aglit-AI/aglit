@@ -201,6 +201,18 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
   );
 };
 
+const extractNodeText = (node: any): string => {
+  if (!node) return '';
+  if (typeof node.value === 'string') {
+    return node.value;
+  }
+  if (Array.isArray(node.children)) {
+    const children = node.children as unknown[];
+    return children.map(child => extractNodeText(child as any)).join('');
+  }
+  return '';
+};
+
 const baseComponents: Components = {
   p: ({ className, children, ...props }) => (
     <p className={cn('leading-relaxed', className)} {...props}>
@@ -234,23 +246,23 @@ const baseComponents: Components = {
     </pre>
   ),
   code: ({ node, inline, className, children, ...props }: any) => {
-    const childArray = Array.isArray(children) ? children : [children];
-    const rawContent = childArray.filter(Boolean).map(String).join('');
     const startLine = (node as any)?.position?.start?.line;
     const endLine = (node as any)?.position?.end?.line;
+    const rawContent = extractNodeText(node);
 
     const hasValidPosition = typeof startLine === 'number' && typeof endLine === 'number';
     const inferredInline = hasValidPosition ? startLine === endLine : !rawContent.includes('\n');
     const isInline = (typeof inline === 'boolean' ? inline : undefined) ?? inferredInline;
 
-    const content = isInline ? rawContent : rawContent.replace(/\n$/, '');
+    const normalizedBlockContent = rawContent.replace(/\n$/, '');
+    const inlineContent = isInline ? rawContent : normalizedBlockContent;
 
     // Check if this is a mermaid code block
     const match = /language-(\w+)/.exec(className || '');
     const language = match ? match[1] : '';
 
     if (!isInline && language === 'mermaid') {
-      return <MermaidDiagram chart={content} />;
+      return <MermaidDiagram chart={normalizedBlockContent} />;
     }
 
     if (isInline) {
@@ -262,21 +274,17 @@ const baseComponents: Components = {
           )}
           {...props}
         >
-          {content}
+          {inlineContent}
         </code>
       );
     }
 
     return (
       <code
-        className={cn(
-          'block w-full font-mono text-sm leading-relaxed text-white',
-          'bg-transparent',
-          className
-        )}
+        className={cn('font-mono text-sm leading-relaxed text-white', 'bg-transparent', className)}
         {...props}
       >
-        {content}
+        {normalizedBlockContent}
       </code>
     );
   },

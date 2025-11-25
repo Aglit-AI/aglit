@@ -36,6 +36,7 @@ import {
   HOME_PAGE_COPY,
   type RootAgentContextId,
   buildRootAgentSession,
+  formatDesktopUnreachableError,
 } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -604,7 +605,11 @@ export default function App(): JSX.Element {
             end={{ x: 1, y: 1 }}
             style={styles.loaderLogoBox}
           >
-            <Image source={{ uri: AGLIT_LOGO_URI }} style={styles.loaderLogo} resizeMode="contain" />
+            <Image
+              source={{ uri: AGLIT_LOGO_URI }}
+              style={styles.loaderLogo}
+              resizeMode="contain"
+            />
           </LinearGradient>
 
           <View style={styles.loaderProgressTrack}>
@@ -1630,9 +1635,7 @@ true;
         }
         if (response.status >= 500) {
           setAgents([]);
-          setAgentsError(
-            'Unable to reach your desktop app. Make sure it is running and try again. Disable and then re-enable Anywhere Access if the issue persists.'
-          );
+          setAgentsError(formatDesktopUnreachableError());
           return;
         }
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -1733,9 +1736,7 @@ true;
             if (!incremental) {
               setChats([]);
               setTotalChatCount(0);
-              setChatsError(
-                'Unable to reach your desktop app. Make sure it is running and try again. Disable and then re-enable Anywhere Access if the issue persists.'
-              );
+              setChatsError(formatDesktopUnreachableError());
             }
             return;
           }

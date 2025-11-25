@@ -346,8 +346,8 @@ export abstract class ChatInvocationTool extends BaseTool {
     maybePush(payload.answer);
     maybePush(payload.delta);
     maybePush(payload.output);
-    // Codex stream-json "agent_message" event: message is a string
-    maybePush(payload.message);
+    // Codex stream-json "agent_message" event: payload.message is a string
+    maybePush(payload.payload?.message);
 
     if (Array.isArray(payload.output)) {
       payload.output.forEach((item: any) => {

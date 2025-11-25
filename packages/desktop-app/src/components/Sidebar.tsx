@@ -916,7 +916,7 @@ export function Sidebar({
 
           <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>
             <button
-              onClick={() => setShowUserModal(true)}
+              onClick={openSettings}
               className={`w-full overflow-hidden rounded-2xl border border-white/20 bg-white/85 text-slate-900 transition-all duration-200 hover:bg-white/95 hover:text-slate-900 ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'} dark:border-white/10 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:bg-slate-900/70 dark:hover:text-white`}
               title={collapsed ? 'Settings' : undefined}
             >
@@ -958,7 +958,7 @@ export function Sidebar({
       {/* User Settings Modal */}
       <Dialog
         isOpen={showUserModal}
-        onClose={() => setShowUserModal(false)}
+        onClose={closeSettings}
         title="Settings"
         maxWidth="2xl"
         headerContent={null}

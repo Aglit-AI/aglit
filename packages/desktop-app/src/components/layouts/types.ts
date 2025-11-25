@@ -64,16 +64,16 @@ export interface ActionConfig {
 }
 
 // List sidebar props
-export interface ListSidebarSection<T extends BaseListItem> {
+export interface SearchListSection<T extends BaseListItem> {
   id: string;
   label: string;
   description?: string;
   items: T[];
 }
 
-export interface ListSidebarProps<T extends BaseListItem> {
+export interface SearchListProps<T extends BaseListItem> {
   items?: T[];
-  sections?: ListSidebarSection<T>[];
+  sections?: SearchListSection<T>[];
   selectedId?: string | null;
   onSelect: (id: string) => void;
   loading?: boolean;
@@ -116,6 +116,8 @@ export interface DetailPanelProps<T> {
   tabs: TabConfig[];
   actions: ActionConfig[];
   loading?: boolean;
+  activeTabId?: string;
+  onTabChange?: (tabId: string) => void;
 
   // Header customization
   title?: string;
@@ -138,7 +140,7 @@ export interface DetailPanelProps<T> {
 }
 
 // Two pane layout props
-export interface TwoPaneLayoutProps {
+export interface SearchListLayoutProps {
   children: [React.ReactNode, React.ReactNode]; // [list view, detail panel]
   selectedId?: string | null; // When set, shows detail view instead of list
   onBack?: () => void; // Callback when back button is clicked

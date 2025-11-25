@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
 import { CallToolResult, AgentConfig, Provider } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../../../../agent/agent-management-service';
@@ -16,6 +19,7 @@ interface CreateChatArgs {
   };
   agent_id?: string;
   provider?: string;
+  context?: string;
 }
 
 export class CreateChatTool extends ChatInvocationTool {
@@ -94,6 +98,11 @@ export class CreateChatTool extends ChatInvocationTool {
           enum: ['claude', 'codex'],
           description: "Optional provider override. Defaults to the agent's configured provider.",
         },
+        context: {
+          type: 'string',
+          description:
+            'Optional session context injected into the system prompt. This is hidden from the end user but influences how the agent behaves.',
+        },
       },
       required: ['initial_text'],
     };
@@ -124,6 +133,10 @@ export class CreateChatTool extends ChatInvocationTool {
       (normalizedArgs.provider as Provider | undefined) ||
       ((agentConfig.provider as Provider | undefined) ?? 'claude');
 
+    const sessionContextValue =
+      typeof normalizedArgs.context === 'string' ? normalizedArgs.context.trim() : '';
+    const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
+
     const existingSessionId = this.resolveSessionId(args.session_id, context);
     const { sessionId, sessionPath } = existingSessionId
       ? {
@@ -132,8 +145,12 @@ export class CreateChatTool extends ChatInvocationTool {
         }
       : await this.createNewSession(agentId, agentConfig);
 
+    if (normalizedSessionContext) {
+      await this.persistSessionContext(sessionPath, provider, normalizedSessionContext);
+    }
+
     const attachments = await this.processAttachments(normalizedArgs.attachments, sessionPath);
-    const prompt = this.buildPrompt(initialText, attachments);
+    const prompt = this.buildPrompt(initialText, attachments, normalizedSessionContext);
 
     // Process image attachment if provided
     let imageAttachment: { path: string; mimeType: string } | undefined;
@@ -212,11 +229,57 @@ export class CreateChatTool extends ChatInvocationTool {
     return { sessionId, sessionPath };
   }
 
-  private buildPrompt(initialText: string, attachments: ProcessedAttachment[]): string {
+  private async persistSessionContext(
+    sessionPath: string,
+    provider: Provider,
+    context: string | null
+  ): Promise<void> {
+    const configPath = path.join(sessionPath, 'session-config.json');
+    const timestamp = new Date().toISOString();
+
+    let existing: Record<string, unknown> | null = null;
+    if (fs.existsSync(configPath)) {
+      try {
+        const raw = await fs.promises.readFile(configPath, 'utf-8');
+        existing = JSON.parse(raw);
+      } catch (error) {
+        console.warn('⚠️ [CreateChatTool] Failed to parse existing session-config.json:', error);
+      }
+    }
+
+    const nextConfig: Record<string, unknown> = {
+      provider: (existing?.provider as string | undefined) ?? provider,
+      model: existing?.model ?? null,
+      createdAt: existing?.createdAt ?? timestamp,
+      updatedAt: timestamp,
+      ...(existing ?? {}),
+    };
+
+    if (context) {
+      nextConfig.context = context;
+    } else if (existing?.context) {
+      nextConfig.context = existing.context;
+    }
+
+    try {
+      await fs.promises.writeFile(configPath, JSON.stringify(nextConfig, null, 2), 'utf-8');
+    } catch (error) {
+      console.warn('⚠️ [CreateChatTool] Failed to persist session-config.json:', error);
+    }
+  }
+
+  private buildPrompt(
+    initialText: string,
+    attachments: ProcessedAttachment[],
+    sessionContext: string | null
+  ): string {
     const sections = [
       'You are being invoked via `p1_system_create_chat`. Answer the request below using the embedded attachments as context.',
-      `User Request:\n${initialText.trim()}`,
     ];
+    if (sessionContext) {
+      sections.push(`Session context:\n${sessionContext}`);
+    }
+    sections.push(`User Request:\n${initialText.trim()}`);
 
     const attachmentBlocks = this.buildAttachmentSection(attachments);
     if (attachmentBlocks.length > 0) {

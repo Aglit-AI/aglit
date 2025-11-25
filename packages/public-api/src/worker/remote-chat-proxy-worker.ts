@@ -1,10 +1,11 @@
-import { Hono } from 'hono';
-import type { Context, MiddlewareHandler } from 'hono';
-import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { HTTPException } from 'hono/http-exception';
-import { AuthorizationService } from '../services/authorization-service';
-import { UserInformationService } from '../core/services/user-information-service';
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
+import type { Context, MiddlewareHandler } from 'hono';
+import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { REMOTE_ACCESS_ERRORS } from '@aglit-ai/types';
+import { UserInformationService } from '../core/services/user-information-service';
+import { AuthorizationService } from '../services/authorization-service';
 
 type HonoRequestContext = Context;
 
@@ -620,10 +621,7 @@ const fetchStaticAsset = async (
   return (await fetchViaAssetsBinding()) ?? (await fetchViaStaticContent());
 };
 
-const getScopedAssetRelativePath = (
-  scopePrefix: string,
-  forwardedPath: string
-): string | null => {
+const getScopedAssetRelativePath = (scopePrefix: string, forwardedPath: string): string | null => {
   if (!forwardedPath.startsWith(scopePrefix)) {
     return null;
   }
@@ -1803,10 +1801,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         c,
         {
           status: 502,
-          code: 'chat_initialization_failed',
-          title: 'Unable to load chat interface',
-          message: 'We could not initialize the remote chat UI from cached assets.',
-          hint: 'Check your desktop app logs and reload this page.',
+          code: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.code,
+          title: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.title,
+          message: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.message,
+          hint: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.hint,
           actions: [{ label: 'Retry', href: c.req.url, primary: true }],
         },
         nonce

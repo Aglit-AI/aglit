@@ -46,6 +46,7 @@ interface LiveStreamPreviewProps {
   onMoveBackward?: (streamId?: string) => void;
   canMoveForward?: boolean;
   canMoveBackward?: boolean;
+  skipStoreUpdate?: boolean;
 }
 
 const streamStatusToCardStatus = (
@@ -151,6 +152,7 @@ export function SessionLiveStreamPreview({
   onMoveBackward,
   canMoveForward = false,
   canMoveBackward = false,
+  skipStoreUpdate = false,
 }: LiveStreamPreviewProps) {
   const previewHeightPx = appearance === 'compact' ? 180 : 280;
   const previewFooterHeightPx = appearance === 'compact' ? 26 : 34;
@@ -370,6 +372,7 @@ export function SessionLiveStreamPreview({
     metadata: terminalMetadata,
     initialContent: persistedTerminalContent,
     enabled: Boolean(isLiveTerminalAvailable),
+    skipStoreUpdate,
   });
   const resolvedTerminalPreview = stripTruncationNotice(
     terminalPreviewContent || persistedTerminalContent
@@ -952,13 +955,7 @@ export function SessionLiveStreamPreview({
 
     // All retries failed and no last good image - show error
     setAssetError(true);
-  }, [
-    assetRetryCount,
-    fallbackThumbnailSrc,
-    imageOverrideSrc,
-    resolvedImageSrc,
-    lastGoodImageSrc,
-  ]);
+  }, [assetRetryCount, fallbackThumbnailSrc, imageOverrideSrc, resolvedImageSrc, lastGoodImageSrc]);
 
   const handleVideoError = useCallback(() => {
     // If we're still polling for video (stream finished but no recording yet), keep retrying

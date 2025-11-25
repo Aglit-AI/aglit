@@ -521,8 +521,8 @@ export class ImageAnalysisTool {
       push(parsed.response);
       push(parsed.answer);
       push(parsed.delta);
-      // Codex stream-json "agent_message" event: message is a string
-      push(parsed.message);
+      // Codex stream-json "agent_message" event: payload.message is a string
+      push(parsed.payload?.message);
 
       if (Array.isArray(parsed.output)) {
         parsed.output.forEach((item: any) => {

@@ -29,7 +29,7 @@ export function ListCard({
     <button
       type="button"
       onClick={onClick}
-      className="group flex w-full flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-4 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+      className="group flex h-full w-full flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-4 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
     >
       <div className="flex items-center gap-2 mb-2">
         {icon && <span className="text-slate-50">{icon}</span>}

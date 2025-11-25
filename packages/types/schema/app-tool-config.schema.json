@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AppToolConfig",
+  "description": "Desktop app automation tool configuration.",
+  "allOf": [
+    { "$ref": "./tool-config.schema.json" },
+    {
+      "properties": {
+        "type": {
+          "const": "actions",
+          "description": "App tools orchestrate desktop actions via main.actions."
+        }
+      },
+      "required": ["type"]
+    }
+  ]
+}

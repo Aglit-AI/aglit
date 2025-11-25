@@ -383,7 +383,7 @@ export function RemoteChatPage() {
   // Handle smooth loading screen transition
   useEffect(() => {
     // Transition out when no longer initializing OR showing login dialog
-    const shouldHideLoader = !isInitializing || showLoginDialog || isAuthenticated;
+    const shouldHideLoader = showLoginDialog || !isInitializing;
     if (shouldHideLoader && isLoadingScreenVisible && !isLoadingScreenFadingOut) {
       setIsLoadingScreenFadingOut(true);
       const timer = setTimeout(() => {
@@ -1384,7 +1384,11 @@ export function RemoteChatPage() {
           >
             {/* App logo */}
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
-              <img src={REMOTE_CHAT_LOGO_URL} alt="Aglit AI" className="h-9 w-9 brightness-0 invert" />
+              <img
+                src={REMOTE_CHAT_LOGO_URL}
+                alt="Aglit AI"
+                className="h-9 w-9 brightness-0 invert"
+              />
             </div>
 
             {/* Animated progress bar */}
@@ -1394,7 +1398,7 @@ export function RemoteChatPage() {
                 style={{
                   backgroundSize: '200% 100%',
                   animation:
-                    'startup-progress-initial 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
+                    'startup-progress-final 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
                 }}
               />
             </div>
@@ -1402,11 +1406,11 @@ export function RemoteChatPage() {
 
           {/* Inline keyframes for the progress animation */}
           <style>{`
-            @keyframes startup-progress-initial {
-              0% { width: 0%; }
-              60% { width: 35%; }
-              80% { width: 45%; }
-              100% { width: 50%; }
+            @keyframes startup-progress-final {
+              0% { width: 50%; }
+              50% { width: 70%; }
+              80% { width: 88%; }
+              100% { width: 100%; }
             }
             @keyframes startup-shimmer {
               0%, 100% { background-position: 200% 0; }

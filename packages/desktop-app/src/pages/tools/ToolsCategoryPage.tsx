@@ -10,11 +10,13 @@ import type {
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types/src/defaults/builder-copy';
 import {
+  BookOpen,
   Code,
   Copy,
   FileText,
   History,
   Play,
+  Plus,
   Shield,
   SlidersHorizontal,
   Trash2,
@@ -28,9 +30,9 @@ import {
   DetailView,
   FilterPill,
   FooterAction,
-  ListSidebar,
+  SearchList,
+  SearchListLayout,
   TabConfig,
-  TwoPaneLayout,
 } from '../../components/layouts';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
@@ -46,6 +48,10 @@ import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
+import {
+  ToolDocumentationDialog,
+  ToolDocumentationSection,
+} from './components/ToolDocumentationDialog';
 import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
@@ -60,6 +66,15 @@ export type ToolsPageCategory = 'all' | 'browser' | 'shell' | 'app' | 'mcps';
 
 const TOOL_SECTION_ORDER = ['Browser', 'Shell', 'App', 'MCPs'] as const;
 type ToolSidebarCategory = (typeof TOOL_SECTION_ORDER)[number];
+
+const DOCUMENTATION_SECTION_BY_CATEGORY: Partial<
+  Record<ToolsPageCategory, ToolDocumentationSection>
+> = {
+  browser: 'browser-tools',
+  shell: 'shell-tools',
+  app: 'app-tools',
+  mcps: 'mcp-tools',
+};
 
 const TOOL_CATEGORY_FILTERS = new Set<ToolFilter>(['Browser', 'Shell', 'App', 'MCPs']);
 
@@ -1047,6 +1062,10 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
   return 'App';
 };
 
+const mapFormTypeToStorageType = (type: CustomToolType): 'script' | 'actions' => {
+  return type === 'browser' ? 'actions' : 'script';
+};
+
 const buildSavePayload = (
   form: ToolFormState,
   inputSchema: any,
@@ -1057,7 +1076,8 @@ const buildSavePayload = (
   providerId: string | undefined,
   displayNameOverride?: string
 ) => {
-  const type: CustomToolType = form.type;
+  const formType: CustomToolType = form.type;
+  const storageType = mapFormTypeToStorageType(formType);
   const provider = providerId ?? 'custom';
   const displayName = normalizeDisplayName(displayNameOverride ?? form.name);
 
@@ -1069,11 +1089,11 @@ const buildSavePayload = (
     categories: [form.category.trim() || 'Desktop'],
     inputSchema,
     outputSchema,
-    type,
+    type: storageType,
     providerId: provider,
   };
 
-  if (type === 'code') {
+  if (formType === 'code') {
     baseTool.body = {
       kind: 'code' as const,
       filePath: form.codeFilePath.trim(),
@@ -1131,6 +1151,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [isTesting, setIsTesting] = useState(false);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [isMcpSettingsOpen, setIsMcpSettingsOpen] = useState(false);
+  const [isDocumentationOpen, setIsDocumentationOpen] = useState(false);
+  const [documentationSection, setDocumentationSection] = useState<ToolDocumentationSection | null>(
+    null
+  );
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
@@ -1155,9 +1179,17 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, [category]);
   const [builderContextId, setBuilderContextId] =
     useState<RootAgentContextId>(defaultBuilderContextId);
+  const documentationSectionId = DOCUMENTATION_SECTION_BY_CATEGORY[category];
+  const showDocumentationButton = Boolean(documentationSectionId);
   useEffect(() => {
     setBuilderContextId(defaultBuilderContextId);
   }, [defaultBuilderContextId]);
+  useEffect(() => {
+    if (!documentationSectionId) {
+      setIsDocumentationOpen(false);
+      setDocumentationSection(null);
+    }
+  }, [documentationSectionId]);
   const activeCategory = category as ToolsPageCategory;
   const isShellCategory = activeCategory === 'shell';
   const isAppCategory = activeCategory === 'app';
@@ -2021,7 +2053,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const handleCreateTool = useCallback(async () => {
     // Create a new tool immediately with default values - no more drafts!
     const defaultCategory = resolveDefaultCategoryForPage(category);
-    const draftType: CustomToolType = category === 'browser' ? 'browser' : 'code';
+    const draftType: CustomToolType =
+      category === 'browser' || category === 'app' ? 'browser' : 'code';
     const { form } = ToolBuilderService.createDraftTool(draftType, defaultCategory);
     const defaultName = buildDefaultToolName();
     form.name = defaultName;
@@ -2164,6 +2197,14 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       }
     };
   }, [category, handleCreateTool]);
+
+  const handleOpenDocumentation = useCallback(() => {
+    if (!documentationSectionId) {
+      return;
+    }
+    setDocumentationSection(documentationSectionId);
+    setIsDocumentationOpen(true);
+  }, [documentationSectionId]);
 
   const handleCloneTool = async () => {
     if (!selectedTool || !formState) return;
@@ -3007,6 +3048,33 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     : () => {
         void handleCreateTool();
       };
+  const documentationButtonNode = showDocumentationButton ? (
+    <button
+      type="button"
+      onClick={handleOpenDocumentation}
+      className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/80 px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-slate-500/80 hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400/30"
+    >
+      <BookOpen size={16} /> Documentation
+    </button>
+  ) : null;
+  const createButtonNode =
+    showDocumentationButton && showCreateButton ? (
+      <button
+        type="button"
+        onClick={createAction}
+        className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+      >
+        <Plus size={16} /> {createButtonText}
+      </button>
+    ) : null;
+  const headerPrimaryActions =
+    showDocumentationButton && (documentationButtonNode || createButtonNode) ? (
+      <div className="flex items-center gap-3">
+        {documentationButtonNode}
+        {createButtonNode}
+      </div>
+    ) : undefined;
+  const createActionProp = !showDocumentationButton && showCreateButton ? createAction : undefined;
 
   const selectedServer = isMcpCategory
     ? (mcpServers.find(server => server.id === selectedServerId) ?? null)
@@ -3014,7 +3082,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const selectedServerTools = selectedServer?.tools ?? [];
 
   const sidebarElement = isMcpCategory ? (
-    <ListSidebar
+    <SearchList
       items={mcpServers}
       selectedId={selectedServerId}
       onSelect={id => setSelectedServerId(id)}
@@ -3026,15 +3094,16 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       filters={filters}
       activeFilter={filter}
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
-      onCreateAction={showCreateButton ? createAction : undefined}
+      onCreateAction={createActionProp}
       createButtonText={createButtonText}
+      headerPrimaryActions={headerPrimaryActions}
       emptyStateTitle="No MCP providers configured"
       emptyStateDescription="Connect a provider to view its tools"
       noResultsTitle="No matching MCP providers"
       noResultsDescription="Adjust your search to find providers"
     />
   ) : (
-    <ListSidebar
+    <SearchList
       sections={sidebarSections}
       selectedId={selectedToolId}
       onSelect={setSelectedToolId}
@@ -3046,8 +3115,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       filters={filters}
       activeFilter={filter}
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
-      onCreateAction={showCreateButton ? createAction : undefined}
+      onCreateAction={createActionProp}
       createButtonText={createButtonText}
+      headerPrimaryActions={headerPrimaryActions}
       emptyStateTitle="No tools match your filters"
       emptyStateDescription="Adjust search or filters to find tools"
       noResultsTitle="No tools match your filters"
@@ -3146,10 +3216,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   return (
     <div className="h-full">
-      <TwoPaneLayout selectedId={selectedToolId} onBack={() => setSelectedToolId(null)}>
+      <SearchListLayout selectedId={selectedToolId} onBack={() => setSelectedToolId(null)}>
         {sidebarElement}
         {detailElement}
-      </TwoPaneLayout>
+      </SearchListLayout>
 
       {/* Test Tool Modal */}
       <ToolTestModal
@@ -3174,6 +3244,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
       {/* Tool Providers Modal */}
       <ToolProvidersModal isOpen={isMcpSettingsOpen} onClose={() => setIsMcpSettingsOpen(false)} />
+
+      <ToolDocumentationDialog
+        isOpen={isDocumentationOpen}
+        onClose={() => setIsDocumentationOpen(false)}
+        sectionId={documentationSection ?? undefined}
+      />
 
       {showEnhanceSessionDialog && (
         <SessionDialog

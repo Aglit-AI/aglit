@@ -74,19 +74,31 @@ export function DetailPanel<T>({
   emptyStateTitle = 'Select an item to view details',
   emptyStateDescription = 'Choose an item from the list to see more information',
   emptyStateIcon,
+  activeTabId,
+  onTabChange,
 }: DetailPanelProps<T>) {
-  const [activeTab, setActiveTab] = useState(tabs.length > 0 ? tabs[0].id : '');
+  const [internalActiveTab, setInternalActiveTab] = useState(tabs.length > 0 ? tabs[0].id : '');
 
   useEffect(() => {
     if (tabs.length === 0) {
-      setActiveTab('');
+      setInternalActiveTab('');
       return;
     }
-    const hasActiveTab = tabs.some(tab => tab.id === activeTab);
+    const hasActiveTab = tabs.some(tab => tab.id === internalActiveTab);
     if (!hasActiveTab) {
-      setActiveTab(tabs[0].id);
+      setInternalActiveTab(tabs[0].id);
     }
-  }, [tabs, activeTab]);
+  }, [tabs, internalActiveTab]);
+
+  const resolvedActiveTab =
+    activeTabId && tabs.some(tab => tab.id === activeTabId) ? activeTabId : internalActiveTab;
+
+  const handleTabChange = (tabId: string) => {
+    if (!activeTabId) {
+      setInternalActiveTab(tabId);
+    }
+    onTabChange?.(tabId);
+  };
 
   // Empty state when no item is selected
   if (!item) {
@@ -113,7 +125,7 @@ export function DetailPanel<T>({
     );
   }
 
-  const activeTabConfig = tabs.find(tab => tab.id === activeTab);
+  const activeTabConfig = tabs.find(tab => tab.id === resolvedActiveTab);
   const TabComponent = activeTabConfig?.component;
 
   const resolvedTitle = title ?? 'Details';
@@ -140,8 +152,8 @@ export function DetailPanel<T>({
       {tabs.length > 1 && (
         <TabNavigation
           tabs={tabs}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
+          activeTab={resolvedActiveTab}
+          onTabChange={handleTabChange}
           paddingClassName={tabPaddingClassName}
         />
       )}
@@ -149,7 +161,11 @@ export function DetailPanel<T>({
       {/* Tab Content */}
       <div className={`flex-1 overflow-y-auto bg-slate-900/50 ${contentPaddingClassName}`}>
         {TabComponent ? (
-          <TabComponent key={activeTab} item={item} {...(activeTabConfig?.additionalProps || {})} />
+          <TabComponent
+            key={resolvedActiveTab}
+            item={item}
+            {...(activeTabConfig?.additionalProps || {})}
+          />
         ) : (
           <div className="p-6">
             <div className="text-center text-slate-500">No content available for this tab</div>

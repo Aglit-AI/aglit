@@ -5,6 +5,24 @@ const path = require('path');
 
 const rootDir = path.resolve(__dirname, '..');
 const schemaPath = path.join(rootDir, 'packages/types/schema/tool-config.schema.json');
+const additionalSchemaSources = [
+  {
+    name: 'BROWSER_TOOL_CONFIG_SCHEMA',
+    path: path.join(rootDir, 'packages/types/schema/browser-tool-config.schema.json'),
+  },
+  {
+    name: 'APP_TOOL_CONFIG_SCHEMA',
+    path: path.join(rootDir, 'packages/types/schema/app-tool-config.schema.json'),
+  },
+  {
+    name: 'SHELL_TOOL_CONFIG_SCHEMA',
+    path: path.join(rootDir, 'packages/types/schema/shell-tool-config.schema.json'),
+  },
+  {
+    name: 'MCP_TOOL_CONFIG_SCHEMA',
+    path: path.join(rootDir, 'packages/types/schema/mcp-tool-config.schema.json'),
+  },
+];
 const typeOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-builder-input.ts');
 const referenceTargets = [
   path.join(rootDir, 'packages/desktop-app/src/generated/tool-interface-reference.ts'),
@@ -91,6 +109,12 @@ const generateOutputs = () => {
     return;
   }
   const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf-8'));
+  const additionalSchemas = additionalSchemaSources
+    .filter(source => fs.existsSync(source.path))
+    .map(source => ({
+      name: source.name,
+      schema: JSON.parse(fs.readFileSync(source.path, 'utf-8')),
+    }));
   const definitions = schema.definitions || {};
 
   const header = '// Auto-generated from packages/types/schema/tool-config.schema.json. Do not edit manually.\n';
@@ -121,7 +145,13 @@ const generateOutputs = () => {
   const typePayload = `${header}${typeBlocks.join('\n\n')}\n\n` +
     `export const TOOL_BUILDER_INPUT_SCHEMA = ${JSON.stringify(baseSchema, null, 2)} as const;\n` +
     `export const CREATE_TOOL_INPUT_SCHEMA = ${JSON.stringify(createSchema, null, 2)} as const;\n` +
-    `export const UPDATE_TOOL_INPUT_SCHEMA = ${JSON.stringify(updateSchema, null, 2)} as const;\n`;
+    `export const UPDATE_TOOL_INPUT_SCHEMA = ${JSON.stringify(updateSchema, null, 2)} as const;\n` +
+    additionalSchemas
+      .map(
+        source => `export const ${source.name} = ${JSON.stringify(source.schema, null, 2)} as const;`
+      )
+      .join('\n') +
+    (additionalSchemas.length > 0 ? '\n' : '');
   fs.mkdirSync(path.dirname(typeOutputPath), { recursive: true });
   fs.writeFileSync(typeOutputPath, typePayload, 'utf-8');
 

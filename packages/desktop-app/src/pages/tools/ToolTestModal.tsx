@@ -1,19 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
+import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
+import type { AgentConfig, ToolId } from '@aglit-ai/types';
 import { Code, Eye, Earth as Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
 
 import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
+import { TabContent } from '../../components/layouts/TabContent';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { ROOT_AGENT_ID } from '../../components/session-viewer/session-dialog/types';
-import { TabContent } from '../../components/layouts/TabContent';
 import api from '../../hooks/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
-import {
-  Provider as SessionProvider,
-  SessionConversation,
-} from '@aglit-ai/types';
 
 // Helper functions for tool type checking
 function isCustomTool(target: MCPTool): boolean {
@@ -70,7 +68,9 @@ function isToolContainerRelated(target: MCPTool): boolean {
 
   // Check categories for container/terminal semantics
   if (
-    categories.some((category: string) => category.includes('terminal') || category.includes('container'))
+    categories.some(
+      (category: string) => category.includes('terminal') || category.includes('container')
+    )
   ) {
     return true;
   }
@@ -457,37 +457,99 @@ const ManualTab = ({
 const AssistedTab = ({ tool, onClose }: { tool: MCPTool; onClose: () => void }) => {
   const [provider, setProvider] = useState<SessionProvider>('claude');
   const [model, setModel] = useState<string | null>(null);
-  const [initialMessage, setInitialMessage] = useState('');
-  const [initialSession, setInitialSession] = useState<SessionConversation | null>(null);
-  const [autoLaunch, setAutoLaunch] = useState(false);
-  const [sessionContext, setSessionContext] = useState<string | null>(null);
+  const initialSession: SessionConversation | null = null;
 
-  useEffect(() => {
-    if (tool) {
-      const context = `This session is for testing the "${
-        tool.displayName || tool.name
-      }" tool. The user wants to use this tool, please hint the user to use any prior tools needed to make it. \n\nTool Details:\n${JSON.stringify(
-        tool,
-        null,
-        2
-      )}`;
-      setSessionContext(context);
+  const toolIdentifier = tool?.id || tool?.name || 'tool';
+  const toolDisplayName =
+    tool?.displayName || tool?.humanReadableName || tool?.name || toolIdentifier;
+
+  const generatedExamplePhrases = useMemo(() => {
+    const target = toolIdentifier || 'this tool';
+    return [
+      `Test the ${target} tool with a few inputs.`,
+      `Can you explain what the fields do for ${target}?`,
+      `What does ${target} do?`,
+    ];
+  }, [toolIdentifier]);
+
+  const providedExamplePhrases = useMemo(() => {
+    if (!Array.isArray(tool?.examplePhrases)) {
+      return [];
     }
-  }, [tool]);
+    return tool.examplePhrases
+      .map(entry => {
+        if (typeof entry === 'string') {
+          return entry;
+        }
+        if (entry && typeof entry === 'object' && typeof entry.phrase === 'string') {
+          return entry.phrase;
+        }
+        return '';
+      })
+      .filter(Boolean);
+  }, [tool?.examplePhrases]);
+
+  const combinedExamplePhrases = useMemo(() => {
+    const deduped = new Set<string>();
+    const phrases: string[] = [];
+    [...generatedExamplePhrases, ...providedExamplePhrases].forEach(raw => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        return;
+      }
+      const key = trimmed.toLowerCase();
+      if (deduped.has(key)) {
+        return;
+      }
+      deduped.add(key);
+      phrases.push(trimmed);
+    });
+    return phrases;
+  }, [generatedExamplePhrases, providedExamplePhrases]);
+
+  const agentConfigOverride = useMemo<AgentConfig>(() => {
+    const phraseObjects = combinedExamplePhrases.map(phrase => ({ phrase }));
+    const toolIds: ToolId[] = [toolIdentifier as ToolId];
+    return {
+      id: ROOT_AGENT_ID,
+      name: toolDisplayName,
+      shortDescription: `Assisted testing for ${toolDisplayName}`,
+      description: tool?.description,
+      examplePhrases: phraseObjects,
+      toolIds,
+    };
+  }, [combinedExamplePhrases, tool?.description, toolDisplayName, toolIdentifier]);
+
+  const toolContext = useMemo(() => {
+    if (!tool) {
+      return '';
+    }
+    return `This session is for testing the "${toolDisplayName}" tool. The user wants to use this tool, so guide them through any prerequisite steps before invoking it.
+
+Tool Details:
+${JSON.stringify(tool, null, 2)}`;
+  }, [tool, toolDisplayName]);
 
   return (
-    <div className="h-full w-full">
+    <div className="flex h-full min-h-0 w-full flex-1">
       <SessionDialog
+        key={toolIdentifier}
         isOpen={true}
         onClose={onClose}
         agentId={ROOT_AGENT_ID}
         provider={provider}
         defaultModel={model}
-        initialMessage={initialMessage}
+        initialMessage={toolContext}
         initialSession={initialSession}
-        autoLaunch={autoLaunch}
-        sessionContext={sessionContext}
-        onAutoLaunchComplete={() => setAutoLaunch(false)}
+        sessionContext={toolContext}
+        layout="public"
+        useOverlayChrome={false}
+        useCardChrome={false}
+        allowAgentNavigation={false}
+        containerClassName="flex flex-1 min-h-0 max-h-full bg-transparent"
+        hideHeader
+        agentConfigOverride={agentConfigOverride}
+        messagePlaceholder={combinedExamplePhrases[0] ?? 'Describe how to test this tool'}
       />
     </div>
   );
@@ -776,7 +838,7 @@ export function ToolTestModal({
   const [renderAsMarkdown, setRenderAsMarkdown] = useState(true);
   const [sessionId, setSessionId] = useState<string>('');
   const isMountedRef = useRef(false);
-  const [activeTab, setActiveTab] = useState<'assisted' | 'manual'>('manual');
+  const [activeTab, setActiveTab] = useState<'assisted' | 'manual'>('assisted');
 
   const isBrowserTool = tool ? isToolBrowserRelated(tool) : false;
   const isContainerTool = tool ? isToolContainerRelated(tool) : false;

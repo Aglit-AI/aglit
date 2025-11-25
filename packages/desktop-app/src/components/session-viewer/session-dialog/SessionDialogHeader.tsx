@@ -1,6 +1,6 @@
 import { memo } from 'react';
 
-import { Bot, Download } from 'lucide-react';
+import { BookOpen, Bot, Download } from 'lucide-react';
 
 import { GradientButton } from '../../GradientButton';
 import type { SessionAgentSummary } from './types';
@@ -12,6 +12,7 @@ type SessionDialogHeaderProps = {
   allowSessionActions: boolean;
   publishLoading: boolean;
   onPublish: () => void;
+  onDocsClick?: () => void;
   onAgentClick?: () => void;
   onDownload?: () => void;
   canDownload?: boolean;
@@ -26,6 +27,7 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
   allowSessionActions,
   publishLoading,
   onPublish,
+  onDocsClick,
   onAgentClick,
   onDownload,
   canDownload = true,
@@ -39,7 +41,9 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
 
   const isPublicChat = variant === 'publicChat';
   const isRootAgent = agentId === ROOT_AGENT_ID;
-  const showPublishButton = allowSessionActions && !isRootAgent;
+  const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
+  const showPublishButton = !isPublicChat;
+  const publishDisabled = publishLoading || !allowSessionActions || isRootAgent;
   const iconSize = isPublicChat ? 'h-10 w-10' : 'h-12 w-12';
   const iconInnerSize = 'h-5 w-5';
   const iconRounding = 'rounded-2xl';
@@ -118,15 +122,30 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
           </div>
         </div>
 
-        {showPublishButton ? (
-          <GradientButton
-            onClick={onPublish}
-            disabled={publishLoading}
-            size="md"
-            className="py-2.5 px-5 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
-          >
-            {publishLoading ? 'Preparing…' : 'Publish'}
-          </GradientButton>
+        {showDocsButton || showPublishButton ? (
+          <div className="flex items-center gap-2">
+            {showDocsButton ? (
+              <button
+                type="button"
+                onClick={onDocsClick}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+              >
+                <BookOpen className="h-4 w-4" />
+                Docs
+              </button>
+            ) : null}
+            {showPublishButton ? (
+              <GradientButton
+                onClick={onPublish}
+                disabled={publishDisabled}
+                size="md"
+                className="py-2.5 px-5 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
+                title={isRootAgent ? 'Root agent cannot be published' : undefined}
+              >
+                {publishLoading ? 'Preparing…' : 'Publish'}
+              </GradientButton>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </header>

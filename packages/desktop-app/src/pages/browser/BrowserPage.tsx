@@ -4,6 +4,7 @@ import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } f
 
 import type { AgentExamplePhrase, Provider, SessionConversation } from '@aglit-ai/types';
 import {
+  BookOpen,
   Copy,
   Earth as Globe,
   History,
@@ -11,9 +12,11 @@ import {
   RotateCcw,
   Settings,
   Shield,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 
+import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
@@ -23,9 +26,9 @@ import {
   DetailView,
   FilterPill,
   type FooterAction,
-  ListSidebar,
+  SearchList,
+  SearchListLayout,
   TabConfig,
-  TwoPaneLayout,
 } from '../../components/layouts';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
@@ -285,6 +288,125 @@ export function BrowserPage() {
   const preferredProviderRef = useRef<Provider>('claude');
   const preferredModelRef = useRef<string | null>(null);
   const { runInVm, activeVm } = useVmExecutionTarget();
+  const [showBrowserDocs, setShowBrowserDocs] = useState(false);
+  const [browserDocsTab, setBrowserDocsTab] = useState<'overview' | 'create' | 'update' | 'manage'>(
+    'overview'
+  );
+  const serverPortHint = useMemo(() => {
+    if (typeof window !== 'undefined' && typeof (window as any) === 'object') {
+      const fromWindow = (window as any).AGLIT_SERVER_PORT;
+      if (typeof fromWindow === 'string' && fromWindow.trim().length > 0) {
+        return fromWindow.trim();
+      }
+      if (typeof fromWindow === 'number') {
+        return String(fromWindow);
+      }
+    }
+    if (typeof process !== 'undefined' && process?.env) {
+      const envPort =
+        (typeof process.env.SERVER_PORT === 'string' && process.env.SERVER_PORT.trim()) ||
+        (typeof process.env.PORT === 'string' && process.env.PORT.trim());
+      if (envPort) {
+        return envPort;
+      }
+    }
+    return '49117';
+  }, []);
+  const browserApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
+  const browserDocTabs = useMemo<Array<{ id: typeof browserDocsTab; label: string }>>(
+    () => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'create', label: 'Create Profile' },
+      { id: 'update', label: 'Update Profile' },
+      { id: 'manage', label: 'Manage Profile' },
+    ],
+    []
+  );
+  const createBrowserCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${browserApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        "  -H 'Content-Type: application/json' \\",
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "create-browser-profile",',
+        '    "params": {',
+        '      "name": "p1_browser_builder_create_browser_profile",',
+        '      "arguments": {',
+        '        "name": "Docs demo browser",',
+        '        "description": "Profile for vendor portals with strict origin limits.",',
+        '        "securitySettings": {',
+        '          "allowedOrigins": ["https://console.aws.amazon.com", "https://status.example.com"]',
+        '        },',
+        '        "settings": {',
+        '          "sessionOptions": { "shareSessionDataAcrossAgents": false }',
+        '        }',
+        '      }',
+        '    },',
+        '    "context": {',
+        '      "agentId": "root-agent",',
+        '      "sessionId": "browser-docs-session"',
+        '    },',
+        '    "_meta": { "sessionId": "browser-docs-session" }',
+        "  }'",
+      ].join('\n'),
+    [browserApiBaseUrl]
+  );
+  const updateBrowserCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${browserApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        "  -H 'Content-Type: application/json' \\",
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "update-browser-profile",',
+        '    "params": {',
+        '      "name": "p1_browser_builder_update_browser_profile",',
+        '      "arguments": {',
+        '        "profileId": "browser-profile-id",',
+        '        "description": "Allow shared credentials for onboarding sprint.",',
+        '        "securitySettings": {',
+        '          "allowedOrigins": [',
+        '            "https://console.aws.amazon.com",',
+        '            "https://status.example.com",',
+        '            "https://jira.example.com"',
+        '          ]',
+        '        },',
+        '        "settings": {',
+        '          "metadata": { "categories": ["Vendors", "Ops"] }',
+        '        }',
+        '      }',
+        '    },',
+        '    "context": {',
+        '      "agentId": "root-agent",',
+        '      "sessionId": "browser-docs-session"',
+        '    },',
+        '    "_meta": { "sessionId": "browser-docs-session" }',
+        "  }'",
+      ].join('\n'),
+    [browserApiBaseUrl]
+  );
+  const inspectBrowserCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${browserApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        "  -H 'Content-Type: application/json' \\",
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "inspect-browser-profile",',
+        '    "params": {',
+        '      "name": "p1_browser_builder_get_browser_profile",',
+        '      "arguments": { "profileId": "browser-profile-id" }',
+        '    },',
+        '    "context": {',
+        '      "agentId": "root-agent",',
+        '      "sessionId": "browser-docs-session"',
+        '    },',
+        '    "_meta": { "sessionId": "browser-docs-session" }',
+        "  }'",
+      ].join('\n'),
+    [browserApiBaseUrl]
+  );
 
   const creationSteps = useMemo<Step[]>(
     () => [
@@ -328,6 +450,12 @@ export function BrowserPage() {
     },
     []
   );
+  const handleOpenBrowserDocs = useCallback(() => {
+    setShowBrowserDocs(true);
+  }, []);
+  const handleCloseBrowserDocs = useCallback(() => {
+    setShowBrowserDocs(false);
+  }, []);
 
   const closeCreationFlow = useCallback(() => {
     setIsCreationFlowOpen(false);
@@ -1363,16 +1491,26 @@ export function BrowserPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <TwoPaneLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
-        <ListSidebar
+      <SearchListLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
+        <SearchList
           headerActions={
-            <button
-              onClick={() => setShowSettingsModal(true)}
-              className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-              title="Browser Settings"
-            >
-              <Settings size={16} />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOpenBrowserDocs}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+              >
+                <BookOpen size={14} />
+                Documentation
+              </button>
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                title="Browser Settings"
+              >
+                <Settings size={16} />
+              </button>
+            </div>
           }
           sections={profileSections}
           selectedId={selectedProfileId}
@@ -1424,7 +1562,137 @@ export function BrowserPage() {
           footerRightActions={rightFooterActions}
           onBack={() => setSelectedProfileId(null)}
         />
-      </TwoPaneLayout>
+      </SearchListLayout>
+
+      {showBrowserDocs && (
+        <Dialog
+          isOpen={showBrowserDocs}
+          onClose={handleCloseBrowserDocs}
+          maxWidth="3xl"
+          headerContent={
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center gap-3">
+                <Sparkles className="h-5 w-5 text-cyan-300" />
+                <div>
+                  <h2 className="text-xl font-semibold text-white">Browser profiles reference</h2>
+                  <p className="text-xs text-slate-400">
+                    Automate profile lifecycle via the Tools API.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
+                {browserDocTabs.map(tab => {
+                  const isActive = browserDocsTab === tab.id;
+                  const tabId = `browser-doc-tab-${tab.id}`;
+                  const panelId = `browser-doc-panel-${tab.id}`;
+                  return (
+                    <button
+                      key={tab.id}
+                      id={tabId}
+                      role="tab"
+                      aria-controls={panelId}
+                      aria-selected={isActive}
+                      type="button"
+                      onClick={() => setBrowserDocsTab(tab.id)}
+                      className={`rounded-full px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                        isActive
+                          ? 'bg-sky-500/20 text-sky-100'
+                          : 'bg-slate-900/60 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-6 text-slate-200" role="tabpanel">
+            {browserDocsTab === 'overview' && (
+              <section id="browser-doc-panel-overview" className="space-y-3">
+                <h3 className="text-base font-semibold text-sky-200">Why profiles matter</h3>
+                <p>
+                  The <strong>Browser</strong> page lets you pre-bake Chromium sessions with trusted
+                  cookies, vault credentials, and origin allow-lists so agents hit sensitive apps
+                  without re-authenticating. Every change flows through the same APIs our UI calls.
+                </p>
+                <p>
+                  Launch the desktop app with{' '}
+                  <code className="mx-1 rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
+                    SERVER_PORT
+                  </code>{' '}
+                  (or <code className="font-mono text-[11px] text-sky-200">PORT</code>) set so the
+                  snippets below reach the correct Express server, even in packaged builds.
+                </p>
+                <p className="text-xs text-slate-400">
+                  Profiles live under{' '}
+                  <code className="font-mono text-[11px] text-sky-200">~/.aglit-ai</code> and sync
+                  into Anywhere Access sessions; keep audit logs handy when rotating vendor secrets.
+                </p>
+              </section>
+            )}
+            {browserDocsTab === 'create' && (
+              <section id="browser-doc-panel-create" className="space-y-3">
+                <h3 className="text-base font-semibold text-sky-200">Create a browser profile</h3>
+                <p>
+                  Invoke{' '}
+                  <code className="font-mono text-[11px] text-sky-200">
+                    p1_browser_builder_create_browser_profile
+                  </code>{' '}
+                  via the Tools API to seed a sandboxed profile with allowed origins and session
+                  sharing preferences. The builder mirrors the UI&rsquo;s validation.
+                </p>
+                <CopyableCodeSnippet code={createBrowserCurl} language="bash" />
+                <p className="text-xs text-slate-400">
+                  The response includes the <code className="font-mono text-[11px]">profileId</code>{' '}
+                  you&rsquo;ll reuse for updates and launches.
+                </p>
+              </section>
+            )}
+            {browserDocsTab === 'update' && (
+              <section id="browser-doc-panel-update" className="space-y-3">
+                <h3 className="text-base font-semibold text-sky-200">Update an existing profile</h3>
+                <p>
+                  Call{' '}
+                  <code className="font-mono text-[11px] text-sky-200">
+                    p1_browser_builder_update_browser_profile
+                  </code>{' '}
+                  with the fields you want to adjust. Anything omitted remains untouched so you can
+                  script incremental policy changes.
+                </p>
+                <CopyableCodeSnippet code={updateBrowserCurl} language="bash" />
+                <p className="text-xs text-slate-400">
+                  Pair this with{' '}
+                  <code className="font-mono text-[11px] text-sky-200">GET /browser-profiles</code>{' '}
+                  to confirm the latest state before making destructive edits.
+                </p>
+              </section>
+            )}
+            {browserDocsTab === 'manage' && (
+              <section id="browser-doc-panel-manage" className="space-y-3">
+                <h3 className="text-base font-semibold text-sky-200">
+                  Manage &amp; audit profiles
+                </h3>
+                <p>
+                  Use{' '}
+                  <code className="font-mono text-[11px] text-sky-200">
+                    p1_browser_builder_get_browser_profile
+                  </code>{' '}
+                  to pull the serialized JSON for a given profile. It includes session options,
+                  secrets metadata, and allowed origins so you can diff against IaC manifests.
+                </p>
+                <CopyableCodeSnippet code={inspectBrowserCurl} language="bash" />
+                <p className="text-xs text-slate-400">
+                  For fleet-wide inventory, hit{' '}
+                  <code className="font-mono text-[11px] text-sky-200">GET /browser-profiles</code>{' '}
+                  and iterate over the returned IDs through the Tool endpoint above.
+                </p>
+              </section>
+            )}
+          </div>
+        </Dialog>
+      )}
 
       <Dialog
         isOpen={isCreationFlowOpen}

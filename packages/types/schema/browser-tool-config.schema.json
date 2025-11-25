@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BrowserToolConfig",
+  "description": "Browser automation tool configuration.",
+  "allOf": [
+    { "$ref": "./tool-config.schema.json" },
+    {
+      "properties": {
+        "type": {
+          "const": "actions",
+          "description": "Browser tools author workflows in main.actions."
+        }
+      },
+      "required": ["type"]
+    }
+  ]
+}

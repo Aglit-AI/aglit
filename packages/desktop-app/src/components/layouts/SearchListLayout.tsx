@@ -1,15 +1,15 @@
-import { TwoPaneLayoutProps } from './types';
+import { SearchListLayoutProps } from './types';
 
 /**
  * Layout component that shows either list view OR detail view (full-page each)
  * When selectedId is provided, shows detail view with back button
  */
-export function TwoPaneLayout({
+export function SearchListLayout({
   children,
   selectedId,
   onBack,
   className = '',
-}: TwoPaneLayoutProps) {
+}: SearchListLayoutProps) {
   const [listView, detailPanel] = children;
 
   // Show detail view if an item is selected
