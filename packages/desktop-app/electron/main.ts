@@ -88,14 +88,6 @@ try {
   ipcMain = electron.ipcMain;
   BrowserView = electron.BrowserView;
   protocol = electron.protocol;
-
-  // Disable GPU compositing to prevent black box flickering during scroll
-  // Must be called before app.whenReady()
-  // See: https://github.com/electron/electron/issues/36547
-  if (app?.commandLine?.appendSwitch) {
-    app.commandLine.appendSwitch('disable-gpu-compositing');
-  }
-
   if (protocol?.registerSchemesAsPrivileged) {
     try {
       protocol.registerSchemesAsPrivileged([
