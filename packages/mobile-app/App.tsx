@@ -567,7 +567,58 @@ export default function App(): JSX.Element {
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const loaderGridPatternId = useMemo(
+    () => `chatLoaderGrid-${Math.random().toString(36).slice(2)}`,
+    []
+  );
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
+
+  const renderChatLoadingScreen = useCallback(() => {
+    return (
+      <View style={styles.chatLoader}>
+        <View style={styles.loaderBackground} />
+        <Svg width={windowWidth} height={windowHeight} style={styles.loaderGrid}>
+          <Defs>
+            <Pattern
+              id={loaderGridPatternId}
+              width="120"
+              height="120"
+              patternUnits="userSpaceOnUse"
+            >
+              <Line x1="0" y1="0" x2="0" y2="120" stroke="#38bdf8" strokeWidth="1" opacity="0.06" />
+              <Line x1="0" y1="0" x2="120" y2="0" stroke="#38bdf8" strokeWidth="1" opacity="0.06" />
+            </Pattern>
+          </Defs>
+          <Rect
+            width={windowWidth}
+            height={windowHeight}
+            fill={`url(#${loaderGridPatternId})`}
+            opacity={0.8}
+          />
+        </Svg>
+
+        <View style={styles.loaderContent}>
+          <LinearGradient
+            colors={['#3b82f6', '#22d3ee']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.loaderLogoBox}
+          >
+            <Image source={{ uri: AGLIT_LOGO_URI }} style={styles.loaderLogo} resizeMode="contain" />
+          </LinearGradient>
+
+          <View style={styles.loaderProgressTrack}>
+            <LinearGradient
+              colors={['#3b82f6', '#22d3ee', '#3b82f6']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.loaderProgressBar}
+            />
+          </View>
+        </View>
+      </View>
+    );
+  }, [loaderGridPatternId, windowHeight, windowWidth]);
 
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
@@ -2435,43 +2486,7 @@ true;
               key={`chat-webview-${webViewReloadKey}`}
               source={chatSource}
               startInLoadingState
-              renderLoading={() => (
-                <View style={styles.chatLoader}>
-                  {/* Ambient glow effects */}
-                  <View style={styles.loaderGlow1} />
-                  <View style={styles.loaderGlow2} />
-
-                  {/* Loading content */}
-                  <View style={styles.loaderContent}>
-                    {/* Logo box */}
-                    <LinearGradient
-                      colors={['#3b82f6', '#22d3ee']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={styles.loaderLogoBox}
-                    >
-                      <Image
-                        source={{ uri: AGLIT_LOGO_URI }}
-                        style={styles.loaderLogo}
-                        resizeMode="contain"
-                      />
-                    </LinearGradient>
-
-                    {/* Loading text */}
-                    <Text style={styles.loaderText}>Loading...</Text>
-
-                    {/* Progress bar track */}
-                    <View style={styles.loaderProgressTrack}>
-                      <LinearGradient
-                        colors={['#3b82f6', '#22d3ee', '#3b82f6']}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 0 }}
-                        style={styles.loaderProgressBar}
-                      />
-                    </View>
-                  </View>
-                </View>
-              )}
+              renderLoading={renderChatLoadingScreen}
               style={styles.chatWebView}
               injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
               injectedJavaScript={webViewBridgeScript}
@@ -2545,9 +2560,7 @@ true;
               }}
             />
           ) : (
-            <View style={styles.chatLoader}>
-              <ActivityIndicator size="large" color="#38bdf8" />
-            </View>
+            renderChatLoadingScreen()
           )}
         </View>
       </SafeAreaView>
@@ -2571,11 +2584,7 @@ true;
           <WebView
             source={{ uri: infoModal.url }}
             startInLoadingState
-            renderLoading={() => (
-              <View style={styles.chatLoader}>
-                <ActivityIndicator size="large" color="#38bdf8" />
-              </View>
-            )}
+            renderLoading={renderChatLoadingScreen}
             style={styles.chatWebView}
             javaScriptEnabled
             domStorageEnabled
@@ -2583,9 +2592,7 @@ true;
             sharedCookiesEnabled
           />
         ) : (
-          <View style={styles.chatLoader}>
-            <ActivityIndicator size="large" color="#38bdf8" />
-          </View>
+          renderChatLoadingScreen()
         )}
       </SafeAreaView>
     </Modal>
@@ -2677,7 +2684,7 @@ true;
                 </Text>
                 <Text style={styles.heroSubtitle}>
                   <Text style={styles.heroSubtitleAccent}>With Aglit Assistant, </Text> you can do
-                  anything anywhere anytime
+                  anything, anywhere, anytime
                 </Text>
                 <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
 
@@ -3962,29 +3969,18 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 10,
+    overflow: 'hidden',
   },
-  loaderGlow1: {
-    position: 'absolute',
-    top: -144,
-    left: '25%',
-    width: 384,
-    height: 384,
-    borderRadius: 192,
-    backgroundColor: 'rgba(14, 165, 233, 0.15)',
-    // Note: blur effect would need react-native-blur or similar
+  loaderBackground: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#020617',
   },
-  loaderGlow2: {
-    position: 'absolute',
-    bottom: -170,
-    right: '14%',
-    width: 440,
-    height: 440,
-    borderRadius: 220,
-    backgroundColor: 'rgba(59, 130, 246, 0.12)',
+  loaderGrid: {
+    ...StyleSheet.absoluteFillObject,
   },
   loaderContent: {
     alignItems: 'center',
-    gap: 24,
+    gap: 20,
     zIndex: 1,
   },
   loaderLogoBox: {
@@ -4003,11 +3999,6 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     tintColor: '#ffffff',
-  },
-  loaderText: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#94a3b8',
   },
   loaderProgressTrack: {
     width: 192,

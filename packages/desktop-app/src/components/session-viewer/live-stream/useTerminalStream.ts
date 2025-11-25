@@ -6,7 +6,7 @@ import {
   useSessionStreamingStore,
 } from '../../../stores/sessionStreamingStore';
 import { buildSessionAssetUrl } from '../../../utils/sessionAssetUtils';
-import { getApiUrl } from '../../../config/api';
+import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
 
 type TerminalStreamStatus = 'running' | 'ended' | 'error';
 
@@ -437,7 +437,8 @@ export function useTerminalStream({
     let cancelled = false;
     const fetchBacklogFromAsset = async () => {
       try {
-        const normalized = buildSessionAssetUrl(backlogAssetPath) ?? backlogAssetPath;
+        const candidate = buildSessionAssetUrl(backlogAssetPath) ?? backlogAssetPath;
+        const normalized = candidate ? ensureRemoteAgentContext(candidate) : candidate;
         // If path already has API routing prefix or is a session-assets path, use it directly
         // buildSessionAssetUrl returns paths like /session-assets/, /api/session-assets/,
         // or /remote-access/user/api/session-assets/ which should not have getApiUrl() applied

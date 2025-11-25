@@ -1,7 +1,34 @@
 import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 
-const ENABLE_SESSION_EVENTS_DEBUG_LOGS = false;
+const isSessionEventsDebugLoggingEnabled = (() => {
+  if (import.meta.env.DEV) {
+    return true;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const value = window.localStorage?.getItem('aglit.debugRemoteChat');
+      return value === '1';
+    } catch {
+      /* ignore */
+    }
+  }
+  return false;
+})();
+
+const sessionEventsDebugLog = (...args: unknown[]): void => {
+  if (isSessionEventsDebugLoggingEnabled) {
+    console.log(...args);
+  }
+};
+
+const sessionEventsDebugWarn = (...args: unknown[]): void => {
+  if (isSessionEventsDebugLoggingEnabled) {
+    console.warn(...args);
+  }
+};
+
+const ENABLE_SESSION_EVENTS_DEBUG_LOGS = isSessionEventsDebugLoggingEnabled;
 const ENABLE_TERMINAL_EVENT_LOGS = false;
 
 const TERMINAL_EVENT_TOKENS = ['terminal_stream', 'terminal'];
@@ -167,7 +194,7 @@ class SessionEventsManager {
   async subscribeToSession(sessionId: string, agentId: string): Promise<void> {
     // Already subscribed
     if (this.subscriptions.has(sessionId)) {
-      console.log(`📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`);
+      sessionEventsDebugLog(`📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`);
       return;
     }
 
@@ -183,7 +210,7 @@ class SessionEventsManager {
       });
     }
 
-    console.log(`🔌 [SessionEventsManager] Subscribing to session: ${sessionId}`);
+    sessionEventsDebugLog(`🔌 [SessionEventsManager] Subscribing to session: ${sessionId}`);
 
     if (this.isElectron) {
       this.subscribeElectron(sessionId, agentId);
@@ -198,7 +225,7 @@ class SessionEventsManager {
   private subscribeElectron(sessionId: string, agentId: string): void {
     const electronAPI = (window as any).electronAPI;
     if (!electronAPI?.agentSessions?.streamSessionEvents) {
-      console.warn(
+      sessionEventsDebugWarn(
         '⚠️ [SessionEventsManager] Electron IPC methods not available, falling back to HTTP'
       );
       this.subscribeHTTP(sessionId, agentId);
@@ -209,7 +236,7 @@ class SessionEventsManager {
       try {
         this.handleEvent(sessionId, event);
       } catch (error) {
-        console.warn('⚠️ [SessionEventsManager] Failed to process Electron event:', error);
+        sessionEventsDebugWarn('⚠️ [SessionEventsManager] Failed to process Electron event:', error);
       }
     };
 
@@ -218,7 +245,7 @@ class SessionEventsManager {
 
     void electronAPI.agentSessions.streamSessionEvents(sessionId);
 
-    console.log(`✅ [SessionEventsManager] Subscribed via Electron IPC: ${sessionId}`);
+    sessionEventsDebugLog(`✅ [SessionEventsManager] Subscribed via Electron IPC: ${sessionId}`);
   }
 
   /**
@@ -236,7 +263,7 @@ class SessionEventsManager {
       try {
         listener(sessionId, state);
       } catch (error) {
-        console.warn('⚠️ [SessionEventsManager] Connection state listener error:', error);
+        sessionEventsDebugWarn('⚠️ [SessionEventsManager] Connection state listener error:', error);
       }
     }
   }
@@ -266,7 +293,7 @@ class SessionEventsManager {
         eventType === 'session_end' ||
         eventType === 'ended'
       ) {
-        console.log(`🔌 [SessionEventsManager] Session ${sessionId} ended, not reconnecting`);
+        sessionEventsDebugLog(`🔌 [SessionEventsManager] Session ${sessionId} ended, not reconnecting`);
         this.updateConnectionState(sessionId, 'disconnected');
         return;
       }
@@ -274,7 +301,7 @@ class SessionEventsManager {
 
     // Check retry limit
     if (store.retryAttempt >= MAX_RETRY_ATTEMPTS) {
-      console.warn(
+      sessionEventsDebugWarn(
         `⚠️ [SessionEventsManager] Max retry attempts (${MAX_RETRY_ATTEMPTS}) reached for session ${sessionId}`
       );
       this.updateConnectionState(sessionId, 'disconnected');
@@ -288,7 +315,7 @@ class SessionEventsManager {
     store.retryAttempt++;
     this.updateConnectionState(sessionId, 'reconnecting');
 
-    console.log(
+    sessionEventsDebugLog(
       `🔄 [SessionEventsManager] Scheduling reconnect for session ${sessionId} in ${delay}ms (attempt ${store.retryAttempt}/${MAX_RETRY_ATTEMPTS})`
     );
 
@@ -322,7 +349,7 @@ class SessionEventsManager {
         const url = getApiUrl(
           `/provider-invocations/sessions/${encodeURIComponent(sessionId)}/events/stream`
         );
-        console.log(`🔌 [SessionEventsManager] Connecting to: ${url}`);
+        sessionEventsDebugLog(`🔌 [SessionEventsManager] Connecting to: ${url}`);
 
         const authHeaders = getRemoteUserAuthHeaders();
         const headers: Record<string, string> = {
@@ -369,7 +396,7 @@ class SessionEventsManager {
           store.retryAttempt = 0;
         }
         this.updateConnectionState(sessionId, 'connected');
-        console.log(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
+        sessionEventsDebugLog(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -379,7 +406,7 @@ class SessionEventsManager {
         while (true) {
           const { done, value } = await reader.read();
           if (done) {
-            console.log(
+            sessionEventsDebugLog(
               `✅ [SessionEventsManager] Stream ended for session: ${sessionId} (received ${eventCount} events)`
             );
             // Stream ended cleanly - schedule reconnect unless session completed
@@ -414,7 +441,7 @@ class SessionEventsManager {
               const event = JSON.parse(payload);
               eventCount++;
               if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
-                console.log(
+                sessionEventsDebugLog(
                   `📨 [SessionEventsManager] Event ${eventCount} for ${sessionId}:`,
                   event.type
                 );
@@ -423,7 +450,7 @@ class SessionEventsManager {
               }
               this.handleEvent(sessionId, event);
             } catch (error) {
-              console.warn('⚠️ [SessionEventsManager] Failed to parse SSE event:', error);
+              sessionEventsDebugWarn('⚠️ [SessionEventsManager] Failed to parse SSE event:', error);
             }
           }
         }
@@ -432,7 +459,7 @@ class SessionEventsManager {
 
         if (controller.signal.aborted) {
           if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
-            console.log(`🔌 [SessionEventsManager] Connection aborted for session: ${sessionId}`);
+            sessionEventsDebugLog(`🔌 [SessionEventsManager] Connection aborted for session: ${sessionId}`);
           }
           // Don't reconnect if intentionally aborted
           return;
@@ -454,7 +481,7 @@ class SessionEventsManager {
     const store = this.sessions.get(sessionId);
     if (!store) {
       if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
-        console.warn(
+        sessionEventsDebugWarn(
           `⚠️ [SessionEventsManager] Received event for untracked session: ${sessionId}`
         );
       }
@@ -473,7 +500,7 @@ class SessionEventsManager {
 
     // Handle completion or explicit stop - unsubscribe but keep events for replay
     if (normalizedType === 'session_stop' || normalizedType === 'stopped') {
-      console.log(
+      sessionEventsDebugLog(
         `✅ [SessionEventsManager] Session ${
           normalizedType === 'session_stop' ? 'stopped' : normalizedType
         }: ${sessionId} (keeping ${store.events.length} events)`
@@ -523,7 +550,7 @@ class SessionEventsManager {
       try {
         void useSessionHistoryStore.getState().loadRecentConversations();
       } catch (error) {
-        console.warn('⚠️ [SessionEventsManager] Failed to refresh recent conversations:', error);
+        sessionEventsDebugWarn('⚠️ [SessionEventsManager] Failed to refresh recent conversations:', error);
       }
     }, 250);
   }
@@ -541,7 +568,7 @@ class SessionEventsManager {
    * Unsubscribe from SSE stream but keep event data
    */
   private unsubscribeFromStream(sessionId: string): void {
-    console.log(
+    sessionEventsDebugLog(
       `🔌 [SessionEventsManager] Unsubscribing from stream (keeping events): ${sessionId}`
     );
 
@@ -566,7 +593,7 @@ class SessionEventsManager {
    * Stop tracking events for a session and delete all data
    */
   unsubscribeFromSession(sessionId: string): void {
-    console.log(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
+    sessionEventsDebugLog(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
 
     // Clear any pending retry timer
     const retryTimer = this.retryTimers.get(sessionId);
@@ -600,7 +627,7 @@ class SessionEventsManager {
         try {
           listener(sessionId);
         } catch (error) {
-          console.warn('⚠️ [SessionEventsManager] Listener error:', error);
+          sessionEventsDebugWarn('⚠️ [SessionEventsManager] Listener error:', error);
         }
       }
     }, this.NOTIFY_THROTTLE_MS);
@@ -623,7 +650,7 @@ class SessionEventsManager {
       try {
         listener(sessionId);
       } catch (error) {
-        console.warn('⚠️ [SessionEventsManager] Listener error:', error);
+        sessionEventsDebugWarn('⚠️ [SessionEventsManager] Listener error:', error);
       }
     }
   }
@@ -632,7 +659,7 @@ class SessionEventsManager {
    * Clear all subscriptions and data
    */
   clear(): void {
-    console.log('🧹 [SessionEventsManager] Clearing all subscriptions');
+    sessionEventsDebugLog('🧹 [SessionEventsManager] Clearing all subscriptions');
 
     // Clear all notification timers
     for (const timer of this.notifyTimers.values()) {

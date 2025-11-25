@@ -33,6 +33,7 @@ import {
   redirectToLogin,
   useAuth,
 } from '../hooks/useAuth';
+import { useStartupSplash } from '../hooks/useStartupSplash';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
   BUILDER_AGENT_IDS,
@@ -106,6 +107,7 @@ const formatRelativeTime = (isoString: string) => {
 export function AppPortalHomePage() {
   const navigate = useNavigate();
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
+  useStartupSplash(!authLoading);
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
@@ -163,7 +165,7 @@ export function AppPortalHomePage() {
       examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
     });
     const url = new URL(path, window.location.origin);
-    window.open(url.toString(), '_blank', 'noopener,noreferrer');
+    window.location.assign(url.toString());
   }, []);
 
   const handleOpenToolBuilder = useCallback(() => {
@@ -419,12 +421,12 @@ export function AppPortalHomePage() {
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
       });
       const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
-      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      window.location.assign(targetUrl);
       return;
     }
 
     const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id)}`;
-    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    window.location.assign(targetUrl);
   }, []);
 
   const openConversationChat = useCallback((conversation: ConversationSummary) => {
@@ -437,7 +439,7 @@ export function AppPortalHomePage() {
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
       });
       const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
-      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      window.location.assign(targetUrl);
       return;
     }
 
@@ -446,7 +448,7 @@ export function AppPortalHomePage() {
       conversation.id
     )}`;
 
-    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    window.location.assign(targetUrl);
   }, []);
 
   const loadAgents = useCallback(async () => {

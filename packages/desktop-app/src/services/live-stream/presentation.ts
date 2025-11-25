@@ -129,6 +129,10 @@ const FRAME_FILENAME_PATTERN = /^frame-[0-9]+/i;
 const IMAGE_TITLE_PATTERN = /\.(png|jpe?g|gif|webp)$/i;
 
 const DESKTOP_DISPLAY_REGEX = /display[:#\s-]*(\d+)/i;
+const streamIdContainsToolToken = (value?: string | null): boolean => {
+  return typeof value === 'string' && value.includes(':tool:');
+};
+const lastWorkingMediaByStream = new Map<string, SessionScreenMedia>();
 
 const coerceDesktopOrdinal = (value: unknown): number | null => {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -281,29 +285,42 @@ export const mapLiveStreamEntryToScreenCard = (
   entry: LiveStreamEntry
 ): SessionScreenCard | null => {
   if (!entry.streamId) {
-    console.log('[LiveStreamPresentation] Skipping stream with no streamId', entry);
     return null;
   }
 
   const entryWithRecording = entry as LiveStreamEntryWithRecording;
   const recordingInfo = entryWithRecording.recording ?? null;
+  const rawMediaMetadata =
+    entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
+      ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
+  const rawMediaMetadataRecord =
+    rawMediaMetadata && typeof rawMediaMetadata === 'object'
+      ? (rawMediaMetadata as Record<string, unknown>)
+      : null;
 
   // Skip tool streams entirely - these are tool results, not actual live streams
   // Terminal and image streams created by tools (e.g., view_terminal, terminal_type)
   // should not be displayed as live streams - only the actual terminal sessions should show
-  if (entry.streamId.includes(':tool:')) {
-    console.log('[LiveStreamPresentation] Skipping tool stream', {
-      streamId: entry.streamId,
-      streamType: entry.streamType,
-    });
+  const rawStreamIdCandidate =
+    entry.rawStreamId ??
+    (rawMediaMetadataRecord && typeof rawMediaMetadataRecord.rawStreamId === 'string'
+      ? (rawMediaMetadataRecord.rawStreamId as string)
+      : undefined);
+  const toolStreamDetected =
+    streamIdContainsToolToken(entry.streamId) ||
+    streamIdContainsToolToken(rawStreamIdCandidate) ||
+    (typeof rawMediaMetadataRecord?.rawStreamId === 'string' &&
+      streamIdContainsToolToken(rawMediaMetadataRecord.rawStreamId as string)) ||
+    (typeof rawMediaMetadataRecord?.streamSubtype === 'string' &&
+      rawMediaMetadataRecord.streamSubtype.toLowerCase() === 'tool_result') ||
+    (typeof rawMediaMetadataRecord?.streamOrigin === 'string' &&
+      rawMediaMetadataRecord.streamOrigin.toLowerCase() === 'tool');
+  if (toolStreamDetected) {
     return null;
   }
 
   if (!ALLOWED_STREAM_TYPES.has(entry.streamType)) {
-    console.log('[LiveStreamPresentation] Skipping disallowed stream type', {
-      streamId: entry.streamId,
-      streamType: entry.streamType,
-    });
     return null;
   }
 
@@ -360,24 +377,37 @@ export const mapLiveStreamEntryToScreenCard = (
     }
 
     if (isErrorStream && !hasNonTextMedia && !hasRecordingAsset) {
-      const errorText = entry.media?.kind === 'text' ? entry.media.text : '';
-      console.log('[LiveStreamPresentation] Skipping error-only stream', {
-        streamId: entry.streamId,
-        errorText,
-      });
       return null;
     }
   }
 
-  const media = mapLiveStreamMedia(entry.media);
-  const mediaMetadata =
-    entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
-      ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+  const screenshotPath =
+    typeof rawMediaMetadataRecord?.screenshotPath === 'string'
+      ? (rawMediaMetadataRecord.screenshotPath as string)
       : null;
-  const mediaMetadataRecord =
-    mediaMetadata && typeof mediaMetadata === 'object'
-      ? (mediaMetadata as Record<string, unknown>)
+  const fallbackImageMedia: LiveStreamEntry['media'] | null =
+    !entry.media && screenshotPath
+      ? ({
+          kind: 'image',
+          path: screenshotPath,
+          metadata: rawMediaMetadataRecord ?? undefined,
+        } as LiveStreamEntry['media'])
       : null;
+
+  const mediaSource = entry.media ?? fallbackImageMedia;
+  let media = mediaSource ? mapLiveStreamMedia(mediaSource) : undefined;
+  const mediaMetadata = rawMediaMetadata;
+  let mediaMetadataRecord = rawMediaMetadataRecord;
+  if (!media) {
+    const cachedMedia = lastWorkingMediaByStream.get(entry.streamId);
+    if (cachedMedia) {
+      media = cachedMedia;
+      mediaMetadataRecord =
+        cachedMedia.metadata && typeof cachedMedia.metadata === 'object'
+          ? (cachedMedia.metadata as Record<string, unknown>)
+          : mediaMetadataRecord;
+    }
+  }
   let effectiveMedia = media;
   let effectiveMediaMetadataRecord = mediaMetadataRecord;
   const createdAt =
@@ -416,7 +446,8 @@ export const mapLiveStreamEntryToScreenCard = (
     effectiveMediaMetadataRecord && typeof effectiveMediaMetadataRecord.streamLabel === 'string'
       ? effectiveMediaMetadataRecord.streamLabel.trim()
       : '';
-  const effectiveTitle = sanitizedRawTitle || metadataStreamLabel || baseTitle;
+  const screenshotLabel = screenshotPath ? shortenFileDisplayPath(screenshotPath) : '';
+  const effectiveTitle = sanitizedRawTitle || metadataStreamLabel || screenshotLabel || baseTitle;
   const hasCustomTitle = Boolean(rawTitle || metadataStreamLabel);
   const formattedTitle = formatStreamTitle(
     effectiveTitle,
@@ -438,6 +469,13 @@ export const mapLiveStreamEntryToScreenCard = (
     entry.streamType === 'desktop'
       ? deriveDesktopLabelFromMetadata(effectiveMediaMetadataRecord)
       : null;
+
+  if (
+    effectiveMedia &&
+    (effectiveMedia.kind === 'image' || effectiveMedia.kind === 'video')
+  ) {
+    lastWorkingMediaByStream.set(entry.streamId, effectiveMedia);
+  }
 
   // For desktop streams, always prefer the metadata-derived label (e.g., "Desktop #1")
   const resolvedTitle = terminalTurnLabel ?? (desktopMetadataLabel || formattedTitle);
@@ -472,6 +510,7 @@ export const mapLiveStreamEntryToScreenCard = (
   return {
     id: entry.streamId,
     streamId: entry.streamId,
+    rawStreamId: entry.rawStreamId ?? rawStreamIdCandidate ?? undefined,
     sessionId: entry.sessionId,
     agentId: entry.agentId,
     title: resolvedTitle,

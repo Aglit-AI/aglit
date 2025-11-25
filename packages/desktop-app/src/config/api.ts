@@ -25,6 +25,185 @@ const getInjectedBaseUrl = (): string | null => {
 
 const fallbackBaseUrl = import.meta.env.VITE_API_BASE_URL ?? resolveDefaultBaseUrl();
 
+type RemoteChatApiBase = {
+  absolute: boolean;
+  origin?: string;
+  prefixPath: string;
+};
+
+const sanitizePathPrefix = (value: string): string => {
+  const trimmed = value.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return '';
+  }
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+};
+
+const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
+
+const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const resolveBase = (): string | null => {
+    const explicit = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+    if (typeof explicit === 'string' && explicit.trim().length > 0) {
+      return explicit.trim();
+    }
+    const basePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
+    if (typeof basePath === 'string' && basePath.trim().length > 0) {
+      return `${basePath.trim().replace(/\/+$/, '')}/api`;
+    }
+    if ((window as any).__PUBLIC_CHAT_MODE__ === true) {
+      return '/remote-access/public/api';
+    }
+    return null;
+  };
+
+  const rawBase = resolveBase();
+  if (!rawBase) {
+    return null;
+  }
+
+  const trimmed = rawBase.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return null;
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      const prefixPath = url.pathname.replace(/\/+$/, '');
+      return {
+        absolute: true,
+        origin: url.origin,
+        prefixPath,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    absolute: false,
+    prefixPath: sanitizePathPrefix(trimmed),
+  };
+};
+
+const normalizeRelativePath = (path: string): string => {
+  if (!path) {
+    return '';
+  }
+  return path.startsWith('/') ? path : `/${path}`;
+};
+
+const normalizeAgentId = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+export const getRemoteAgentId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return (
+    normalizeAgentId((window as any).__AGENT_ID__) ||
+    normalizeAgentId(readMetaContent('aglit-remote-agent-id'))
+  );
+};
+
+const ensureRemoteAgentQuery = (value: string): string => {
+  if (typeof window === 'undefined') {
+    return value;
+  }
+  const agentId = getRemoteAgentId();
+  if (!agentId) {
+    return value;
+  }
+
+  const appendParam = (pathname: string, search: string, hash: string): string => {
+    const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
+    const hasAgentParam = Array.from(params.keys()).some(
+      key => key.toLowerCase() === 'agentid'
+    );
+    if (hasAgentParam) {
+      return `${pathname}${search ? `?${params.toString()}` : ''}${hash}`;
+    }
+    params.append('agentId', agentId);
+    const query = params.toString();
+    return `${pathname}?${query}${hash}`;
+  };
+
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      if (!url.pathname.startsWith(REMOTE_USER_API_PREFIX)) {
+        return value;
+      }
+      const params = url.searchParams;
+      if (Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid')) {
+        return value;
+      }
+      params.append('agentId', agentId);
+      url.search = params.toString();
+      return url.toString();
+    } catch {
+      return value;
+    }
+  }
+
+  if (!value.startsWith(REMOTE_USER_API_PREFIX)) {
+    return value;
+  }
+
+  const [pathPart, hashPart = ''] = value.split('#', 2);
+  const [pathname, queryString = ''] = pathPart.split('?', 2);
+  const updated = appendParam(pathname, queryString ? `?${queryString}` : '', hashPart ? `#${hashPart}` : '');
+  return hashPart ? `${updated}` : updated;
+};
+
+export const ensureRemoteAgentContext = (value: string): string => ensureRemoteAgentQuery(value);
+
+const tryGetBaseOrigin = (baseUrl: string): string | null => {
+  try {
+    const parsed = new URL(baseUrl);
+    return parsed.origin;
+  } catch {
+    /* ignore */
+  }
+
+  if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
+    try {
+      const parsed = new URL(baseUrl, window.location.origin);
+      return parsed.origin;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return null;
+};
+
+const joinBaseWithPath = (baseUrl: string, path: string): string => {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  if (!path || path === '/') {
+    return normalizedBase || '/';
+  }
+
+  if (path.startsWith('/remote-access/')) {
+    const origin = tryGetBaseOrigin(normalizedBase);
+    if (origin) {
+      return `${origin}${path}`;
+    }
+  }
+
+  return `${normalizedBase}${path}`;
+};
+
 const getApiBaseUrlInternal = (): string => {
   const injected = getInjectedBaseUrl();
   if (injected) {
@@ -62,7 +241,40 @@ export const API_CONFIG = {
 
 // Helper function to build API URLs
 export const getApiUrl = (path: string = '') => {
-  return `${getApiBaseUrlInternal()}${path}`;
+  if (/^https?:\/\//i.test(path)) {
+    return ensureRemoteAgentQuery(path);
+  }
+
+  const normalizedPath = normalizeRelativePath(path);
+
+  if (typeof window !== 'undefined' && !(window as any).electronAPI) {
+    const remoteBase = getRemoteChatApiBase();
+    if (remoteBase) {
+      if (remoteBase.absolute && remoteBase.origin) {
+        const needsPrefix =
+          remoteBase.prefixPath &&
+          !normalizedPath.startsWith(remoteBase.prefixPath) &&
+          !normalizedPath.startsWith('/remote-access/');
+        const finalPath = ensureRemoteAgentQuery(
+          needsPrefix ? `${remoteBase.prefixPath}${normalizedPath}` : normalizedPath
+        );
+        return `${remoteBase.origin}${finalPath}`;
+      }
+
+      if (
+        remoteBase.prefixPath &&
+        !normalizedPath.startsWith(remoteBase.prefixPath) &&
+        !normalizedPath.startsWith('/remote-access/')
+      ) {
+        const prefixedPath = ensureRemoteAgentQuery(
+          `${remoteBase.prefixPath}${normalizedPath}`
+        );
+        return joinBaseWithPath(getApiBaseUrlInternal(), prefixedPath);
+      }
+    }
+  }
+
+  return ensureRemoteAgentQuery(joinBaseWithPath(getApiBaseUrlInternal(), normalizedPath));
 };
 
 const BEARER_PREFIX = 'Bearer ';

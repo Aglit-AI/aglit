@@ -2,7 +2,7 @@ import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } f
 
 import { AgentConfig, Provider } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
-import { Loader2, ShieldCheck, WifiOff } from 'lucide-react';
+import { Loader2, ShieldCheck } from 'lucide-react';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
@@ -18,7 +18,6 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
-import { getAssetPath } from '../utils/assets';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 
 interface PersistedStreamSnapshot {
@@ -115,10 +114,12 @@ const snapshotToLiveStreamEntry = (
   if (!snapshot || !snapshot.kind) {
     return null;
   }
-  const streamId =
-    (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+  const rawStreamId =
+    typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
       ? snapshot.streamId.trim()
-      : null) ??
+      : null;
+  const streamId =
+    (rawStreamId && rawStreamId.length > 0 ? rawStreamId : null) ??
     `${streamType}:${snapshot.kind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
   const timestamp =
     typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
@@ -149,6 +150,7 @@ const snapshotToLiveStreamEntry = (
         : '(no output captured)';
     return {
       streamId,
+      rawStreamId: rawStreamId ?? undefined,
       sessionId,
       title,
       streamType: resolvedStreamType,
@@ -184,6 +186,7 @@ const snapshotToLiveStreamEntry = (
 
   return {
     streamId,
+    rawStreamId: rawStreamId ?? undefined,
     sessionId,
     title,
     streamType: resolvedStreamType,
@@ -807,10 +810,6 @@ export function RemoteChatPage() {
   // Track connection state for reconnection indicator
   const { connectionState, isReconnecting } = useActiveSessionsConnectionState();
 
-  const handleReconnectClick = useCallback(() => {
-    window.location.reload();
-  }, []);
-
   const handleSessionIdChange = useCallback(
     (nextSessionId: string | null) => {
       if (typeof nextSessionId !== 'string') {
@@ -859,11 +858,6 @@ export function RemoteChatPage() {
       return true;
     });
   }, [activeSessions, agentId]);
-
-  const showDisconnectedOverlay =
-    isAuthenticated &&
-    hasActiveRemoteSession &&
-    (isReconnecting || connectionState === 'disconnected');
 
   useEffect(() => {
     if (!persistedSnapshotConfig) {
@@ -1386,15 +1380,8 @@ export function RemoteChatPage() {
           >
             {/* App logo */}
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
-              <img
-                src={getAssetPath('logo.png')}
-                alt="Aglit AI"
-                className="h-9 w-9 brightness-0 invert"
-              />
+              <img src={REMOTE_CHAT_LOGO_URL} alt="Aglit AI" className="h-9 w-9 brightness-0 invert" />
             </div>
-
-            {/* Loading text */}
-            <p className="text-sm font-medium text-slate-400">Loading chat interface...</p>
 
             {/* Animated progress bar */}
             <div className="w-48 h-1 bg-slate-700/60 rounded-full overflow-hidden">
@@ -1403,7 +1390,7 @@ export function RemoteChatPage() {
                 style={{
                   backgroundSize: '200% 100%',
                   animation:
-                    'startup-progress 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
+                    'startup-progress-initial 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
                 }}
               />
             </div>
@@ -1411,11 +1398,11 @@ export function RemoteChatPage() {
 
           {/* Inline keyframes for the progress animation */}
           <style>{`
-            @keyframes startup-progress {
+            @keyframes startup-progress-initial {
               0% { width: 0%; }
-              60% { width: 65%; }
-              80% { width: 85%; }
-              100% { width: 95%; }
+              60% { width: 35%; }
+              80% { width: 45%; }
+              100% { width: 50%; }
             }
             @keyframes startup-shimmer {
               0%, 100% { background-position: 200% 0; }
@@ -1425,29 +1412,6 @@ export function RemoteChatPage() {
         </div>
       )}
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
-
-      {/* Connection status indicator - shows when a running session loses connection */}
-      {showDisconnectedOverlay && (
-        <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-slate-950/85 backdrop-blur-sm px-4">
-          <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-2xl border border-white/15 bg-slate-900/90 px-8 py-6 text-center text-white shadow-2xl">
-            <div className="flex items-center gap-3 text-white">
-              <WifiOff className="h-5 w-5" />
-              <span className="text-lg font-semibold">Disconnected from desktop app</span>
-            </div>
-            <p className="text-sm text-white/70">
-              Your remote session lost its connection. Reconnect when the desktop app is back
-              online.
-            </p>
-            <button
-              type="button"
-              onClick={handleReconnectClick}
-              className="inline-flex w-full items-center justify-center rounded-xl bg-white/90 px-4 py-2.5 text-base font-semibold text-slate-900 transition hover:bg-white"
-            >
-              Reconnect
-            </button>
-          </div>
-        </div>
-      )}
 
       {isAuthenticated && agent && agentId ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
@@ -1486,3 +1450,4 @@ export function RemoteChatPage() {
     </div>
   );
 }
+const REMOTE_CHAT_LOGO_URL = 'https://app.aglit.ai/logo.png';

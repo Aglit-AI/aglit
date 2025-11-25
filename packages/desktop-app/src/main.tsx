@@ -10,6 +10,30 @@ import './index.css';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { useThemeStore } from './stores/themeStore';
 
+const MIN_STARTUP_SCREEN_MS = 5000;
+const splashShownAt = performance.now();
+
+const hideInitialStartupScreen = () => {
+  const splash = document.getElementById('initial-startup-screen');
+  if (!splash) {
+    return;
+  }
+  splash.classList.add('startup-hidden');
+  window.setTimeout(() => {
+    splash.remove();
+  }, 600);
+};
+
+const scheduleInitialSplashHide = () => {
+  const elapsed = performance.now() - splashShownAt;
+  const remaining = Math.max(0, MIN_STARTUP_SCREEN_MS - elapsed);
+  if (remaining <= 0) {
+    hideInitialStartupScreen();
+    return;
+  }
+  window.setTimeout(hideInitialStartupScreen, remaining);
+};
+
 // Create a client
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -32,7 +56,9 @@ const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
 const currentPath = window.location.pathname;
 const isPublicPage = currentPath.startsWith('/public-');
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+const root = ReactDOM.createRoot(document.getElementById('root')!);
+
+root.render(
   <QueryClientProvider client={queryClient}>
     {isPublicChatMode || isPublicPage ? (
       <BrowserRouter>
@@ -47,3 +73,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}
   </QueryClientProvider>
 );
+
+window.requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
+    scheduleInitialSplashHide();
+  });
+});

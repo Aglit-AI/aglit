@@ -152,7 +152,11 @@ function SessionViewerLiveStreamWindowComponent({
   const agents = useAgentStore(state => state.agents);
   const manualCloseRef = useRef(false);
 
-  const streamId = stream.streamId;
+  const rawStreamId =
+    typeof stream.rawStreamId === 'string' && stream.rawStreamId.trim().length > 0
+      ? stream.rawStreamId.trim()
+      : null;
+  const streamId = stream.streamId ?? rawStreamId;
   if (!streamId) {
     console.warn('[SessionViewerLiveStreamWindow] Missing streamId for stream', stream);
     return null;
@@ -162,31 +166,47 @@ function SessionViewerLiveStreamWindowComponent({
     typeof stream.sessionId === 'string' && stream.sessionId.trim().length > 0
       ? stream.sessionId.trim()
       : null;
+  const normalizationSource = rawStreamId ?? stream.streamId ?? streamId;
   const normalizedStreamId = useMemo(() => {
-    if (!streamId) {
+    if (!normalizationSource) {
       return null;
     }
     const shouldNormalize =
       stream.kind === 'terminal' ||
-      streamId.includes(':terminal') ||
-      streamId.startsWith('terminal-');
+      normalizationSource.includes(':terminal') ||
+      normalizationSource.startsWith('terminal-');
     if (!shouldNormalize) {
-      return streamId;
+      return normalizationSource;
     }
-    const normalized = normalizeTerminalStreamId(streamId);
-    return normalized && normalized.length > 0 ? normalized : streamId;
-  }, [streamId, stream.kind]);
+    const normalized = normalizeTerminalStreamId(normalizationSource);
+    return normalized && normalized.length > 0 ? normalized : normalizationSource;
+  }, [normalizationSource, stream.kind]);
 
   const streamLookupIds = useMemo(() => {
     const ids = new Set<string>();
     if (normalizedStreamId) {
       ids.add(normalizedStreamId);
     }
-    if (streamId && streamId !== normalizedStreamId) {
+    if (stream.streamId && stream.streamId !== normalizedStreamId) {
+      ids.add(stream.streamId);
+    }
+    if (streamId && streamId !== normalizedStreamId && streamId !== stream.streamId) {
       ids.add(streamId);
     }
+    if (rawStreamId) {
+      ids.add(rawStreamId);
+      const normalizedRaw = normalizeTerminalStreamId(rawStreamId);
+      if (
+        normalizedRaw &&
+        normalizedRaw !== rawStreamId &&
+        normalizedRaw !== normalizedStreamId &&
+        normalizedRaw !== stream.streamId
+      ) {
+        ids.add(normalizedRaw);
+      }
+    }
     return Array.from(ids);
-  }, [normalizedStreamId, streamId]);
+  }, [normalizedStreamId, rawStreamId, stream.streamId, streamId]);
 
   const streamKey = streamLookupIds.length > 0 ? streamLookupIds[0] : streamId;
 

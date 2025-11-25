@@ -2106,9 +2106,20 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     });
   }
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
-  // Stop button availability should not depend on live stream state because
-  // backend sessions may already be torn down while streams linger in-memory.
-  const stopAvailable = isStreamActive || loading || hasStreamingOutput || isBackendSessionActive;
+  type SessionStatusCapable = SessionConversation & { status?: string | null };
+  const sessionStatus = (currentSession as SessionStatusCapable | null)?.status;
+  const normalizedSessionStatus =
+    typeof sessionStatus === 'string' ? sessionStatus.toLowerCase() : '';
+  const currentSessionIndicatesActive =
+    normalizedSessionStatus === 'active' ||
+    normalizedSessionStatus === 'running' ||
+    normalizedSessionStatus === 'pending';
+  const stopAvailable =
+    currentSessionIndicatesActive ||
+    isStreamActive ||
+    loading ||
+    hasStreamingOutput ||
+    isBackendSessionActive;
 
   // Log sidebar visibility changes
   useEffect(() => {

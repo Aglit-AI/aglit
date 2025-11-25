@@ -208,11 +208,11 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         context: contextPayload.sessionContext,
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
       });
-      window.open(builderPath, '_blank', 'noopener');
+      window.location.assign(builderPath);
       return;
     }
 
-    window.open(buildUserChatPath(conversation.agentId, conversation.id), '_blank', 'noopener');
+    window.location.assign(buildUserChatPath(conversation.agentId, conversation.id));
   };
 
   const timeAgo = (date: Date | string) => {

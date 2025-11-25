@@ -1,4 +1,4 @@
-import { API_CONFIG, getApiUrl } from '../config/api';
+import { API_CONFIG, ensureRemoteAgentContext, getApiUrl } from '../config/api';
 
 export const SESSION_ASSET_SCHEME = 'aglit-session://';
 const SHARED_ASSET_PREFIX = '~/.aglit-ai/';
@@ -281,6 +281,8 @@ export const resolveSessionAssetSrc = (
     }
 
     // Add cache control for remote chat mode to ensure images are properly cached
+    resolved = ensureRemoteAgentContext(resolved);
+
     if (isRemoteChatMode() && resolved) {
       const joiner = resolved.includes('?') ? '&' : '?';
       // Use stale-while-revalidate pattern - browser will cache but check for updates

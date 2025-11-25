@@ -149,6 +149,10 @@ export interface TerminalSession {
   lastDeliveredCommandIndex?: number;
   lastViewTimestamp?: Date;
   terminalSequence?: number;
+  streamContextCache?: {
+    streamId: string;
+    terminalKey: string;
+  };
 }
 
 export interface TerminalHistoryRecord {
@@ -3471,9 +3475,13 @@ This README is generated once per session and provides guidance for analyzing te
     if (!normalized) {
       return null;
     }
-    session.ptyBacklog = (session.ptyBacklog + normalized).slice(
-      -TerminalService.MAX_PTY_BACKLOG_CHARS
-    );
+    const existingBacklog = session.ptyBacklog ?? '';
+    const combined =
+      existingBacklog && existingBacklog.length > 0 ? existingBacklog + normalized : normalized;
+    session.ptyBacklog =
+      combined.length > TerminalService.MAX_PTY_BACKLOG_CHARS
+        ? combined.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS)
+        : combined;
     this.scheduleBacklogPersist(session);
     session.terminalSequence = (session.terminalSequence ?? 0) + 1;
     return session.terminalSequence;
@@ -3483,8 +3491,13 @@ This README is generated once per session and provides guidance for analyzing te
     if (!chunk) {
       return;
     }
-    const combined = `${session.rawPtyBacklog ?? ''}${chunk}`;
-    session.rawPtyBacklog = combined.slice(-TerminalService.MAX_RAW_PTY_BACKLOG_CHARS);
+    const existingRawBacklog = session.rawPtyBacklog ?? '';
+    const combined =
+      existingRawBacklog && existingRawBacklog.length > 0 ? existingRawBacklog + chunk : chunk;
+    session.rawPtyBacklog =
+      combined.length > TerminalService.MAX_RAW_PTY_BACKLOG_CHARS
+        ? combined.slice(-TerminalService.MAX_RAW_PTY_BACKLOG_CHARS)
+        : combined;
   }
 
   private broadcastToSubscribers(
@@ -3684,10 +3697,28 @@ This README is generated once per session and provides guidance for analyzing te
       (session.terminalId && session.terminalId.trim().length > 0
         ? session.terminalId.trim()
         : sessionId) ?? sessionId;
-    const streamId = StreamSnapshotService.sanitizeStreamId(terminalKey);
+    const streamId = this.resolveCachedStreamId(session, terminalKey);
     const streamName = this.ensureTerminalDisplayName(session);
 
     return { agentId, sessionId, streamId, streamName };
+  }
+
+  private resolveCachedStreamId(session: TerminalSession, terminalKey: string): string {
+    const normalizedKey = terminalKey.trim();
+    if (
+      session.streamContextCache &&
+      session.streamContextCache.terminalKey === normalizedKey &&
+      session.streamContextCache.streamId
+    ) {
+      return session.streamContextCache.streamId;
+    }
+
+    const streamId = StreamSnapshotService.sanitizeStreamId(normalizedKey);
+    session.streamContextCache = {
+      streamId,
+      terminalKey: normalizedKey,
+    };
+    return streamId;
   }
 
   private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {

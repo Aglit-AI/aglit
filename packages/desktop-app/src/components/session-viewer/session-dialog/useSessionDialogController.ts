@@ -1534,6 +1534,7 @@ const snapshotToLiveStreamEntry = (
 
   return {
     streamId: resolvedStreamId,
+    rawStreamId: rawStreamId || undefined,
     sessionId: sessionId ?? undefined,
     title,
     media: replayMissing ? errorMedia : finalMedia,
@@ -5482,7 +5483,7 @@ export function useSessionDialogController({
           ? incoming.fileHistory
           : existing.fileHistory;
 
-      return {
+      const merged: LiveStreamEntry = {
         ...existing,
         ...incoming,
         streamId: existing.streamId,
@@ -5491,6 +5492,46 @@ export function useSessionDialogController({
         recording: mergedRecording,
         fileHistory: mergedHistory,
       };
+
+      const resolveTimestamp = (entry: LiveStreamEntry | null | undefined): number | null => {
+        if (!entry) {
+          return null;
+        }
+        const { activityUpdatedAt, updatedAt } = entry;
+        if (typeof activityUpdatedAt === 'number' && Number.isFinite(activityUpdatedAt)) {
+          return activityUpdatedAt;
+        }
+        if (typeof updatedAt === 'number' && Number.isFinite(updatedAt)) {
+          return updatedAt;
+        }
+        return null;
+      };
+
+      const latestActivity = Math.max(
+        resolveTimestamp(existing) ?? -Infinity,
+        resolveTimestamp(incoming) ?? -Infinity
+      );
+      if (Number.isFinite(latestActivity)) {
+        merged.activityUpdatedAt = latestActivity;
+      }
+
+      const latestUpdated = Math.max(
+        typeof existing.updatedAt === 'number' ? existing.updatedAt : -Infinity,
+        typeof incoming.updatedAt === 'number' ? incoming.updatedAt : -Infinity
+      );
+      if (Number.isFinite(latestUpdated)) {
+        merged.updatedAt = latestUpdated;
+      }
+
+      const earliestCreated = Math.min(
+        typeof existing.createdAt === 'number' ? existing.createdAt : Infinity,
+        typeof incoming.createdAt === 'number' ? incoming.createdAt : Infinity
+      );
+      if (Number.isFinite(earliestCreated)) {
+        merged.createdAt = earliestCreated;
+      }
+
+      return merged;
     };
 
     // Use liveStreamMap (which has caching logic) instead of deferredLiveStreamMap directly

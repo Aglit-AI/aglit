@@ -97,7 +97,7 @@ describe('Desktop IPC Harness - Agent Management', () => {
     expect(finalLookup).toBeNull();
   });
 
-  it('excludes custom tools when hydrating the root agent', async () => {
+  it('only hydrates first-party tools for the root agent', async () => {
     process.env.AGLIT_SKIP_DEFAULT_AGENT_VERSIONS = '1';
 
     const storage = new InMemoryStorageManager();
@@ -119,6 +119,14 @@ describe('Desktop IPC Harness - Agent Management', () => {
         providerId: 'local',
         providerName: 'custom',
         description: 'Custom tool that should be filtered',
+      } as ProviderTool,
+      {
+        id: 'p3_external_tool',
+        name: 'p3_external_tool',
+        providerType: 'p3',
+        providerId: 'p3_external',
+        providerName: 'external',
+        description: 'Third-party tool that should be filtered',
       } as ProviderTool,
     ];
 

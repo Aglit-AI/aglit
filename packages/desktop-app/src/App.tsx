@@ -35,7 +35,6 @@ import {
 import { VMPage } from './pages/vm/VMPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
-import { useSessionStreamingStore } from './stores/sessionStreamingStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
@@ -106,19 +105,38 @@ export default function App() {
   // Loading screen transition state
   const [isLoadingScreenVisible, setIsLoadingScreenVisible] = useState(true);
   const [isLoadingScreenFadingOut, setIsLoadingScreenFadingOut] = useState(false);
+  const fadeOutTimeoutRef = useRef<number | null>(null);
 
-  // Handle smooth transition when setup check completes
+  // Authentication state
+  const { isAuthenticated, isAuthResolved } = useAuth();
+  const isBootstrapping = !initialSetupChecked || !isAuthResolved;
+
   useEffect(() => {
-    if (initialSetupChecked && isLoadingScreenVisible) {
-      // Start fade out animation
-      setIsLoadingScreenFadingOut(true);
-      // Remove loading screen after animation completes
-      const timer = setTimeout(() => {
-        setIsLoadingScreenVisible(false);
-      }, 400); // Match the CSS transition duration
-      return () => clearTimeout(timer);
+    if (isBootstrapping) {
+      if (!isLoadingScreenVisible) {
+        setIsLoadingScreenVisible(true);
+        setIsLoadingScreenFadingOut(false);
+      }
+      return;
     }
-  }, [initialSetupChecked, isLoadingScreenVisible]);
+
+    if (!isLoadingScreenVisible || isLoadingScreenFadingOut) {
+      return;
+    }
+
+    setIsLoadingScreenFadingOut(true);
+    fadeOutTimeoutRef.current = window.setTimeout(() => {
+      setIsLoadingScreenVisible(false);
+      fadeOutTimeoutRef.current = null;
+    }, 400);
+
+    return () => {
+      if (fadeOutTimeoutRef.current) {
+        window.clearTimeout(fadeOutTimeoutRef.current);
+        fadeOutTimeoutRef.current = null;
+      }
+    };
+  }, [isBootstrapping, isLoadingScreenFadingOut, isLoadingScreenVisible]);
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
@@ -134,8 +152,6 @@ export default function App() {
     installUpdate,
   } = useAutoUpdater();
 
-  // Authentication state
-  const { isAuthenticated, isAuthResolved } = useAuth();
   const { agents } = useAgentStore();
   const { runInVm } = useVmExecutionTarget();
   const [vmHealthStatus, setVmHealthStatus] = useState<'idle' | 'healthy' | 'unreachable'>('idle');
@@ -693,66 +709,30 @@ export default function App() {
       {/* Loading screen overlay with fade transition */}
       {isLoadingScreenVisible && (
         <div
-          className={`fixed inset-0 z-[99999] app-background text-slate-900 dark:text-slate-100 flex items-center justify-center transition-opacity duration-400 ease-out ${
+          className={`startup-screen fixed inset-0 z-[99999] transition-opacity duration-400 ease-out ${
             isLoadingScreenFadingOut ? 'opacity-0' : 'opacity-100'
           }`}
-          style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
         >
-          {/* Ambient background layers */}
-          <div className="absolute inset-0 overflow-hidden pointer-events-none">
-            <div className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full bg-sky-400/22 blur-[125px] dark:bg-cyan-500/20"></div>
-            <div className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full bg-blue-400/20 blur-[160px] dark:bg-blue-900/26"></div>
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-sky-200/18 blur-[180px] dark:bg-slate-900/24"></div>
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,191,255,0.22),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(118,199,255,0.22),transparent_60%)] opacity-82 dark:bg-[radial-gradient(circle_at_top_left,rgba(59,130,246,0.18),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(14,165,233,0.18),transparent_60%)]"></div>
-            <div className="absolute inset-0 bg-[linear-gradient(rgba(109,136,189,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(109,136,189,0.07)_1px,transparent_1px)] bg-[size:140px_140px] opacity-24 dark:bg-[linear-gradient(rgba(79,109,179,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(79,109,179,0.08)_1px,transparent_1px)]"></div>
+          <div className="startup-ambient">
+            <span className="blob-1" />
+            <span className="blob-2" />
+            <span className="blob-3" />
+            <div className="grid-overlay"></div>
           </div>
 
-          {/* Loading content with scale transition */}
           <div
-            className={`relative z-10 flex flex-col items-center gap-6 transition-all duration-400 ease-out ${
+            className={`startup-content transition-all duration-400 ease-out ${
               isLoadingScreenFadingOut ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
             }`}
           >
-            {/* App logo */}
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
-              <img
-                src={getAssetPath('logo.png')}
-                alt="Aglit AI"
-                className="h-9 w-9 brightness-0 invert"
-              />
+            <div className="startup-logo">
+              <img src={getAssetPath('logo.png')} alt="Aglit AI" />
             </div>
 
-            {/* Loading text */}
-            <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
-              Starting Aglit AI...
-            </p>
-
-            {/* Animated progress bar */}
-            <div className="w-48 h-1 bg-slate-200/60 dark:bg-slate-700/60 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-blue-500 via-cyan-400 to-blue-500 rounded-full"
-                style={{
-                  backgroundSize: '200% 100%',
-                  animation:
-                    'startup-progress 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
-                }}
-              />
+            <div className="startup-progress">
+              <div className="bar startup-progress-final"></div>
             </div>
           </div>
-
-          {/* Inline keyframes for the progress animation */}
-          <style>{`
-            @keyframes startup-progress {
-              0% { width: 0%; }
-              60% { width: 65%; }
-              80% { width: 85%; }
-              100% { width: 95%; }
-            }
-            @keyframes startup-shimmer {
-              0%, 100% { background-position: 200% 0; }
-              50% { background-position: -200% 0; }
-            }
-          `}</style>
         </div>
       )}
 
