@@ -39,6 +39,7 @@ import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
+import { useSettingsStore } from '../stores/settingsStore';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import { Dialog } from './Dialog';
@@ -92,7 +93,7 @@ export function Sidebar({
       useAgentStatusStore.getState().refreshAllAgents(agentIds);
     }
   }, [agentIds]);
-  const [showUserModal, setShowUserModal] = React.useState(false);
+  const { isOpen: showUserModal, openSettings, closeSettings } = useSettingsStore();
   const [canonicalProvider, setProvider] = React.useState<Provider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);

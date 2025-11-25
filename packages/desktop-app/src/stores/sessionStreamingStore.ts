@@ -311,6 +311,7 @@ interface SessionStreamingState {
     options?: { broadcast?: boolean }
   ) => void;
   ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent, agentId?: string) => void;
+  hydrateLiveStreams: (sessionId: string, entries: LiveStreamEntry[]) => void;
   markSessionEnded: (sessionId: string) => void;
 
   // Utility methods
@@ -1427,6 +1428,18 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       nextStreams[sessionId] = sessionStreams;
 
       set({ liveStreams: nextStreams });
+    },
+
+    hydrateLiveStreams: (sessionId: string, entries: LiveStreamEntry[]) => {
+      if (!sessionId || !Array.isArray(entries) || entries.length === 0) {
+        return;
+      }
+      entries.forEach(entry => {
+        if (!entry || typeof entry.streamId !== 'string' || entry.streamId.trim().length === 0) {
+          return;
+        }
+        get().updateLiveStream(sessionId, entry);
+      });
     },
 
     recordTerminalChunk: (

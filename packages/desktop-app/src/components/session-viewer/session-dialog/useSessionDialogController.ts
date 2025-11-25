@@ -3232,6 +3232,7 @@ export function useSessionDialogController({
 
       const streamingStore = useSessionStreamingStore.getState();
       const sessionStreams = streamingStore.liveStreams[targetSessionId] ?? {};
+      const entriesToHydrate: LiveStreamEntry[] = [];
 
       snapshotEntries.forEach(entry => {
         let mergedEntry = entry;
@@ -3271,8 +3272,12 @@ export function useSessionDialogController({
           }
         }
 
-        streamingStore.updateLiveStream(targetSessionId, mergedEntry);
+        entriesToHydrate.push(mergedEntry);
       });
+
+      if (entriesToHydrate.length > 0) {
+        streamingStore.hydrateLiveStreams(targetSessionId, entriesToHydrate);
+      }
     },
     []
   );
