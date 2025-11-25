@@ -107,7 +107,6 @@ const formatRelativeTime = (isoString: string) => {
 export function AppPortalHomePage() {
   const navigate = useNavigate();
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
-  useStartupSplash(!authLoading);
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
@@ -134,7 +133,7 @@ export function AppPortalHomePage() {
   );
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
-  const [agentsLoading, setAgentsLoading] = useState(false);
+  const [agentsLoading, setAgentsLoading] = useState(true);
   const [agentsError, setAgentsError] = useState<string | null>(null);
 
   const [chats, setChats] = useState<ConversationSummary[]>([]);
@@ -148,6 +147,8 @@ export function AppPortalHomePage() {
 
   const [authError, setAuthError] = useState<string | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
+
+  useStartupSplash(!authLoading && !agentsLoading);
 
   const userInitials =
     user?.email && user.email.length > 0

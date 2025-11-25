@@ -710,7 +710,7 @@ export default function App() {
       {isLoadingScreenVisible && (
         <div
           className={`startup-screen fixed inset-0 z-[99999] transition-opacity duration-400 ease-out ${
-            isLoadingScreenFadingOut ? 'opacity-0' : 'opacity-100'
+            isLoadingScreenFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
           }`}
         >
           <div className="startup-ambient">

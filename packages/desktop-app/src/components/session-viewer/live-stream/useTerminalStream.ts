@@ -18,7 +18,6 @@ interface UseTerminalStreamParams {
   metadata?: Record<string, unknown> | null;
   initialContent?: string;
   enabled?: boolean;
-  skipStoreUpdate?: boolean; // Retained for backward compatibility – no longer used
   agentId?: string | null;
 }
 
@@ -184,7 +183,6 @@ export function useTerminalStream({
   metadata,
   initialContent,
   enabled = true,
-  skipStoreUpdate: _skipStoreUpdate = false, // eslint-disable-line @typescript-eslint/no-unused-vars
   agentId,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   const apiClient = api;

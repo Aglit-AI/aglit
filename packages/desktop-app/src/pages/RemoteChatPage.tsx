@@ -878,12 +878,16 @@ export function RemoteChatPage() {
           return;
         }
         const snapshots = normalizeSnapshotCollection(collection);
+        const entries: LiveStreamEntry[] = [];
         snapshots.forEach(snapshot => {
           const entry = snapshotToLiveStreamEntry(normalizedSessionId, snapshot, fallbackType);
           if (entry) {
-            store.updateLiveStream(normalizedSessionId, entry);
+            entries.push(entry);
           }
         });
+        if (entries.length > 0) {
+          store.hydrateLiveStreams(normalizedSessionId, entries);
+        }
       });
     };
 

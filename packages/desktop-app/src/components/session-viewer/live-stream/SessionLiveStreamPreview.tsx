@@ -42,7 +42,6 @@ interface LiveStreamPreviewProps {
   onMinimize?: (streamId?: string) => void;
   appearance?: 'default' | 'compact';
   showInteractButton?: boolean;
-  skipStoreUpdate?: boolean;
   onMoveForward?: (streamId?: string) => void;
   onMoveBackward?: (streamId?: string) => void;
   canMoveForward?: boolean;
@@ -148,7 +147,6 @@ export function SessionLiveStreamPreview({
   onMinimize,
   appearance = 'default',
   showInteractButton = false,
-  skipStoreUpdate = false,
   onMoveForward,
   onMoveBackward,
   canMoveForward = false,
@@ -372,7 +370,6 @@ export function SessionLiveStreamPreview({
     metadata: terminalMetadata,
     initialContent: persistedTerminalContent,
     enabled: Boolean(isLiveTerminalAvailable),
-    skipStoreUpdate,
   });
   const resolvedTerminalPreview = stripTruncationNotice(
     terminalPreviewContent || persistedTerminalContent

@@ -5,6 +5,7 @@ import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types'
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
+import { usePageStore } from '@/stores/pageStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { normalizeExamplePhrase } from '@/utils/examplePhraseUtils';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
@@ -21,7 +22,7 @@ import type {
   SessionConversation,
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY, HOME_PAGE_COPY } from '@aglit-ai/types';
-import { Bot, ChevronRight, Sparkles, Wrench } from 'lucide-react';
+import { Bot, ChevronRight, Globe, Smartphone, Sparkles, Wrench } from 'lucide-react';
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
@@ -113,6 +114,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
+  const setCurrentView = usePageStore(state => state.setCurrentView);
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: Provider;
@@ -575,6 +577,28 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               ))}
             </div>
           )}
+        </section>
+
+        {/* Anywhere Access Banner */}
+        <section className="mt-8 pt-6 border-t border-slate-800/50">
+          <button
+            type="button"
+            onClick={() => setCurrentView('settings')}
+            className="w-full text-left flex items-center gap-4 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-5 py-4 transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer"
+          >
+            <div className="flex-shrink-0 flex items-center justify-center w-10 h-10 rounded-full bg-sky-500/20 border border-sky-400/30">
+              <Globe className="h-5 w-5 text-sky-400" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm text-slate-200 leading-relaxed">
+                Enable <span className="font-semibold text-sky-300">Anywhere Access</span> to use Aglit Assistant and all your agents from mobile and web.
+              </p>
+              <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
+                <Smartphone className="h-3 w-3" />
+                Download the mobile app for the best experience.
+              </p>
+            </div>
+          </button>
         </section>
       </div>
 
