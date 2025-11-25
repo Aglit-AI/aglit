@@ -951,13 +951,13 @@ export class AgentManagementService {
         return agentWithExampleTags;
       }
 
-      const nonCustomTools = tools.filter(tool => {
+      const firstPartyTools = tools.filter(tool => {
         const providerType =
           typeof tool.providerType === 'string' ? tool.providerType.toLowerCase() : '';
-        return providerType !== 'local';
+        return providerType === 'p1';
       });
 
-      const toolIds = Array.from(new Set(nonCustomTools.map(tool => tool.id as ToolId))).sort();
+      const toolIds = Array.from(new Set(firstPartyTools.map(tool => tool.id as ToolId))).sort();
       const existing = Array.isArray(agentWithExampleTags.toolIds)
         ? agentWithExampleTags.toolIds
         : [];

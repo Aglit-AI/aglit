@@ -27,6 +27,7 @@ import {
   getOAuthRedirectUri,
   useAuth,
 } from '../hooks/useAuth';
+import { useStartupSplash } from '../hooks/useStartupSplash';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { AppPortalHomePage } from './AppPortalHomePage';
@@ -36,6 +37,7 @@ const ROOT_AGENT_ID = 'root-agent';
 
 function MarketingHomePage() {
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
+  useStartupSplash(!authLoading);
   const navigate = useNavigate();
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -258,7 +260,7 @@ function MarketingHomePage() {
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
       });
       const url = new URL(path, window.location.origin);
-      window.open(url.toString(), '_blank', 'noopener,noreferrer');
+      window.location.assign(url.toString());
     },
     [setShowCompactMenu]
   );
@@ -710,7 +712,7 @@ function MarketingHomePage() {
                 style={{ animationDelay: '0.7s' }}
               >
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">
-                  With Aglit Assistant, you can do anything anywhere anytime
+                  With Aglit Assistant, you can do anything, anywhere, anytime
                 </span>
               </p>
 

@@ -2180,7 +2180,7 @@ true;
                 </Text>
                 <Text style={styles.heroSubtitle}>
                   <Text style={styles.heroSubtitleAccent}>With Aglit Assistant, you can do</Text>{' '}
-                  anything anywhere anytime
+                  anything, anywhere, anytime
                 </Text>
                 <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
 

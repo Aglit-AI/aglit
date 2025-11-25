@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.338",
+  "version": "0.4.340",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -14,7 +14,8 @@
     "dev:public-chat": "vite build --mode development --watch --emptyOutDir=false",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
-    "prebuild": "rm -rf node_modules/.cache && node scripts/ensure-sharp-deps.js && pnpm run build:deps && pnpm run build:api && pnpm run sync:interfaces && pnpm run rebuild",
+    "clean:dist": "rm -rf dist",
+    "prebuild": "pnpm run clean:dist && rm -rf node_modules/.cache && node scripts/ensure-sharp-deps.js && pnpm run build:deps && pnpm run build:api && pnpm run sync:interfaces && pnpm run rebuild",
     "build:deps": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build",
     "build:api": "tsc -p api/tsconfig.json",
     "sync:runtime-scripts": "node scripts/sync-runtime-scripts.js",

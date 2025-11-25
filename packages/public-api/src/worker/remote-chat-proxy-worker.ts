@@ -620,6 +620,60 @@ const fetchStaticAsset = async (
   return (await fetchViaAssetsBinding()) ?? (await fetchViaStaticContent());
 };
 
+const getScopedAssetRelativePath = (
+  scopePrefix: string,
+  forwardedPath: string
+): string | null => {
+  if (!forwardedPath.startsWith(scopePrefix)) {
+    return null;
+  }
+  const relative = forwardedPath.slice(scopePrefix.length).replace(/^\/+/, '');
+  if (!relative || relative.startsWith('api/')) {
+    return null;
+  }
+  return relative;
+};
+
+const tryServeScopedAssetRequest = async (
+  env: RemoteChatEnv,
+  scopePrefix: string,
+  forwardedPath: string,
+  method: string,
+  nonce: string,
+  options: { restrictToAssetsDirectory?: boolean; agentIdForCookie?: string | null } = {}
+): Promise<Response | null> => {
+  const normalizedMethod = method.toUpperCase();
+  if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
+    return null;
+  }
+
+  const relativeAssetPath = getScopedAssetRelativePath(scopePrefix, forwardedPath);
+  if (!relativeAssetPath) {
+    return null;
+  }
+
+  if (options.restrictToAssetsDirectory && !relativeAssetPath.startsWith('assets/')) {
+    return null;
+  }
+
+  const assetResponse = await fetchStaticAsset(env, relativeAssetPath, normalizedMethod);
+  if (!assetResponse) {
+    return null;
+  }
+
+  const headers = new Headers(assetResponse.headers);
+  applySecurityHeaders(headers, nonce);
+  if (options.agentIdForCookie) {
+    setAgentContextCookie(headers, options.agentIdForCookie);
+  }
+
+  return new Response(assetResponse.body, {
+    status: assetResponse.status,
+    statusText: assetResponse.statusText,
+    headers,
+  });
+};
+
 const safeJson = (value: unknown): string => JSON.stringify(value ?? null).replace(/</g, '\\u003c');
 
 const escapeHtml = (value: string): string =>
@@ -1600,12 +1654,28 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   const publicChatMatch = url.pathname === '/chats' || url.pathname.startsWith('/chats/');
+  let scopeInfo = resolveScopeFromPath(url.pathname);
 
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
   const agentId = agentIdFromQuery || agentIdFromCookie;
   const env = getRemoteEnv(c);
+
+  if (scopeInfo?.prefix) {
+    const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
+    const earlyAssetResponse = await tryServeScopedAssetRequest(
+      env,
+      scopeInfo.prefix,
+      normalizedPathname,
+      c.req.method,
+      nonce,
+      { restrictToAssetsDirectory: true }
+    );
+    if (earlyAssetResponse) {
+      return earlyAssetResponse;
+    }
+  }
   console.log('[RemoteChatProxy] Derived agent ID', {
     agentIdFromQuery,
     hasAgentCookie: Boolean(agentIdFromCookie),
@@ -1688,7 +1758,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentBaseUrl = agentBaseOrResponse;
   const agentOrigin = agentBaseUrl.replace(/\/$/, '');
 
-  let scopeInfo = resolveScopeFromPath(url.pathname);
   let scopePrefix = scopeInfo?.prefix ?? DEFAULT_SCOPE_PREFIX;
   let matchedPrefix = scopeInfo?.matchedPrefix ?? scopePrefix;
 
@@ -1745,28 +1814,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
-  if (forwardedPath.startsWith(`${scopePrefix}/`)) {
-    const relativeAssetPath = forwardedPath.slice(scopePrefix.length).replace(/^\/+/, '');
-    const method = c.req.method.toUpperCase();
-    if (
-      relativeAssetPath &&
-      !relativeAssetPath.startsWith('api/') &&
-      (method === 'GET' || method === 'HEAD')
-    ) {
-      const assetResponse = await fetchStaticAsset(env, relativeAssetPath, method);
-      if (assetResponse) {
-        const headers = new Headers(assetResponse.headers);
-        applySecurityHeaders(headers, nonce);
-        if (agentIdFromQuery) {
-          setAgentContextCookie(headers, agentId);
-        }
-        return new Response(assetResponse.body, {
-          status: assetResponse.status,
-          statusText: assetResponse.statusText,
-          headers,
-        });
-      }
+  const scopedAssetResponse = await tryServeScopedAssetRequest(
+    env,
+    scopePrefix,
+    forwardedPath,
+    c.req.method,
+    nonce,
+    {
+      agentIdForCookie: agentIdFromQuery ? agentId : null,
     }
+  );
+  if (scopedAssetResponse) {
+    return scopedAssetResponse;
   }
 
   let currentAgentBaseUrl = agentBaseUrl;

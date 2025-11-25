@@ -390,10 +390,12 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
       const isChatConfig = req.originalUrl.endsWith('/chat-config');
       const targetPath = isChatConfig
-        ? `/api/agents/${agentId}/chat-config`
+        ? `/remote-access/agent/${agentId}/chat-config`
         : `/api/agents/${agentId}`;
 
-      const targetUrl = `${MAIN_SERVER_URL}${targetPath}`;
+      const originalQueryIndex = req.originalUrl.indexOf('?');
+      const querySuffix = originalQueryIndex !== -1 ? req.originalUrl.slice(originalQueryIndex) : '';
+      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${querySuffix}`;
 
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),

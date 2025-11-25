@@ -923,7 +923,10 @@ export function SessionLiveStreamPreview({
 
     // If we have a last good image, don't show error - just silently keep the old frame
     if (lastGoodImageSrc) {
-      // Don't retry or change anything - the imageSrcToShow useMemo will use lastGoodImageSrc
+      if (imageOverrideSrc !== lastGoodImageSrc) {
+        setImageOverrideSrc(lastGoodImageSrc);
+      }
+      setAssetError(false);
       return;
     }
 
@@ -952,7 +955,13 @@ export function SessionLiveStreamPreview({
 
     // All retries failed and no last good image - show error
     setAssetError(true);
-  }, [assetRetryCount, fallbackThumbnailSrc, imageOverrideSrc, resolvedImageSrc, lastGoodImageSrc]);
+  }, [
+    assetRetryCount,
+    fallbackThumbnailSrc,
+    imageOverrideSrc,
+    resolvedImageSrc,
+    lastGoodImageSrc,
+  ]);
 
   const handleVideoError = useCallback(() => {
     // If we're still polling for video (stream finished but no recording yet), keep retrying
@@ -1060,16 +1069,19 @@ export function SessionLiveStreamPreview({
       ? previewDescriptionRaw.trim()
       : null;
 
+  const containerRadiusClass = appearance === 'compact' ? 'rounded-xl' : 'rounded-2xl';
+  const headerRadiusClass = appearance === 'compact' ? 'rounded-t-xl' : 'rounded-t-2xl';
+  const footerRadiusClass = appearance === 'compact' ? 'rounded-b-xl' : 'rounded-b-2xl';
   const rootClasses =
     appearance === 'compact'
-      ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden'
-      : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden';
+      ? `relative ${containerRadiusClass} border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden`
+      : `relative ${containerRadiusClass} border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden`;
   const previewHeightClass =
     appearance === 'compact' ? 'h-[180px] min-h-[180px]' : 'h-[280px] min-h-[280px]';
   const renderFooter = useCallback(
     (text?: string | null) => (
       <div
-        className="flex items-center border-t border-slate-800/80 bg-slate-900/60 px-3 text-xs text-slate-200 shrink-0"
+        className={`flex items-center border-t border-slate-800/80 bg-slate-900/60 px-3 text-xs text-slate-200 shrink-0 ${footerRadiusClass}`}
         style={{ height: `${previewFooterHeightPx}px` }}
       >
         <span
@@ -1099,11 +1111,7 @@ export function SessionLiveStreamPreview({
   const interactiveWrapperClass = canOpenStream
     ? 'cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60'
     : '';
-  const bodyWrapperClassName = [
-    'relative w-full',
-    displayCard.kind === 'file' ? '' : 'overflow-hidden',
-    interactiveWrapperClass,
-  ]
+  const bodyWrapperClassName = ['relative w-full overflow-hidden', interactiveWrapperClass]
     .filter(Boolean)
     .join(' ');
   const bodyInteractionProps = canOpenStream
@@ -1218,9 +1226,11 @@ export function SessionLiveStreamPreview({
       <div className="relative">
         {isAnnotation && imageMedia && annotationBox ? (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col overflow-hidden`}
+            className={`w-full ${containerRadiusClass} border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col overflow-hidden`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
+            <div
+              className={`flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0 ${headerRadiusClass}`}
+            >
               <div className="flex items-center gap-1.5">
                 {renderWindowControlButtons()}
                 <span className="truncate-start ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
@@ -1253,9 +1263,11 @@ export function SessionLiveStreamPreview({
           </div>
         ) : isTerminal ? (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col overflow-hidden`}
+            className={`w-full ${containerRadiusClass} border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col overflow-hidden`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
+            <div
+              className={`flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0 ${headerRadiusClass}`}
+            >
               <div className="flex items-center gap-1.5">
                 {renderWindowControlButtons()}
                 <span className="truncate-start ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
@@ -1297,9 +1309,11 @@ export function SessionLiveStreamPreview({
           </div>
         ) : (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col ${displayCard.kind === 'file' ? '' : 'overflow-hidden'}`}
+            className={`w-full ${containerRadiusClass} border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col ${displayCard.kind === 'file' ? '' : 'overflow-hidden'}`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
+            <div
+              className={`flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0 ${headerRadiusClass}`}
+            >
               <div className="flex items-center gap-1.5">
                 {renderWindowControlButtons()}
                 <span className="truncate-start ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">

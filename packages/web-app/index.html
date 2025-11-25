@@ -8,7 +8,7 @@
     <!-- Primary Meta Tags -->
     <meta
       name="description"
-      content="Let your computer work for you with Aglit AI anything anywhere anytime. One click. Build production-ready AI agents in minutes, not months. One click deployment with enterprise guardrails, real-time observability, and unified tooling for desktop and cloud agents. Works with OpenAI, Anthropic Claude, Google Gemini, and any LLM."
+      content="Let your computer work for you with Aglit AI anything, anywhere, anytime. One click. Build production-ready AI agents in minutes, not months. One click deployment with enterprise guardrails, real-time observability, and unified tooling for desktop and cloud agents. Works with OpenAI, Anthropic Claude, Google Gemini, and any LLM."
     />
     <meta name="keywords" content="AI agents, agent automation, MCP, Model Context Protocol, AI orchestration, enterprise AI, agent platform, autonomous agents, AI tools, agent deployment, agent builder, OpenAI agents, Anthropic Claude agents, Claude Code, Google Gemini agents, LLM agents, automate tasks, automation platform, AI automation, ChatGPT agents, GPT agents, LLM orchestration, agent tooling, MCP server, MCP tools, AI workflows" />
     <meta name="author" content="Aglit AI Inc." />
@@ -83,12 +83,183 @@
       "aggregateRating": {
         "@type": "AggregateRating",
         "ratingValue": "5",
-        "ratingCount": "1"
+      "ratingCount": "1"
       }
     }
     </script>
+    <script>
+      (function () {
+        var host = window.location.hostname || '';
+        var shouldShowSplash =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === 'app.aglit.ai' ||
+          host.endsWith('.trycloudflare.com') ||
+          host.startsWith('app.');
+        if (shouldShowSplash) {
+          document.documentElement.dataset.startupSplash = '1';
+        }
+        window.__AGLIT_SHOW_STARTUP_SPLASH__ = shouldShowSplash;
+      })();
+    </script>
+    <!-- Inline critical styles to prevent white flash before CSS loads -->
+    <style>
+      :root {
+        font-family: 'Inter Tight', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      html,
+      body {
+        background-color: #020617;
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
+        color: #cbd5f5;
+      }
+      body {
+        position: relative;
+        overflow: hidden;
+      }
+      .startup-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 20% 20%, rgba(59, 130, 246, 0.28), transparent 55%),
+          radial-gradient(circle at 75% 80%, rgba(14, 165, 233, 0.24), transparent 60%),
+          #020617;
+        color: #cdd4f7;
+        overflow: hidden;
+        transition: opacity 320ms ease-out, visibility 320ms ease-out;
+      }
+      html[data-startup-splash='1'] .startup-screen {
+        display: flex;
+      }
+      .startup-screen.startup-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .startup-screen .startup-ambient {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      .startup-screen .startup-ambient span {
+        position: absolute;
+        border-radius: 9999px;
+        filter: blur(120px);
+      }
+      .startup-screen .startup-ambient .blob-1 {
+        top: -20%;
+        left: 18%;
+        width: 360px;
+        height: 360px;
+        background: rgba(59, 130, 246, 0.35);
+      }
+      .startup-screen .startup-ambient .blob-2 {
+        bottom: -25%;
+        right: 18%;
+        width: 460px;
+        height: 460px;
+        background: rgba(14, 165, 233, 0.32);
+      }
+      .startup-screen .startup-ambient .blob-3 {
+        top: 50%;
+        left: 50%;
+        width: 560px;
+        height: 560px;
+        transform: translate(-50%, -50%);
+        background: rgba(14, 116, 144, 0.18);
+      }
+      .startup-screen .startup-ambient .grid-overlay {
+        position: absolute;
+        inset: 0;
+        background-image: linear-gradient(rgba(125, 155, 205, 0.08) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(125, 155, 205, 0.08) 1px, transparent 1px);
+        background-size: 120px 120px;
+        opacity: 0.6;
+      }
+      .startup-screen .startup-content {
+        position: relative;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1.5rem;
+        text-align: center;
+        padding: 2rem;
+      }
+      .startup-screen .startup-logo {
+        width: 68px;
+        height: 68px;
+        border-radius: 22px;
+        background: linear-gradient(135deg, #3b82f6, #22d3ee);
+        box-shadow: 0 20px 60px rgba(37, 99, 235, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .startup-screen .startup-logo img {
+        width: 38px;
+        height: 38px;
+        filter: invert(1);
+      }
+      .startup-screen .startup-progress {
+        width: 200px;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(226, 232, 240, 0.16);
+        overflow: hidden;
+      }
+      .startup-screen .startup-progress .bar {
+        width: 95%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #3b82f6, #2dd4bf, #3b82f6);
+        background-size: 200% 100%;
+        transform-origin: left;
+        animation: startup-progress-initial 5s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
+      }
+      @keyframes startup-progress-initial {
+        0% {
+          transform: scaleX(0);
+          transform-origin: left;
+        }
+        100% {
+          transform: scaleX(0.5);
+        }
+      }
+      @keyframes startup-shimmer {
+        0%,
+        100% {
+          background-position: 200% 0;
+        }
+        50% {
+          background-position: -200% 0;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="initial-startup-screen" class="startup-screen">
+      <div class="startup-ambient">
+        <span class="blob-1"></span>
+        <span class="blob-2"></span>
+        <span class="blob-3"></span>
+        <div class="grid-overlay"></div>
+      </div>
+      <div class="startup-content">
+        <div class="startup-logo">
+          <img src="/logo.png" alt="Aglit AI logo" />
+        </div>
+        <div class="startup-progress">
+          <div class="bar"></div>
+        </div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
 

@@ -96,12 +96,12 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
         context: contextPayload.sessionContext,
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
       });
-      window.open(builderPath, '_blank', 'noopener');
+      window.location.assign(builderPath);
       return;
     }
 
     const targetUrl = buildUserChatPath(agent.id);
-    window.open(targetUrl, '_blank', 'noopener');
+    window.location.assign(targetUrl);
   };
 
   if (!isOpen) return null;

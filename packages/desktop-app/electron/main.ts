@@ -19,6 +19,8 @@ import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
+const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_LOG_RETENTION_DAYS = 7;
 // Self-automation check must be a function to read env AFTER dotenv loads
 const isSelfAutomationEnabled = (): boolean => {
   const envVal = `${process.env.AGLIT_SELF_AUTOMATION ?? ''}`.trim().toLowerCase();
@@ -29,6 +31,105 @@ const SELF_AUTOMATION_DEFAULT_PORT = 45315;
 const SELF_AUTOMATION_PORT_MIN = 42001;
 const SELF_AUTOMATION_PORT_MAX = 62000;
 let selfAutomationProxyServer: http.Server | null = null;
+const resolveLogRetentionDays = (): number => {
+  const rawValue = (
+    process.env.AGLIT_LOG_RETENTION_DAYS ??
+    process.env.AGLIT_LOG_FILE_RETENTION_DAYS ??
+    ''
+  ).trim();
+  const parsed = Number.parseInt(rawValue, 10);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return parsed;
+  }
+  return DEFAULT_LOG_RETENTION_DAYS;
+};
+
+const cleanupArchivedLogs = (
+  directory: string | undefined,
+  activeFileName: string | undefined,
+  retentionWindowMs: number
+): void => {
+  if (!directory || !activeFileName || retentionWindowMs <= 0) {
+    return;
+  }
+
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  const now = Date.now();
+  const { name: baseName, ext } = path.parse(activeFileName);
+  const timestampedPrefix = `${baseName}-`;
+  const legacyPrefix = `${baseName}.old`;
+
+  entries.forEach(entry => {
+    if (!entry.isFile()) {
+      return;
+    }
+    const fileName = entry.name;
+    if (fileName === activeFileName) {
+      return;
+    }
+
+    const looksLikeTimestamped =
+      fileName.startsWith(timestampedPrefix) && fileName.endsWith(ext);
+    const looksLikeLegacy = fileName.startsWith(legacyPrefix);
+    if (!looksLikeTimestamped && !looksLikeLegacy) {
+      return;
+    }
+
+    const fullPath = path.join(directory, fileName);
+    let stats: fs.Stats;
+    try {
+      stats = fs.statSync(fullPath);
+    } catch {
+      return;
+    }
+
+    if (now - stats.mtimeMs > retentionWindowMs) {
+      try {
+        fs.rmSync(fullPath);
+      } catch {
+        // Ignore cleanup errors so logging never fails.
+      }
+    }
+  });
+};
+
+const rotateLogWithRetention = (
+  file: any,
+  options: { retentionWindowMs: number; maxSizeBytes: number }
+): void => {
+  const currentPath = typeof file?.toString === 'function' ? file.toString() : '';
+  if (!currentPath) {
+    return;
+  }
+
+  const parsed = path.parse(currentPath);
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const archiveFileName = `${parsed.name}-${timestamp}-pid${process.pid}${parsed.ext}`;
+  const archivePath = path.join(parsed.dir, archiveFileName);
+
+  try {
+    fs.renameSync(currentPath, archivePath);
+  } catch {
+    const fallbackCrop = Math.min(
+      Math.round(options.maxSizeBytes / 4) || 0,
+      256 * 1024
+    );
+    try {
+      file?.crop?.(Math.max(fallbackCrop, 64 * 1024));
+    } catch {
+      // Ignore crop failures and keep current log.
+    }
+    return;
+  }
+
+  cleanupArchivedLogs(parsed.dir, `${parsed.name}${parsed.ext}`, options.retentionWindowMs);
+};
 
 const isPortAvailable = (port: number, host: string): Promise<boolean> => {
   const probeHost = host === '0.0.0.0' ? '127.0.0.1' : host;
@@ -128,6 +229,14 @@ try {
   log.transports.console.level = consoleLevel;
   log.transports.file.maxSize = 5 * 1024 * 1024; // 5 MB rolling files (reduced from 10MB)
 
+  const logRetentionDays = resolveLogRetentionDays();
+  const logRetentionWindowMs = logRetentionDays * ONE_DAY_IN_MS;
+  log.transports.file.archiveLogFn = file =>
+    rotateLogWithRetention(file, {
+      retentionWindowMs: logRetentionWindowMs,
+      maxSizeBytes: log.transports.file.maxSize,
+    });
+
   // Mirror packaged builds: always write logs to ~/Library/Logs/@aglit-ai/desktop-app/main.log on macOS
   if (process.platform === 'darwin') {
     const logDir = path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
@@ -149,7 +258,11 @@ try {
 
   try {
     const targetFile = log.transports.file.getFile();
-    log.info(`electron-log initialized. Writing to ${targetFile?.path ?? 'unknown file'}`);
+    const resolvedPath = targetFile?.path;
+    if (resolvedPath) {
+      cleanupArchivedLogs(path.dirname(resolvedPath), path.basename(resolvedPath), logRetentionWindowMs);
+    }
+    log.info(`electron-log initialized. Writing to ${resolvedPath ?? 'unknown file'}`);
   } catch (resolveError) {
     log.warn('electron-log initialized, but failed to resolve log file path:', resolveError);
   }

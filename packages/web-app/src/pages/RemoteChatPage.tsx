@@ -4,6 +4,7 @@ import { useLocation, useParams } from 'react-router-dom';
 import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
 import { APP_CHAT_BASE_URL } from '../config';
 import { redirectToLogin, useAuth } from '../hooks/useAuth';
+import { useStartupSplash } from '../hooks/useStartupSplash';
 
 const BUILDER_AGENT_NAMES: Record<string, string> = {
   'agent-builder': 'Agent Builder',
@@ -42,8 +43,12 @@ const RemoteChatPage = () => {
   const sanitizeChatHtml = useMemo(() => {
     const cspMetaPattern =
       /<meta\b[^>]*http-equiv\s*=\s*['"]?\s*content-security-policy\s*['"]?[^>]*>/gi;
+    const normalizeLogoUrls = (html: string) =>
+      html
+        .replace(/https?:\/\/[^"' ]*\/agents\/root-agent\/logo\.png/gi, '/logo.png')
+        .replace(/\/agents\/root-agent\/logo\.png/gi, '/logo.png');
     return (raw: string, targetPath: string): string => {
-      const stripped = raw.replace(cspMetaPattern, '');
+      const stripped = normalizeLogoUrls(raw.replace(cspMetaPattern, ''));
       const targetUrl = `${APP_CHAT_BASE_URL.replace(/\/$/, '')}${targetPath}`;
       const bootstrapScript = `<script>(function(){try{history.replaceState(null,'','${targetUrl.replace(/'/g, '\\u0027')}');window.__AGLIT_EMBEDDED_REMOTE_CHAT__=true;}catch(e){console.warn('remote chat history shim failed',e);}})();</script>`;
       if (stripped.includes('</head>')) {
@@ -83,6 +88,8 @@ const RemoteChatPage = () => {
     () => typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent),
     []
   );
+
+  useStartupSplash(!authLoading && !loading);
 
   useEffect(() => {
     if (!agentId) {

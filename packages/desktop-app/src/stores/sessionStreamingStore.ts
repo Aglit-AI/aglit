@@ -8,7 +8,6 @@
  * The backend SSE stream is the single source of truth.
  */
 
-import type { ActiveSessionSnapshot } from '@aglit-ai/types';
 import type {
   FileStreamHistoryEntry,
   LiveStreamEvent,
@@ -260,6 +259,7 @@ export type LiveStreamMedia = StreamMedia;
 
 export interface LiveStreamEntry {
   streamId: string;
+  rawStreamId?: string;
   sessionId?: string;
   agentId?: string;
   title: string;
@@ -316,9 +316,6 @@ interface SessionStreamingState {
   // Utility methods
   clearAll: () => void;
   cleanupOldSessions: (maxAgeMs?: number) => void;
-
-  // Backend sync (called by SSE stream)
-  syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => void;
 
   recordTerminalChunk: (
     sessionId: string,
@@ -1083,6 +1080,28 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
         sessionStreams[normalizedStreamId] = normalizedEntry;
         nextStreams[sessionId] = sessionStreams;
+
+        if (
+          normalizedEntry.streamType === 'terminal' &&
+          normalizedEntry.media?.kind === 'text' &&
+          typeof normalizedEntry.media.text === 'string' &&
+          normalizedEntry.media.text.trim().length > 0
+        ) {
+          let metadataSequence: number | undefined;
+          const metadata = normalizedEntry.media.metadata;
+          if (metadata && typeof metadata === 'object') {
+            const sequenceCandidate = (metadata as Record<string, unknown>).terminalSequence;
+            if (typeof sequenceCandidate === 'number' && Number.isFinite(sequenceCandidate)) {
+              metadataSequence = sequenceCandidate;
+            }
+          }
+          get().recordTerminalChunk(
+            sessionId,
+            normalizedEntry.streamId,
+            normalizedEntry.media.text,
+            metadataSequence
+          );
+        }
       }
 
       set({ liveStreams: nextStreams });
@@ -1375,6 +1394,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
       const entry: LiveStreamEntry = {
         streamId,
+        rawStreamId: rawStreamId || undefined,
         sessionId,
         agentId: agentId ?? existingEntry?.agentId,
         title,
@@ -1518,12 +1538,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       // No-op: Backend manages session lifecycle
       console.log('[Zustand Proxy] cleanupOldSessions is deprecated');
     },
-
-    // Called by SSE stream to sync backend state
-    syncActiveSessions: (_snapshots: ActiveSessionSnapshot[]) => {
-      // No-op: The SSE manager handles updates automatically
-      // This method is deprecated but kept for compatibility
-    },
   };
 });
 
@@ -1553,6 +1567,10 @@ const performStateUpdate = () => {
         }
       }
     }
+    const recentlyEnded = sseSubscriptionManager.getRecentlyEndedSessionIds();
+    for (const sessionId of recentlyEnded) {
+      nextEnded[sessionId] = true;
+    }
     return {
       ...currentState,
       activeSessions,
@@ -1561,29 +1579,55 @@ const performStateUpdate = () => {
   });
 };
 
-// Subscribe to SSE manager and update Zustand state when backend state changes
-sseSubscriptionManager.subscribe((immediate?: boolean) => {
-  // For immediate updates (stop/end events), skip debouncing
-  if (immediate) {
-    console.log('⚡ [SessionStreamingStore] Immediate state update triggered (session stop/end)');
-    // Clear any pending debounced update
+const subscribeStoreToSseManager = () => {
+  return sseSubscriptionManager.subscribe((immediate?: boolean) => {
+    if (immediate) {
+      console.log(
+        '⚡ [SessionStreamingStore] Immediate state update triggered (session stop/end)'
+      );
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      performStateUpdate();
+      return;
+    }
+
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
-      debounceTimer = null;
     }
-    // Update immediately
-    performStateUpdate();
-    return;
+
+    debounceTimer = window.setTimeout(() => {
+      debounceTimer = null;
+      performStateUpdate();
+    }, ZUSTAND_UPDATE_DEBOUNCE_MS);
+  });
+};
+
+let storeSubscriberCount = 0;
+let sseManagerUnsubscribe: (() => void) | null = null;
+
+export const acquireActiveSessionsStoreSubscription = (): (() => void) => {
+  if (typeof window === 'undefined') {
+    return () => {};
   }
 
-  // Clear any pending update
-  if (debounceTimer !== null) {
-    clearTimeout(debounceTimer);
+  storeSubscriberCount += 1;
+  if (storeSubscriberCount === 1) {
+    sseManagerUnsubscribe = subscribeStoreToSseManager();
   }
 
-  // Schedule a debounced update for non-critical changes
-  debounceTimer = window.setTimeout(() => {
-    debounceTimer = null;
-    performStateUpdate();
-  }, ZUSTAND_UPDATE_DEBOUNCE_MS);
-});
+  return () => {
+    storeSubscriberCount = Math.max(0, storeSubscriberCount - 1);
+    if (storeSubscriberCount === 0) {
+      if (sseManagerUnsubscribe) {
+        sseManagerUnsubscribe();
+        sseManagerUnsubscribe = null;
+      }
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+    }
+  };
+};

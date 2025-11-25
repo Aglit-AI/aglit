@@ -101,7 +101,7 @@ const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      "Download Blender if needed, grab the Aglit AI favicon from aglit.ai (use the browser), and create a printable 3D stamp: 'Allen' with the logo to its left on an extruded rectangle.",
+      "Download Blender if needed, grab the Aglit AI logo.png from aglit.ai (use the browser), and create a printable 3D stamp: 'Allen' with the logo to its left on an extruded rectangle.",
     tags: ['hero'],
   },
   {
