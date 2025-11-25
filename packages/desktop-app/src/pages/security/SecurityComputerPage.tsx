@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { SessionConversation, SessionRecording } from '@aglit-ai/types';
-import { Loader2, Monitor, RefreshCcw, Settings, Zap } from 'lucide-react';
+import { Loader2, RefreshCcw, Settings, Zap } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
@@ -12,8 +12,8 @@ import {
   BaseListItem,
   DetailView,
   FilterPill,
-  ListSidebar,
-  TwoPaneLayout,
+  SearchList,
+  SearchListLayout,
 } from '../../components/layouts';
 import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import { type SetupStep, VMSetupDialog } from '../../components/settings/VMSetupDialog';
@@ -1354,8 +1354,8 @@ export function SecurityComputerPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <TwoPaneLayout selectedId={selectedItem?.id ?? null} onBack={() => setSelectedVmId(null)}>
-        <ListSidebar<ComputerListItem>
+      <SearchListLayout selectedId={selectedItem?.id ?? null} onBack={() => setSelectedVmId(null)}>
+        <SearchList<ComputerListItem>
           items={filteredItems}
           selectedId={selectedItem?.id ?? null}
           onSelect={setSelectedVmId}
@@ -1385,7 +1385,7 @@ export function SecurityComputerPage() {
           emptyStateDescription="Choose a target from the sidebar to manage execution."
           onBack={() => setSelectedVmId(null)}
         />
-      </TwoPaneLayout>
+      </SearchListLayout>
 
       <Dialog
         isOpen={confirmTargetId !== null}

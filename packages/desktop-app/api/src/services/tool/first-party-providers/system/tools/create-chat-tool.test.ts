@@ -79,6 +79,7 @@ describe('CreateChatTool', () => {
       expect(schema.properties.image_attachment).toBeDefined();
       expect(schema.properties.agent_id).toBeDefined();
       expect(schema.properties.provider).toBeDefined();
+      expect(schema.properties.context).toBeDefined();
       expect(schema.required).toContain('initial_text');
     });
 
@@ -306,7 +307,11 @@ describe('CreateChatTool', () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('initial_text must be a non-empty string');
+      const firstContent = result.content?.[0];
+      if (!firstContent || firstContent.type !== 'text') {
+        throw new Error('Expected text error response');
+      }
+      expect(firstContent.text).toContain('initial_text must be a non-empty string');
     });
 
     it('should return error when agent not found', async () => {
@@ -318,7 +323,11 @@ describe('CreateChatTool', () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('is not registered');
+      const agentErrorContent = result.content?.[0];
+      if (!agentErrorContent || agentErrorContent.type !== 'text') {
+        throw new Error('Expected text error response');
+      }
+      expect(agentErrorContent.text).toContain('is not registered');
     });
 
     it('should return error when agent ID cannot be resolved', async () => {
@@ -328,7 +337,11 @@ describe('CreateChatTool', () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('Agent ID is required');
+      const idErrorContent = result.content?.[0];
+      if (!idErrorContent || idErrorContent.type !== 'text') {
+        throw new Error('Expected text error response');
+      }
+      expect(idErrorContent.text).toContain('Agent ID is required');
     });
   });
 

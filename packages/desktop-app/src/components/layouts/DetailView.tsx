@@ -19,6 +19,8 @@ interface DetailViewProps<T>
   afterPanel?: React.ReactNode;
   showFooter?: boolean;
   onBack?: () => void;
+  activeTabId?: string;
+  onActiveTabChange?: (tabId: string) => void;
 }
 
 export function DetailView<T>({
@@ -42,6 +44,8 @@ export function DetailView<T>({
   afterPanel,
   showFooter = true,
   onBack,
+  activeTabId,
+  onActiveTabChange,
 }: DetailViewProps<T>) {
   const footerHasContent =
     (footerLeftActions?.length ?? 0) > 0 || (footerRightActions?.length ?? 0) > 0;
@@ -53,6 +57,8 @@ export function DetailView<T>({
         tabs={tabs}
         actions={actions}
         loading={loading}
+        activeTabId={activeTabId}
+        onTabChange={onActiveTabChange}
         title={title}
         titleIcon={titleIcon}
         subtitle={subtitle}

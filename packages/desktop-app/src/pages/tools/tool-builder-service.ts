@@ -121,7 +121,11 @@ const createDraftTool = (
 
 const normalizeToolType = (type?: string | null): CustomToolType => {
   if (!type) return 'code';
-  return type === 'browser' ? 'browser' : 'code';
+  const normalized = type.toLowerCase();
+  if (normalized === 'browser' || normalized === 'actions') {
+    return 'browser';
+  }
+  return 'code';
 };
 
 const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {

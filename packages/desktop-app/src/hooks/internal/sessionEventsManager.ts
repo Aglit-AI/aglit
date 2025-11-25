@@ -32,6 +32,11 @@ const ENABLE_SESSION_EVENTS_DEBUG_LOGS = isSessionEventsDebugLoggingEnabled;
 const ENABLE_TERMINAL_EVENT_LOGS = false;
 
 const TERMINAL_EVENT_TOKENS = ['terminal_stream', 'terminal'];
+const FATAL_SESSION_ERROR_TOKENS = [
+  'no active session',
+  'session id is required',
+  'session not found',
+];
 
 // Reconnection configuration
 const MIN_RETRY_DELAY_MS = 1000;
@@ -110,6 +115,35 @@ interface SessionEventsStore {
   connectionState: 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
   retryAttempt: number;
 }
+
+const getEventErrorMessage = (event: SessionEvent | undefined): string | null => {
+  if (!event || typeof event !== 'object') {
+    return null;
+  }
+  const rawError =
+    (event as { error?: unknown }).error ?? (event as { message?: unknown }).message ?? null;
+  if (typeof rawError !== 'string') {
+    return null;
+  }
+  const trimmed = rawError.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const isFatalSessionErrorEvent = (event: SessionEvent | undefined): boolean => {
+  if (!event || typeof event !== 'object') {
+    return false;
+  }
+  const type = (event as { type?: unknown }).type;
+  if (typeof type !== 'string' || type.trim().toLowerCase() !== 'error') {
+    return false;
+  }
+  const message = getEventErrorMessage(event);
+  if (!message) {
+    return false;
+  }
+  const normalized = message.toLowerCase();
+  return FATAL_SESSION_ERROR_TOKENS.some(token => normalized.includes(token));
+};
 
 /**
  * SessionEventsManager maintains SSE connections to all active sessions
@@ -194,7 +228,9 @@ class SessionEventsManager {
   async subscribeToSession(sessionId: string, agentId: string): Promise<void> {
     // Already subscribed
     if (this.subscriptions.has(sessionId)) {
-      sessionEventsDebugLog(`📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`);
+      sessionEventsDebugLog(
+        `📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`
+      );
       return;
     }
 
@@ -236,7 +272,10 @@ class SessionEventsManager {
       try {
         this.handleEvent(sessionId, event);
       } catch (error) {
-        sessionEventsDebugWarn('⚠️ [SessionEventsManager] Failed to process Electron event:', error);
+        sessionEventsDebugWarn(
+          '⚠️ [SessionEventsManager] Failed to process Electron event:',
+          error
+        );
       }
     };
 
@@ -293,7 +332,20 @@ class SessionEventsManager {
         eventType === 'session_end' ||
         eventType === 'ended'
       ) {
-        sessionEventsDebugLog(`🔌 [SessionEventsManager] Session ${sessionId} ended, not reconnecting`);
+        sessionEventsDebugLog(
+          `🔌 [SessionEventsManager] Session ${sessionId} ended, not reconnecting`
+        );
+        this.updateConnectionState(sessionId, 'disconnected');
+        return;
+      }
+
+      if (isFatalSessionErrorEvent(lastEvent)) {
+        const errorMessage = getEventErrorMessage(lastEvent);
+        sessionEventsDebugWarn(
+          `⚠️ [SessionEventsManager] Fatal session error for ${sessionId}, not reconnecting${
+            errorMessage ? `: ${errorMessage}` : ''
+          }`
+        );
         this.updateConnectionState(sessionId, 'disconnected');
         return;
       }
@@ -459,7 +511,9 @@ class SessionEventsManager {
 
         if (controller.signal.aborted) {
           if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
-            sessionEventsDebugLog(`🔌 [SessionEventsManager] Connection aborted for session: ${sessionId}`);
+            sessionEventsDebugLog(
+              `🔌 [SessionEventsManager] Connection aborted for session: ${sessionId}`
+            );
           }
           // Don't reconnect if intentionally aborted
           return;
@@ -550,7 +604,10 @@ class SessionEventsManager {
       try {
         void useSessionHistoryStore.getState().loadRecentConversations();
       } catch (error) {
-        sessionEventsDebugWarn('⚠️ [SessionEventsManager] Failed to refresh recent conversations:', error);
+        sessionEventsDebugWarn(
+          '⚠️ [SessionEventsManager] Failed to refresh recent conversations:',
+          error
+        );
       }
     }, 250);
   }

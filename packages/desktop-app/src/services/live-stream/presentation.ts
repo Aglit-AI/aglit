@@ -130,7 +130,16 @@ const IMAGE_TITLE_PATTERN = /\.(png|jpe?g|gif|webp)$/i;
 
 const DESKTOP_DISPLAY_REGEX = /display[:#\s-]*(\d+)/i;
 const streamIdContainsToolToken = (value?: string | null): boolean => {
-  return typeof value === 'string' && value.includes(':tool:');
+  if (!value || typeof value !== 'string') {
+    return false;
+  }
+  const normalized = value.toLowerCase();
+  return (
+    normalized.includes(':tool:') ||
+    normalized.includes('_tool_') ||
+    normalized.includes('-tool-') ||
+    normalized.includes('/tool')
+  );
 };
 const lastWorkingMediaByStream = new Map<string, SessionScreenMedia>();
 
@@ -307,15 +316,30 @@ export const mapLiveStreamEntryToScreenCard = (
     (rawMediaMetadataRecord && typeof rawMediaMetadataRecord.rawStreamId === 'string'
       ? (rawMediaMetadataRecord.rawStreamId as string)
       : undefined);
+
+  const metadataAction =
+    typeof rawMediaMetadataRecord?.action === 'string'
+      ? rawMediaMetadataRecord.action.toLowerCase()
+      : '';
+  const metadataSubtype =
+    typeof rawMediaMetadataRecord?.streamSubtype === 'string'
+      ? rawMediaMetadataRecord.streamSubtype.toLowerCase()
+      : '';
+  const metadataOrigin =
+    typeof rawMediaMetadataRecord?.streamOrigin === 'string'
+      ? rawMediaMetadataRecord.streamOrigin.toLowerCase()
+      : '';
+
   const toolStreamDetected =
     streamIdContainsToolToken(entry.streamId) ||
     streamIdContainsToolToken(rawStreamIdCandidate) ||
-    (typeof rawMediaMetadataRecord?.rawStreamId === 'string' &&
-      streamIdContainsToolToken(rawMediaMetadataRecord.rawStreamId as string)) ||
-    (typeof rawMediaMetadataRecord?.streamSubtype === 'string' &&
-      rawMediaMetadataRecord.streamSubtype.toLowerCase() === 'tool_result') ||
-    (typeof rawMediaMetadataRecord?.streamOrigin === 'string' &&
-      rawMediaMetadataRecord.streamOrigin.toLowerCase() === 'tool');
+    metadataSubtype === 'tool_result' ||
+    metadataOrigin === 'tool' ||
+    metadataAction.startsWith('visual_analysis') ||
+    metadataAction.startsWith('view_') ||
+    metadataAction.includes('tool_result') ||
+    metadataAction.includes('terminal_type');
+
   if (toolStreamDetected) {
     return null;
   }
@@ -470,10 +494,7 @@ export const mapLiveStreamEntryToScreenCard = (
       ? deriveDesktopLabelFromMetadata(effectiveMediaMetadataRecord)
       : null;
 
-  if (
-    effectiveMedia &&
-    (effectiveMedia.kind === 'image' || effectiveMedia.kind === 'video')
-  ) {
+  if (effectiveMedia && (effectiveMedia.kind === 'image' || effectiveMedia.kind === 'video')) {
     lastWorkingMediaByStream.set(entry.streamId, effectiveMedia);
   }
 

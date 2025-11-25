@@ -68,6 +68,8 @@ export type SessionDialogProps = {
    * Disable for full-page remote chat surfaces where the dialog shell is redundant.
    */
   useCardChrome?: boolean;
+  /** Hide the standard session header (agent avatar + metadata). */
+  hideHeader?: boolean;
   layout?: 'desktop' | 'public';
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';

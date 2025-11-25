@@ -1,4 +1,5 @@
 /* eslint-disable max-lines */
+import { AGENT_INTERFACE_REFERENCE } from '@/generated/agent-interface-reference';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
@@ -17,9 +18,8 @@ import {
   normalizeProviderInput,
 } from '@aglit-ai/types';
 import {
-  ArrowLeft,
+  BookOpen,
   Bot,
-  ChevronRight,
   Clock,
   Copy,
   DownloadCloud,
@@ -34,6 +34,7 @@ import {
   Wrench,
 } from 'lucide-react';
 
+import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import {
@@ -42,9 +43,9 @@ import {
   DetailView,
   FilterPill,
   FooterAction,
-  ListSidebar,
+  SearchList,
+  SearchListLayout,
   TabConfig,
-  TwoPaneLayout,
 } from '../../components/layouts';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
@@ -74,7 +75,6 @@ import {
 } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
-import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';
 import { PublishModal } from './components/shared/PublishModal';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
@@ -896,11 +896,115 @@ export function AgentsPage() {
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
+  const [showAgentDocs, setShowAgentDocs] = useState(false);
+  const [docsTab, setDocsTab] = useState<
+    'overview' | 'create-agent' | 'update-agent' | 'delete-agent' | 'remote'
+  >('overview');
+  const [detailActiveTab, setDetailActiveTab] = useState<string | null>(null);
   const [importUrl, setImportUrl] = useState('');
   const [isImportingAgent, setIsImportingAgent] = useState(false);
   const [isLocalPublishLoading, setIsLocalPublishLoading] = useState(false);
   const [isLocalUnpublishLoading, setIsLocalUnpublishLoading] = useState(false);
   const [localPublishStates, setLocalPublishStates] = useState<Record<string, boolean>>({});
+
+  const serverPortHint = useMemo(() => {
+    if (typeof window !== 'undefined') {
+      const fromWindow = (window as any).AGLIT_SERVER_PORT;
+      if (typeof fromWindow === 'string' && fromWindow.trim().length > 0) {
+        return fromWindow.trim();
+      }
+      if (typeof fromWindow === 'number') {
+        return String(fromWindow);
+      }
+    }
+    if (typeof process !== 'undefined' && process?.env) {
+      const envPort =
+        (typeof process.env.SERVER_PORT === 'string' && process.env.SERVER_PORT.trim()) ||
+        (typeof process.env.PORT === 'string' && process.env.PORT.trim());
+      if (envPort) {
+        return envPort;
+      }
+    }
+    return '49117';
+  }, []);
+
+  const agentSchemaText = useMemo(() => AGENT_INTERFACE_REFERENCE.trim(), []);
+  const agentApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
+  const docTabConfig = useMemo(
+    () => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'create-agent', label: 'Create Agent' },
+      { id: 'update-agent', label: 'Update Agent' },
+      { id: 'delete-agent', label: 'Delete Agent' },
+      { id: 'remote', label: 'Remote MCP & Sharing' },
+    ],
+    []
+  );
+  const createAgentCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${agentApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        `  -H 'Content-Type: application/json' \\`,
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "create-agent-cli",',
+        '    "params": {',
+        '      "name": "p1_agent_builder_create_agent",',
+        '      "arguments": {',
+        '        "name": "CLI bootstrap agent",',
+        '        "description": "CLI-managed helper agent.",',
+        '        "systemPrompt": "You are the automation bootstrapper.",',
+        '        "toolIds": ["p1_browser_navigate", "p1_terminal_terminal_type"],',
+        '        "categories": ["Automation"],',
+        '        "examplePhrases": [{"phrase": "Prepare my dev shell"}],',
+        '        "toolTimeoutSeconds": 90',
+        '      }',
+        '    },',
+        '    "context": {',
+        '      "sessionId": "seed-cli-session",',
+        '      "agentId": "root-agent"',
+        '    },',
+        '    "_meta": {',
+        '      "sessionId": "seed-cli-session"',
+        '    }',
+        "  }'",
+      ].join('\n'),
+    [agentApiBaseUrl]
+  );
+  const updateAgentCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${agentApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        `  -H 'Content-Type: application/json' \\`,
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "update-agent-cli",',
+        '    "params": {',
+        '      "name": "p1_agent_builder_update_agent",',
+        '      "arguments": {',
+        '        "agentId": "your-agent-id",',
+        '        "updates": {',
+        '          "systemPrompt": "Tighten the prompt with new SOPs.",',
+        '          "toolIds": ["p1_browser_navigate", "p1_terminal_terminal_type"],',
+        '          "categories": ["Automation", "SRE"]',
+        '        }',
+        '      }',
+        '    },',
+        '    "context": {',
+        '      "sessionId": "seed-cli-session",',
+        '      "agentId": "root-agent"',
+        '    },',
+        '    "_meta": {',
+        '      "sessionId": "seed-cli-session"',
+        '    }',
+        "  }'",
+      ].join('\n'),
+    [agentApiBaseUrl]
+  );
+  const deleteAgentCurl = useMemo(
+    () => `curl -X DELETE ${agentApiBaseUrl}/agents/your-agent-id`,
+    [agentApiBaseUrl]
+  );
 
   // Publish Dialog state - using useRemoteChatPublish hook
   const publishHook = useRemoteChatPublish({ agent: current ?? null });
@@ -950,6 +1054,23 @@ export function AgentsPage() {
     setShowImportDialog(false);
     setImportUrl('');
   }, []);
+
+  const handleOpenAgentDocs = useCallback(() => {
+    setShowAgentDocs(true);
+  }, []);
+
+  const handleCloseAgentDocs = useCallback(() => {
+    setShowAgentDocs(false);
+  }, []);
+
+  const handleOpenRootAgentTab = useCallback(
+    (tabId: 'connectors' | 'publishing') => {
+      setCurrentAgent(ROOT_AGENT_ID);
+      setDetailActiveTab(tabId);
+      setShowAgentDocs(false);
+    },
+    [setCurrentAgent]
+  );
 
   const handleImportSubmit = useCallback(async () => {
     const downloadUrl = importUrl.trim();
@@ -1033,6 +1154,29 @@ export function AgentsPage() {
       </button>
     ),
     [handleOpenImportDialog]
+  );
+
+  const headerPrimaryActions = useMemo(
+    () => (
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={handleOpenAgentDocs}
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:bg-slate-900/80 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-slate-400/40"
+        >
+          <BookOpen size={16} />
+          Documentation
+        </button>
+        <button
+          type="button"
+          onClick={handleCreateAgent}
+          className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+        >
+          <Plus size={16} /> Create
+        </button>
+      </div>
+    ),
+    [handleCreateAgent, handleOpenAgentDocs]
   );
 
   const handleLocalAgentPublish = useCallback(async () => {
@@ -2649,6 +2793,15 @@ export function AgentsPage() {
     ]
   );
 
+  useEffect(() => {
+    if (!detailActiveTab) {
+      return;
+    }
+    if (!tabs.some(tab => tab.id === detailActiveTab)) {
+      setDetailActiveTab(null);
+    }
+  }, [detailActiveTab, tabs]);
+
   // Handle selecting an agent
   const handleSelectAgent = React.useCallback(
     (agentId: string) => {
@@ -2667,8 +2820,8 @@ export function AgentsPage() {
         onChange={handleDefaultsFileChange}
       />
 
-      <TwoPaneLayout selectedId={currentAgentId} onBack={() => setCurrentAgent(null)}>
-        <ListSidebar
+      <SearchListLayout selectedId={currentAgentId} onBack={() => setCurrentAgent(null)}>
+        <SearchList
           items={filteredAgents}
           sections={agentSections}
           selectedId={currentAgentId}
@@ -2683,6 +2836,7 @@ export function AgentsPage() {
           onFilterChange={filterId => setActiveCategory(filterId as AgentCategoryTab)}
           onCreateAction={handleCreateAgent}
           createButtonText="Create"
+          headerPrimaryActions={headerPrimaryActions}
           headerActions={importHeaderAction}
           emptyStateTitle="No agents yet"
           emptyStateDescription="Create your first agent to get started"
@@ -2703,8 +2857,10 @@ export function AgentsPage() {
           footerRightActions={rightFooterActions}
           footerClassName="bg-slate-950/50"
           onBack={() => setCurrentAgent(null)}
+          activeTabId={detailActiveTab || undefined}
+          onActiveTabChange={tabId => setDetailActiveTab(tabId)}
         />
-      </TwoPaneLayout>
+      </SearchListLayout>
 
       {/* Clone Agent Modal */}
       {showCloneModal && (
@@ -2792,6 +2948,281 @@ export function AgentsPage() {
           sessionContext={enhanceSessionContext || agentSessionContext}
           examplePhraseTagFilter={enhanceExampleTagFilter || undefined}
         />
+      )}
+
+      {/* Agent Documentation Dialog */}
+      {showAgentDocs && (
+        <Dialog
+          isOpen={showAgentDocs}
+          onClose={handleCloseAgentDocs}
+          maxWidth="3xl"
+          headerContent={
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center gap-3">
+                <Sparkles className="h-5 w-5 text-cyan-300" />
+                <div>
+                  <h2 className="text-xl font-semibold text-white">Agents reference</h2>
+                  <p className="text-xs text-slate-400">
+                    Programmatic workflows for creating, updating, and orchestrating agents.
+                  </p>
+                </div>
+              </div>
+              <div className="px-1 sm:px-2">
+                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
+                  {docTabConfig.map(tab => {
+                    const isActive = docsTab === tab.id;
+                    const tabId = `agent-doc-tab-${tab.id}`;
+                    const panelId = `agent-doc-panel-${tab.id}`;
+                    return (
+                      <button
+                        key={tab.id}
+                        id={tabId}
+                        role="tab"
+                        aria-controls={panelId}
+                        aria-selected={isActive}
+                        type="button"
+                        onClick={() =>
+                          setDocsTab(
+                            tab.id as 'overview' | 'create-agent' | 'update-agent' | 'delete-agent'
+                          )
+                        }
+                        className={`flex-shrink-0 rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold transition ${
+                          isActive
+                            ? 'border-sky-400 text-sky-100'
+                            : 'border-transparent text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-6 text-sm leading-relaxed text-blue-50/90">
+            {docsTab === 'overview' && (
+              <>
+                <section>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">What is an agent?</h3>
+                  <p>
+                    Agents bundle a system prompt, security policy, tool loadout, and sharing
+                    preferences into a reusable copilot. Each agent preserves its own example
+                    phrases, default provider, categories, and system instructions so the people you
+                    invite get the same workflow every time they launch it.
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Copy the StdIO snippet into clients like Claude Desktop/CLI, Cursor, or Codex to
+                    run the same toolchain locally while the HTTP endpoint services remote devices.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">What you can offer</h3>
+                  <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
+                    <li>
+                      <span className="font-semibold text-white">Remote MCP tools.</span> Agents can
+                      execute MCP tools installed through{' '}
+                      <code className="font-mono text-[11px] text-sky-200">
+                        scripts/install-provider-modules.js
+                      </code>
+                      , giving teammates safe access to the remote CLI providers that live under{' '}
+                      <code className="font-mono text-[11px] text-sky-200">
+                        ~/.aglit-ai/provider-modules
+                      </code>
+                      .
+                    </li>
+                    <li>
+                      <span className="font-semibold text-white">Public & remote chats.</span>{' '}
+                      Publish an agent to share curated public chats or grant Anywhere Access so
+                      collaborators can reach your desktop securely.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-white">Easy sharing.</span> Generate
+                      signed ZIPs or remote download links so other desktops can import the exact
+                      same agent configuration, tools, and guardrails.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-white">Aggregated MCP server.</span> Every
+                      agent can talk to the standalone MCP stdio bridge, so Claude, Codex, Gemini,
+                      Qwen, and other providers see the same merged toolchain without extra setup.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-white">System prompts & context.</span>{' '}
+                      Tune prompts, instructions, example phrases, and categories to lock down how
+                      the agent behaves before you hand it off to teammates or share it publicly.
+                    </li>
+                  </ul>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">
+                    When to create a new agent
+                  </h3>
+                  <p>
+                    Spin up a dedicated agent whenever you need a fresh security boundary, a
+                    different MCP toolbox, or a new set of instructions for a workflow (e.g.,
+                    production incidents, design QA, or research assistants). Build once, share
+                    everywhere.
+                  </p>
+                </section>
+                <section className="space-y-3">
+                  <div>
+                    <h3 className="text-base font-semibold text-sky-200">Schema reference</h3>
+                    <p className="mt-1">
+                      The desktop app syncs this TypeScript interface into the OpenAPI spec we
+                      publish for provider adapters and remote tooling. Use it as the contract when
+                      importing/exporting agent definitions.
+                    </p>
+                  </div>
+                  <CopyableCodeSnippet code={agentSchemaText} language="ts" className="mt-1" />
+                </section>
+              </>
+            )}
+            {docsTab === 'create-agent' && (
+              <>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Create an agent via HTTP</h3>
+                  <p>
+                    The root agent exposes the builder toolset through{' '}
+                    <code className="rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
+                      POST {agentApiBaseUrl}/agents/root-agent/tools/execute
+                    </code>
+                    . Specify the canonical tool ID{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      p1_agent_builder_create_agent
+                    </code>{' '}
+                    and include every required field (the tool enforces{' '}
+                    <code className="font-mono text-[11px] text-sky-200">description</code> and
+                    <code className="font-mono text-[11px] text-sky-200">toolIds</code>).
+                  </p>
+                  <p className="mb-2 text-blue-100/80">Create agent (verbatim curl):</p>
+                  <CopyableCodeSnippet code={createAgentCurl} language="bash" />
+                  <p>
+                    The response contains a summary plus the new{' '}
+                    <code className="font-mono text-[11px] text-sky-200">agentId</code>. List agents
+                    any time with{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      curl {agentApiBaseUrl}/agents
+                    </code>{' '}
+                    to confirm it was persisted.
+                  </p>
+                </section>
+              </>
+            )}
+            {docsTab === 'update-agent' && (
+              <>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Update an agent</h3>
+                  <p>
+                    Use the same endpoint with{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      p1_agent_builder_update_agent
+                    </code>{' '}
+                    to patch name, system prompt, tools, or metadata. Provide the target
+                    <code className="font-mono text-[11px] text-sky-200">agentId</code> plus a
+                    partial
+                    <code className="font-mono text-[11px] text-sky-200">updates</code> object.
+                  </p>
+                  <CopyableCodeSnippet code={updateAgentCurl} language="bash" />
+                  <p>
+                    Read the latest config at any time via{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      GET {agentApiBaseUrl}/agents/&lt;agentId&gt;
+                    </code>
+                    .
+                  </p>
+                </section>
+              </>
+            )}
+            {docsTab === 'remote' && (
+              <>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Remote MCP endpoints</h3>
+                  <p>
+                    The <strong>Connectors</strong> tab on the root agent exposes two pills:
+                    <code className="mx-1 rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
+                      MCP HTTP
+                    </code>{' '}
+                    provides a Cloudflare-proxied HTTPS endpoint for Claude, ChatGPT, Cursor, etc.,
+                    while
+                    <code className="mx-1 rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
+                      MCP StdIO
+                    </code>{' '}
+                    streams the exact same toolset locally via the standalone stdio server. Keep
+                    running
+                    <code className="mx-1 font-mono text-[11px] text-sky-200">
+                      scripts/install-provider-modules.js
+                    </code>{' '}
+                    so the CLI providers in
+                    <code className="mx-1 font-mono text-[11px] text-sky-200">
+                      ~/.aglit-ai/provider-modules
+                    </code>{' '}
+                    stay in sync with the packaged stdio bridge.
+                  </p>
+                </section>
+                <p className="text-xs text-slate-400">
+                  When automating chat creation, pass a{' '}
+                  <code className="font-mono text-[11px] text-sky-200">context</code> string to
+                  <code className="mx-1 font-mono text-[11px] text-sky-200">
+                    p1_system_create_chat
+                  </code>{' '}
+                  so the provider receives hidden guidance (the session docs in the chat header show
+                  a verbatim payload).
+                </p>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">
+                    Publishing & Anywhere Access
+                  </h3>
+                  <p>
+                    The <strong>Publishing</strong> tab issues signed Anywhere Access domains and
+                    remote chat links. Toggle{' '}
+                    <code className="font-mono text-[11px]">Require API key</code> to gate shared
+                    chats and generate scoped keys for remote automations. You can also publish
+                    local bundles for Sharing (ZIP download) flows.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenRootAgentTab('connectors')}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    >
+                      Open Root Agent → Connectors
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenRootAgentTab('publishing')}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    >
+                      Open Root Agent → Publishing
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Tip: keep the root agent selected when wiring up remote MCP so the aggregator
+                    merges your full toolset before exposing it over HTTP/StdIO.
+                  </p>
+                </section>
+              </>
+            )}
+            {docsTab === 'delete-agent' && (
+              <>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Delete an agent</h3>
+                  <p>
+                    Deletion goes through the standard REST router. Make sure the agent is not the
+                    root/system default before sending the request.
+                  </p>
+                  <CopyableCodeSnippet code={deleteAgentCurl} language="bash" />
+                  <p>
+                    The endpoint returns{' '}
+                    <code className="font-mono text-[11px]">204 No Content</code> on success. If the
+                    agent is still published or marked default you’ll receive a 400/403 with the
+                    reason.
+                  </p>
+                </section>
+              </>
+            )}
+          </div>
+        </Dialog>
       )}
 
       {/* Import Agent Dialog */}

@@ -9,6 +9,7 @@ import type {
 } from '@aglit-ai/types';
 import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
 import {
+  BookOpen,
   Container as ContainerIcon,
   Copy,
   History,
@@ -16,9 +17,11 @@ import {
   RotateCcw,
   Settings,
   Shield,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 
+import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
@@ -28,9 +31,9 @@ import {
   DetailView,
   FilterPill,
   type FooterAction,
-  ListSidebar,
+  SearchList,
+  SearchListLayout,
   TabConfig,
-  TwoPaneLayout,
 } from '../../components/layouts';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { type TerminalSessionDescriptor } from '../../components/terminal/InteractiveTerminal';
@@ -321,6 +324,121 @@ export function ContainersPage() {
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
+  const [showContainerDocs, setShowContainerDocs] = useState(false);
+  const [containerDocsTab, setContainerDocsTab] = useState<
+    'overview' | 'create' | 'update' | 'inspect'
+  >('overview');
+  const serverPortHint = useMemo(() => {
+    if (typeof window !== 'undefined' && typeof (window as any) === 'object') {
+      const fromWindow = (window as any).AGLIT_SERVER_PORT;
+      if (typeof fromWindow === 'string' && fromWindow.trim().length > 0) {
+        return fromWindow.trim();
+      }
+      if (typeof fromWindow === 'number') {
+        return String(fromWindow);
+      }
+    }
+    if (typeof process !== 'undefined' && process?.env) {
+      const envPort =
+        (typeof process.env.SERVER_PORT === 'string' && process.env.SERVER_PORT.trim()) ||
+        (typeof process.env.PORT === 'string' && process.env.PORT.trim());
+      if (envPort) {
+        return envPort;
+      }
+    }
+    return '49117';
+  }, []);
+  const containerApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
+  const containerDocTabs = useMemo<Array<{ id: typeof containerDocsTab; label: string }>>(
+    () => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'create', label: 'Create Profile' },
+      { id: 'update', label: 'Update Profile' },
+      { id: 'inspect', label: 'Manage Profile' },
+    ],
+    []
+  );
+  const createContainerCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${containerApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        "  -H 'Content-Type: application/json' \\",
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "create-container-profile",',
+        '    "params": {',
+        '      "name": "p1_container_builder_create_container_profile",',
+        '      "arguments": {',
+        '        "name": "Docs demo container",',
+        '        "description": "Locked-down terminal for documentation workflows.",',
+        '        "securitySettings": {',
+        '          "allowedCommands": ["git", "npm", "pnpm", "ls", "cat"],',
+        '          "allowedReadDirectories": ["${workspace}", "${session}"],',
+        '          "allowedWriteDirectories": ["${session}"],',
+        '          "workingDirectory": "${workspace}",',
+        '          "environmentVariables": { "NODE_ENV": "development" }',
+        '        }',
+        '      }',
+        '    },',
+        '    "context": {',
+        '      "agentId": "root-agent",',
+        '      "sessionId": "container-docs-session"',
+        '    },',
+        '    "_meta": { "sessionId": "container-docs-session" }',
+        "  }'",
+      ].join('\n'),
+    [containerApiBaseUrl]
+  );
+  const updateContainerCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${containerApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        "  -H 'Content-Type: application/json' \\",
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "update-container-profile",',
+        '    "params": {',
+        '      "name": "p1_container_builder_update_container_profile",',
+        '      "arguments": {',
+        '        "profileId": "container-profile-id",',
+        '        "description": "Allow package upgrades during build.",',
+        '        "securitySettings": {',
+        '          "allowedCommands": ["git", "pnpm", "npm", "ls", "cat", "curl"],',
+        '          "timeoutSeconds": 180,',
+        '          "workingDirectory": "${workspace}"',
+        '        }',
+        '      }',
+        '    },',
+        '    "context": {',
+        '      "agentId": "root-agent",',
+        '      "sessionId": "container-docs-session"',
+        '    },',
+        '    "_meta": { "sessionId": "container-docs-session" }',
+        "  }'",
+      ].join('\n'),
+    [containerApiBaseUrl]
+  );
+  const inspectContainerCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${containerApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        "  -H 'Content-Type: application/json' \\",
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "inspect-container-profile",',
+        '    "params": {',
+        '      "name": "p1_container_builder_get_container_profile",',
+        '      "arguments": { "profileId": "container-profile-id" }',
+        '    },',
+        '    "context": {',
+        '      "agentId": "root-agent",',
+        '      "sessionId": "container-docs-session"',
+        '    },',
+        '    "_meta": { "sessionId": "container-docs-session" }',
+        "  }'",
+      ].join('\n'),
+    [containerApiBaseUrl]
+  );
 
   const creationSteps = useMemo<Step[]>(
     () => [
@@ -364,6 +482,12 @@ export function ContainersPage() {
     },
     []
   );
+  const handleOpenContainerDocs = useCallback(() => {
+    setShowContainerDocs(true);
+  }, []);
+  const handleCloseContainerDocs = useCallback(() => {
+    setShowContainerDocs(false);
+  }, []);
 
   const closeCreationFlow = useCallback(() => {
     setIsCreationFlowOpen(false);
@@ -1774,16 +1898,26 @@ export function ContainersPage() {
   return (
     <>
       <div className="flex h-full flex-col gap-4">
-        <TwoPaneLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
-          <ListSidebar
+        <SearchListLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
+          <SearchList
             headerActions={
-              <button
-                onClick={() => setShowSettingsModal(true)}
-                className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                title="Container Settings"
-              >
-                <Settings size={16} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenContainerDocs}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+                >
+                  <BookOpen size={14} />
+                  Documentation
+                </button>
+                <button
+                  onClick={() => setShowSettingsModal(true)}
+                  className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                  title="Container Settings"
+                >
+                  <Settings size={16} />
+                </button>
+              </div>
             }
             sections={profileSections}
             selectedId={selectedProfileId}
@@ -1833,7 +1967,144 @@ export function ContainersPage() {
             afterPanel={vmExecutionHint}
             onBack={() => setSelectedProfileId(null)}
           />
-        </TwoPaneLayout>
+        </SearchListLayout>
+
+        {showContainerDocs && (
+          <Dialog
+            isOpen={showContainerDocs}
+            onClose={handleCloseContainerDocs}
+            maxWidth="3xl"
+            headerContent={
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center gap-3">
+                  <Sparkles className="h-5 w-5 text-cyan-300" />
+                  <div>
+                    <h2 className="text-xl font-semibold text-white">
+                      Container profiles reference
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Build and maintain sandbox templates via the Tools API.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
+                  {containerDocTabs.map(tab => {
+                    const isActive = containerDocsTab === tab.id;
+                    const tabId = `container-doc-tab-${tab.id}`;
+                    const panelId = `container-doc-panel-${tab.id}`;
+                    return (
+                      <button
+                        key={tab.id}
+                        id={tabId}
+                        role="tab"
+                        aria-controls={panelId}
+                        aria-selected={isActive}
+                        type="button"
+                        onClick={() => setContainerDocsTab(tab.id)}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                          isActive
+                            ? 'bg-sky-500/20 text-sky-100'
+                            : 'bg-slate-900/60 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            }
+          >
+            <div className="space-y-6 text-slate-200" role="tabpanel">
+              {containerDocsTab === 'overview' && (
+                <section id="container-doc-panel-overview" className="space-y-3">
+                  <h3 className="text-base font-semibold text-sky-200">How the page works</h3>
+                  <p>
+                    The <strong>Container</strong> page inventories every Podman/Docker sandbox that
+                    tools and agents can borrow. Each profile captures metadata, filesystem
+                    boundaries, and allowed commands so automation always launches with the correct
+                    guardrails.
+                  </p>
+                  <p>
+                    Internally these flows run through the root agent&rsquo;s builder toolkit. Keep
+                    <code className="mx-1 rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
+                      SERVER_PORT
+                    </code>{' '}
+                    (or <code className="font-mono text-[11px] text-sky-200">PORT</code>) set before
+                    starting the desktop app so cURL snippets hit the same Express instance that the
+                    UI uses.
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Tip: pair every API call with a descriptive{' '}
+                    <code className="font-mono text-[11px] text-sky-200">sessionId</code> so logs in
+                    <code className="mx-1 font-mono text-[11px] text-sky-200">
+                      ~/Library/Logs/@aglit-ai/desktop-app/main.log
+                    </code>{' '}
+                    group cleanly when auditing remote changes.
+                  </p>
+                </section>
+              )}
+              {containerDocsTab === 'create' && (
+                <section id="container-doc-panel-create" className="space-y-3">
+                  <h3 className="text-base font-semibold text-sky-200">Create a profile</h3>
+                  <p>
+                    Call{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      p1_container_builder_create_container_profile
+                    </code>{' '}
+                    through the Tools API to bootstrap a sandbox with an allow-list of commands and
+                    directories. The builder automatically persists the record in the same store
+                    that feeds this page.
+                  </p>
+                  <CopyableCodeSnippet code={createContainerCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    The response echoes the serialized profile, including timestamps and the ID you
+                    can store in CI.
+                  </p>
+                </section>
+              )}
+              {containerDocsTab === 'update' && (
+                <section id="container-doc-panel-update" className="space-y-3">
+                  <h3 className="text-base font-semibold text-sky-200">Update guardrails</h3>
+                  <p>
+                    When policies evolve, call{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      p1_container_builder_update_container_profile
+                    </code>{' '}
+                    with the <code className="font-mono text-[11px] text-sky-200">profileId</code>{' '}
+                    and the fields to merge. Only the provided properties change.
+                  </p>
+                  <CopyableCodeSnippet code={updateContainerCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    Leave omitted fields out of the payload to keep previously saved values.
+                  </p>
+                </section>
+              )}
+              {containerDocsTab === 'inspect' && (
+                <section id="container-doc-panel-inspect" className="space-y-3">
+                  <h3 className="text-base font-semibold text-sky-200">Manage &amp; audit</h3>
+                  <p>
+                    Use{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      p1_container_builder_get_container_profile
+                    </code>{' '}
+                    to fetch the latest JSON for diffing or exporting to another tenant. Pair this
+                    with{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      GET /terminal-profiles
+                    </code>{' '}
+                    if you also need a full catalog.
+                  </p>
+                  <CopyableCodeSnippet code={inspectContainerCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    The Tool response mirrors what the UI shows inside the Security tab, making it
+                    safe to wire into policy checks or code reviews.
+                  </p>
+                </section>
+              )}
+            </div>
+          </Dialog>
+        )}
 
         {showEnhanceSessionDialog && selectedProfile && (
           <SessionDialog

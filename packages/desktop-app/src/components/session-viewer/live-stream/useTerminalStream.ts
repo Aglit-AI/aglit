@@ -10,7 +10,7 @@ import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
 
 type TerminalStreamStatus = 'running' | 'ended' | 'error';
 
-interface UseTerminalStreamParams {
+export interface UseTerminalStreamParams {
   sessionId: string;
   streamId: string;
   title?: string | null;
@@ -19,6 +19,7 @@ interface UseTerminalStreamParams {
   initialContent?: string;
   enabled?: boolean;
   agentId?: string | null;
+  skipStoreUpdate?: boolean;
 }
 
 interface UseTerminalStreamResult {
@@ -184,6 +185,7 @@ export function useTerminalStream({
   initialContent,
   enabled = true,
   agentId,
+  skipStoreUpdate = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   const apiClient = api;
   const normalizedStreamId = useMemo(() => normalizeTerminalStreamId(streamId), [streamId]);
@@ -565,8 +567,10 @@ export function useTerminalStream({
     setLastChunk(nextChunk);
     setLastChunkRevision(chunkSnapshot?.revision ?? Date.now());
 
-    const clearChunks = useSessionStreamingStore.getState().clearTerminalChunks;
-    clearChunks(sessionId, streamId);
+    if (!skipStoreUpdate) {
+      const clearChunks = useSessionStreamingStore.getState().clearTerminalChunks;
+      clearChunks(sessionId, streamId);
+    }
   }, [
     chunkSnapshot?.chunk,
     chunkSnapshot?.revision,

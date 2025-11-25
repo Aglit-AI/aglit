@@ -23,7 +23,7 @@ const loadMonorepoEnv = (mode: string): Record<string, string> => {
   return parsed;
 };
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(async ({ mode }) => {
   // Load env file based on mode
   const monorepoEnv = loadMonorepoEnv(mode);
   const baseEnv = loadEnv(mode, process.cwd(), '');
@@ -44,7 +44,20 @@ export default defineConfig(({ mode }) => {
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
     plugins: [
       react(),
-      // ESLint disabled during dev for faster HMR - run separately with pnpm run lint
+      // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
+      // Production builds should run tsc separately for type checking
+      ...(mode === 'development'
+        ? [
+            // Dynamic import to avoid ESM/CJS issues in prod build
+            (await import('vite-plugin-checker')).default({
+              typescript: true,
+              overlay: {
+                initialIsOpen: false,
+                badgeStyle: 'background-color: #ef4444; color: white;',
+              },
+            }),
+          ]
+        : []),
     ],
     // Define environment variables that will be injected into the frontend
     define: {

@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "McpToolConfig",
+  "description": "Metadata describing MCP-exposed tools.",
+  "allOf": [
+    { "$ref": "./tool-config.schema.json" },
+    {
+      "properties": {
+        "type": {
+          "enum": ["script", "actions"],
+          "description": "MCP tools may proxy either scripts or actions."
+        }
+      }
+    }
+  ]
+}

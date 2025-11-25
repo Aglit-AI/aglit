@@ -34,9 +34,9 @@ import {
   DetailView,
   type FilterPill,
   type FooterAction,
-  ListSidebar,
+  SearchList,
+  SearchListLayout,
   type TabConfig,
-  TwoPaneLayout,
 } from '../../components/layouts';
 import {
   useCreateTask,
@@ -1566,8 +1566,8 @@ export function TasksPage() {
 
   return (
     <div className="h-full">
-      <TwoPaneLayout selectedId={selectedTaskId} onBack={() => setSelectedTaskId(null)}>
-        <ListSidebar
+      <SearchListLayout selectedId={selectedTaskId} onBack={() => setSelectedTaskId(null)}>
+        <SearchList
           items={filteredTaskItems}
           selectedId={selectedTaskId}
           onSelect={setSelectedTaskId}
@@ -1611,7 +1611,7 @@ export function TasksPage() {
           footerRightActions={footerRightActions}
           onBack={() => setSelectedTaskId(null)}
         />
-      </TwoPaneLayout>
+      </SearchListLayout>
 
       <ConfirmDialog
         isOpen={isTestDialogOpen}

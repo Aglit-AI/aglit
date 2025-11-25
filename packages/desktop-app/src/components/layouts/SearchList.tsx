@@ -4,12 +4,12 @@ import { Plus, Search, X } from 'lucide-react';
 
 import { ListCard } from '../ListCard';
 import { FilterPills } from './FilterPills';
-import { BaseListItem, ListSidebarProps } from './types';
+import { BaseListItem, SearchListProps } from './types';
 
 /**
  * List sidebar - matches HomePage design with black background and sky blue accents
  */
-export function ListSidebar<T extends BaseListItem>({
+export function SearchList<T extends BaseListItem>({
   items = [],
   sections,
   selectedId,
@@ -32,7 +32,7 @@ export function ListSidebar<T extends BaseListItem>({
   noResultsTitle = 'No results found',
   noResultsDescription = 'Try a different search term',
   footerActions = [],
-}: ListSidebarProps<T>) {
+}: SearchListProps<T>) {
   const [isFocused, setIsFocused] = React.useState(false);
 
   const sectionData = React.useMemo(() => {
@@ -194,7 +194,7 @@ export function ListSidebar<T extends BaseListItem>({
                       if (!item) return null;
                       const isSelected = selectedId === item.id;
                       return (
-                        <div key={item.id ?? `item-${index}`}>
+                        <div key={item.id ?? `item-${index}`} className="h-full">
                           {itemRenderer(item, isSelected, () => onSelect(item.id))}
                         </div>
                       );
@@ -210,7 +210,7 @@ export function ListSidebar<T extends BaseListItem>({
               if (!item) return null;
               const isSelected = selectedId === item.id;
               return (
-                <div key={item.id ?? `item-${index}`}>
+                <div key={item.id ?? `item-${index}`} className="h-full">
                   {itemRenderer(item, isSelected, () => onSelect(item.id))}
                 </div>
               );

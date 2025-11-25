@@ -8,9 +8,9 @@ import {
   BaseListItem,
   DetailView,
   FilterPill,
-  ListSidebar,
+  SearchList,
+  SearchListLayout,
   TabConfig,
-  TwoPaneLayout,
 } from '../../components/layouts';
 import api from '../../hooks/api';
 import { ActionsTab } from './components/tabs/ActionsTab';
@@ -407,8 +407,8 @@ export function VMPage() {
 
   return (
     <div className="h-full">
-      <TwoPaneLayout selectedId={selectedVMId} onBack={() => setSelectedVMId(null)}>
-        <ListSidebar
+      <SearchListLayout selectedId={selectedVMId} onBack={() => setSelectedVMId(null)}>
+        <SearchList
           items={filteredVMs}
           selectedId={selectedVMId}
           onSelect={setSelectedVMId}
@@ -438,7 +438,7 @@ export function VMPage() {
           emptyStateDescription="Choose a VM or template from the list"
           onBack={() => setSelectedVMId(null)}
         />
-      </TwoPaneLayout>
+      </SearchListLayout>
     </div>
   );
 }
