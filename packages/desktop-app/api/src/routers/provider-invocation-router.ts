@@ -28,7 +28,6 @@ import {
   removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback,
-  type ActiveSessionsChangeReason,
 } from '../services/session/session-orchestrator-service';
 import { SessionQueueService } from '../services/session/session-queue-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -175,9 +174,7 @@ export function createProviderInvocationRouter(
       systemSettingsService,
     });
   // Active sessions stream subscribers
-  const activeSessionsStreamSubscribers = new Set<
-    (sessions: any[], reason: ActiveSessionsChangeReason) => void
-  >();
+  const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();
 
   const resolveAgentIdForSession = (
     sessionId: string,
@@ -227,14 +224,14 @@ export function createProviderInvocationRouter(
   };
 
   // Helper to broadcast active sessions to all subscribers
-  const broadcastActiveSessions = (reason: ActiveSessionsChangeReason = 'session-refresh') => {
+  const broadcastActiveSessions = () => {
     const sessions = getActiveProviderInvocations();
     verboseLog(
       `📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers, ${sessions.length} sessions`
     );
     for (const subscriber of activeSessionsStreamSubscribers) {
       try {
-        subscriber(sessions, reason);
+        subscriber(sessions);
       } catch (error) {
         console.warn('⚠️ [ActiveSessionsStream] Failed to send to subscriber:', error);
       }
@@ -329,44 +326,22 @@ export function createProviderInvocationRouter(
           verboseLog(`🔍 [ActiveSessionsStream] Filtering sessions for agent: ${filterAgentId}`);
         }
 
-        // Helper to safely write to the response with error handling
-        const safeWrite = (data: string): boolean => {
-          if (res.writableEnded || !req.socket?.writable) {
-            return false;
-          }
-          try {
-            res.write(data);
-            return true;
-          } catch (error) {
-            console.error('❌ [ActiveSessionsStream] Write failed:', error);
-            return false;
-          }
-        };
-
         // Send initial list of active sessions (filtered by agent if provided)
         let initialSessions = getActiveProviderInvocations();
         if (filterAgentId) {
           initialSessions = initialSessions.filter(s => s.agentId === filterAgentId);
         }
-        safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
 
         // Create subscriber for updates (also filtered)
-        const subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
-          if (!res.writableEnded && req.socket?.writable) {
+        const subscriber = (sessions: any[]) => {
+          if (!res.writableEnded) {
             const filteredSessions = filterAgentId
               ? sessions.filter(s => s.agentId === filterAgentId)
               : sessions;
-            safeWrite(
+            res.write(
               `data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`
             );
-            if (changeReason !== 'session-refresh') {
-              safeWrite(
-                `data: ${JSON.stringify({
-                  type: 'history_refresh',
-                  reason: changeReason,
-                })}\n\n`
-              );
-            }
           }
         };
 
@@ -375,16 +350,16 @@ export function createProviderInvocationRouter(
         // Keep-alive mechanism to prevent Cloudflare 100-second timeout
         // Send SSE comment every 30 seconds to keep connection alive
         const keepAliveInterval = setInterval(() => {
-          if (!res.writableEnded && req.socket?.writable) {
-            if (!safeWrite(': keep-alive\n\n')) {
-              clearInterval(keepAliveInterval);
-              activeSessionsStreamSubscribers.delete(subscriber);
-            } else {
+          if (!res.writableEnded) {
+            try {
+              res.write(': keep-alive\n\n');
               verboseLog('💓 [ActiveSessionsStream] Sent keep-alive');
+            } catch (error) {
+              console.error('❌ [ActiveSessionsStream] Keep-alive write failed:', error);
+              clearInterval(keepAliveInterval);
             }
           } else {
             clearInterval(keepAliveInterval);
-            activeSessionsStreamSubscribers.delete(subscriber);
           }
         }, 30000); // 30 seconds
 
@@ -403,23 +378,9 @@ export function createProviderInvocationRouter(
       handler: async (req: Request, res: Response) => {
         const { sessionId } = req.params;
 
-        // Helper to safely write to the response with error handling
-        const safeWrite = (data: string): boolean => {
-          if (res.writableEnded || !req.socket?.writable) {
-            return false;
-          }
-          try {
-            res.write(data);
-            return true;
-          } catch (error) {
-            console.error(`❌ [SessionEventsStream] Write failed for session ${sessionId}:`, error);
-            return false;
-          }
-        };
-
         if (!sessionId) {
           // SSE headers are already set by BaseRouter, so use SSE format for errors
-          safeWrite(
+          res.write(
             `data: ${JSON.stringify({ type: 'error', error: 'Session ID is required' })}\n\n`
           );
           res.end();
@@ -432,7 +393,7 @@ export function createProviderInvocationRouter(
 
         if (!session) {
           // SSE headers are already set by BaseRouter, so use SSE format for errors
-          safeWrite(
+          res.write(
             `data: ${JSON.stringify({ type: 'error', error: `No active session found with ID: ${sessionId}` })}\n\n`
           );
           res.end();
@@ -445,38 +406,10 @@ export function createProviderInvocationRouter(
         );
         verboseLog(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
 
-        // Track consecutive write failures
-        let consecutiveWriteFailures = 0;
-        const MAX_CONSECUTIVE_FAILURES = 3;
-
-        // Create event writer with error handling
+        // Create event writer
         const writeEvent = (event: Record<string, unknown>) => {
-          if (res.writableEnded || !req.socket?.writable) {
-            return;
-          }
-          try {
-            const data = `data: ${JSON.stringify(event)}\n\n`;
-            const success = res.write(data);
-            if (success) {
-              consecutiveWriteFailures = 0;
-            } else {
-              // Backpressure - buffer is full but write succeeded
-              verboseLog(
-                `⚠️ [SessionEventsStream] Backpressure detected for session: ${sessionId}`
-              );
-            }
-          } catch (error) {
-            consecutiveWriteFailures++;
-            console.error(
-              `❌ [SessionEventsStream] Write failed (${consecutiveWriteFailures}/${MAX_CONSECUTIVE_FAILURES}) for session ${sessionId}:`,
-              error
-            );
-            if (consecutiveWriteFailures >= MAX_CONSECUTIVE_FAILURES) {
-              console.error(
-                `❌ [SessionEventsStream] Too many write failures, disconnecting session ${sessionId}`
-              );
-              handleDisconnect();
-            }
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
           }
         };
 
@@ -484,7 +417,7 @@ export function createProviderInvocationRouter(
         const subscribed = addSubscriber(session.streamId, writeEvent);
         if (!subscribed) {
           verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${session.streamId}`);
-          safeWrite(
+          res.write(
             `data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to session events' })}\n\n`
           );
           res.end();
@@ -549,61 +482,61 @@ export function createProviderInvocationRouter(
         const agentIdParam =
           typeof req.query?.agentId === 'string' ? (req.query.agentId as string).trim() : undefined;
 
-        const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
+    const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
 
-        // Finalize BEFORE killing to ensure backlog/frames are captured while sessions are still active
-        try {
-          await liveStreamControllerService.finalizeSessionBeforeCancel({
-            sessionId,
-            agentId: resolvedAgentId ?? undefined,
-            browserService,
-            desktopService,
-            desktopCapturerService,
-            terminalService,
-            storageManager,
-          });
-        } catch (error) {
+    // Finalize BEFORE killing to ensure backlog/frames are captured while sessions are still active
+    try {
+      await liveStreamControllerService.finalizeSessionBeforeCancel({
+        sessionId,
+        agentId: resolvedAgentId ?? undefined,
+        browserService,
+        desktopService,
+        desktopCapturerService,
+        terminalService,
+        storageManager,
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} before cancel:`,
+        error
+      );
+    }
+
+    const killed = killProcessBySessionId(sessionId, 'SIGTERM');
+    const cancelledTools = agentManagementService.cancelActiveToolExecutions(
+      sessionId,
+      'Tool execution cancelled due to session stop'
+    );
+    if (cancelledTools > 0) {
+      console.log(
+        `🛑 [ProviderInvocationRouter] Cancelled ${cancelledTools} active tool execution(s) for session ${sessionId}`
+      );
+    }
+
+    const waitForExitPromise = (async () => {
+      try {
+        const finished = await waitForSessionCompletion(sessionId, 10000);
+        if (!finished) {
           console.warn(
-            `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} before cancel:`,
-            error
+            `⚠️ [ProviderInvocationRouter] Session ${sessionId} still active after SIGTERM; forcing SIGKILL`
           );
+          killProcessBySessionId(sessionId, 'SIGKILL');
+          await waitForSessionCompletion(sessionId, 2000);
         }
-
-        const killed = killProcessBySessionId(sessionId, 'SIGTERM');
-        const cancelledTools = agentManagementService.cancelActiveToolExecutions(
-          sessionId,
-          'Tool execution cancelled due to session stop'
+      } catch (waitError) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed while waiting for session ${sessionId} to exit:`,
+          waitError
         );
-        if (cancelledTools > 0) {
-          console.log(
-            `🛑 [ProviderInvocationRouter] Cancelled ${cancelledTools} active tool execution(s) for session ${sessionId}`
-          );
-        }
+      }
+    })();
 
-        const waitForExitPromise = (async () => {
-          try {
-            const finished = await waitForSessionCompletion(sessionId, 10000);
-            if (!finished) {
-              console.warn(
-                `⚠️ [ProviderInvocationRouter] Session ${sessionId} still active after SIGTERM; forcing SIGKILL`
-              );
-              killProcessBySessionId(sessionId, 'SIGKILL');
-              await waitForSessionCompletion(sessionId, 2000);
-            }
-          } catch (waitError) {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Failed while waiting for session ${sessionId} to exit:`,
-              waitError
-            );
-          }
-        })();
+    res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
 
-        res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
-
-        setImmediate(async () => {
-          await waitForExitPromise;
-          const stopTimestamp = Date.now();
-          const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
+    setImmediate(async () => {
+      await waitForExitPromise;
+      const stopTimestamp = Date.now();
+      const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
 
           if (resolvedStopAgentId) {
             const stopEvent: LiveStreamEvent = {
@@ -632,19 +565,19 @@ export function createProviderInvocationRouter(
             sessionId,
           });
 
-          try {
-            removePersistedInvocationsForSession(sessionId);
-            console.log(
-              `✅ [ProviderInvocationRouter] Session ${sessionId} stopped and finalized for replay`
-            );
-          } catch (cleanupError) {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Failed to remove invocation state for ${sessionId}:`,
-              cleanupError
-            );
-          }
-        });
-      },
+      try {
+        removePersistedInvocationsForSession(sessionId);
+        console.log(
+          `✅ [ProviderInvocationRouter] Session ${sessionId} stopped and finalized for replay`
+        );
+      } catch (cleanupError) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed to remove invocation state for ${sessionId}:`,
+          cleanupError
+        );
+      }
+    });
+  },
     },
   ]);
 

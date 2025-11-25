@@ -15,14 +15,14 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
 
   const toggleGroup = (
-    <div className="flex rounded-lg bg-neutral-200/60 dark:bg-neutral-700/60 p-1">
+    <div className="flex rounded-lg bg-slate-800 p-1">
       <button
         type="button"
         onClick={() => setViewMode('visual')}
         className={`px-3 py-1.5 text-xs font-medium transition-colors rounded-md ${
           viewMode === 'visual'
-            ? 'bg-white shadow-sm text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100'
-            : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-300 dark:hover:bg-neutral-600'
+            ? 'bg-slate-700 shadow-sm text-slate-100'
+            : 'text-slate-400 hover:bg-slate-700/50 hover:text-slate-200'
         }`}
       >
         Visual
@@ -32,8 +32,8 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
         onClick={() => setViewMode('json')}
         className={`px-3 py-1.5 text-xs font-medium transition-colors rounded-md ${
           viewMode === 'json'
-            ? 'bg-white shadow-sm text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100'
-            : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-300 dark:hover:bg-neutral-600'
+            ? 'bg-slate-700 shadow-sm text-slate-100'
+            : 'text-slate-400 hover:bg-slate-700/50 hover:text-slate-200'
         }`}
       >
         JSON

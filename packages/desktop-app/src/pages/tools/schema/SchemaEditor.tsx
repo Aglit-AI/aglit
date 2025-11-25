@@ -288,23 +288,23 @@ export function SchemaEditor({
           <div className="flex items-center justify-between">
             <div>
               {headerTitle ? (
-                <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                <h3 className="text-lg font-semibold text-slate-100 mb-2">
                   {headerTitle}
                 </h3>
               ) : null}
               {description && (
-                <p className="text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
+                <p className="text-sm text-slate-400">{description}</p>
               )}
             </div>
 
             {/* View Mode Toggle */}
-            <div className="flex rounded-lg bg-neutral-100 dark:bg-neutral-700 p-1">
+            <div className="flex rounded-lg bg-slate-800 p-1">
               <button
                 onClick={() => handleViewModeChange('visual')}
                 className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors ${
                   effectiveViewMode === 'visual'
-                    ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
+                    ? 'bg-slate-700 text-slate-100 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <Eye size={16} />
@@ -314,8 +314,8 @@ export function SchemaEditor({
                 onClick={() => handleViewModeChange('json')}
                 className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors ${
                   effectiveViewMode === 'json'
-                    ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
+                    ? 'bg-slate-700 text-slate-100 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <Code size={16} />
@@ -328,19 +328,19 @@ export function SchemaEditor({
         {!showHeader && (headerTitle || description) && (
           <div className="flex flex-col gap-1">
             {headerTitle ? (
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              <h3 className="text-lg font-semibold text-slate-100">
                 {headerTitle}
               </h3>
             ) : null}
             {description && (
-              <p className="text-sm text-neutral-600 dark:text-neutral-400">{description}</p>
+              <p className="text-sm text-slate-400">{description}</p>
             )}
           </div>
         )}
 
         {/* Validation Error */}
         {validationError && (
-          <div className="flex items-center gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400">
+          <div className="flex items-center gap-2 p-3 bg-red-900/20 border border-red-800 rounded-lg text-red-400">
             <AlertCircle size={16} />
             <span className="text-sm">{validationError}</span>
           </div>
@@ -363,9 +363,9 @@ export function SchemaEditor({
                 ))}
               </div>
             ) : (
-              <div className="text-center py-12 border-2 border-dashed border-neutral-300 dark:border-neutral-600 rounded-lg">
-                <div className="text-neutral-500 dark:text-neutral-400 mb-2">No fields defined</div>
-                <div className="text-sm text-neutral-400 dark:text-neutral-500 mb-4">
+              <div className="text-center py-12 border-2 border-dashed border-slate-700 rounded-lg">
+                <div className="text-slate-400 mb-2">No fields defined</div>
+                <div className="text-sm text-slate-500 mb-4">
                   Add fields to define the schema structure
                 </div>
               </div>
@@ -375,7 +375,7 @@ export function SchemaEditor({
             {!readOnly && (
               <button
                 onClick={addField}
-                className="flex items-center gap-2 px-4 py-2 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/20 border-2 border-dashed border-sky-300 dark:border-sky-700 rounded-lg transition-colors w-full justify-center"
+                className="flex items-center gap-2 px-4 py-2 text-sky-400 hover:bg-sky-900/20 border-2 border-dashed border-sky-700 rounded-lg transition-colors w-full justify-center"
               >
                 <Plus size={16} />
                 Add Field
@@ -385,11 +385,11 @@ export function SchemaEditor({
         ) : (
           <div className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              <label className="block text-sm font-medium text-slate-300 mb-2">
                 JSON Schema
               </label>
               <textarea
-                className="w-full px-3 py-3 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono resize-none disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full px-3 py-3 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-slate-100 placeholder-slate-500 bg-slate-900 font-mono resize-none disabled:opacity-50 disabled:cursor-not-allowed"
                 rows={20}
                 value={jsonInput}
                 onChange={e => handleJsonChange(e.target.value)}
@@ -398,16 +398,16 @@ export function SchemaEditor({
               />
             </div>
 
-            <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-              <h5 className="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">
+            <div className="bg-blue-900/20 border border-blue-800 rounded-lg p-4">
+              <h5 className="text-sm font-medium text-blue-200 mb-2">
                 JSON Schema Format
               </h5>
-              <p className="text-sm text-blue-700 dark:text-blue-300">
+              <p className="text-sm text-blue-300">
                 Use standard JSON Schema format. The schema should have{' '}
-                <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">type: "object"</code>,
-                <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">properties</code>, and
+                <code className="bg-blue-800 px-1 rounded">type: "object"</code>,
+                <code className="bg-blue-800 px-1 rounded">properties</code>, and
                 optionally{' '}
-                <code className="bg-blue-200 dark:bg-blue-800 px-1 rounded">required</code> arrays.
+                <code className="bg-blue-800 px-1 rounded">required</code> arrays.
               </p>
             </div>
           </div>

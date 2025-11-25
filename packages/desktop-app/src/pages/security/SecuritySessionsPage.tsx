@@ -256,11 +256,12 @@ export function SecuritySessionsPage() {
     const items = buildSessionItems(summary.sessions ?? []);
     setSessions(items);
     setPendingChallenges(summary.challenges ?? []);
+    // Only clear selection if currently selected session no longer exists
     setSelectedSessionId(prev => {
       if (prev && items.some(item => item.id === prev)) {
         return prev;
       }
-      return items[0]?.id ?? null;
+      return null;
     });
   }, []);
 

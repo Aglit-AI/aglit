@@ -88,7 +88,7 @@ const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
-const AGENTS_PER_PAGE = 1;
+const DEFAULT_AGENTS_PER_PAGE = 1;
 
 // Function to detect if we're on a tablet
 const isTablet = () => {
@@ -1749,8 +1749,8 @@ true;
       return [] as AgentSummary[][];
     }
     const pages: AgentSummary[][] = [];
-    for (let i = 0; i < agents.length; i += AGENTS_PER_PAGE) {
-      pages.push(agents.slice(i, i + AGENTS_PER_PAGE));
+    for (let i = 0; i < agents.length; i += DEFAULT_AGENTS_PER_PAGE) {
+      pages.push(agents.slice(i, i + DEFAULT_AGENTS_PER_PAGE));
     }
     return pages;
   }, [agents]);
@@ -2018,18 +2018,29 @@ true;
     // Use width-based detection for more reliable tablet sizing
     // iPads typically have 768px+ width
     if (windowWidth >= 768) {
-      return 620; // Large tablet
+      return windowWidth - 80; // Large tablet - use most of screen width
     } else if (windowWidth >= 600) {
-      return 540; // Small tablet / large phone
+      return windowWidth - 60; // Small tablet / large phone
     }
     return 400; // Phone
   }, [windowWidth]);
 
+  const agentCardWidth = useMemo(() => {
+    if (windowWidth >= 768) {
+      // Large tablet - sized so 2-3 cards visible
+      return Math.floor((sectionMaxWidth - 32) / 2.5);
+    } else if (windowWidth >= 600) {
+      // Small tablet
+      return Math.floor((sectionMaxWidth - 24) / 2.2);
+    }
+    // Phone - single card, constrained width
+    return Math.min(Math.max(windowWidth - 72, 280), 520);
+  }, [windowWidth, sectionMaxWidth]);
+
   const agentPageWidth = useMemo(() => {
-    const isTabletDevice = isTablet();
-    const maxWidth = isTabletDevice ? 600 : 520; // Wider cards on tablets
-    return Math.min(Math.max(windowWidth - 40, 320), maxWidth);
-  }, [windowWidth]);
+    // Page width = card width + gap for smooth snapping
+    return agentCardWidth + 16;
+  }, [agentCardWidth]);
 
   const assistantPulseScale = useMemo(
     () =>
@@ -2845,10 +2856,7 @@ true;
                                   style={[
                                     styles.agentCard,
                                     {
-                                      width: Math.min(
-                                        Math.max(agentPageWidth - 32, 280),
-                                        isTablet() ? 650 : 520
-                                      ),
+                                      width: agentCardWidth,
                                     },
                                   ]}
                                 >
@@ -3735,23 +3743,24 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 14,
   },
+  agentsCarouselContainer: {
+    marginHorizontal: -4,
+  },
   agentWideCardWrapper: {
     flex: 1,
     justifyContent: 'center',
-    alignItems: 'stretch',
-    paddingHorizontal: 10,
+    alignItems: 'flex-start',
     paddingVertical: 8,
-    gap: 18,
   },
   agentsPager: {
     width: '100%',
   },
   agentsPagerContent: {
     paddingBottom: 12,
-    paddingHorizontal: 4,
+    paddingLeft: 4,
   },
   agentsPage: {
-    paddingHorizontal: 4,
+    paddingHorizontal: 0,
   },
   agentsPagination: {
     marginTop: 12,
