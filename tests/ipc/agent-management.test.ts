@@ -41,6 +41,11 @@ jest.mock('../../packages/desktop-app/api/src/services/tool/first-party-tools-pr
 }));
 
 import type { ToolId } from '@aglit-ai/types';
+import { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
+import { ToolApprovalService } from '../../packages/desktop-app/api/src/services/agent/tool-approval-service';
+import type { ProviderTool } from '../../packages/desktop-app/api/src/services/tool/tool-provider-types';
+import type { ToolsProviderService } from '../../packages/desktop-app/api/src/services/tool/tools-provider-service';
+import { InMemoryStorageManager } from './in-memory-storage-manager';
 import { createDesktopAppTestHarness } from './test-harness';
 jest.setTimeout(20000);
 
@@ -90,5 +95,49 @@ describe('Desktop IPC Harness - Agent Management', () => {
 
     const finalLookup = await harness.agentManagementService.getAgent(created.id);
     expect(finalLookup).toBeNull();
+  });
+
+  it('excludes custom tools when hydrating the root agent', async () => {
+    process.env.AGLIT_SKIP_DEFAULT_AGENT_VERSIONS = '1';
+
+    const storage = new InMemoryStorageManager();
+    const toolApprovalService = new ToolApprovalService(storage as unknown as any);
+
+    const providerTools: ProviderTool[] = [
+      {
+        id: 'p1_system_test',
+        name: 'p1_system_test',
+        providerType: 'p1',
+        providerId: 'p1',
+        providerName: 'system',
+        description: 'System tool for testing',
+      } as ProviderTool,
+      {
+        id: 'local_custom_tool',
+        name: 'local_custom_tool',
+        providerType: 'local',
+        providerId: 'local',
+        providerName: 'custom',
+        description: 'Custom tool that should be filtered',
+      } as ProviderTool,
+    ];
+
+    const toolsProviderStub: Partial<ToolsProviderService> = {
+      getAllProviderTools: jest.fn().mockResolvedValue(providerTools),
+    };
+
+    const agentManagementService = new AgentManagementService(
+      toolsProviderStub as ToolsProviderService,
+      storage as unknown as any,
+      toolApprovalService,
+      undefined,
+      undefined
+    );
+
+    await agentManagementService.initializeAsync();
+    const rootAgent = await agentManagementService.getAgent('root-agent');
+
+    expect(rootAgent).toBeDefined();
+    expect(rootAgent?.toolIds).toEqual(['p1_system_test']);
   });
 });

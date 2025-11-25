@@ -62,6 +62,7 @@ export function DetailPanel<T>({
   actions = [],
   loading = false,
   title,
+  titleIcon,
   subtitle,
   subtitleClassName,
   quickActions = [],
@@ -125,6 +126,7 @@ export function DetailPanel<T>({
       ) : (
         <DetailHeader
           title={resolvedTitle}
+          titleIcon={titleIcon}
           subtitle={subtitle}
           subtitleClassName={subtitleClassName}
           actions={actions}

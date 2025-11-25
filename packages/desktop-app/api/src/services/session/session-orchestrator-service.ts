@@ -1532,6 +1532,22 @@ export class SessionOrchestratorService {
       return;
     }
 
+    const desktopService = this.resolveOptionalService<DesktopService>(
+      'DesktopService',
+      DesktopService
+    );
+
+    if (desktopService) {
+      try {
+        await desktopService.stopAllStreamsForSession(agentId, sessionId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [SessionOrchestratorService] Failed to stop desktop streams for session ${sessionId}:`,
+          error
+        );
+      }
+    }
+
     try {
       await liveStreamController.finalizeSessionBeforeCancel({
         sessionId,
@@ -1540,10 +1556,7 @@ export class SessionOrchestratorService {
           'BrowserService',
           BrowserService
         ),
-        desktopService: this.resolveOptionalService<DesktopService>(
-          'DesktopService',
-          DesktopService
-        ),
+        desktopService,
         desktopCapturerService: this.resolveOptionalService<DesktopCapturerService>(
           'DesktopCapturerService',
           DesktopCapturerService

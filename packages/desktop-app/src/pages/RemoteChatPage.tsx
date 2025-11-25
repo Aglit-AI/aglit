@@ -418,6 +418,52 @@ export function RemoteChatPage() {
     deviceLabelRef.current = twoFactorDeviceLabel;
   }, [twoFactorDeviceLabel]);
 
+  const sessionApiConfig = useMemo(() => {
+    return {
+      buildInitSessionPath: () => '/sessions/init',
+      buildGetSessionPath: (
+        sessionIdParam: string | null | undefined,
+        targetAgentId: string | null
+      ) => {
+        const normalizedSessionId =
+          typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+            ? sessionIdParam.trim()
+            : null;
+        if (!normalizedSessionId) {
+          return null;
+        }
+
+        const publicChatMode =
+          typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+        const resolvedAgentId = targetAgentId ?? agentId ?? null;
+
+        if (publicChatMode) {
+          const basePath = `/sessions/${encodeURIComponent(normalizedSessionId)}/history`;
+          if (resolvedAgentId) {
+            return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
+          }
+          return basePath;
+        }
+
+        if (forkSessionId && normalizedSessionId === forkSessionId && resolvedAgentId) {
+          return `/sessions/${encodeURIComponent(
+            normalizedSessionId
+          )}?agentId=${encodeURIComponent(resolvedAgentId)}`;
+        }
+
+        return null;
+      },
+      buildApproveToolPath: (toolExecutionId: string) =>
+        `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
+      buildRejectToolPath: (toolExecutionId: string) =>
+        `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
+      buildCancelStreamPath: (streamId: string) =>
+        `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+      buildCancelSessionPath: (sessionIdParam: string) =>
+        `/provider-invocations/sessions/${encodeURIComponent(sessionIdParam)}/cancel`,
+    };
+  }, [agentId, forkSessionId]);
+
   const handleMobileBack = useCallback(() => {
     if (typeof window === 'undefined') {
       return;
@@ -1432,44 +1478,7 @@ export function RemoteChatPage() {
             onBack={isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}
-            sessionApiConfig={{
-              buildInitSessionPath: () => '/sessions/init',
-              buildGetSessionPath: (sessionIdParam, targetAgentId) => {
-                const normalizedSessionId =
-                  typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
-                    ? sessionIdParam.trim()
-                    : null;
-                if (!normalizedSessionId) {
-                  return null;
-                }
-
-                const publicChatMode =
-                  typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
-                const resolvedAgentId = targetAgentId ?? agentId ?? null;
-
-                if (publicChatMode) {
-                  const basePath = `/sessions/${encodeURIComponent(normalizedSessionId)}/history`;
-                  if (resolvedAgentId) {
-                    return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
-                  }
-                  return basePath;
-                }
-
-                if (forkSessionId && normalizedSessionId === forkSessionId && resolvedAgentId) {
-                  return `/sessions/${encodeURIComponent(normalizedSessionId)}?agentId=${encodeURIComponent(resolvedAgentId)}`;
-                }
-
-                return null;
-              },
-              buildApproveToolPath: (toolExecutionId, _agentId) =>
-                `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
-              buildRejectToolPath: (toolExecutionId, _agentId) =>
-                `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
-              buildCancelStreamPath: (streamId, _agentId) =>
-                `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
-              buildCancelSessionPath: (sessionIdParam, _agentId) =>
-                `/provider-invocations/sessions/${encodeURIComponent(sessionIdParam)}/cancel`,
-            }}
+            sessionApiConfig={sessionApiConfig}
             onSessionIdChange={handleSessionIdChange}
           />
         </main>

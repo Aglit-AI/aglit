@@ -951,7 +951,13 @@ export class AgentManagementService {
         return agentWithExampleTags;
       }
 
-      const toolIds = Array.from(new Set(tools.map(tool => tool.id as ToolId))).sort();
+      const nonCustomTools = tools.filter(tool => {
+        const providerType =
+          typeof tool.providerType === 'string' ? tool.providerType.toLowerCase() : '';
+        return providerType !== 'local';
+      });
+
+      const toolIds = Array.from(new Set(nonCustomTools.map(tool => tool.id as ToolId))).sort();
       const existing = Array.isArray(agentWithExampleTags.toolIds)
         ? agentWithExampleTags.toolIds
         : [];

@@ -780,12 +780,15 @@ export default function App() {
           <main className="relative flex-1">
             <div className="relative flex h-full w-full">
               {/* Outer glow */}
-              <div className="pointer-events-none absolute -inset-8 rounded-[44px] bg-[radial-gradient(circle_at_top,rgba(118,169,250,0.35),transparent_54%)] opacity-85 blur-[95px] dark:bg-[radial-gradient(circle_at_top,rgba(59,130,246,0.24),transparent_55%)]"></div>
+              <div className="pointer-events-none absolute -inset-8">
+                <div className="absolute inset-0 rounded-[48px] bg-[radial-gradient(circle_at_18%_18%,rgba(59,130,246,0.35),transparent_60%)] opacity-70 blur-[110px] dark:bg-[radial-gradient(circle_at_18%_18%,rgba(37,99,235,0.3),transparent_60%)]" />
+                <div className="absolute inset-0 rounded-[52px] bg-[radial-gradient(circle_at_80%_25%,rgba(192,132,252,0.28),transparent_62%)] opacity-70 blur-[120px] dark:bg-[radial-gradient(circle_at_82%_28%,rgba(147,51,234,0.28),transparent_62%)]" />
+              </div>
 
               {/* Glass shell */}
               <div className="relative h-full w-full">
-                <div className="absolute inset-0 rounded-[32px] bg-gradient-to-br from-sky-200/55 via-blue-100/38 to-sky-100/45 opacity-95 blur-xl dark:from-slate-950/82 dark:via-blue-900/60 dark:to-slate-950/78"></div>
-                <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[28px] border border-white/30 bg-white/95 text-slate-900 shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80 dark:text-slate-100">
+                <div className="absolute inset-0 rounded-[32px] bg-gradient-to-br from-sky-400/35 via-blue-200/25 to-indigo-200/30 opacity-95 blur-xl dark:from-slate-950/82 dark:via-blue-900/60 dark:to-slate-950/78"></div>
+                <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] text-slate-900 shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80 dark:text-slate-100">
                   <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(147,197,253,0.24),transparent_65%)] opacity-75 dark:bg-[radial-gradient(circle_at_top_left,rgba(37,99,235,0.18),transparent_65%)]"></div>
 
                   {/* macOS traffic light safe area with hover zone */}

@@ -1919,10 +1919,14 @@ async function initializeServices() {
           const startTime = Date.now();
           res.on('finish', () => {
             const duration = Date.now() - startTime;
-            // Skip logging frame asset requests to reduce noise
-            if (!req.path.includes('/frames/frame-') || res.statusCode !== 200) {
-              console.log(`📋 ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
+            const isFrameAsset =
+              req.method === 'GET' &&
+              (req.path.includes('/frames/frame-') ||
+                /\.(jpg|jpeg|png|gif|webp|mp4)$/i.test(req.path));
+            if (isFrameAsset && res.statusCode >= 200 && res.statusCode < 400) {
+              return;
             }
+            console.log(`📋 ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
           });
           next();
         });

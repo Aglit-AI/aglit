@@ -242,6 +242,23 @@ export function useTerminalStream({
     return null;
   }, [metadata, liveStreamEntry]);
 
+  const activeSessionAgentId = useSessionStreamingStore(
+    useCallback(
+      state => {
+        if (!sessionId) {
+          return null;
+        }
+        const activeSession = state.activeSessions?.[sessionId];
+        const agentIdValue = activeSession?.agentId;
+        if (typeof agentIdValue === 'string' && agentIdValue.trim().length > 0) {
+          return agentIdValue.trim();
+        }
+        return null;
+      },
+      [sessionId]
+    )
+  );
+
   const resolvedTerminalSessionId = useMemo(
     () =>
       resolveTerminalSessionIdentifier({
@@ -255,8 +272,9 @@ export function useTerminalStream({
 
   const globalAgentId = useMemo(() => getGlobalAgentId(), []);
   const resolvedAgentId = useMemo(
-    () => extractAgentId(metadataRecord) ?? agentId ?? globalAgentId ?? null,
-    [metadataRecord, agentId, globalAgentId]
+    () =>
+      extractAgentId(metadataRecord) ?? agentId ?? activeSessionAgentId ?? globalAgentId ?? null,
+    [metadataRecord, agentId, activeSessionAgentId, globalAgentId]
   );
 
   const privacyMode: 'standard' | 'private' = useMemo(() => {

@@ -30,6 +30,15 @@ function ensureFileWithContent(target: string, content: string) {
   fs.writeFileSync(target, content, 'utf8');
 }
 
+type SessionOverlayState = {
+  sessionHomeDir: string;
+  sessionConfigDir: string;
+  hostConfigDir: string;
+  mirroredEntries: Array<{ hostPath: string; sessionPath: string; isDirectory: boolean }>;
+};
+
+const RESERVED_CONFIG_ENTRIES = new Set(['settings.json', '.gemini.json']);
+
 export class GeminiAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'gemini';
   readonly displayName = 'Gemini';
@@ -48,6 +57,7 @@ export class GeminiAdapter implements ProviderAdapter {
       toolName?: string;
     }
   >();
+  private readonly sessionConfigState = new Map<string, SessionOverlayState>();
 
   private ensureStreamState(sessionId: string) {
     let state = this.streamSessions.get(sessionId);
@@ -87,6 +97,179 @@ export class GeminiAdapter implements ProviderAdapter {
       return parameters;
     }
     return { value: parameters };
+  }
+
+  private getSessionHomeDir(sessionPath: string): string {
+    return path.join(sessionPath, '.gemini-home');
+  }
+
+  private getSessionConfigDir(sessionPath: string): string {
+    return path.join(this.getSessionHomeDir(sessionPath), '.gemini');
+  }
+
+  private ensureSessionHomeDirs(sessionHomeDir: string, sessionConfigDir: string): void {
+    try {
+      fs.mkdirSync(sessionHomeDir, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(sessionConfigDir, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      console.warn(
+        `[GeminiAdapter] Failed to ensure session Gemini directories at ${sessionHomeDir}:`,
+        error
+      );
+    }
+  }
+
+  private ensureSymlinkOrMirror(
+    hostEntryPath: string,
+    sessionEntryPath: string,
+    state: SessionOverlayState
+  ): void {
+    if (!fs.existsSync(hostEntryPath)) {
+      try {
+        fs.rmSync(sessionEntryPath, { recursive: true, force: true });
+      } catch (error) {
+        console.warn(
+          `[GeminiAdapter] Failed to remove stale session entry ${sessionEntryPath}:`,
+          error
+        );
+      }
+      return;
+    }
+
+    try {
+      const current = fs.lstatSync(sessionEntryPath);
+      if (current.isSymbolicLink()) {
+        const target = fs.readlinkSync(sessionEntryPath);
+        if (target === hostEntryPath) {
+          return;
+        }
+      }
+      fs.rmSync(sessionEntryPath, { recursive: true, force: true });
+    } catch (error: any) {
+      if (error && error.code !== 'ENOENT') {
+        console.warn(
+          `[GeminiAdapter] Failed to inspect existing session entry ${sessionEntryPath}:`,
+          error
+        );
+      }
+    }
+
+    let hostStats: fs.Stats;
+    try {
+      hostStats = fs.lstatSync(hostEntryPath);
+    } catch (error) {
+      console.warn(`[GeminiAdapter] Failed to stat host Gemini entry ${hostEntryPath}:`, error);
+      return;
+    }
+
+    try {
+      fs.symlinkSync(hostEntryPath, sessionEntryPath, hostStats.isDirectory() ? 'dir' : 'file');
+      return;
+    } catch (error: any) {
+      const code = error?.code as string | undefined;
+      if (!code || (code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOTSUP')) {
+        console.warn(
+          `[GeminiAdapter] Failed to symlink ${hostEntryPath} -> ${sessionEntryPath}:`,
+          error
+        );
+        return;
+      }
+    }
+
+    try {
+      fs.rmSync(sessionEntryPath, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(
+        `[GeminiAdapter] Failed to clear session entry before mirroring ${sessionEntryPath}:`,
+        error
+      );
+    }
+
+    try {
+      if (hostStats.isDirectory()) {
+        fs.cpSync(hostEntryPath, sessionEntryPath, { recursive: true });
+      } else {
+        fs.copyFileSync(hostEntryPath, sessionEntryPath);
+      }
+      state.mirroredEntries.push({
+        hostPath: hostEntryPath,
+        sessionPath: sessionEntryPath,
+        isDirectory: hostStats.isDirectory(),
+      });
+      console.warn(
+        `[GeminiAdapter] Symlinks unavailable; mirroring ${hostEntryPath} for this session.`
+      );
+    } catch (error) {
+      console.warn(`[GeminiAdapter] Failed to mirror Gemini entry ${hostEntryPath}:`, error);
+    }
+  }
+
+  private prepareSessionConfigOverlay(state: SessionOverlayState): void {
+    this.ensureSessionHomeDirs(state.sessionHomeDir, state.sessionConfigDir);
+    if (!fs.existsSync(state.hostConfigDir)) {
+      return;
+    }
+    const entries = fs.readdirSync(state.hostConfigDir);
+    for (const entry of entries) {
+      if (RESERVED_CONFIG_ENTRIES.has(entry)) {
+        continue;
+      }
+      const hostEntry = path.join(state.hostConfigDir, entry);
+      const sessionEntry = path.join(state.sessionConfigDir, entry);
+      this.ensureSymlinkOrMirror(hostEntry, sessionEntry, state);
+    }
+  }
+
+  private copyReservedHostFiles(hostConfigDir: string, sessionConfigDir: string): void {
+    for (const entry of RESERVED_CONFIG_ENTRIES) {
+      const hostFile = path.join(hostConfigDir, entry);
+      const sessionFile = path.join(sessionConfigDir, entry);
+      if (!fs.existsSync(hostFile)) {
+        try {
+          fs.rmSync(sessionFile, { force: true });
+        } catch (error) {
+          console.warn(
+            `[GeminiAdapter] Failed to remove stale session Gemini file ${sessionFile}:`,
+            error
+          );
+        }
+        continue;
+      }
+      try {
+        fs.copyFileSync(hostFile, sessionFile);
+      } catch (error) {
+        console.warn(
+          `[GeminiAdapter] Failed to copy host Gemini file ${entry} to ${sessionFile}:`,
+          error
+        );
+      }
+    }
+  }
+
+  private syncMirroredEntries(sessionId: string): void {
+    const state = this.sessionConfigState.get(sessionId);
+    if (!state || state.mirroredEntries.length === 0) {
+      this.sessionConfigState.delete(sessionId);
+      return;
+    }
+
+    for (const entry of state.mirroredEntries) {
+      try {
+        fs.mkdirSync(path.dirname(entry.hostPath), { recursive: true, mode: 0o700 });
+        if (entry.isDirectory) {
+          fs.cpSync(entry.sessionPath, entry.hostPath, { recursive: true });
+        } else {
+          fs.copyFileSync(entry.sessionPath, entry.hostPath);
+        }
+      } catch (error) {
+        console.warn(
+          `[GeminiAdapter] Failed to sync mirrored entry back to host (${entry.hostPath}):`,
+          error
+        );
+      }
+    }
+
+    this.sessionConfigState.delete(sessionId);
   }
 
   private parseTimestamp(value?: unknown): string {
@@ -897,7 +1080,30 @@ export class GeminiAdapter implements ProviderAdapter {
 
   writeConfigToHost(params: HostConfigParams): void {
     try {
-      const configDir = this.resolveHostConfigDir(params.env?.GEMINI_CONFIG_DIR);
+      const sessionHomeDir = params.env?.GEMINI_SESSION_HOME?.trim().length
+        ? params.env!.GEMINI_SESSION_HOME!
+        : this.getSessionHomeDir(params.sessionPath);
+      const configDir = params.env?.GEMINI_CONFIG_DIR?.trim().length
+        ? params.env!.GEMINI_CONFIG_DIR!
+        : this.getSessionConfigDir(params.sessionPath);
+      const normalizedHostHome = path.resolve(params.hostHomeDir);
+      if (normalizedHostHome === path.resolve(sessionHomeDir)) {
+        console.log(
+          `[GeminiAdapter] Skipping redundant host config write for session HOME ${sessionHomeDir}`
+        );
+        return;
+      }
+      const hostConfigDir = path.join(params.hostHomeDir, '.gemini');
+      const overlayState: SessionOverlayState = {
+        sessionHomeDir,
+        sessionConfigDir: configDir,
+        hostConfigDir,
+        mirroredEntries: [],
+      };
+      this.prepareSessionConfigOverlay(overlayState);
+      this.copyReservedHostFiles(hostConfigDir, configDir);
+      this.sessionConfigState.set(params.sessionId, overlayState);
+
       const configPath = path.join(configDir, '.gemini.json');
       const serverName = this.generateServerName(params.agentId, params.env);
 
@@ -918,7 +1124,7 @@ export class GeminiAdapter implements ProviderAdapter {
       const serialized = JSON.stringify(mergedConfig, null, 2);
       ensureFileWithContent(configPath, serialized);
       console.log(
-        `[GeminiAdapter] Updated Gemini config at ${configPath} for session ${params.sessionId}`
+        `[GeminiAdapter] Updated session-scoped Gemini config at ${configPath} for session ${params.sessionId}`
       );
 
       this.ensureMcpServerRegistration(configDir, serverName, params);
@@ -962,6 +1168,8 @@ export class GeminiAdapter implements ProviderAdapter {
     // Pass SERVER_PORT so the MCP stdio server connects to the correct backend port.
     // This is critical because the server may run on different ports in dev vs production.
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const sessionHomeDir = this.getSessionHomeDir(context.sessionPath);
+    const sessionConfigDir = this.getSessionConfigDir(context.sessionPath);
 
     const env: Record<string, string> = {
       GEMINI_SESSION_PATH: context.sessionPath,
@@ -969,6 +1177,10 @@ export class GeminiAdapter implements ProviderAdapter {
       GEMINI_CODE_DEBUG_LOGS_DIR: debugLogPath,
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
+      GEMINI_CONFIG_DIR: sessionConfigDir,
+      GEMINI_SESSION_HOME: sessionHomeDir,
+      GEMINI_HOST_CONFIG_DIR: path.join(os.homedir(), '.gemini'),
+      HOME: sessionHomeDir,
     };
 
     if (context.terminalProfileSummary) {
@@ -988,6 +1200,10 @@ export class GeminiAdapter implements ProviderAdapter {
       `[GeminiAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
     verboseLog(`[GeminiAdapter] Session files located at ${sessionPath}`);
+
+    const sessionHomeDir = this.getSessionHomeDir(sessionPath);
+    const sessionConfigDir = this.getSessionConfigDir(sessionPath);
+    this.ensureSessionHomeDirs(sessionHomeDir, sessionConfigDir);
 
     const debugDir = path.join(sessionPath, '.gemini-debug');
     try {
@@ -1234,5 +1450,6 @@ export class GeminiAdapter implements ProviderAdapter {
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     this.finalizeStreamState(context.sessionId, context, { clear: true });
+    this.syncMirroredEntries(context.sessionId);
   }
 }

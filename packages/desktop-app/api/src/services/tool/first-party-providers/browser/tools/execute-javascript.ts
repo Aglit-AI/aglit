@@ -429,6 +429,20 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const responseText = responseSegments.join('\n');
 
+      const reasonText =
+        typeof args.reason === 'string' && args.reason.trim().length > 0
+          ? args.reason.trim()
+          : null;
+      const scriptPreviewLine = (() => {
+        if (typeof code !== 'string' || code.trim().length === 0) {
+          return '';
+        }
+        const firstLine = code.split('\n').find(line => line.trim().length > 0) ?? code;
+        const trimmed = firstLine.trim();
+        const maxLength = 80;
+        return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength)}…` : trimmed;
+      })();
+
       const toolResult: CallToolResult = {
         content: [
           {
@@ -461,6 +475,14 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       if (!toolResult._meta) {
         toolResult._meta = {};
       }
+      const annotationDescription =
+        reasonText ?? (scriptPreviewLine ? `Executed snippet: ${scriptPreviewLine}` : null);
+      (toolResult._meta as Record<string, unknown>).annotation = {
+        type: 'execute_javascript',
+        label: 'JavaScript',
+        text: annotationDescription ? `JavaScript: ${annotationDescription}` : 'JavaScript',
+        preview: scriptPreviewLine || undefined,
+      };
       (toolResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
       const captureUrl =

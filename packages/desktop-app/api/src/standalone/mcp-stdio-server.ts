@@ -520,6 +520,9 @@ function setupMCPHandlers(server: Server) {
   });
 }
 
+const delay = (ms: number): Promise<void> =>
+  new Promise(resolvePromise => setTimeout(resolvePromise, ms));
+
 // Start the server
 async function main() {
   try {
@@ -535,17 +538,55 @@ async function main() {
     process.stderr.write(`🔧 [MCP Stdio] Node version: ${process.version}\n`);
     process.stderr.write(`💻 [MCP Stdio] Platform: ${process.platform}\n`);
 
-    // Test connection to backend
+    // Test connection to backend (with retries)
     try {
       process.stderr.write(`🔍 [MCP Stdio] Testing backend connection...\n`);
       const healthUrl = resolveTargetUrl('/health').toString();
-      const healthStart = Date.now();
-      await makeHttpRequest(healthUrl);
-      const healthDuration = Date.now() - healthStart;
-      process.stderr.write(`✅ [MCP Stdio] Backend health check passed (${healthDuration}ms)\n`);
+      const maxAttemptsEnv = Number.parseInt(process.env.MCP_HEALTHCHECK_RETRIES ?? '', 10);
+      const baseDelayEnv = Number.parseInt(process.env.MCP_HEALTHCHECK_RETRY_DELAY_MS ?? '', 10);
+      const maxAttempts =
+        Number.isFinite(maxAttemptsEnv) && maxAttemptsEnv > 0 ? maxAttemptsEnv : 3;
+      const baseDelayMs = Number.isFinite(baseDelayEnv) && baseDelayEnv > 0 ? baseDelayEnv : 500;
+
+      let attempt = 0;
+      let lastError: unknown;
+      while (attempt < maxAttempts) {
+        attempt += 1;
+        const attemptLabel = `attempt ${attempt}/${maxAttempts}`;
+        try {
+          const healthStart = Date.now();
+          await makeHttpRequest(healthUrl);
+          const duration = Date.now() - healthStart;
+          const retrySuffix = attempt > 1 ? ` after ${attemptLabel}` : '';
+          process.stderr.write(
+            `✅ [MCP Stdio] Backend health check passed (${duration}ms)${retrySuffix}\n`
+          );
+          lastError = undefined;
+          break;
+        } catch (error) {
+          lastError = error;
+          if (attempt >= maxAttempts) {
+            break;
+          }
+          const delayMs = baseDelayMs * attempt;
+          process.stderr.write(
+            `⚠️  [MCP Stdio] Backend health check failed (${attemptLabel}), retrying in ${delayMs}ms...\n`
+          );
+          await delay(delayMs);
+        }
+      }
+
+      if (lastError) {
+        process.stderr.write(
+          `⚠️  [MCP Stdio] Backend health check failed after ${maxAttempts} attempts, but continuing: ${lastError}\n`
+        );
+        process.stderr.write(
+          `⚠️  [MCP Stdio] Error stack: ${lastError instanceof Error ? lastError.stack : 'N/A'}\n`
+        );
+      }
     } catch (error) {
       process.stderr.write(
-        `⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`
+        `⚠️  [MCP Stdio] Unexpected error while verifying backend health: ${error}\n`
       );
       process.stderr.write(
         `⚠️  [MCP Stdio] Error stack: ${error instanceof Error ? error.stack : 'N/A'}\n`

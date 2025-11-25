@@ -14,7 +14,6 @@ import {
   Copy,
   FileText,
   History,
-  MessageSquare,
   Play,
   Shield,
   SlidersHorizontal,
@@ -38,20 +37,13 @@ import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
-import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
-import {
-  ExamplePhraseWithTags,
-  filterExamplePhrasesByTags,
-  normalizeExamplePhrase,
-  normalizeExamplePhraseList,
-} from '../../utils/examplePhraseUtils';
+import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
-import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
 import { ImplementationTab } from './tabs/ImplementationTab';
@@ -606,12 +598,12 @@ const DetailsTabContent = ({
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Tool Name <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
-              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
               value={detailsFormData.name}
               onChange={e => syncFieldChange('name', e.target.value)}
               disabled={item.isDefault}
@@ -621,12 +613,12 @@ const DetailsTabContent = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Short Description
             </label>
             <input
               type="text"
-              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
               value={detailsFormData.shortDescription}
               onChange={e => syncFieldChange('shortDescription', e.target.value)}
               disabled={item.isDefault}
@@ -635,12 +627,12 @@ const DetailsTabContent = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Category <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
-              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
               value={detailsFormData.category}
               onChange={e => syncFieldChange('category', e.target.value)}
               disabled={item.isDefault}
@@ -650,18 +642,18 @@ const DetailsTabContent = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Desktop App
             </label>
             <input
               type="text"
-              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
               value={detailsFormData.desktopAppleBundleId}
               onChange={e => syncFieldChange('desktopAppleBundleId', e.target.value)}
               disabled={item.isDefault}
               placeholder="e.g., Messages, Mail, Terminal..."
             />
-            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+            <p className="mt-1 text-xs text-slate-400">
               Specify the macOS desktop app to stream when this tool is executed (optional)
             </p>
           </div>
@@ -673,7 +665,7 @@ const DetailsTabContent = ({
         description="Explain the tool's behavior and intent. This content is provided to the LLM."
       >
         <textarea
-          className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-3 text-sm text-neutral-900 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-3 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
           value={detailsFormData.description}
           onChange={e => syncFieldChange('description', e.target.value)}
           disabled={item.isDefault}
@@ -834,7 +826,7 @@ const SecurityTabContent = React.memo(
 
     if (!formState) {
       return (
-        <div className="space-y-4 py-6 text-sm text-neutral-400">
+        <div className="space-y-4 py-6 text-sm text-slate-400">
           Security settings are unavailable for non-custom tools.
         </div>
       );
@@ -855,10 +847,10 @@ const SecurityTabContent = React.memo(
               ) : null}
 
               {browserLoading ? (
-                <div className="text-sm text-neutral-400">Loading browser profiles…</div>
+                <div className="text-sm text-slate-400">Loading browser profiles…</div>
               ) : browserProfiles.length > 0 ? (
                 <select
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
                   value={formState.browserProfileId}
                   onChange={event => onFormChange('browserProfileId', event.target.value)}
                 >
@@ -870,7 +862,7 @@ const SecurityTabContent = React.memo(
                   ))}
                 </select>
               ) : (
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-400">
+                <div className="rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-3 text-sm text-slate-400">
                   No browser profiles available yet. Create one from the Browser workspace to
                   enforce cookies, storage, and network rules.
                 </div>
@@ -898,10 +890,10 @@ const SecurityTabContent = React.memo(
               ) : null}
 
               {terminalLoading ? (
-                <div className="text-sm text-neutral-400">Loading container profiles…</div>
+                <div className="text-sm text-slate-400">Loading container profiles…</div>
               ) : terminalProfiles.length > 0 ? (
                 <select
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
                   value={formState.terminalProfileId}
                   onChange={event => onFormChange('terminalProfileId', event.target.value)}
                 >
@@ -913,7 +905,7 @@ const SecurityTabContent = React.memo(
                   ))}
                 </select>
               ) : (
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-400">
+                <div className="rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-3 text-sm text-slate-400">
                   No container profiles available yet. Create one in the Container workspace to lock
                   down binaries, environment variables, and secrets.
                 </div>
@@ -929,7 +921,7 @@ const SecurityTabContent = React.memo(
         ) : null}
 
         {!isBrowserTool && !isShellTool ? (
-          <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-4 text-sm text-slate-300">
             Security configuration is managed automatically for this tool type.
           </div>
         ) : null}
@@ -943,11 +935,6 @@ const VersionsTabContent = React.memo(({ item }: { item: ExtendedToolListItem })
   <VersionsTab tool={item} />
 ));
 VersionsTabContent.displayName = 'VersionsTabContent';
-
-const FeedbackTabContent = React.memo(({ item }: { item: ExtendedToolListItem }) => (
-  <ToolFeedback toolId={item.id} toolName={item.displayName || item.name} />
-));
-FeedbackTabContent.displayName = 'FeedbackTabContent';
 
 const mapCategoryToFilter = (category: ToolsPageCategory): ToolFilter =>
   ACTIVE_CATEGORY_TO_FILTER[category] ?? 'all';
@@ -1185,7 +1172,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const setGlobalView = usePageStore(state => state.setCurrentView);
-  const agents = useAgentStore(state => state.agents);
   const toolSessionIdsRef = useRef<Record<string, string>>({});
   const quickCreateOverridesRef = useRef<{
     name?: string;
@@ -1193,39 +1179,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     browserProfileId?: string | null;
     terminalProfileId?: string | null;
   } | null>(null);
-
-  const rootAgent = useMemo(
-    () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,
-    [agents]
-  );
-  const rootAgentExamples = useMemo<ExamplePhraseWithTags[]>(() => {
-    if (!rootAgent) {
-      return [];
-    }
-    return normalizeExamplePhraseList(rootAgent.examplePhrases || []);
-  }, [rootAgent]);
-
-  const builderUpdateExamplePhrasesByContext = useMemo<
-    Record<RootAgentContextId, AgentExamplePhrase[]>
-  >(() => {
-    const contextMap: Partial<Record<RootAgentContextId, AgentExamplePhrase[]>> = {};
-    (Object.values(TOOL_BUILDER_CONTEXT_IDS_BY_CATEGORY) as RootAgentContextId[]).forEach(
-      contextId => {
-        const contextDefinition = resolveRootAgentContext(contextId);
-        const tagFilter = contextDefinition.examplePhraseTagFilter;
-        const filtered = tagFilter
-          ? filterExamplePhrasesByTags(rootAgentExamples, tagFilter)
-          : rootAgentExamples;
-
-        contextMap[contextId] = filtered.map(example =>
-          example.tags && example.tags.length > 0
-            ? { phrase: example.phrase, tags: [...example.tags] }
-            : { phrase: example.phrase }
-        );
-      }
-    );
-    return contextMap as Record<RootAgentContextId, AgentExamplePhrase[]>;
-  }, [rootAgentExamples]);
 
   const persistToolSessionIds = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -1373,9 +1326,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     const mappedFilter = mapCategoryToFilter(category);
     setFilter(mappedFilter);
   }, [category]);
-
-  // Feedback state
-  const [latestFeedback, setLatestFeedback] = useState<string | null>(null);
 
   const requestImplementationReload = useCallback(() => {
     setImplementationReloadToken(prev => prev + 1);
@@ -1775,55 +1725,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       setSaveError(null);
     }
   }, [selectedTool]);
-
-  // Fetch latest feedback for the current tool
-  useEffect(() => {
-    if (!selectedTool?.id || !selectedTool.isCustom) {
-      setLatestFeedback(null);
-      return;
-    }
-
-    const fetchLatestFeedback = async () => {
-      try {
-        const result = await api.call<{
-          success: boolean;
-          examplePhrase?: string;
-        }>({
-          method: 'POST',
-          path: '/agents/root-agent/tools/execute',
-          body: {
-            params: {
-              name: 'get_feedback',
-              arguments: {
-                targetType: 'tool',
-                targetId: selectedTool.id,
-                includeAddressed: false,
-                limit: 1,
-              },
-            },
-          },
-        });
-
-        if (result.success && result.examplePhrase) {
-          setLatestFeedback(result.examplePhrase);
-        } else {
-          setLatestFeedback(null);
-        }
-      } catch (error: any) {
-        const status = error?.status ?? error?.response?.status;
-        const message = typeof error?.message === 'string' ? error.message : '';
-        const isExpectedMissingFeedback =
-          status === 403 || status === 404 || message.includes('HTTP 404');
-
-        if (!isExpectedMissingFeedback) {
-          console.error('Failed to fetch latest feedback:', error);
-        }
-        setLatestFeedback(null);
-      }
-    };
-
-    void fetchLatestFeedback();
-  }, [selectedTool?.id, selectedTool?.displayName, selectedTool?.providerId]);
 
   useEffect(() => {
     if (saveStatus === 'saved') {
@@ -2824,7 +2725,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     ? (() => {
         const builderCategory = getBuilderCategoryForTool(selectedTool);
         const contextId = TOOL_BUILDER_CONTEXT_IDS_BY_CATEGORY[builderCategory];
-        const updateExamples = builderUpdateExamplePhrasesByContext[contextId] ?? [];
         const builderLabel = TOOL_BUILDER_LABEL_BY_CATEGORY[builderCategory];
 
         return [
@@ -2842,10 +2742,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
             onClick: () => {
               void handleEnhanceTool();
             },
-            onPhraseClick: phrase => {
-              void handleEnhanceTool(phrase);
-            },
-            examplePhrases: updateExamples,
           }),
         ];
       })()
@@ -2952,12 +2848,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         label: 'Versions',
         icon: <History size={16} />,
         component: VersionsTabContent,
-      },
-      {
-        id: 'feedback',
-        label: 'Feedback',
-        icon: <MessageSquare size={16} />,
-        component: FeedbackTabContent,
       },
     ];
 
@@ -3249,7 +3139,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       emptyStateDescription="Choose a tool from the list to view details"
       footerLeftActions={leftFooterActions}
       footerRightActions={rightFooterActions}
-      footerClassName="bg-white dark:bg-neutral-800"
+      footerClassName="bg-slate-950/60 border-t border-slate-800"
       onBack={() => setSelectedToolId(null)}
     />
   );
