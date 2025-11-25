@@ -32,17 +32,22 @@ export interface MemoryMetric {
  * Performance metrics service for backend instrumentation
  * Tracks method execution times, memory usage, and service health
  */
+// Only enable performance metrics when AGLIT_PERF_LOGGING=1
+const PERF_ENABLED = process.env.AGLIT_PERF_LOGGING === '1';
+
 @singleton()
 export class PerformanceMetricsService extends EventEmitter {
   private metrics: Map<string, PerformanceMetric[]> = new Map();
   private memorySnapshots: MemoryMetric[] = [];
   private maxMetricsPerName = 1000; // Keep last 1000 metrics per name
   private maxMemorySnapshots = 100;
-  private isEnabled = true;
+  private isEnabled = PERF_ENABLED;
 
   constructor() {
     super();
-    this.startMemoryMonitoring();
+    if (PERF_ENABLED) {
+      this.startMemoryMonitoring();
+    }
   }
 
   /**
@@ -102,8 +107,8 @@ export class PerformanceMetricsService extends EventEmitter {
     this.metrics.set(name, existing);
     this.emit('metric', metric);
 
-    // Warn on slow operations (> 100ms)
-    if (duration > 100) {
+    // Warn on slow operations (> 100ms) only when AGLIT_PERF_LOGGING=1
+    if (duration > 100 && process.env.AGLIT_PERF_LOGGING === '1') {
       console.warn(`[Performance] Slow operation: ${name} took ${duration.toFixed(2)}ms`, metadata);
     }
   }
@@ -149,7 +154,7 @@ export class PerformanceMetricsService extends EventEmitter {
     const metrics = this.metrics.get(name);
     if (!metrics || metrics.length === 0) return null;
 
-    const durations = metrics.map((m) => m.duration).sort((a, b) => a - b);
+    const durations = metrics.map(m => m.duration).sort((a, b) => a - b);
     const count = durations.length;
     const totalDuration = durations.reduce((sum, d) => sum + d, 0);
 
@@ -210,7 +215,7 @@ export class PerformanceMetricsService extends EventEmitter {
       growth: {
         heapGrowthMB: parseFloat(heapGrowthMB.toFixed(2)),
         timespanMinutes: parseFloat(timespanMinutes.toFixed(2)),
-        growthRateMBPerHour: parseFloat((heapGrowthMB / timespanMinutes * 60).toFixed(2)),
+        growthRateMBPerHour: parseFloat(((heapGrowthMB / timespanMinutes) * 60).toFixed(2)),
       },
       snapshots: this.memorySnapshots,
     };
@@ -228,9 +233,7 @@ export class PerformanceMetricsService extends EventEmitter {
       }
     }
 
-    return allMetrics
-      .sort((a, b) => b.metric.duration - a.metric.duration)
-      .slice(0, limit);
+    return allMetrics.sort((a, b) => b.metric.duration - a.metric.duration).slice(0, limit);
   }
 
   /**
@@ -287,11 +290,7 @@ export class PerformanceMetricsService extends EventEmitter {
  * Usage: @TimedMethod('ServiceName.methodName')
  */
 export function TimedMethod(metricName?: string) {
-  return function (
-    target: any,
-    propertyKey: string,
-    descriptor: PropertyDescriptor
-  ) {
+  return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
     const originalMethod = descriptor.value;
     const name = metricName || `${target.constructor.name}.${propertyKey}`;
 
@@ -320,11 +319,7 @@ export function TimedMethod(metricName?: string) {
  * Decorator for timing synchronous method execution
  */
 export function TimedMethodSync(metricName?: string) {
-  return function (
-    target: any,
-    propertyKey: string,
-    descriptor: PropertyDescriptor
-  ) {
+  return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
     const originalMethod = descriptor.value;
     const name = metricName || `${target.constructor.name}.${propertyKey}`;
 

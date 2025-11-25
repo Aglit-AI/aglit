@@ -61,6 +61,7 @@ export interface CaptureOptions {
   quality?: number; // 0-100 for WebP/JPEG (default: 85 for WebP high quality with better compression)
   width?: number; // Max width for scaling (default: 800)
   height?: number; // Max height for scaling (default: 450)
+  allowFocus?: boolean; // When true, capture may temporarily focus/activate the app window
 }
 
 export interface CaptureFrame {
@@ -99,6 +100,7 @@ interface CaptureSession {
   consecutiveFailures: number; // Track consecutive capture failures
   suspendedUntil?: number;
   lastFocusAttempt?: number;
+  allowAutoFocus?: boolean;
 }
 
 type CaptureHealthStatus = 'healthy' | 'degraded';
@@ -596,8 +598,9 @@ export class DesktopCapturerService {
         session.windowName = windowInfo.name;
         session.thumbnailSize = thumbnailSize;
         session.bundleId = windowInfo.bundleId;
+        session.allowAutoFocus = options.allowFocus === true;
 
-        if (session.bundleId) {
+        if (session.bundleId && session.allowAutoFocus) {
           await this.focusWindowForCapture(session.bundleId, windowId, session.appName);
           session.lastFocusAttempt = Date.now();
         }
@@ -1080,6 +1083,7 @@ export class DesktopCapturerService {
       if (
         session.targetType === 'window' &&
         session.bundleId &&
+        session.allowAutoFocus &&
         session.consecutiveFailures >= AUTO_FOCUS_FAILURE_THRESHOLD
       ) {
         const nowFocus = Date.now();
@@ -1582,6 +1586,7 @@ export class DesktopCapturerService {
       quality?: number;
       width?: number;
       height?: number;
+      allowFocus?: boolean;
     }
   ): Promise<void> {
     const format = options?.format ?? 'webp';
@@ -1652,7 +1657,7 @@ export class DesktopCapturerService {
       let buffer: Buffer | null = null;
       let matchedSource: Electron.DesktopCapturerSource | undefined;
 
-      if (windowInfo.bundleId) {
+      if (windowInfo.bundleId && options?.allowFocus) {
         try {
           const activateScript = `tell application id "${windowInfo.bundleId}" to activate`;
           await execAsync(`osascript -e '${activateScript.replace(/'/g, "'\\''")}'`);

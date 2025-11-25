@@ -73,7 +73,7 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
   const getBgColor = () => {
     switch (type) {
       case 'checking':
-        return 'bg-blue-50 border-blue-300/60 dark:bg-blue-900/40 dark:border-blue-500/40';
+        return 'bg-blue-500/20 border-blue-400/70 dark:bg-blue-900/60 dark:border-blue-500/60';
       case 'available':
         return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
       case 'downloading':

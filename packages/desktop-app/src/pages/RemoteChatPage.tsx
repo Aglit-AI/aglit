@@ -741,6 +741,60 @@ export function RemoteChatPage() {
     window.location.reload();
   }, []);
 
+  const handleSessionIdChange = useCallback(
+    (nextSessionId: string | null) => {
+      if (typeof nextSessionId !== 'string') {
+        return;
+      }
+      const trimmed = nextSessionId.trim();
+      if (!trimmed) {
+        return;
+      }
+
+      setSessionIdParam(prev => (prev === trimmed ? prev : trimmed));
+
+      if (typeof window === 'undefined') {
+        return;
+      }
+
+      try {
+        const currentUrl = new URL(window.location.href);
+        const existing = currentUrl.searchParams.get('sessionId');
+        if (existing === trimmed) {
+          return;
+        }
+        currentUrl.searchParams.set('sessionId', trimmed);
+        const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
+      }
+    },
+    [setSessionIdParam]
+  );
+
+  const hasActiveRemoteSession = useMemo(() => {
+    if (!activeSessions || Object.keys(activeSessions).length === 0) {
+      return false;
+    }
+    const normalizedAgentId =
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    return Object.values(activeSessions).some(session => {
+      if (!session || session.status !== 'active') {
+        return false;
+      }
+      if (normalizedAgentId) {
+        return typeof session.agentId === 'string' && session.agentId === normalizedAgentId;
+      }
+      return true;
+    });
+  }, [activeSessions, agentId]);
+
+  const showDisconnectedOverlay =
+    isAuthenticated &&
+    hasActiveRemoteSession &&
+    (isReconnecting || connectionState === 'disconnected');
+
   useEffect(() => {
     if (!persistedSnapshotConfig) {
       return;
@@ -1258,8 +1312,8 @@ export function RemoteChatPage() {
     <div className="remote-chat-page safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
-      {/* Connection status indicator - shows when reconnecting or fully disconnected */}
-      {isAuthenticated && (isReconnecting || connectionState === 'disconnected') && (
+      {/* Connection status indicator - shows when a running session loses connection */}
+      {showDisconnectedOverlay && (
         <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-slate-950/85 backdrop-blur-sm px-4">
           <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-2xl border border-white/15 bg-slate-900/90 px-8 py-6 text-center text-white shadow-2xl">
             <div className="flex items-center gap-3 text-white">
@@ -1348,6 +1402,7 @@ export function RemoteChatPage() {
               buildCancelSessionPath: (sessionIdParam, _agentId) =>
                 `/provider-invocations/sessions/${encodeURIComponent(sessionIdParam)}/cancel`,
             }}
+            onSessionIdChange={handleSessionIdChange}
           />
         </main>
       ) : null}

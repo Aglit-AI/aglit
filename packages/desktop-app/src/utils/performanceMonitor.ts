@@ -2,12 +2,11 @@ import { useEffect, useRef } from 'react';
 
 /**
  * Performance monitoring utilities for React components
- * Can be enabled in development or production via environment variable
+ * Only enabled when VITE_ENABLE_PERFORMANCE_MONITORING=true
  */
 
-// Allow enabling in production via env var
-const isEnabled =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_PERFORMANCE_MONITORING === 'true';
+// Only enable when explicitly requested via env var
+const isEnabled = import.meta.env.VITE_ENABLE_PERFORMANCE_MONITORING === 'true';
 const VERBOSE_STORAGE_KEY = 'AGLIT_VERBOSE_PERF';
 
 const getStoredVerbosePreference = (): boolean => {

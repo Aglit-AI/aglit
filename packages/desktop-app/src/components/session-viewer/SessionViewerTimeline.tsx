@@ -978,9 +978,11 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     examplePhraseCount || targetVisibleCount
   );
   const [exampleOffset, setExampleOffset] = useState(0);
+  const carouselIndexRef = useRef(0);
 
   useEffect(() => {
     setExampleOffset(0);
+    carouselIndexRef.current = 0;
   }, [examplePhraseCount]);
 
   const maxExampleOffset = useMemo(() => {
@@ -1034,11 +1036,20 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     if (!node) {
       return;
     }
-    const firstChild = node.firstElementChild as HTMLElement | null;
-    const cardWidth =
-      (firstChild?.getBoundingClientRect().width ?? 0) || node.getBoundingClientRect().width;
-    const offset = direction === 'prev' ? -cardWidth : cardWidth;
-    node.scrollBy({ left: offset, behavior: 'smooth' });
+    const children = node.children;
+    if (children.length === 0) {
+      return;
+    }
+    const maxIndex = children.length - 1;
+    if (direction === 'next') {
+      carouselIndexRef.current = Math.min(carouselIndexRef.current + 1, maxIndex);
+    } else {
+      carouselIndexRef.current = Math.max(carouselIndexRef.current - 1, 0);
+    }
+    const targetChild = children[carouselIndexRef.current] as HTMLElement | null;
+    if (targetChild) {
+      targetChild.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
   }, []);
 
   const handleExamplePrev = useCallback(() => {
@@ -2767,7 +2778,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
         )}
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
           isCompactExampleCarousel ? (
-            <div className="mt-4 w-full max-w-[420px] px-2 sm:px-0 mx-auto">
+            <div className="mt-4 w-full max-w-2xl px-2 sm:px-0 mx-auto">
               <div className="relative flex w-full items-center justify-center gap-2">
                 {trimmedExamplePhrases.length > 1 ? (
                   <button
@@ -2782,7 +2793,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
                 <div
                   ref={compactCarouselRef}
-                  className="flex w-full max-w-[420px] snap-x snap-mandatory items-stretch gap-3 overflow-x-auto px-1 py-1 [-webkit-overflow-scrolling:touch]"
+                  className="flex w-full items-stretch gap-3 overflow-x-auto px-1 py-1"
                   role="group"
                   aria-label="Example phrases carousel"
                 >
@@ -2791,7 +2802,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
                       key={`${index}-${phrase}`}
                       type="button"
                       onClick={() => onExamplePhraseSelect?.(phrase)}
-                      className="min-w-[85%] snap-center rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-xs sm:text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                      className="shrink-0 w-[calc(100%-1rem)] rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-xs sm:text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
                     >
                       "{phrase}"
                     </button>
@@ -2811,7 +2822,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
               </div>
             </div>
           ) : (
-            <div className="mt-4 w-full max-w-[540px] px-4 sm:px-0 mx-auto">
+            <div className="mt-4 w-full max-w-2xl px-4 sm:px-0 mx-auto">
               <div className="flex w-full items-center justify-center gap-3">
                 {trimmedExamplePhrases.length > visibleExampleCount ? (
                   <button
@@ -2836,14 +2847,14 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
                         key={key}
                         type="button"
                         onClick={() => onExamplePhraseSelect?.(phrase)}
-                        className="w-full max-w-[574px] rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                        className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
                       >
                         "{phrase}"
                       </button>
                     ) : (
                       <span
                         key={key}
-                        className="invisible w-full max-w-[574px] rounded-lg border border-transparent px-4 py-2"
+                        className="invisible w-full rounded-lg border border-transparent px-4 py-2"
                         aria-hidden="true"
                       />
                     )
@@ -2890,7 +2901,6 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
               </div>
             );
           })}
-          {/* Streaming banner removed */}
         </div>
       </div>
 

@@ -282,6 +282,10 @@ trust_level = "trusted"
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
+    // Pass SERVER_PORT so the MCP stdio server connects to the correct backend port.
+    // This is critical because the server may run on different ports in dev vs production.
+    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+
     const env: Record<string, string> = {
       CODEX_SESSION_PATH: context.sessionPath,
       CODEX_SESSION_ID: context.sessionId,
@@ -290,6 +294,8 @@ trust_level = "trusted"
       // Also suppress any stdout logging from shared utilities so Codex always
       // receives clean JSON on stdout.
       AGLIT_SUPPRESS_STDIO_LOGS: '1',
+      // Pass the server port so MCP stdio server connects to the right backend
+      SERVER_PORT: serverPort,
     };
 
     if (context.terminalProfileSummary) {
@@ -387,7 +393,8 @@ class CodexInvocationRuntime {
   private codexPendingTool: CodexToolExecutionState | null = null;
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
-  private reasoningOutputBuffer = '';
+  private appendedOutputLength = 0;
+  private reasoningSegments: Array<{ start: number; end: number }> = [];
 
   constructor(private readonly context: AdapterInvocationContext) {}
 
@@ -396,7 +403,8 @@ class CodexInvocationRuntime {
     const combinedPrompt = payload.prompt ?? '';
 
     this.hasEmittedAssistantMessage = false;
-    this.reasoningOutputBuffer = '';
+    this.appendedOutputLength = 0;
+    this.reasoningSegments = [];
 
     verboseLog(
       `📝 [CodexAdapter] Final prompt (${combinedPrompt.length} chars) prepared for Codex`
@@ -679,8 +687,7 @@ class CodexInvocationRuntime {
       return null;
     }
 
-    const { verboseLog, logAssistantMessage, appendAssistantOutput, safeWrite, sessionId } =
-      this.context;
+    const { verboseLog, logAssistantMessage, safeWrite, sessionId } = this.context;
 
     if (event.type === 'session.created') {
       verboseLog('✅ [Codex] Session created:', event.session_id);
@@ -747,8 +754,7 @@ class CodexInvocationRuntime {
           metadata: { isReasoning: true },
         });
         const reasoningChunk = `${item.text}\n\n`;
-        appendAssistantOutput(reasoningChunk);
-        this.reasoningOutputBuffer += reasoningChunk;
+        this.appendStreamingOutput(reasoningChunk, { reasoning: true });
 
         safeWrite({
           type: 'message_added',
@@ -892,7 +898,7 @@ class CodexInvocationRuntime {
       if (isAssistantMessage && typeof item.text === 'string') {
         this.hasEmittedAssistantMessage = true;
         logAssistantMessage(item.text);
-        appendAssistantOutput(item.text + '\n');
+        this.appendStreamingOutput(item.text + '\n');
         safeWrite({
           type: 'message_added',
           message: {
@@ -1035,15 +1041,15 @@ class CodexInvocationRuntime {
       return undefined;
     }
 
-    const reasoningOnlyOutput =
-      this.reasoningOutputBuffer && assistantOutput.trim() === this.reasoningOutputBuffer.trim();
-    if (reasoningOnlyOutput) {
+    const adjustedOutput = this.stripReasoningFromOutput(assistantOutput);
+    if (!adjustedOutput.trim()) {
       this.context.verboseLog(
         'ℹ️ [CodexAdapter] Skipping fallback assistant response because only reasoning text was emitted.'
       );
       return undefined;
     }
-    const finalMessage = extractFinalCodexMessage(assistantOutput);
+
+    const finalMessage = extractFinalCodexMessage(adjustedOutput);
     if (finalMessage) {
       const finalForEvent = stripAnsi(finalMessage).replace(/[\s\u00A0]+$/, '');
       if (finalForEvent.trim()) {
@@ -1053,6 +1059,51 @@ class CodexInvocationRuntime {
     }
 
     return undefined;
+  }
+
+  private appendStreamingOutput(chunk: string, options?: { reasoning?: boolean }): void {
+    if (!chunk) {
+      return;
+    }
+
+    this.context.appendAssistantOutput(chunk);
+
+    const start = this.appendedOutputLength;
+    this.appendedOutputLength += chunk.length;
+
+    if (options?.reasoning && chunk.length > 0) {
+      this.reasoningSegments.push({ start, end: this.appendedOutputLength });
+    }
+  }
+
+  private stripReasoningFromOutput(output: string): string {
+    if (
+      this.reasoningSegments.length === 0 ||
+      this.appendedOutputLength === 0 ||
+      output.length < this.appendedOutputLength
+    ) {
+      return output;
+    }
+
+    let cursor = 0;
+    let result = '';
+
+    for (const segment of this.reasoningSegments) {
+      const start = Math.max(0, Math.min(segment.start, output.length));
+      const end = Math.max(start, Math.min(segment.end, output.length));
+
+      if (start > cursor) {
+        result += output.slice(cursor, start);
+      }
+
+      cursor = Math.max(cursor, end);
+    }
+
+    if (cursor < output.length) {
+      result += output.slice(cursor);
+    }
+
+    return result;
   }
 
   private handleBlockedCommandExecution(params: { toolId?: string; commandText?: string }): void {

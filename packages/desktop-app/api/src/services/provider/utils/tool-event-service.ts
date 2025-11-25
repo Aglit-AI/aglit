@@ -169,6 +169,11 @@ export const deriveBrowserStreamId = (
 
   const normalized =
     typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : 'default';
-  const sanitized = StreamSnapshotService.sanitizeStreamId(normalized);
+  // Strip leading "browser-" prefix if present to avoid double "browser" in path
+  // (e.g., sessionId:browser:browser-UUID -> sessionId:browser:UUID)
+  const withoutPrefix = normalized.startsWith('browser-')
+    ? normalized.slice('browser-'.length)
+    : normalized;
+  const sanitized = StreamSnapshotService.sanitizeStreamId(withoutPrefix);
   return `${sessionId}:browser:${sanitized}`;
 };

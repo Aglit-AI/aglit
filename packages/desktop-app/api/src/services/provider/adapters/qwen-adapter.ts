@@ -449,9 +449,15 @@ export class QwenAdapter implements ProviderAdapter {
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
+    // Pass SERVER_PORT so the MCP stdio server connects to the correct backend port.
+    // This is critical because the server may run on different ports in dev vs production.
+    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+
     const env: Record<string, string> = {
       QWEN_SESSION_PATH: context.sessionPath,
       QWEN_SESSION_ID: context.sessionId,
+      // Pass the server port so MCP stdio server connects to the right backend
+      SERVER_PORT: serverPort,
     };
 
     if (context.terminalProfileSummary) {

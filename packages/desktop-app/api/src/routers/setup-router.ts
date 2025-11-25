@@ -29,9 +29,50 @@ function resolveInstallerScript(scriptName: string): string | null {
     path.resolve(process.cwd(), '../../../scripts', scriptName),
   ];
 
+  const appRootCandidates = new Set<string>();
+  try {
+    const installPath = PathManager.getAppInstallationPath();
+    if (installPath) {
+      appRootCandidates.add(installPath);
+    }
+  } catch {
+    // Ignore and fall back to the default candidates above
+  }
+  if (process.resourcesPath) {
+    appRootCandidates.add(process.resourcesPath);
+  }
+
+  for (const root of appRootCandidates) {
+    [
+      path.join(root, 'dist-electron', 'desktop-app', 'scripts', scriptName),
+      path.join(root, 'dist-electron', 'scripts', scriptName),
+      path.join(root, 'desktop-app', 'scripts', scriptName),
+      path.join(
+        root,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'scripts',
+        scriptName
+      ),
+      path.join(root, 'app.asar', 'dist-electron', 'desktop-app', 'scripts', scriptName),
+      path.join(root, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'scripts', scriptName),
+    ].forEach(candidate => candidates.push(candidate));
+  }
+
+  const seen = new Set<string>();
+
   for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
+    if (candidate && !seen.has(candidate)) {
+      seen.add(candidate);
+      try {
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      } catch {
+        // Continue scanning additional candidates
+      }
     }
   }
 

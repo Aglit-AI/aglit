@@ -31,6 +31,14 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'install-python.js'),
   },
   {
+    source: path.join(projectRoot, 'scripts', 'install-cloudflared.js'),
+    target: path.join(runtimeScriptsDir, 'install-cloudflared.js'),
+  },
+  {
+    source: path.join(projectRoot, 'scripts', 'install-ffmpeg.js'),
+    target: path.join(runtimeScriptsDir, 'install-ffmpeg.js'),
+  },
+  {
     source: path.join(projectRoot, 'scripts', 'install-node-runtime.js'),
     target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
   },

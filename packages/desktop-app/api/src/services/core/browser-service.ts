@@ -23,6 +23,7 @@ import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
+import { sanitizeStreamId } from '../live-stream/stream-snapshot-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
 import { deriveBrowserStreamId } from '../provider/utils/tool-event-service';
 import { DesktopService } from './desktop-service';
@@ -6028,9 +6029,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionPath: string
   ): Promise<string | null> {
     try {
-      // Construct the stream ID for browser streams
-      const streamId = `${sessionId}:browser:browser-${browserId}`;
-      const sanitizedStreamId = streamId.replace(/[^a-zA-Z0-9_:-]/g, '_');
+      // Construct the stream ID for browser streams using the canonical deriveBrowserStreamId
+      const streamId = deriveBrowserStreamId(sessionId, { browserId });
+      // Use the same sanitization as the frame writer (underscores for colons)
+      const sanitizedStreamId = sanitizeStreamId(streamId);
 
       // Get the live stream frames directory
       const liveStreamFramesPath = this.storageManager.getFullFilePath(

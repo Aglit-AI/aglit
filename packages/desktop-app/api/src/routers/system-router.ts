@@ -963,13 +963,15 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         const buildCliScript = (
           providerLabel: string,
           cliPath: string | null,
-          fallbackBinary: string
+          fallbackBinary: string,
+          mcpRemoveCmd: string,
+          mcpAddCmd: string
         ) => {
           const removeLines = [
             `echo "Removing existing ${providerLabel} MCP server (if present)..."`,
-            'run_cli mcp remove --scope user $SERVER_NAME || true',
+            `${mcpRemoveCmd} || true`,
             `echo "Registering ${providerLabel} MCP server..."`,
-            'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"',
+            mcpAddCmd,
             'echo',
             `echo "Launching ${providerLabel} CLI..."`,
             'run_cli',
@@ -990,14 +992,23 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           lines.push(...removeLines);
         };
 
+        // Codex uses different MCP command syntax (no --scope, NAME before COMMAND)
+        const codexMcpRemove = 'run_cli mcp remove $SERVER_NAME';
+        const codexMcpAdd =
+          'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"';
+        // Claude, Gemini, and Qwen use --scope user with NAME after COMMAND
+        const standardMcpRemove = 'run_cli mcp remove --scope user $SERVER_NAME';
+        const standardMcpAdd =
+          'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"';
+
         if (normalizedProvider === 'claude-code') {
-          buildCliScript('Claude', claudeCliPath, 'claude');
+          buildCliScript('Claude', claudeCliPath, 'claude', standardMcpRemove, standardMcpAdd);
         } else if (normalizedProvider === 'codex') {
-          buildCliScript('Codex', codexCliPath, 'codex');
+          buildCliScript('Codex', codexCliPath, 'codex', codexMcpRemove, codexMcpAdd);
         } else if (normalizedProvider === 'gemini-code') {
-          buildCliScript('Gemini', geminiCliPath, 'gemini');
+          buildCliScript('Gemini', geminiCliPath, 'gemini', standardMcpRemove, standardMcpAdd);
         } else if (normalizedProvider === 'qwen-code') {
-          buildCliScript('Qwen', qwenCliPath, 'qwen');
+          buildCliScript('Qwen', qwenCliPath, 'qwen', standardMcpRemove, standardMcpAdd);
         } else {
           return null;
         }
