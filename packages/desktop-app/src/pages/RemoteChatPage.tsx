@@ -18,6 +18,7 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
+import { getAssetPath } from '../utils/assets';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 
 interface PersistedStreamSnapshot {
@@ -332,6 +333,10 @@ export function RemoteChatPage() {
   const [agent, setAgent] = useState<AgentConfig | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Loading screen transition state
+  const [isLoadingScreenVisible, setIsLoadingScreenVisible] = useState(true);
+  const [isLoadingScreenFadingOut, setIsLoadingScreenFadingOut] = useState(false);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [hasInjectedAgent, setHasInjectedAgent] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -371,6 +376,19 @@ export function RemoteChatPage() {
     () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
     []
   );
+
+  // Handle smooth loading screen transition (door opening effect)
+  useEffect(() => {
+    // Transition out when no longer initializing and not showing login
+    const shouldHideLoader = !isInitializing || showLoginDialog;
+    if (shouldHideLoader && isLoadingScreenVisible && !isLoadingScreenFadingOut) {
+      setIsLoadingScreenFadingOut(true);
+      const timer = setTimeout(() => {
+        setIsLoadingScreenVisible(false);
+      }, 700); // Match the CSS door transition duration
+      return () => clearTimeout(timer);
+    }
+  }, [isInitializing, showLoginDialog, isLoadingScreenVisible, isLoadingScreenFadingOut]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -1257,18 +1275,6 @@ export function RemoteChatPage() {
     );
   }
 
-  // Show loading only if we're initializing AND not showing login dialog
-  if (isInitializing && !showLoginDialog) {
-    return (
-      <div className="safe-area-container w-full flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50 dark:from-slate-900 dark:to-blue-950">
-        <div className="text-center space-y-4">
-          <div className="w-12 h-12 mx-auto border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-neutral-600 dark:text-neutral-400">Loading chat interface...</p>
-        </div>
-      </div>
-    );
-  }
-
   // Show error only if we have an error OR (no agent/agentId AND not showing login dialog AND not initializing)
   if (error || ((!agent || !agentId) && !showLoginDialog && !isInitializing)) {
     return (
@@ -1310,6 +1316,98 @@ export function RemoteChatPage() {
   // Render the session dialog in always-open mode, full screen
   return (
     <div className="remote-chat-page safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
+      {/* Loading screen overlay with door opening transition */}
+      {isLoadingScreenVisible && (
+        <div
+          className="fixed inset-0 z-[99999] pointer-events-none"
+          style={{ perspective: '1500px' }}
+        >
+          {/* Left door panel */}
+          <div
+            className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-br from-slate-900 via-slate-950 to-black overflow-hidden transition-transform duration-700 ease-in-out"
+            style={{
+              transformOrigin: 'left center',
+              transform: isLoadingScreenFadingOut ? 'rotateY(-95deg)' : 'rotateY(0deg)',
+              backfaceVisibility: 'hidden',
+            }}
+          >
+            {/* Ambient background layers - left half */}
+            <div className="absolute inset-0 overflow-hidden pointer-events-none">
+              <div className="absolute -top-36 left-1/2 h-[380px] w-[380px] rounded-full bg-sky-500/15 blur-[125px]"></div>
+              <div className="absolute bottom-[-170px] right-[-20%] h-[440px] w-[440px] rounded-full bg-blue-500/12 blur-[160px]"></div>
+              <div className="absolute top-1/2 left-full -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-slate-800/20 blur-[180px]"></div>
+            </div>
+            {/* Door edge highlight */}
+            <div className="absolute inset-y-0 right-0 w-[2px] bg-gradient-to-b from-blue-400/20 via-blue-400/40 to-blue-400/20"></div>
+          </div>
+
+          {/* Right door panel */}
+          <div
+            className="absolute inset-y-0 right-0 w-1/2 bg-gradient-to-br from-slate-900 via-slate-950 to-black overflow-hidden transition-transform duration-700 ease-in-out"
+            style={{
+              transformOrigin: 'right center',
+              transform: isLoadingScreenFadingOut ? 'rotateY(95deg)' : 'rotateY(0deg)',
+              backfaceVisibility: 'hidden',
+            }}
+          >
+            {/* Ambient background layers - right half */}
+            <div className="absolute inset-0 overflow-hidden pointer-events-none">
+              <div className="absolute -top-36 right-1/2 h-[380px] w-[380px] rounded-full bg-sky-500/15 blur-[125px]"></div>
+              <div className="absolute bottom-[-170px] left-[-20%] h-[440px] w-[440px] rounded-full bg-blue-500/12 blur-[160px]"></div>
+              <div className="absolute top-1/2 right-full -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-slate-800/20 blur-[180px]"></div>
+            </div>
+            {/* Door edge highlight */}
+            <div className="absolute inset-y-0 left-0 w-[2px] bg-gradient-to-b from-blue-400/20 via-blue-400/40 to-blue-400/20"></div>
+          </div>
+
+          {/* Loading content - centered, fades out as doors open */}
+          <div
+            className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ease-out ${
+              isLoadingScreenFadingOut ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            <div className="relative z-10 flex flex-col items-center gap-6">
+              {/* App logo */}
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
+                <img
+                  src={getAssetPath('logo.png')}
+                  alt="Aglit AI"
+                  className="h-9 w-9 brightness-0 invert"
+                />
+              </div>
+
+              {/* Loading text */}
+              <p className="text-sm font-medium text-slate-400">Loading chat interface...</p>
+
+              {/* Animated progress bar */}
+              <div className="w-48 h-1 bg-slate-700/60 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-blue-500 via-cyan-400 to-blue-500 rounded-full"
+                  style={{
+                    backgroundSize: '200% 100%',
+                    animation:
+                      'startup-progress 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Inline keyframes for the progress animation */}
+          <style>{`
+            @keyframes startup-progress {
+              0% { width: 0%; }
+              60% { width: 65%; }
+              80% { width: 85%; }
+              100% { width: 95%; }
+            }
+            @keyframes startup-shimmer {
+              0%, 100% { background-position: 200% 0; }
+              50% { background-position: -200% 0; }
+            }
+          `}</style>
+        </div>
+      )}
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {/* Connection status indicator - shows when a running session loses connection */}

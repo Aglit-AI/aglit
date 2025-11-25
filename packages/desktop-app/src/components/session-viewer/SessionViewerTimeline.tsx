@@ -651,6 +651,19 @@ const renderToolContentBlocks = (
   return <div className="flex flex-col gap-4">{blocks}</div>;
 };
 
+// Memoized carousel item to prevent re-renders during scroll
+const ExamplePhraseButton = memo(
+  ({ phrase, onSelect }: { phrase: string; onSelect: (phrase: string) => void }) => (
+    <button
+      type="button"
+      onClick={() => onSelect(phrase)}
+      className="shrink-0 w-[calc(100%-1rem)] rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-xs sm:text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+    >
+      "{phrase}"
+    </button>
+  )
+);
+
 const MessageItem = memo(
   ({
     item,
@@ -1030,6 +1043,14 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   const canStepNext = examplePhraseCount > visibleExampleCount && exampleOffset < maxExampleOffset;
 
   const compactCarouselRef = useRef<HTMLDivElement | null>(null);
+
+  // Memoize the select handler to prevent re-renders of child buttons
+  const handlePhraseSelect = useCallback(
+    (phrase: string) => {
+      onExamplePhraseSelect?.(phrase);
+    },
+    [onExamplePhraseSelect]
+  );
 
   const scrollCompactCarousel = useCallback((direction: 'prev' | 'next') => {
     const node = compactCarouselRef.current;
@@ -2793,19 +2814,17 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
                 <div
                   ref={compactCarouselRef}
-                  className="flex w-full items-stretch gap-3 overflow-x-auto px-1 py-1"
+                  className="flex w-full items-stretch gap-3 overflow-x-auto px-1 py-1 [contain:content]"
+                  style={{ height: 'auto', minHeight: '60px' }}
                   role="group"
                   aria-label="Example phrases carousel"
                 >
                   {trimmedExamplePhrases.map((phrase, index) => (
-                    <button
+                    <ExamplePhraseButton
                       key={`${index}-${phrase}`}
-                      type="button"
-                      onClick={() => onExamplePhraseSelect?.(phrase)}
-                      className="shrink-0 w-[calc(100%-1rem)] rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-xs sm:text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
-                    >
-                      "{phrase}"
-                    </button>
+                      phrase={phrase}
+                      onSelect={handlePhraseSelect}
+                    />
                   ))}
                 </div>
 

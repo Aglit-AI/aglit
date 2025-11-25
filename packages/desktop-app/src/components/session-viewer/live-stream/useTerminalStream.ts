@@ -462,6 +462,19 @@ export function useTerminalStream({
           hasRealtimeUpdatesRef.current = true;
           historyHydratedRef.current = true;
         }
+      } else {
+        // liveStreamEntry exists but media.text is empty/undefined - fall back to initialContent
+        // This happens during active sessions when the stream entry exists but content is not yet populated
+        const fallbackContent = latestInitialContentRef.current;
+        if (
+          fallbackContent &&
+          fallbackContent.length > 0 &&
+          !hasRealtimeUpdatesRef.current &&
+          !historyHydratedRef.current &&
+          fallbackContent !== lastAppliedContentRef.current
+        ) {
+          applyContentUpdate(fallbackContent, { force: true });
+        }
       }
     } else {
       // No live stream entry in store - use initialContent if available and not already applied

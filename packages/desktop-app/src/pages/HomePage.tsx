@@ -667,7 +667,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   className="inline-flex pr-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]"
                   style={{ animationDelay: '0.1s' }}
                 >
-                  Build agents in
+                  Let your
                 </span>
                 <span
                   className="relative inline-block mx-[0.04em] opacity-0 animate-fade-in-up"
@@ -681,14 +681,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                         'drop-shadow(0 0 40px rgba(56, 189, 248, 0.5)) drop-shadow(0 0 20px rgba(56, 189, 248, 0.4))',
                     }}
                   >
-                    minutes
+                    computer
                   </span>
                 </span>
                 <span
                   className="inline-flex pl-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]"
                   style={{ animationDelay: '0.5s' }}
                 >
-                  <span className="px-[0.1em]">not months</span>
+                  <span className="px-[0.1em]">work for you</span>
                 </span>
               </h1>
 
@@ -697,7 +697,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 style={{ animationDelay: '0.7s', fontSize: 'clamp(0.65rem, 1.8vw, 1.125rem)' }}
               >
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">
-                  One click. Production-ready AI agents that you can use anywhere.
+                  With Aglit Assistant, you can do anything anywhere anytime
                 </span>
               </p>
 

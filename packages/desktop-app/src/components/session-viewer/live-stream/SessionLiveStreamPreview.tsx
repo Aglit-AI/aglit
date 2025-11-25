@@ -1083,19 +1083,18 @@ export function SessionLiveStreamPreview({
     [previewFooterHeightPx]
   );
   const terminalFooterText = useMemo(() => {
-    const pieces: string[] = [];
+    // For terminal streams, show "Command: {reason}" format instead of joining with description
     if (previewDescription) {
-      pieces.push(previewDescription);
-    } else if (lastActionReason && lastActionReason.trim().length > 0) {
-      pieces.push(lastActionReason.trim());
+      return previewDescription;
     }
+    if (lastActionReason && lastActionReason.trim().length > 0) {
+      return `Command: ${lastActionReason.trim()}`;
+    }
+    // Fallback to description only if no reason available
     if (lastActionDescription && lastActionDescription.trim().length > 0) {
-      const normalized = lastActionDescription.trim();
-      if (!pieces.includes(normalized)) {
-        pieces.push(normalized);
-      }
+      return lastActionDescription.trim();
     }
-    return pieces.length > 0 ? pieces.join(' • ') : null;
+    return null;
   }, [lastActionDescription, lastActionReason, previewDescription]);
   const interactiveWrapperClass = canOpenStream
     ? 'cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60'

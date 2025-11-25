@@ -8667,28 +8667,32 @@ Remember: This data persists until the browser session is closed. Use it to unde
       session.latestStreamFrame.mimeType = mimeType;
     }
 
-    const liveEvent: LiveStreamEvent = {
-      type: 'browser',
-      streamId,
-      streamName: streamLabel,
-      frame: '', // Empty - continuous persistence manages media
-      timestamp,
-    };
-
-    await this.liveStreamControllerService.publishEvent(
-      session.agentId,
-      session.sessionId,
-      liveEvent
-    );
-
-    // Update URL metadata - preserve annotations while updating URL
+    // Update URL metadata and frame path - preserve annotations while updating
     const streamStateRepository = container.resolve<any>('StreamStateRepository');
     const currentUrl = safePageUrl(session.page);
+    const frameAssetPath = persistedFrame?.assetPath;
+    const frameMimeType = persistedFrame?.mimeType ?? mimeType;
+
+    // Build the media object with the actual frame path
+    const frameMedia = frameAssetPath
+      ? {
+          kind: 'image' as const,
+          path: frameAssetPath,
+          mimeType: frameMimeType,
+          metadata: {
+            url: currentUrl,
+            streamLabel,
+            previewFramePath: frameAssetPath,
+          },
+        }
+      : undefined;
+
+    // Update stream state with the frame
     streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
       title: streamLabel,
       updatedAt: timestamp,
       url: currentUrl,
-      media: {
+      media: frameMedia ?? {
         metadata: {
           url: currentUrl,
           streamLabel,
@@ -8696,29 +8700,31 @@ Remember: This data persists until the browser session is closed. Use it to unde
       },
     });
 
-    // Broadcast a lightweight update so UI sees URL + preserved annotations
-    // This ensures annotations persist even when frames aren't actively arriving
+    // Broadcast a single event with the frame media included
+    // This avoids the race condition where an empty-frame event arrives before the media update
     const state = streamStateRepository.loadState(session.agentId, session.sessionId);
     const currentStream = state[streamId];
-    if (currentStream?.media) {
-      const refreshEvent = {
-        type: 'browser' as const,
-        streamId,
-        streamName: currentStream.title || streamLabel,
-        timestamp,
-        status: (currentStream.status as 'running' | 'ended' | 'error') ?? 'running',
-        media: currentStream.media, // Includes annotations from smart merge
-        metadata: {
-          ...currentStream.media.metadata,
-          snapshot: currentStream,
-        },
-      };
-      await this.liveStreamControllerService.publishEvent(
-        session.agentId,
-        session.sessionId,
-        refreshEvent
-      );
-    }
+    const liveEvent = {
+      type: 'browser' as const,
+      streamId,
+      streamName: currentStream?.title || streamLabel,
+      frame: '', // Empty - media object carries the actual frame path
+      timestamp,
+      status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
+      media: currentStream?.media ?? frameMedia, // Include media directly in the event
+      metadata: {
+        ...(currentStream?.media?.metadata ?? {}),
+        url: currentUrl,
+        streamLabel,
+        snapshot: currentStream,
+      },
+    };
+
+    await this.liveStreamControllerService.publishEvent(
+      session.agentId,
+      session.sessionId,
+      liveEvent
+    );
   }
 
   /**
