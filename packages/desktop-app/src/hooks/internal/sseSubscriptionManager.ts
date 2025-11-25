@@ -1,7 +1,6 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
-import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
-import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
+import { getApiUrl } from '../../config/api';
 import { sessionEventsManager } from './sessionEventsManager';
 
 /**
@@ -32,8 +31,6 @@ function generateStreamId(): string {
   return `active-sessions:${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
-export type SSEConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
-
 /**
  * SSESubscriptionManager maintains a single SSE connection to the backend
  * and provides the latest active sessions data to React hooks.
@@ -44,17 +41,14 @@ export type SSEConnectionState = 'disconnected' | 'connecting' | 'connected' | '
 class SSESubscriptionManager {
   private sessions: Map<string, ActiveSession> = new Map();
   private listeners: Set<(immediate?: boolean) => void> = new Set();
-  private connectionStateListeners: Set<(state: SSEConnectionState) => void> = new Set();
   private abortController: AbortController | null = null;
   private electronUnsubscribe: (() => void) | null = null;
   private isConnecting = false;
   private isElectron = false;
   private retryTimer: number | null = null;
   private retryAttempt = 0;
-  private connectionState: SSEConnectionState = 'connecting'; // Start as connecting since we auto-connect
   private readonly MIN_RETRY_DELAY_MS = 1000;
   private readonly MAX_RETRY_DELAY_MS = 30000;
-  private recentHistoryRefreshTimer: number | null = null;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -85,42 +79,6 @@ class SSESubscriptionManager {
         this.disconnect();
       }
     };
-  }
-
-  /**
-   * Subscribe to connection state changes. Returns unsubscribe function.
-   */
-  subscribeToConnectionState(callback: (state: SSEConnectionState) => void): () => void {
-    this.connectionStateListeners.add(callback);
-    // Immediately notify the new subscriber of current state
-    callback(this.connectionState);
-    return () => {
-      this.connectionStateListeners.delete(callback);
-    };
-  }
-
-  /**
-   * Get current connection state
-   */
-  getConnectionState(): SSEConnectionState {
-    return this.connectionState;
-  }
-
-  /**
-   * Update connection state and notify listeners
-   */
-  private updateConnectionState(state: SSEConnectionState): void {
-    if (this.connectionState === state) {
-      return;
-    }
-    this.connectionState = state;
-    for (const listener of this.connectionStateListeners) {
-      try {
-        listener(state);
-      } catch (error) {
-        console.warn('⚠️ [SSEManager] Connection state listener error:', error);
-      }
-    }
   }
 
   /**
@@ -157,7 +115,6 @@ class SSESubscriptionManager {
     }
 
     this.isConnecting = true;
-    this.updateConnectionState(this.retryAttempt > 0 ? 'reconnecting' : 'connecting');
     console.log('🔌 [SSEManager] Connecting to active sessions stream...');
 
     if (this.isElectron) {
@@ -185,8 +142,6 @@ class SSESubscriptionManager {
       try {
         if (event.type === 'sessions' && Array.isArray(event.sessions)) {
           this.updateSessions(event.sessions);
-        } else if (event.type === 'history_refresh') {
-          this.requestRecentHistoryRefresh();
         }
       } catch (error) {
         console.warn('⚠️ [SSEManager] Failed to process Electron event:', error);
@@ -202,7 +157,6 @@ class SSESubscriptionManager {
 
     console.log('✅ [SSEManager] Connected via Electron IPC');
     this.isConnecting = false;
-    this.updateConnectionState('connected');
     this.resetRetryState();
   }
 
@@ -216,13 +170,11 @@ class SSESubscriptionManager {
     const connectToStream = async () => {
       try {
         const url = getApiUrl('/provider-invocations/active/stream');
-        const authHeaders = getRemoteUserAuthHeaders();
         const response = await fetch(url, {
           signal: controller.signal,
           credentials: 'include',
           headers: {
             Accept: 'text/event-stream',
-            ...authHeaders,
             ...(typeof window !== 'undefined' &&
             (window as any).__PUBLIC_CHAT_MODE__ &&
             typeof (window as any).__AGENT_ID__ === 'string'
@@ -237,7 +189,6 @@ class SSESubscriptionManager {
 
         console.log('✅ [SSEManager] Connected via HTTP SSE');
         this.isConnecting = false;
-        this.updateConnectionState('connected');
         this.resetRetryState();
 
         const reader = response.body.getReader();
@@ -271,8 +222,6 @@ class SSESubscriptionManager {
               const event = JSON.parse(payload);
               if (event.type === 'sessions' && Array.isArray(event.sessions)) {
                 this.updateSessions(event.sessions);
-              } else if (event.type === 'history_refresh') {
-                this.requestRecentHistoryRefresh();
               }
             } catch (error) {
               console.warn('⚠️ [SSEManager] Failed to parse SSE event:', error);
@@ -355,7 +304,6 @@ class SSESubscriptionManager {
           status: snapshot.status,
         });
         void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
-        this.requestRecentHistoryRefresh();
       }
       // Handle status transitions - unsubscribe when session completes/stops
       else if (previousSession && previousSession.status !== session.status) {
@@ -369,7 +317,6 @@ class SSESubscriptionManager {
           );
           sessionEventsManager.unsubscribeFromSession(sessionId);
           hasStopOrEndTransition = true;
-          this.requestRecentHistoryRefresh();
         }
       }
     }
@@ -379,7 +326,6 @@ class SSESubscriptionManager {
       if (!currentSessionIds.has(sessionId)) {
         sessionEventsManager.unsubscribeFromSession(sessionId);
         hasStopOrEndTransition = true;
-        this.requestRecentHistoryRefresh();
       }
     }
 
@@ -418,16 +364,37 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'stopped' || lastEvent.type === 'session_stop') {
-      // Session stop event - only clear streaming state, do NOT mutate session.status
-      // Status should only come from the main active sessions SSE stream
+      // Session ended completely - update status and unsubscribe
+      let changed = false;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
+        changed = true;
+      }
+      if (session.status !== 'stopped') {
+        session.status = 'stopped';
+        changed = true;
+        // Unsubscribe from stopped sessions
+        sessionEventsManager.unsubscribeFromSession(sessionId);
+      }
+      if (changed) {
+        // IMMEDIATE notification for stop events - no debouncing
         this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'session_end' || lastEvent.type === 'ended') {
-      // Session end event - only clear streaming state, do NOT mutate session.status
+      // Session ended (success) - update status and unsubscribe
+      let changed = false;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
+        changed = true;
+      }
+      if (session.status !== 'ended') {
+        session.status = 'ended';
+        changed = true;
+        // Unsubscribe from ended sessions
+        sessionEventsManager.unsubscribeFromSession(sessionId);
+      }
+      if (changed) {
+        // IMMEDIATE notification for end events - no debouncing
         this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'tool_complete' || lastEvent.type === 'tool_error') {
@@ -461,7 +428,6 @@ class SSESubscriptionManager {
 
   private scheduleReconnect(): void {
     if (this.listeners.size === 0) {
-      this.updateConnectionState('disconnected');
       return;
     }
 
@@ -474,14 +440,12 @@ class SSESubscriptionManager {
       this.MIN_RETRY_DELAY_MS * Math.pow(2, this.retryAttempt)
     );
     this.retryAttempt = Math.min(this.retryAttempt + 1, 6);
-    this.updateConnectionState('reconnecting');
 
     console.warn(`⚠️ [SSEManager] Retrying connection in ${delay}ms`);
 
     this.retryTimer = window.setTimeout(() => {
       this.retryTimer = null;
       if (this.listeners.size === 0) {
-        this.updateConnectionState('disconnected');
         return;
       }
       this.connect();
@@ -511,30 +475,6 @@ class SSESubscriptionManager {
     }
 
     this.isConnecting = false;
-    this.updateConnectionState('disconnected');
-  }
-
-  /**
-   * Trigger a refresh of the recent conversations cache so the Recents panel
-   * picks up new or completed sessions without requiring a manual reload.
-   */
-  private requestRecentHistoryRefresh(): void {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    if (this.recentHistoryRefreshTimer) {
-      return;
-    }
-
-    this.recentHistoryRefreshTimer = window.setTimeout(() => {
-      this.recentHistoryRefreshTimer = null;
-      try {
-        void useSessionHistoryStore.getState().loadRecentConversations();
-      } catch (error) {
-        console.warn('⚠️ [SSEManager] Failed to refresh recent conversations:', error);
-      }
-    }, 250);
   }
 }
 

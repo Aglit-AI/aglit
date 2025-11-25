@@ -231,7 +231,7 @@ export function ImplementationTab({
         description="Built-in tools do not expose their implementation details."
         className="mt-8"
       >
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+        <p className="text-sm text-slate-400">
           This is a built-in tool and its implementation is not accessible.
         </p>
       </DetailSectionCard>
@@ -458,14 +458,14 @@ export function ImplementationTab({
 
   const renderBrowserActions = () => (
     <div className="space-y-6">
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+      <p className="text-xs text-slate-400">
         All inputs support referencing previous outputs via expressions like{' '}
-        <code>history[0].output.value</code>.
+        <code className="text-slate-300">history[0].output.value</code>.
       </p>
 
       <div className="grid gap-3">
         <label
-          className="text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+          className="text-sm font-semibold text-slate-100"
           htmlFor="browser-description"
         >
           Workflow Description
@@ -473,7 +473,7 @@ export function ImplementationTab({
         <input
           id="browser-description"
           type="text"
-          className="px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+          className="px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-slate-100 placeholder-slate-500 bg-slate-900"
           value={browserState.base.description ?? ''}
           onChange={e => handleBrowserBaseChange('description', e.target.value)}
           placeholder="Explain what this browser flow accomplishes"
@@ -481,7 +481,7 @@ export function ImplementationTab({
       </div>
 
       {browserError && (
-        <div className="p-3 text-sm text-red-600 dark:text-red-400 border border-red-200 dark:border-red-700 bg-red-50 dark:bg-red-900/20 rounded">
+        <div className="p-3 text-sm text-red-400 border border-red-700 bg-red-900/20 rounded">
           {browserError}
         </div>
       )}
@@ -494,15 +494,15 @@ export function ImplementationTab({
           return (
             <div
               key={action.id}
-              className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 space-y-4"
+              className="rounded-lg border border-slate-700 bg-slate-900 p-4 space-y-4"
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-3">
-                  <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                  <span className="text-sm font-semibold text-slate-100">
                     Action {index + 1}
                   </span>
                   <select
-                    className="px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                    className="px-3 py-2 border border-slate-700 rounded-lg text-sm bg-slate-800 text-slate-100"
                     value={action.tool}
                     onChange={e => handleActionToolChange(action.id, e.target.value)}
                   >
@@ -520,7 +520,7 @@ export function ImplementationTab({
                     <button
                       type="button"
                       onClick={() => handleToggleActionMode(action.id)}
-                      className="px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 rounded transition-colors"
+                      className="px-3 py-1.5 text-xs font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 rounded transition-colors"
                     >
                       {showStructured ? 'Use JSON' : 'Use Form'}
                     </button>
@@ -528,7 +528,7 @@ export function ImplementationTab({
                   <button
                     type="button"
                     onClick={() => handleRemoveAction(action.id)}
-                    className="inline-flex items-center gap-1 text-xs text-red-500 hover:text-red-600"
+                    className="inline-flex items-center gap-1 text-xs text-red-400 hover:text-red-300"
                   >
                     <Trash2 size={14} />
                     Remove
@@ -539,7 +539,7 @@ export function ImplementationTab({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <label
-                    className="text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+                    className="text-xs font-semibold text-slate-300"
                     htmlFor={`action-description-${action.id}`}
                   >
                     Description (optional)
@@ -547,7 +547,7 @@ export function ImplementationTab({
                   <input
                     id={`action-description-${action.id}`}
                     type="text"
-                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                    className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-slate-800 text-slate-100"
                     value={action.description}
                     onChange={e => handleActionDescriptionChange(action.id, e.target.value)}
                     placeholder="Explain what this action does"
@@ -559,13 +559,13 @@ export function ImplementationTab({
                 <div className="grid gap-3">
                   {defs.map(field => (
                     <div key={`${action.id}-${field.name}`} className="space-y-1">
-                      <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                      <label className="text-xs font-semibold text-slate-300">
                         {field.label}
                         {field.required ? ' *' : ''}
                       </label>
                       {field.type === 'textarea' ? (
                         <textarea
-                          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono"
+                          className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-slate-800 text-slate-100 font-mono"
                           rows={4}
                           value={action.inputs[field.name] ?? ''}
                           onChange={e =>
@@ -577,7 +577,7 @@ export function ImplementationTab({
                       ) : (
                         <input
                           type={field.type === 'number' ? 'number' : 'text'}
-                          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
+                          className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-slate-800 text-slate-100"
                           value={action.inputs[field.name] ?? ''}
                           onChange={e =>
                             handleStructuredInputChange(action.id, field.name, e.target.value)
@@ -586,7 +586,7 @@ export function ImplementationTab({
                         />
                       )}
                       {field.helper && (
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        <p className="text-xs text-slate-400">
                           {field.helper}
                         </p>
                       )}
@@ -595,11 +595,11 @@ export function ImplementationTab({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  <label className="text-xs font-semibold text-slate-300">
                     Inputs (JSON)
                   </label>
                   <textarea
-                    className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono"
+                    className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm bg-slate-800 text-slate-100 font-mono"
                     rows={6}
                     value={action.rawJson}
                     onChange={e => handleActionJsonChange(action.id, e.target.value)}
@@ -618,7 +618,7 @@ export function ImplementationTab({
         <button
           type="button"
           onClick={handleAddBrowserAction}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-neutral-900 dark:text-neutral-100 bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 rounded-lg transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
         >
           <Plus size={16} />
           Add Action
@@ -639,14 +639,14 @@ export function ImplementationTab({
       >
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700">
+            <div className="inline-flex rounded-lg overflow-hidden border border-slate-700">
               <button
                 type="button"
                 onClick={() => handleTypeToggle('code')}
                 className={`px-4 py-2 text-sm font-medium transition-colors ${
                   currentType === 'code'
                     ? 'bg-sky-500 text-white'
-                    : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+                    : 'text-slate-300 hover:bg-slate-800'
                 }`}
               >
                 Shell Script
@@ -657,7 +657,7 @@ export function ImplementationTab({
                 className={`px-4 py-2 text-sm font-medium transition-colors ${
                   currentType === 'browser'
                     ? 'bg-sky-500 text-white'
-                    : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+                    : 'text-slate-300 hover:bg-slate-800'
                 }`}
               >
                 Browser Actions
@@ -665,19 +665,19 @@ export function ImplementationTab({
             </div>
 
             {isLoading && (
-              <span className="inline-flex items-center gap-2 px-2 py-1 text-xs text-neutral-600 dark:text-neutral-400 bg-neutral-200 dark:bg-neutral-700 rounded-full">
+              <span className="inline-flex items-center gap-2 px-2 py-1 text-xs text-slate-400 bg-slate-800 rounded-full">
                 <RefreshCw size={12} className="animate-spin" /> Loading…
               </span>
             )}
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-400">
+            <label className="text-xs font-semibold uppercase tracking-wide text-slate-400">
               Implementation File Path <span className="text-red-500">*</span>
             </label>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            <p className="text-xs text-slate-400">
               Files are stored inside{' '}
-              <code className="px-1 py-0.5 bg-neutral-200/60 dark:bg-neutral-700 rounded">
+              <code className="px-1 py-0.5 bg-slate-800 rounded text-slate-300">
                 {toolDirectoryDisplay}
               </code>
             </p>
@@ -686,7 +686,7 @@ export function ImplementationTab({
                 type="text"
                 value={implementationPath}
                 onChange={e => onFormChange('codeFilePath', e.target.value)}
-                className="flex-1 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800"
+                className="flex-1 px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-slate-100 placeholder-slate-500 bg-slate-900"
                 placeholder={isShellTool ? 'main.sh' : 'main.actions'}
                 required
               />
@@ -695,7 +695,7 @@ export function ImplementationTab({
                   type="button"
                   onClick={onReload}
                   disabled={isLoading}
-                  className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-neutral-900 dark:text-neutral-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
                   Reload
@@ -710,7 +710,7 @@ export function ImplementationTab({
                 </button>
               </div>
             </div>
-            {loadError && <p className="text-sm text-red-600 dark:text-red-400">{loadError}</p>}
+            {loadError && <p className="text-sm text-red-400">{loadError}</p>}
           </div>
         </div>
       </DetailSectionCard>
@@ -721,7 +721,7 @@ export function ImplementationTab({
           description="Author the shell script that powers this tool."
         >
           <textarea
-            className="w-full min-h-[420px] px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 bg-white dark:bg-neutral-800 font-mono"
+            className="w-full min-h-[420px] px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-slate-100 placeholder-slate-500 bg-slate-900 font-mono"
             value={formState.implementationContent ?? ''}
             onChange={e => handleImplementationChange(e.target.value)}
             placeholder={`${SHELL_TEMPLATE}# Add your implementation inside ${implementationPath || 'main.sh'}`}

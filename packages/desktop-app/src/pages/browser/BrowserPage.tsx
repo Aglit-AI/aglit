@@ -600,12 +600,12 @@ export function BrowserPage() {
       profileList.sort((a, b) => a.name.localeCompare(b.name));
       setProfiles(profileList);
 
-      // Set initial selection
+      // Only clear selection if currently selected profile no longer exists
       setSelectedProfileId(prev => {
         if (prev && profileList.some(profile => profile.id === prev)) {
           return prev;
         }
-        return profileList.length > 0 ? profileList[0].id : null;
+        return null;
       });
     } catch (error) {
       console.error('Failed to load browser profiles:', error);

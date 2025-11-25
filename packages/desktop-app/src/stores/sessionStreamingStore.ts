@@ -1511,7 +1511,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
     // Called by SSE stream to sync backend state
     syncActiveSessions: (_snapshots: ActiveSessionSnapshot[]) => {
-      // No-op: The SSE manager handles updates automatically via performStateUpdate
+      // No-op: The SSE manager handles updates automatically
       // This method is deprecated but kept for compatibility
     },
   };
