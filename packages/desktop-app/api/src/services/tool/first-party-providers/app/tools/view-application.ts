@@ -20,6 +20,27 @@ const DEFAULT_MIME_TYPE = 'image/webp';
 
 type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
 
+const DEFAULT_FOCUS_SETTLE_DELAY_MS = 350;
+const MIN_FOCUS_SETTLE_DELAY_MS = 0;
+const MIN_NONZERO_FOCUS_SETTLE_DELAY_MS = 150;
+const MAX_FOCUS_SETTLE_DELAY_MS = 3000;
+const resolveFocusSettleDelay = (): number => {
+  const raw = Number(process.env.AGLIT_APP_VIEW_FOCUS_DELAY_MS);
+  if (!Number.isFinite(raw)) {
+    return DEFAULT_FOCUS_SETTLE_DELAY_MS;
+  }
+  if (raw <= MIN_FOCUS_SETTLE_DELAY_MS) {
+    return 0;
+  }
+  const clamped = Math.min(
+    Math.max(raw, MIN_NONZERO_FOCUS_SETTLE_DELAY_MS),
+    MAX_FOCUS_SETTLE_DELAY_MS
+  );
+  return clamped;
+};
+const APP_VIEW_FOCUS_SETTLE_DELAY_MS = resolveFocusSettleDelay();
+const APP_VIEW_DEFER_VISION = process.env.AGLIT_APP_VIEW_DEFER_VISION === '0' ? false : true;
+
 const inferMimeType = (format?: string | null, filePath?: string): string => {
   if (format) {
     const normalized = format.toLowerCase();
@@ -170,16 +191,22 @@ export class AppViewTool extends BaseDesktopTool {
       for (const [index, window] of prioritizedWindows.entries()) {
         const windowStart = performance.now();
         try {
-          if (Number.isFinite(window.id)) {
+          const numericWindowId = Number(window.id);
+          const shouldAttemptFocus =
+            Number.isFinite(numericWindowId) &&
+            (!window.isFrontmost || process.env.AGLIT_APP_VIEW_ALWAYS_FOCUS === '1');
+          if (shouldAttemptFocus) {
             try {
               const focusStart = performance.now();
               const focused = await this.desktopService.focusWindow(
                 bundleId,
-                Number(window.id),
+                numericWindowId,
                 window.ownerName || appName
               );
               const focusTime = performance.now() - focusStart;
-              console.log(`[Perf] Window focus took ${focusTime.toFixed(2)}ms for window ${window.id}`);
+              console.log(
+                `[Perf] Window focus took ${focusTime.toFixed(2)}ms for window ${window.id}`
+              );
               if (!focused) {
                 if (process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true') {
                   console.log(
@@ -187,7 +214,9 @@ export class AppViewTool extends BaseDesktopTool {
                   );
                 }
               }
-              await new Promise(resolve => setTimeout(resolve, 1500));
+              if (APP_VIEW_FOCUS_SETTLE_DELAY_MS > 0) {
+                await new Promise(resolve => setTimeout(resolve, APP_VIEW_FOCUS_SETTLE_DELAY_MS));
+              }
             } catch (focusError) {
               console.warn(
                 `⚠️ [AppView] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,
@@ -203,9 +232,12 @@ export class AppViewTool extends BaseDesktopTool {
             format,
             recordLatest: index === 0,
             sessionDirs,
+            deferVision: APP_VIEW_DEFER_VISION,
           });
           const screenshotTime = performance.now() - screenshotStart;
-          console.log(`[Perf] Screenshot capture took ${screenshotTime.toFixed(2)}ms for window ${window.id}`);
+          console.log(
+            `[Perf] Screenshot capture took ${screenshotTime.toFixed(2)}ms for window ${window.id}`
+          );
 
           captures.push({
             windowId: screenshot.windowId,
@@ -475,7 +507,9 @@ export class AppViewTool extends BaseDesktopTool {
       }
 
       const totalTime = performance.now() - totalStart;
-      console.log(`[Perf] Total app view execution took ${totalTime.toFixed(2)}ms for ${bundleId} (${captures.length} windows)`);
+      console.log(
+        `[Perf] Total app view execution took ${totalTime.toFixed(2)}ms for ${bundleId} (${captures.length} windows)`
+      );
       return finalResult;
     } catch (error: any) {
       console.error('❌ [AppView] Error:', error);

@@ -318,29 +318,34 @@ trust_level = "trusted"
     const cliArgs = [...sanitizedArgs.cliArgs];
     let promptArg: string | undefined;
 
-    if (cliArgs.length > 0) {
-      promptArg = cliArgs[cliArgs.length - 1];
-      // Heuristic: prompt is the last argument and almost always multi-line text not starting with a dash
-      if (typeof promptArg === 'string' && !promptArg.startsWith('-')) {
+    if (!sanitizedArgs.isInteractive && cliArgs.length > 0) {
+      const candidate = cliArgs[cliArgs.length - 1];
+      // Non-interactive runs append the prompt as the final argument – capture it so we can re-add
+      if (typeof candidate === 'string' && !candidate.startsWith('-')) {
+        promptArg = candidate;
         cliArgs.pop();
-      } else {
-        promptArg = undefined;
       }
     }
 
-    const execIndex = cliArgs.indexOf('exec');
-    if (execIndex >= 0) {
-      cliArgs.splice(execIndex, 1);
+    const existingLongImageIndex = cliArgs.indexOf('--image');
+    const existingShortImageIndex = cliArgs.indexOf('-i');
+    if (existingLongImageIndex >= 0 && existingLongImageIndex + 1 < cliArgs.length) {
+      cliArgs.splice(existingLongImageIndex, 2);
+    } else if (existingShortImageIndex >= 0 && existingShortImageIndex + 1 < cliArgs.length) {
+      cliArgs.splice(existingShortImageIndex, 2);
     }
 
-    const finalArgs = ['--image', imagePath, ...cliArgs];
+    const execIndex = cliArgs.indexOf('exec');
+    const insertionIndex = execIndex >= 0 ? execIndex + 1 : 0;
+    cliArgs.splice(insertionIndex, 0, '--image', imagePath);
+
     if (promptArg) {
-      finalArgs.push(promptArg);
+      cliArgs.push(promptArg);
     }
 
     return {
       ...sanitizedArgs,
-      cliArgs: finalArgs,
+      cliArgs,
     };
   }
 
@@ -382,6 +387,7 @@ class CodexInvocationRuntime {
   private codexPendingTool: CodexToolExecutionState | null = null;
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
+  private reasoningOutputBuffer = '';
 
   constructor(private readonly context: AdapterInvocationContext) {}
 
@@ -390,6 +396,7 @@ class CodexInvocationRuntime {
     const combinedPrompt = payload.prompt ?? '';
 
     this.hasEmittedAssistantMessage = false;
+    this.reasoningOutputBuffer = '';
 
     verboseLog(
       `📝 [CodexAdapter] Final prompt (${combinedPrompt.length} chars) prepared for Codex`
@@ -739,7 +746,9 @@ class CodexInvocationRuntime {
         logAssistantMessage(item.text, {
           metadata: { isReasoning: true },
         });
-        appendAssistantOutput(item.text + '\n\n');
+        const reasoningChunk = `${item.text}\n\n`;
+        appendAssistantOutput(reasoningChunk);
+        this.reasoningOutputBuffer += reasoningChunk;
 
         safeWrite({
           type: 'message_added',
@@ -1022,6 +1031,18 @@ class CodexInvocationRuntime {
     }
 
     const assistantOutput = this.context.getAssistantOutput();
+    if (!assistantOutput || !assistantOutput.trim()) {
+      return undefined;
+    }
+
+    const reasoningOnlyOutput =
+      this.reasoningOutputBuffer && assistantOutput.trim() === this.reasoningOutputBuffer.trim();
+    if (reasoningOnlyOutput) {
+      this.context.verboseLog(
+        'ℹ️ [CodexAdapter] Skipping fallback assistant response because only reasoning text was emitted.'
+      );
+      return undefined;
+    }
     const finalMessage = extractFinalCodexMessage(assistantOutput);
     if (finalMessage) {
       const finalForEvent = stripAnsi(finalMessage).replace(/[\s\u00A0]+$/, '');

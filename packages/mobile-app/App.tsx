@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -560,6 +560,7 @@ export default function App(): JSX.Element {
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -923,6 +924,15 @@ true;
     []
   );
 
+  const closeChatModal = useCallback(() => {
+    refreshingRef.current = false;
+    setRefreshing(false);
+    setIsRestoringSession(false);
+    setAgentsLoading(false);
+    setChatsLoading(false);
+    setActiveChat(null);
+  }, []);
+
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
       if (!event?.nativeEvent?.data || Platform.OS === 'web') {
@@ -942,7 +952,7 @@ true;
       }
 
       if (parsed.type === 'mobileBackTapped') {
-        setActiveChat(null);
+        closeChatModal();
         return;
       }
 
@@ -1012,7 +1022,7 @@ true;
         console.warn('[notifications] Failed to schedule completion notification', error);
       }
     },
-    [notificationsEnabled, setNotificationsEnabled]
+    [closeChatModal, notificationsEnabled, setNotificationsEnabled]
   );
 
   const updateAccessToken = useCallback(
@@ -1189,20 +1199,17 @@ true;
       setChatsError(null);
       setAgents([]);
       setChats([]);
-      setAgentsLoading(false);
-      setChatsLoading(false);
-      setActiveChat(null);
+      closeChatModal();
       setInfoModal(null);
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
       setAgentsPage(0);
-      setIsRestoringSession(false);
       setAuthError(message ?? null);
       setHasSession(false);
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       updateAccessToken(null);
     },
-    [cancelPendingChatSchedule, clearRefreshTimer, updateAccessToken]
+    [cancelPendingChatSchedule, clearRefreshTimer, closeChatModal, updateAccessToken]
   );
 
   const applyAuthPayload = useCallback(
@@ -1572,7 +1579,7 @@ true;
         if (response.status >= 500) {
           setAgents([]);
           setAgentsError(
-            'Unable to reach your desktop app. Make sure it is running and try again.'
+            'Unable to reach your desktop app. Make sure it is running and try again. Disable and then re-enable Anywhere Access if the issue persists.'
           );
           return;
         }
@@ -1675,7 +1682,7 @@ true;
               setChats([]);
               setTotalChatCount(0);
               setChatsError(
-                'Unable to reach your desktop app. Make sure it is running and try again.'
+                'Unable to reach your desktop app. Make sure it is running and try again. Disable and then re-enable Anywhere Access if the issue persists.'
               );
             }
             return;
@@ -1828,6 +1835,7 @@ true;
     // Only reset when transitioning from chat open -> closed
     if (prevActiveChatRef.current && !activeChat) {
       setRefreshing(false);
+      refreshingRef.current = false;
       setIsRestoringSession(false);
       setAgentsLoading(false);
       setChatsLoading(false);
@@ -1843,9 +1851,8 @@ true;
     setChatPage(prev => (prev > maxPageIndex ? maxPageIndex : prev));
   }, [totalChatPages]);
 
-  const refreshingRef = useRef(false);
   const handlePullToRefresh = useCallback(async () => {
-    if (!hasSession || refreshingRef.current) {
+    if (!hasSession || isRestoringSession || refreshingRef.current) {
       return;
     }
     refreshingRef.current = true;
@@ -1871,7 +1878,7 @@ true;
       refreshingRef.current = false;
       setRefreshing(false);
     }
-  }, [chatFetchLimit, hasSession, loadAgents, loadChats]);
+  }, [chatFetchLimit, hasSession, isRestoringSession, loadAgents, loadChats]);
 
   const toolBuilderOptions = useMemo<ToolBuilderOption[]>(
     () => [
@@ -2391,7 +2398,7 @@ true;
     <Modal
       visible={!!activeChat && !!chatSource}
       animationType="slide"
-      onRequestClose={() => setActiveChat(null)}
+      onRequestClose={closeChatModal}
     >
       <SafeAreaView style={styles.chatSafeArea}>
         <View style={styles.chatContent}>
@@ -2430,7 +2437,7 @@ true;
                   return true;
                 }
                 if (shouldInterceptWebBackNavigation(url)) {
-                  setActiveChat(null);
+                  closeChatModal();
                   return false;
                 }
                 if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
@@ -2588,7 +2595,8 @@ true;
           refreshControl={
             hasSession ? (
               <RefreshControl
-                refreshing={refreshing || isRestoringSession}
+                refreshing={refreshing}
+                enabled={!isRestoringSession}
                 onRefresh={handlePullToRefresh}
                 tintColor="#38bdf8"
                 colors={['#38bdf8', '#2563eb']}

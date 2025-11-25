@@ -447,6 +447,30 @@ export class PathManager {
     ]);
   }
 
+  static getMCPServerInstallerPath(): string {
+    const candidates = this.getMCPServerInstallerCandidates();
+
+    for (const candidatePath of candidates) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    throw new Error(
+      `MCP server installer not found.\n` + `Paths checked:\n${candidates.join('\n')}`
+    );
+  }
+
+  static getMCPServerInstallerCandidates(): string[] {
+    return this.getBundledResourceCandidates([
+      ['dist-electron', 'desktop-app', 'scripts', 'install-mcp-server.js'],
+      ['dist-electron', 'runtime', 'scripts', 'install-mcp-server.js'],
+      ['dist-electron', 'runtime', 'install-mcp-server.js'],
+      ['desktop-app', 'scripts', 'install-mcp-server.js'],
+      ['scripts', 'install-mcp-server.js'],
+    ]);
+  }
+
   static getCliCaptureHelperCandidates(): string[] {
     return this.getBundledResourceCandidates([
       ['dist-electron', 'desktop-app', 'scripts', 'cli-capture-helper.js'],

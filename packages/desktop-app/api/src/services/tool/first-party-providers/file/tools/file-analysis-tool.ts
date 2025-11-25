@@ -218,7 +218,7 @@ export class ImageAnalysisTool {
         throw new Error(`Agent '${agentId}' is not registered.`);
       }
 
-      const provider = this.resolveProvider(agentConfig.provider);
+      const provider = (agentConfig.provider as Provider | undefined) ?? 'claude';
       const sessionPath = this.ensureSessionPath(agentId, sessionId);
 
       const isBinary = isBinaryFilePath(filePath);
@@ -342,24 +342,6 @@ export class ImageAnalysisTool {
     );
     fs.mkdirSync(sessionPath, { recursive: true });
     return sessionPath;
-  }
-
-  private resolveProvider(candidate?: string | null): Provider {
-    const normalized = typeof candidate === 'string' ? candidate.trim().toLowerCase() : '';
-    if (normalized === 'codex') {
-      // Codex CLI vision support is unstable in the desktop runtime; fall back to Claude for now.
-      return 'claude';
-    }
-
-    switch (normalized) {
-      case 'claude':
-      case 'gemini':
-      case 'qwen':
-      case 'mock':
-        return normalized as Provider;
-      default:
-        return 'claude';
-    }
   }
 
   private buildPrompt(params: {

@@ -434,7 +434,12 @@ export const mapLiveStreamEntryToScreenCard = (
   // For desktop streams, always prefer the metadata-derived label (e.g., "Desktop #1")
   const resolvedTitle = terminalTurnLabel ?? (desktopMetadataLabel || formattedTitle);
 
-  if ((!effectiveMedia || effectiveMedia.kind === 'text') && resolvedThumbnailSrc) {
+  const canUseThumbnailAsMedia =
+    entry.streamType !== 'terminal' &&
+    (!effectiveMedia || effectiveMedia.kind === 'text') &&
+    resolvedThumbnailSrc;
+
+  if (canUseThumbnailAsMedia) {
     const resolvedPreviewSrc =
       resolveSessionAssetSrc([resolvedThumbnailSrc]) ?? resolvedThumbnailSrc;
     const fallbackMetadata: Record<string, unknown> = {

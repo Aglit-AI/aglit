@@ -1088,11 +1088,32 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
 
   if (media.kind === 'text') {
     const text = stripTruncationNotice(media.text ?? '');
-    const ready = text.trim().length > 0;
-    if (!ready) {
-      sessionDialogStreamLog('[SessionDialog] text media empty', { streamId: card.streamId });
+    if (text.trim().length > 0) {
+      return true;
     }
-    return ready;
+
+    const metadataRecord =
+      media.metadata && typeof media.metadata === 'object'
+        ? (media.metadata as Record<string, unknown>)
+        : null;
+    const hasTerminalBacklogPath = Boolean(
+      metadataRecord &&
+        typeof metadataRecord.terminalBacklogPath === 'string' &&
+        metadataRecord.terminalBacklogPath.trim().length > 0
+    );
+
+    if (
+      hasTerminalBacklogPath &&
+      (card.kind === 'terminal' || card.streamId.includes('terminal'))
+    ) {
+      sessionDialogStreamLog('[SessionDialog] text media empty but backlog available', {
+        streamId: card.streamId,
+      });
+      return true;
+    }
+
+    sessionDialogStreamLog('[SessionDialog] text media empty', { streamId: card.streamId });
+    return false;
   }
 
   if (media.kind === 'image' || media.kind === 'video') {
@@ -1383,8 +1404,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     const rect = timelineContainerRef.current?.getBoundingClientRect();
     const containerHeight = rect?.height ?? window.innerHeight;
     const viewportHeight = window.innerHeight;
-    const minContainerHeight = 440;
-    const minViewportHeight = 520;
+    const minContainerHeight = 500;
+    const minViewportHeight = 550;
     const compactByContainer = containerHeight <= minContainerHeight;
     const compactByViewport = viewportHeight <= minViewportHeight;
     const shouldCompact = compactByContainer || compactByViewport;

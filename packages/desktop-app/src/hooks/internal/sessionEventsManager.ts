@@ -1,4 +1,5 @@
 import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
+import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 
 const ENABLE_SESSION_EVENTS_DEBUG_LOGS = false;
 const ENABLE_TERMINAL_EVENT_LOGS = false;
@@ -102,6 +103,7 @@ class SessionEventsManager {
   private retryTimers: Map<string, number> = new Map();
   private readonly NOTIFY_THROTTLE_MS = 100; // Throttle notifications to max 10/sec per session
   private readonly MAX_EVENTS_PER_SESSION = 2500;
+  private recentHistoryRefreshTimer: number | null = null;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -487,6 +489,7 @@ class SessionEventsManager {
 
       // Notify listeners immediately for completion (critical event)
       this.notifyListenersImmediate(sessionId);
+      this.triggerRecentHistoryRefresh();
       return;
     }
 
@@ -497,6 +500,32 @@ class SessionEventsManager {
 
     // Notify listeners
     this.notifyListeners(sessionId);
+
+    if (normalizedType === 'session_end' || normalizedType === 'ended') {
+      this.triggerRecentHistoryRefresh();
+    }
+  }
+
+  /**
+   * Refresh the cached recent conversations so the Recents panel picks up finished sessions
+   */
+  private triggerRecentHistoryRefresh(): void {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    if (this.recentHistoryRefreshTimer) {
+      return;
+    }
+
+    this.recentHistoryRefreshTimer = window.setTimeout(() => {
+      this.recentHistoryRefreshTimer = null;
+      try {
+        void useSessionHistoryStore.getState().loadRecentConversations();
+      } catch (error) {
+        console.warn('⚠️ [SessionEventsManager] Failed to refresh recent conversations:', error);
+      }
+    }, 250);
   }
 
   private trimEvents(store: SessionEventsStore): void {

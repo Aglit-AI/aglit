@@ -73,6 +73,11 @@ Examples:
           description:
             'Text to type into the currently focused element. Use \\r for Enter, \\t for Tab. Example: "search query\\r" submits the form.',
         },
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why you are typing here (e.g., "search issue number", "submit login"). Displayed alongside the live stream preview.',
+        },
         pressEnter: {
           type: 'boolean',
           description: 'Whether to press Enter after typing (deprecated - use \\r in text instead)',
@@ -96,7 +101,7 @@ Examples:
           default: 300,
         },
       },
-      required: ['text'],
+      required: ['text', 'reason'],
     };
   }
 
@@ -108,6 +113,10 @@ Examples:
     if (args.specialKeys && !Array.isArray(args.specialKeys)) {
       throw new Error('specialKeys must be an array');
     }
+
+    if (typeof args.reason !== 'string' || !args.reason.trim()) {
+      throw new Error('reason is required and must be a non-empty string');
+    }
   }
 
   protected async executeWithBrowser(
@@ -116,6 +125,8 @@ Examples:
   ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
+    const reason =
+      typeof args.reason === 'string' && args.reason.trim().length > 0 ? args.reason.trim() : null;
 
     try {
       const agentId = this.resolveAgentId(args, context);
@@ -198,6 +209,9 @@ Session: ${metadata.sessionId}`;
       const metadataRecord = metadata as unknown as Record<string, unknown>;
       metadataRecord.browserId = browserId;
       metadataRecord.clearBeforeType = clearBeforeType;
+      if (reason) {
+        metadataRecord.toolReason = reason;
+      }
 
       const result: CallToolResult = {
         content: [
@@ -237,6 +251,7 @@ Session: ${metadata.sessionId}`;
             pageHtmlPath:
               metadata.paths.session.pageHtmlPath ?? metadata.paths.capture?.indexHtmlPath,
           },
+          ...(reason ? { reason, toolReason: reason } : {}),
           ...metadataRecord,
         },
       };

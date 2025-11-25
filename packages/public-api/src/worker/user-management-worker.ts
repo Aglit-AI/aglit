@@ -118,7 +118,10 @@ const loadUserTunnelRecord = async (
   c: WorkerContext,
   userId: string
 ): Promise<UserTunnelRecord | null> => {
-  const tunnelDataStr = await c.env.USER_TUNNELS.get(userId);
+  const tunnelDataStr = await c.env.USER_TUNNELS.get(userId, {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
 
   if (!tunnelDataStr) {
     return null;
@@ -1061,9 +1064,13 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
       filename: resolvedFilename,
     };
 
-    await c.env.USER_REGISTRY.put(buildAgentArchiveKey(resolvedUser.userId, agentId), archiveBuffer, {
-      metadata,
-    });
+    await c.env.USER_REGISTRY.put(
+      buildAgentArchiveKey(resolvedUser.userId, agentId),
+      archiveBuffer,
+      {
+        metadata,
+      }
+    );
 
     return c.json({
       success: true,

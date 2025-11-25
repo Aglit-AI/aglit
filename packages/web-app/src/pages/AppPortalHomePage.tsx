@@ -522,7 +522,7 @@ export function AppPortalHomePage() {
           setAgents([]);
           setHasRemoteAccess(false);
           setAgentsError(
-            'Unable to reach your desktop app. Make sure it is running and try again.'
+            'Unable to reach your desktop app. Make sure it is running and try again. Disable and then re-enable Anywhere Access if the issue persists.'
           );
           return;
         }

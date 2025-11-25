@@ -369,6 +369,7 @@ export default function App() {
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const handledSessionNotificationsRef = useRef(new Set());
@@ -660,6 +661,14 @@ true;
       `,
     []
   );
+  const closeChatModal = useCallback(() => {
+    refreshingRef.current = false;
+    setRefreshing(false);
+    setIsRestoringSession(false);
+    setAgentsLoading(false);
+    setChatsLoading(false);
+    setActiveChat(null);
+  }, []);
   const handleWebViewMessage = useCallback(
     async event => {
       if (!event?.nativeEvent?.data || Platform.OS === 'web') {
@@ -676,7 +685,7 @@ true;
         return;
       }
       if (parsed.type === 'mobileBackTapped') {
-        setActiveChat(null);
+        closeChatModal();
         return;
       }
       if (parsed.type !== 'publicChatSessionStatus') {
@@ -738,7 +747,7 @@ true;
         console.warn('[notifications] Failed to schedule completion notification', error);
       }
     },
-    [notificationsEnabled, setNotificationsEnabled]
+    [closeChatModal, notificationsEnabled, setNotificationsEnabled]
   );
   const updateAccessToken = useCallback(
     token => {
@@ -892,20 +901,17 @@ true;
       setChatsError(null);
       setAgents([]);
       setChats([]);
-      setAgentsLoading(false);
-      setChatsLoading(false);
-      setActiveChat(null);
+      closeChatModal();
       setInfoModal(null);
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
       setAgentsPage(0);
-      setIsRestoringSession(false);
       setAuthError(message ?? null);
       setHasSession(false);
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       updateAccessToken(null);
     },
-    [cancelPendingChatSchedule, clearRefreshTimer, updateAccessToken]
+    [cancelPendingChatSchedule, clearRefreshTimer, closeChatModal, updateAccessToken]
   );
   const applyAuthPayload = useCallback(
     async payload => {
@@ -1222,7 +1228,7 @@ true;
         if (response.status >= 500) {
           setAgents([]);
           setAgentsError(
-            'Unable to reach your desktop app. Make sure it is running and try again.'
+            'Unable to reach your desktop app. Make sure it is running and try again. Disable and then re-enable Anywhere Access if the issue persists.'
           );
           return;
         }
@@ -1314,7 +1320,7 @@ true;
               setChats([]);
               setTotalChatCount(0);
               setChatsError(
-                'Unable to reach your desktop app. Make sure it is running and try again.'
+                'Unable to reach your desktop app. Make sure it is running and try again. Disable and then re-enable Anywhere Access if the issue persists.'
               );
             }
             return;
@@ -1440,6 +1446,18 @@ true;
       setChatPage(0);
     }
   }, [hasSession, loadAgents, loadChats]);
+  // Reset loading states when returning from chat modal to avoid stuck refresh indicators
+  const prevActiveChatRef = useRef(activeChat);
+  useEffect(() => {
+    if (prevActiveChatRef.current && !activeChat) {
+      setRefreshing(false);
+      refreshingRef.current = false;
+      setIsRestoringSession(false);
+      setAgentsLoading(false);
+      setChatsLoading(false);
+    }
+    prevActiveChatRef.current = activeChat;
+  }, [activeChat]);
   useEffect(() => {
     if (chatFetchInFlightRef.current) {
       return;
@@ -1448,16 +1466,33 @@ true;
     setChatPage(prev => (prev > maxPageIndex ? maxPageIndex : prev));
   }, [totalChatPages]);
   const handlePullToRefresh = useCallback(async () => {
-    if (!hasSession || refreshing) {
+    if (!hasSession || isRestoringSession || refreshingRef.current) {
       return;
     }
+    refreshingRef.current = true;
     setRefreshing(true);
     try {
-      await Promise.all([loadAgents(), loadChats(chatFetchLimit)]);
+      const timeout = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Refresh timeout')), 10000)
+      );
+      await Promise.race([
+        Promise.all([
+          loadAgents().catch(err => {
+            console.warn('[handlePullToRefresh] loadAgents failed:', err);
+          }),
+          loadChats(chatFetchLimit).catch(err => {
+            console.warn('[handlePullToRefresh] loadChats failed:', err);
+          }),
+        ]),
+        timeout,
+      ]).catch(err => {
+        console.warn('[handlePullToRefresh] timed out or failed:', err);
+      });
     } finally {
+      refreshingRef.current = false;
       setRefreshing(false);
     }
-  }, [chatFetchLimit, hasSession, refreshing, loadAgents, loadChats]);
+  }, [chatFetchLimit, hasSession, isRestoringSession, loadAgents, loadChats]);
   const toolBuilderOptions = useMemo(
     () => [
       {
@@ -1941,7 +1976,7 @@ true;
     <Modal
       visible={!!activeChat && !!chatSource}
       animationType="slide"
-      onRequestClose={() => setActiveChat(null)}
+      onRequestClose={closeChatModal}
     >
       <SafeAreaView style={styles.chatSafeArea}>
         <View style={styles.chatContent}>
@@ -2123,7 +2158,8 @@ true;
           refreshControl={
             hasSession ? (
               <RefreshControl
-                refreshing={refreshing || isRestoringSession}
+                refreshing={refreshing}
+                enabled={!isRestoringSession}
                 onRefresh={handlePullToRefresh}
                 tintColor="#38bdf8"
                 colors={['#38bdf8', '#2563eb']}

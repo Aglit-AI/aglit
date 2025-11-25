@@ -45,7 +45,13 @@ export class DesktopService {
   private recordings: Map<string, RecordingState> = new Map();
   private readonly activeDesktopStreams = new Set<string>();
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
-  private static readonly STREAM_INACTIVITY_TIMEOUT_MS = 5000;
+  private static readonly STREAM_INACTIVITY_TIMEOUT_MS = (() => {
+    const parsed = Number(process.env.AGLIT_DESKTOP_STREAM_INACTIVITY_MS);
+    if (Number.isFinite(parsed) && parsed >= 5000) {
+      return parsed;
+    }
+    return 15000;
+  })();
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
   private readonly desktopStreamLabels = new Map<string, string>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
@@ -495,6 +501,25 @@ export class DesktopService {
     return `window:${windowId}:0`;
   }
 
+  private resolveWindowNumericId(windowId: number | string | undefined): number | null {
+    if (typeof windowId === 'number' && Number.isFinite(windowId)) {
+      return windowId;
+    }
+
+    if (typeof windowId === 'string') {
+      const match = windowId.match(/window:(\d+)/i);
+      if (match) {
+        const parsed = Number.parseInt(match[1], 10);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+
+      const parsed = Number.parseInt(windowId, 10);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    return null;
+  }
+
   private startDesktopStreamCaptureLoop(params: {
     agentId: string;
     sessionId: string;
@@ -513,6 +538,32 @@ export class DesktopService {
     });
   }
 
+  private async getAppTargetFocusState(
+    target: Extract<DesktopStreamCaptureTarget, { type: 'app' }>
+  ): Promise<'focused' | 'not_focused' | 'unknown'> {
+    const numericWindowId = this.resolveWindowNumericId(target.windowId);
+    if (numericWindowId === null) {
+      return 'unknown';
+    }
+
+    try {
+      const windowInfo = await this.getWindowById(numericWindowId, target.bundleId);
+      if (!windowInfo) {
+        return 'unknown';
+      }
+      if (windowInfo.isFrontmost === true) {
+        return 'focused';
+      }
+      if (windowInfo.isFrontmost === false) {
+        return 'not_focused';
+      }
+      return 'unknown';
+    } catch (error) {
+      console.warn('⚠️  [DesktopService] Failed to determine app stream focus state:', error);
+      return 'unknown';
+    }
+  }
+
   private async runDesktopStreamCaptureLoop(params: {
     agentId: string;
     sessionId: string;
@@ -527,8 +578,29 @@ export class DesktopService {
       return;
     }
 
+    const scheduleNextRun = () => {
+      const timeout = setTimeout(() => {
+        void this.runDesktopStreamCaptureLoop(params);
+      }, DesktopService.STREAM_CAPTURE_INTERVAL_MS);
+      timeout.unref?.();
+      this.desktopStreamCaptureLoopHandles.set(key, timeout);
+    };
+
+    if (params.streamType === 'app' && target.type === 'app') {
+      const focusState = await this.getAppTargetFocusState(target);
+      if (focusState === 'not_focused') {
+        verboseLog(
+          `⏸️  [DesktopService] Skipping app stream capture for ${params.streamId} (window not focused)`
+        );
+        this.streamLastActivity.set(key, Date.now());
+        scheduleNextRun();
+        return;
+      }
+    }
+
+    let captureResult: { hostPath: string; timestamp: number } | null = null;
     try {
-      await this.captureFrameForTarget({
+      captureResult = await this.captureFrameForTarget({
         ...params,
         captureTarget: target,
         metadata:
@@ -543,6 +615,10 @@ export class DesktopService {
       });
     } catch (error) {
       console.warn('⚠️  [DesktopService] Failed to capture live stream frame:', error);
+    }
+
+    if (captureResult) {
+      this.streamLastActivity.set(key, Date.now());
     }
 
     if (!this.desktopStreamCaptureTargets.has(key)) {
@@ -570,11 +646,7 @@ export class DesktopService {
       }
     }
 
-    const timeout = setTimeout(() => {
-      void this.runDesktopStreamCaptureLoop(params);
-    }, DesktopService.STREAM_CAPTURE_INTERVAL_MS);
-    timeout.unref?.();
-    this.desktopStreamCaptureLoopHandles.set(key, timeout);
+    scheduleNextRun();
   }
 
   private async stopDesktopCaptureForStream(key: string): Promise<void> {
@@ -669,23 +741,11 @@ export class DesktopService {
     appName?: string;
     bounds?: { x?: number; y?: number; width: number; height: number };
   } | null> {
-    let windowId: number | null = null;
-    if (typeof target.windowId === 'number') {
-      windowId = target.windowId;
-    } else if (typeof target.windowId === 'string') {
-      const match = target.windowId.match(/window:(\d+)/i);
-      if (match) {
-        windowId = Number.parseInt(match[1], 10);
-      } else {
-        const parsed = Number.parseInt(target.windowId, 10);
-        windowId = Number.isFinite(parsed) ? parsed : null;
-      }
-    }
-
-    if (!Number.isFinite(windowId)) {
+    const windowId = this.resolveWindowNumericId(target.windowId);
+    if (windowId === null) {
       return null;
     }
-    const numericWindowId = windowId as number;
+    const numericWindowId = windowId;
 
     let bounds: { x?: number; y?: number; width: number; height: number } | undefined;
     try {

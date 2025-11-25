@@ -1339,15 +1339,13 @@ const snapshotToLiveStreamEntry = (
     normalizedStatus = 'ended';
   }
 
-  const hideTerminalText = hasInteractiveTerminal && normalizedStatus === 'running';
-
   const normalizedMedia =
     looksTerminal && media.kind === 'text'
       ? {
           ...media,
           label: media.label && media.label.trim().length > 0 ? media.label : terminalTitle,
           format: 'ansi' as const,
-          text: hideTerminalText ? '' : typeof media.text === 'string' ? media.text : '',
+          text: typeof media.text === 'string' ? media.text : '',
           metadata: terminalMetadata ?? media.metadata ?? null,
         }
       : looksTerminal && terminalMetadata

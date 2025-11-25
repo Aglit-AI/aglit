@@ -91,7 +91,9 @@ interface ProviderInvocationRegistryEntry {
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
 
 // Callback for when active sessions change
-let onActiveSessionsChange: (() => void) | null = null;
+export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'session-refresh';
+
+const activeSessionsChangeListeners = new Set<(reason: ActiveSessionsChangeReason) => void>();
 
 type ElectronNotificationConstructor = typeof import('electron').Notification;
 let cachedNotificationCtor: ElectronNotificationConstructor | null | false = null;
@@ -194,17 +196,38 @@ const notifySessionEnd = (entry?: ProviderInvocationRegistryEntry) => {
   showSessionNotification(title, buildCompletionBody(entry), true);
 };
 
-export function setActiveSessionsChangeCallback(callback: () => void): void {
-  onActiveSessionsChange = callback;
+export function setActiveSessionsChangeCallback(
+  callback: (reason: ActiveSessionsChangeReason) => void
+): () => void {
+  activeSessionsChangeListeners.add(callback);
+  console.log(
+    `🔔 [SessionOrchestratorService] Registered active sessions listener (total: ${activeSessionsChangeListeners.size})`
+  );
+  return () => {
+    activeSessionsChangeListeners.delete(callback);
+    console.log(
+      `🔔 [SessionOrchestratorService] Removed active sessions listener (total: ${activeSessionsChangeListeners.size})`
+    );
+  };
 }
 
-export function notifyActiveSessionsChanged(): void {
-  console.log('🔔 [SessionOrchestratorService] notifyActiveSessionsChanged called');
-  if (onActiveSessionsChange) {
-    console.log('🔔 [SessionOrchestratorService] Broadcasting to subscribers');
-    onActiveSessionsChange();
-  } else {
+export function notifyActiveSessionsChanged(
+  reason: ActiveSessionsChangeReason = 'session-refresh'
+): void {
+  console.log('🔔 [SessionOrchestratorService] notifyActiveSessionsChanged called', { reason });
+  if (activeSessionsChangeListeners.size === 0) {
     console.warn('⚠️ [SessionOrchestratorService] No callback registered!');
+    return;
+  }
+  console.log(
+    `🔔 [SessionOrchestratorService] Broadcasting to ${activeSessionsChangeListeners.size} subscriber(s)`
+  );
+  for (const listener of activeSessionsChangeListeners) {
+    try {
+      listener(reason);
+    } catch (error) {
+      console.warn('⚠️ [SessionOrchestratorService] Active sessions callback failed:', error);
+    }
   }
 }
 
@@ -423,9 +446,7 @@ export function registerProviderInvocation(
     persistActiveInvocationRecord(streamId, entryWithStatus);
   }
   // Notify subscribers that active sessions changed
-  if (onActiveSessionsChange) {
-    onActiveSessionsChange();
-  }
+  notifyActiveSessionsChanged('session-start');
 }
 
 export function unregisterProviderInvocation(
@@ -442,9 +463,7 @@ export function unregisterProviderInvocation(
     removePersistedInvocationRecord(streamId);
   }
   // Notify subscribers that active sessions changed
-  if (onActiveSessionsChange) {
-    onActiveSessionsChange();
-  }
+  notifyActiveSessionsChanged('session-end');
 }
 
 export function killProviderInvocation(
@@ -472,7 +491,7 @@ export function killProviderInvocation(
     persistActiveInvocationRecord(streamId, entry);
 
     // Notify SSE subscribers that session status changed
-    notifyActiveSessionsChanged();
+    notifyActiveSessionsChanged('session-end');
 
     // Send completion event to all subscribers before killing
     const completionEvent = {
@@ -834,6 +853,8 @@ export class SessionOrchestratorService {
   private readonly geminiAdapter: GeminiAdapter;
   private readonly qwenAdapter: QwenAdapter;
   private readonly mockAdapter: MockAdapter;
+  private cachedMcpStandalonePath: string | null = null;
+  private pendingMcpEnsure: Promise<string> | null = null;
 
   constructor(
     @inject('AgentManagementService')
@@ -921,7 +942,7 @@ export class SessionOrchestratorService {
     }
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const appPath = PathManager.getAppInstallationPath();
-    const mcpStandalonePath = PathManager.getMCPStandalonePath();
+    const mcpStandalonePath = await this.ensureMCPStandalonePath();
 
     return await this.startHostInvocation({
       request,
@@ -1779,6 +1800,82 @@ export class SessionOrchestratorService {
 
   private escapeShellArg(value: string): string {
     return `'${value.replace(/'/g, "'\\''")}'`;
+  }
+
+  private async ensureMCPStandalonePath(): Promise<string> {
+    if (this.cachedMcpStandalonePath && fsExistsSync(this.cachedMcpStandalonePath)) {
+      return this.cachedMcpStandalonePath;
+    }
+
+    if (!this.pendingMcpEnsure) {
+      this.pendingMcpEnsure = (async () => {
+        try {
+          const resolved = PathManager.getMCPStandalonePath();
+          this.cachedMcpStandalonePath = resolved;
+          return resolved;
+        } catch (resolveError) {
+          console.warn(
+            '⚠️ [SessionOrchestratorService] MCP standalone missing before provider invocation:',
+            resolveError instanceof Error ? resolveError.message : resolveError
+          );
+        }
+
+        await this.reinstallMCPStandalone();
+        const resolvedAfterInstall = PathManager.getMCPStandalonePath();
+        this.cachedMcpStandalonePath = resolvedAfterInstall;
+        return resolvedAfterInstall;
+      })()
+        .catch(error => {
+          console.error(
+            '❌ [SessionOrchestratorService] Failed to ensure MCP standalone path:',
+            error
+          );
+          throw error;
+        })
+        .finally(() => {
+          this.pendingMcpEnsure = null;
+        });
+    }
+
+    return this.pendingMcpEnsure;
+  }
+
+  private async reinstallMCPStandalone(): Promise<void> {
+    let installerPath: string;
+    try {
+      installerPath = PathManager.getMCPServerInstallerPath();
+    } catch (error) {
+      console.error(
+        '❌ [SessionOrchestratorService] Failed to resolve MCP server installer path:',
+        error
+      );
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+
+    type EnsureFn = (options?: Record<string, unknown>) => Promise<boolean>;
+    let ensureFn: EnsureFn | undefined;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const installerModule = require(installerPath);
+      ensureFn = installerModule?.ensureMCPServer as EnsureFn | undefined;
+    } catch (error) {
+      console.error('❌ [SessionOrchestratorService] Failed to load MCP server installer:', error);
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+
+    if (typeof ensureFn !== 'function') {
+      throw new Error(
+        `MCP server installer at ${installerPath} is missing an ensureMCPServer export`
+      );
+    }
+
+    const success = await ensureFn({
+      logPrefix: '[SessionOrchestrator:MCP]',
+    });
+
+    if (!success) {
+      throw new Error('[SessionOrchestratorService] MCP server installer reported failure');
+    }
   }
 }
 

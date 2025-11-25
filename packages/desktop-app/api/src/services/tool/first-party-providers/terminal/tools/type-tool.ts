@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { container } from 'tsyringe';
 
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -11,6 +12,8 @@ import {
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
 } from '../../../shared/text-input-processor';
 import { DesktopService } from '../../../../core/desktop-service';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { StreamSnapshotService } from '../../../../live-stream/stream-snapshot-service';
 
 const textProcessor = new PTYTextProcessor();
 const ANSI_ESCAPE_REGEX =
@@ -59,13 +62,18 @@ Terminal-specific tips:
           description:
             'Keystrokes to send. Use \\r for Enter. Supports angle-bracket chords like "<Ctrl+C>" and arrow keys (<Up>, <Down>).',
         },
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation for why this command is being sent (e.g., "install dependencies", "list repo"). Displayed in the live stream footer.',
+        },
         terminal_id: {
           type: 'string',
           description:
             'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
       },
-      required: ['text_to_be_typed'],
+      required: ['text_to_be_typed', 'reason'],
     };
   }
 
@@ -75,6 +83,9 @@ Terminal-specific tips:
     }
     if (typeof args.text_to_be_typed !== 'string' || args.text_to_be_typed.length === 0) {
       throw new Error('text_to_be_typed is required and must be a non-empty string.');
+    }
+    if (typeof args.reason !== 'string' || !args.reason.trim()) {
+      throw new Error('reason is required and must be a non-empty string.');
     }
   }
 
@@ -93,6 +104,7 @@ Terminal-specific tips:
       this.validateArgs(args);
 
       const rawArgs = args as Record<string, unknown>;
+      const reason = typeof rawArgs.reason === 'string' ? rawArgs.reason.trim() : '';
       if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
         requestedTerminalId = rawArgs.terminal_id.trim();
         terminalId = requestedTerminalId;
@@ -176,6 +188,7 @@ Terminal-specific tips:
 Session: \`${resolvedSessionId}\`
 Terminal: \`${resolvedTerminalId}\`
 Input: \`${rawText}\`
+Reason: ${reason}
 Duration: ${sendResult.duration}ms${outputSection}
 
 Live output continues in the terminal stream. Use \`view_terminal\` if you need the latest buffer.`;
@@ -196,8 +209,11 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
           executionTime: sendResult.duration,
           waitForOutput,
           inputLength: processedInput.length,
+          reason,
+          toolReason: reason,
         },
       };
+      response.metadata = { toolReason: reason };
 
       if (userInitiated) {
         response._meta = {
@@ -220,7 +236,26 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
         lastOutputPreview: normalizedOutput || null,
         lastOutputLength: normalizedOutput.length,
       };
+      if (!targetMeta.action) {
+        targetMeta.action = 'type';
+      }
       augmented._meta = targetMeta;
+
+      if (context?.agentId && sessionId && resolvedTerminalId) {
+        try {
+          const streamController = container.resolve(LiveStreamControllerService);
+          const streamId = StreamSnapshotService.sanitizeStreamId(resolvedTerminalId);
+          await streamController.annotateStreamAction({
+            agentId: context.agentId,
+            sessionId,
+            streamId,
+            streamType: 'terminal',
+            toolResult: augmented,
+          });
+        } catch (annotationError) {
+          console.warn('⚠️  [TerminalType] Failed to annotate terminal stream:', annotationError);
+        }
+      }
 
       return augmented;
     } catch (error: any) {

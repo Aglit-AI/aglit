@@ -1,6 +1,7 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
 import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
+import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { sessionEventsManager } from './sessionEventsManager';
 
 /**
@@ -53,6 +54,7 @@ class SSESubscriptionManager {
   private connectionState: SSEConnectionState = 'connecting'; // Start as connecting since we auto-connect
   private readonly MIN_RETRY_DELAY_MS = 1000;
   private readonly MAX_RETRY_DELAY_MS = 30000;
+  private recentHistoryRefreshTimer: number | null = null;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -183,6 +185,8 @@ class SSESubscriptionManager {
       try {
         if (event.type === 'sessions' && Array.isArray(event.sessions)) {
           this.updateSessions(event.sessions);
+        } else if (event.type === 'history_refresh') {
+          this.requestRecentHistoryRefresh();
         }
       } catch (error) {
         console.warn('⚠️ [SSEManager] Failed to process Electron event:', error);
@@ -267,6 +271,8 @@ class SSESubscriptionManager {
               const event = JSON.parse(payload);
               if (event.type === 'sessions' && Array.isArray(event.sessions)) {
                 this.updateSessions(event.sessions);
+              } else if (event.type === 'history_refresh') {
+                this.requestRecentHistoryRefresh();
               }
             } catch (error) {
               console.warn('⚠️ [SSEManager] Failed to parse SSE event:', error);
@@ -349,6 +355,7 @@ class SSESubscriptionManager {
           status: snapshot.status,
         });
         void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
+        this.requestRecentHistoryRefresh();
       }
       // Handle status transitions - unsubscribe when session completes/stops
       else if (previousSession && previousSession.status !== session.status) {
@@ -362,6 +369,7 @@ class SSESubscriptionManager {
           );
           sessionEventsManager.unsubscribeFromSession(sessionId);
           hasStopOrEndTransition = true;
+          this.requestRecentHistoryRefresh();
         }
       }
     }
@@ -371,6 +379,7 @@ class SSESubscriptionManager {
       if (!currentSessionIds.has(sessionId)) {
         sessionEventsManager.unsubscribeFromSession(sessionId);
         hasStopOrEndTransition = true;
+        this.requestRecentHistoryRefresh();
       }
     }
 
@@ -524,6 +533,29 @@ class SSESubscriptionManager {
 
     this.isConnecting = false;
     this.updateConnectionState('disconnected');
+  }
+
+  /**
+   * Trigger a refresh of the recent conversations cache so the Recents panel
+   * picks up new or completed sessions without requiring a manual reload.
+   */
+  private requestRecentHistoryRefresh(): void {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    if (this.recentHistoryRefreshTimer) {
+      return;
+    }
+
+    this.recentHistoryRefreshTimer = window.setTimeout(() => {
+      this.recentHistoryRefreshTimer = null;
+      try {
+        void useSessionHistoryStore.getState().loadRecentConversations();
+      } catch (error) {
+        console.warn('⚠️ [SSEManager] Failed to refresh recent conversations:', error);
+      }
+    }, 250);
   }
 }
 

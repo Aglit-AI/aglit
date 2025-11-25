@@ -83,13 +83,18 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
             'Automatically press Escape before and after typing to dismiss autocomplete popups (useful for CAD software, IDEs, code editors like FreeCAD, Xcode, VS Code)',
           default: false,
         },
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation for why this text is being typed (e.g., "install dependencies", "search project"). Displayed in the live stream footer.',
+        },
         windowId: {
           type: 'number',
           description:
             'Window ID to target (required). Use the App View tool to enumerate windows and choose the desired dialog or surface.',
         },
       },
-      required: ['bundleId', 'text', 'windowId'],
+      required: ['bundleId', 'text', 'windowId', 'reason'],
     };
   }
 
@@ -104,6 +109,10 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
     if (typeof args.text !== 'string') {
       throw new Error('text must be a string');
+    }
+
+    if (typeof args.reason !== 'string' || !args.reason.trim()) {
+      throw new Error('reason is required and must be a non-empty string');
     }
 
     this.validateTextInput(args.text);
@@ -136,6 +145,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
       const bundleId: string = args.bundleId;
       const text = args.text;
+      const reason = typeof args.reason === 'string' ? args.reason.trim() : '';
       const delay = args.delay || 0;
       const dismissAutocomplete = args.dismissAutocomplete ?? false;
       const originalWindowId = args.windowId;
@@ -287,6 +297,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           (windowFocused ? `**Window Focused:** Yes\n` : '') +
           `**Length:** ${text.length} characters\n` +
           `**Method:** ${method}\n` +
+          (reason ? `**Reason:** ${reason}\n` : '') +
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
           `\n✨ **Focus preserved** - User's current window restored after typing` +
           (windowFocused ? `\n🔍 Target window was brought to front before typing` : '') +
@@ -304,6 +315,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
             windowTitle: targetWindow?.title,
             timestamp: new Date().toISOString(),
             desktopAppleBundleId: bundleId,
+            toolReason: reason,
           },
         {
           bundleId,
@@ -313,12 +325,19 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           action: 'type',
           text, // Add the text to the action metadata
           source,
+          reason,
         }
       );
 
+      if (!successResult.metadata) {
+        successResult.metadata = {};
+      }
+      (successResult.metadata as Record<string, unknown>).toolReason = reason;
       if (!successResult._meta) {
         successResult._meta = {};
       }
+      (successResult._meta as Record<string, unknown>).reason = reason;
+      (successResult._meta as Record<string, unknown>).toolReason = reason;
       (successResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
       // Annotate both app and desktop live streams with the type action
