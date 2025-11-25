@@ -5,7 +5,7 @@ import { PageFooter } from './PageFooter';
 import type { DetailPanelProps } from './types';
 import type { FooterAction } from './types';
 
-const DEFAULT_PADDING = 'px-8';
+const DEFAULT_PADDING = 'px-6 md:px-16 lg:px-32 xl:px-48';
 
 interface DetailViewProps<T>
   extends Omit<
@@ -18,6 +18,7 @@ interface DetailViewProps<T>
   footerPaddingClassName?: string;
   afterPanel?: React.ReactNode;
   showFooter?: boolean;
+  onBack?: () => void;
 }
 
 export function DetailView<T>({
@@ -39,6 +40,7 @@ export function DetailView<T>({
   footerPaddingClassName,
   afterPanel,
   showFooter = true,
+  onBack,
 }: DetailViewProps<T>) {
   const footerHasContent =
     (footerLeftActions?.length ?? 0) > 0 || (footerRightActions?.length ?? 0) > 0;
@@ -61,13 +63,14 @@ export function DetailView<T>({
         headerPaddingClassName={DEFAULT_PADDING}
         tabPaddingClassName={DEFAULT_PADDING}
         contentPaddingClassName={DEFAULT_PADDING}
+        onBack={onBack}
       />
 
       {afterPanel}
 
       {showFooter && footerHasContent && (
         <div
-          className={`h-[70px] border-t border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 ${footerClassName}`.trim()}
+          className={`h-[70px] border-t border-slate-800/60 bg-slate-950 ${footerClassName}`.trim()}
         >
           <PageFooter
             leftActions={footerLeftActions}

@@ -110,12 +110,12 @@ export default function App() {
   // Handle smooth transition when setup check completes
   useEffect(() => {
     if (initialSetupChecked && isLoadingScreenVisible) {
-      // Start door opening animation
+      // Start fade out animation
       setIsLoadingScreenFadingOut(true);
       // Remove loading screen after animation completes
       const timer = setTimeout(() => {
         setIsLoadingScreenVisible(false);
-      }, 700); // Match the CSS door transition duration
+      }, 400); // Match the CSS transition duration
       return () => clearTimeout(timer);
     }
   }, [initialSetupChecked, isLoadingScreenVisible]);
@@ -690,88 +690,53 @@ export default function App() {
 
   return (
     <>
-      {/* Loading screen overlay with door opening transition */}
+      {/* Loading screen overlay with fade transition */}
       {isLoadingScreenVisible && (
         <div
-          className="fixed inset-0 z-[99999] pointer-events-none"
-          style={{ perspective: '1500px', WebkitAppRegion: 'drag' } as React.CSSProperties}
+          className={`fixed inset-0 z-[99999] app-background text-slate-900 dark:text-slate-100 flex items-center justify-center transition-opacity duration-400 ease-out ${
+            isLoadingScreenFadingOut ? 'opacity-0' : 'opacity-100'
+          }`}
+          style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
         >
-          {/* Left door panel */}
-          <div
-            className={`absolute inset-y-0 left-0 w-1/2 app-background text-slate-900 dark:text-slate-100 overflow-hidden transition-transform duration-700 ease-in-out ${
-              isLoadingScreenFadingOut ? '' : ''
-            }`}
-            style={{
-              transformOrigin: 'left center',
-              transform: isLoadingScreenFadingOut ? 'rotateY(-95deg)' : 'rotateY(0deg)',
-              backfaceVisibility: 'hidden',
-            }}
-          >
-            {/* Ambient background layers - left half */}
-            <div className="absolute inset-0 overflow-hidden pointer-events-none">
-              <div className="absolute -top-36 left-1/2 h-[380px] w-[380px] rounded-full bg-sky-400/22 blur-[125px] dark:bg-cyan-500/20"></div>
-              <div className="absolute bottom-[-170px] right-[-20%] h-[440px] w-[440px] rounded-full bg-blue-400/20 blur-[160px] dark:bg-blue-900/26"></div>
-              <div className="absolute top-1/2 left-full -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-sky-200/18 blur-[180px] dark:bg-slate-900/24"></div>
-              <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,191,255,0.22),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(118,199,255,0.22),transparent_60%)] opacity-82 dark:bg-[radial-gradient(circle_at_top_left,rgba(59,130,246,0.18),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(14,165,233,0.18),transparent_60%)]"></div>
-              <div className="absolute inset-0 bg-[linear-gradient(rgba(109,136,189,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(109,136,189,0.07)_1px,transparent_1px)] bg-[size:140px_140px] opacity-24 dark:bg-[linear-gradient(rgba(79,109,179,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(79,109,179,0.08)_1px,transparent_1px)]"></div>
-            </div>
-            {/* Door edge highlight */}
-            <div className="absolute inset-y-0 right-0 w-[2px] bg-gradient-to-b from-white/20 via-white/40 to-white/20 dark:from-blue-400/20 dark:via-blue-400/40 dark:to-blue-400/20"></div>
+          {/* Ambient background layers */}
+          <div className="absolute inset-0 overflow-hidden pointer-events-none">
+            <div className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full bg-sky-400/22 blur-[125px] dark:bg-cyan-500/20"></div>
+            <div className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full bg-blue-400/20 blur-[160px] dark:bg-blue-900/26"></div>
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-sky-200/18 blur-[180px] dark:bg-slate-900/24"></div>
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,191,255,0.22),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(118,199,255,0.22),transparent_60%)] opacity-82 dark:bg-[radial-gradient(circle_at_top_left,rgba(59,130,246,0.18),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(14,165,233,0.18),transparent_60%)]"></div>
+            <div className="absolute inset-0 bg-[linear-gradient(rgba(109,136,189,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(109,136,189,0.07)_1px,transparent_1px)] bg-[size:140px_140px] opacity-24 dark:bg-[linear-gradient(rgba(79,109,179,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(79,109,179,0.08)_1px,transparent_1px)]"></div>
           </div>
 
-          {/* Right door panel */}
+          {/* Loading content with scale transition */}
           <div
-            className={`absolute inset-y-0 right-0 w-1/2 app-background text-slate-900 dark:text-slate-100 overflow-hidden transition-transform duration-700 ease-in-out`}
-            style={{
-              transformOrigin: 'right center',
-              transform: isLoadingScreenFadingOut ? 'rotateY(95deg)' : 'rotateY(0deg)',
-              backfaceVisibility: 'hidden',
-            }}
-          >
-            {/* Ambient background layers - right half */}
-            <div className="absolute inset-0 overflow-hidden pointer-events-none">
-              <div className="absolute -top-36 right-1/2 h-[380px] w-[380px] rounded-full bg-sky-400/22 blur-[125px] dark:bg-cyan-500/20"></div>
-              <div className="absolute bottom-[-170px] left-[-20%] h-[440px] w-[440px] rounded-full bg-blue-400/20 blur-[160px] dark:bg-blue-900/26"></div>
-              <div className="absolute top-1/2 right-full -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-sky-200/18 blur-[180px] dark:bg-slate-900/24"></div>
-              <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(125,191,255,0.22),transparent_60%),radial-gradient(circle_at_bottom_left,rgba(118,199,255,0.22),transparent_60%)] opacity-82 dark:bg-[radial-gradient(circle_at_top_right,rgba(59,130,246,0.18),transparent_60%),radial-gradient(circle_at_bottom_left,rgba(14,165,233,0.18),transparent_60%)]"></div>
-              <div className="absolute inset-0 bg-[linear-gradient(rgba(109,136,189,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(109,136,189,0.07)_1px,transparent_1px)] bg-[size:140px_140px] opacity-24 dark:bg-[linear-gradient(rgba(79,109,179,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(79,109,179,0.08)_1px,transparent_1px)]"></div>
-            </div>
-            {/* Door edge highlight */}
-            <div className="absolute inset-y-0 left-0 w-[2px] bg-gradient-to-b from-white/20 via-white/40 to-white/20 dark:from-blue-400/20 dark:via-blue-400/40 dark:to-blue-400/20"></div>
-          </div>
-
-          {/* Loading content - centered, fades out as doors open */}
-          <div
-            className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ease-out ${
-              isLoadingScreenFadingOut ? 'opacity-0' : 'opacity-100'
+            className={`relative z-10 flex flex-col items-center gap-6 transition-all duration-400 ease-out ${
+              isLoadingScreenFadingOut ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
             }`}
           >
-            <div className="relative z-10 flex flex-col items-center gap-6">
-              {/* App logo */}
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
-                <img
-                  src={getAssetPath('logo.png')}
-                  alt="Aglit AI"
-                  className="h-9 w-9 brightness-0 invert"
-                />
-              </div>
+            {/* App logo */}
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
+              <img
+                src={getAssetPath('logo.png')}
+                alt="Aglit AI"
+                className="h-9 w-9 brightness-0 invert"
+              />
+            </div>
 
-              {/* Loading text */}
-              <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
-                Starting Aglit AI...
-              </p>
+            {/* Loading text */}
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
+              Starting Aglit AI...
+            </p>
 
-              {/* Animated progress bar */}
-              <div className="w-48 h-1 bg-slate-200/60 dark:bg-slate-700/60 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-blue-500 via-cyan-400 to-blue-500 rounded-full"
-                  style={{
-                    backgroundSize: '200% 100%',
-                    animation:
-                      'startup-progress 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
-                  }}
-                />
-              </div>
+            {/* Animated progress bar */}
+            <div className="w-48 h-1 bg-slate-200/60 dark:bg-slate-700/60 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-blue-500 via-cyan-400 to-blue-500 rounded-full"
+                style={{
+                  backgroundSize: '200% 100%',
+                  animation:
+                    'startup-progress 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
+                }}
+              />
             </div>
           </div>
 
@@ -795,13 +760,11 @@ export default function App() {
         className="relative h-screen app-background text-slate-900 dark:text-slate-100 overflow-hidden"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
-        {/* Ambient background layers */}
+        {/* Subtle ambient background - blends with sidebar */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full bg-sky-400/22 blur-[125px] dark:bg-cyan-500/20"></div>
-          <div className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full bg-blue-400/20 blur-[160px] dark:bg-blue-900/26"></div>
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-sky-200/18 blur-[180px] dark:bg-slate-900/24"></div>
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,191,255,0.22),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(118,199,255,0.22),transparent_60%)] opacity-82 dark:bg-[radial-gradient(circle_at_top_left,rgba(59,130,246,0.18),transparent_60%),radial-gradient(circle_at_bottom_right,rgba(14,165,233,0.18),transparent_60%)]"></div>
-          <div className="absolute inset-0 bg-[linear-gradient(rgba(109,136,189,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(109,136,189,0.07)_1px,transparent_1px)] bg-[size:140px_140px] opacity-24 dark:bg-[linear-gradient(rgba(79,109,179,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(79,109,179,0.08)_1px,transparent_1px)]"></div>
+          <div className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full bg-sky-500/5 blur-[125px]"></div>
+          <div className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full bg-blue-500/5 blur-[160px]"></div>
+          <div className="absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.02)_1px,transparent_1px)] bg-[size:100px_100px] opacity-30 [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]"></div>
         </div>
 
         <div

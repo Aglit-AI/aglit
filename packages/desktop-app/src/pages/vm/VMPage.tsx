@@ -407,9 +407,8 @@ export function VMPage() {
 
   return (
     <div className="h-full">
-      <TwoPaneLayout>
+      <TwoPaneLayout selectedId={selectedVMId} onBack={() => setSelectedVMId(null)}>
         <ListSidebar
-          title="Virtual Machines"
           items={filteredVMs}
           selectedId={selectedVMId}
           onSelect={setSelectedVMId}
@@ -423,7 +422,6 @@ export function VMPage() {
           onFilterChange={filterId => setFilter(filterId as typeof filter)}
           onCreateAction={loadData}
           createButtonText="Refresh"
-          renderItem={renderListItem}
           emptyStateTitle="No virtual machines yet"
           emptyStateDescription="Create your first VM from a profile"
         />
@@ -438,6 +436,7 @@ export function VMPage() {
           }
           emptyStateTitle="Select a virtual machine to view details"
           emptyStateDescription="Choose a VM or template from the list"
+          onBack={() => setSelectedVMId(null)}
         />
       </TwoPaneLayout>
     </div>

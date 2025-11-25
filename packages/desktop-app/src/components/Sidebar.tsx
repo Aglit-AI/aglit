@@ -518,7 +518,7 @@ export function Sidebar({
           ? 'gap-2 pl-7 pr-2 py-2'
           : 'gap-2 px-1.5 py-2.5',
       isActive
-        ? 'bg-slate-950/90 text-white shadow-[0_18px_55px_rgba(2,6,23,0.5)] border border-transparent'
+        ? 'bg-slate-800/90 text-white shadow-[0_4px_12px_rgba(2,6,23,0.4)] border border-slate-700/50'
         : nested
           ? 'text-slate-300/90 hover:text-white hover:bg-slate-900/50 border border-transparent'
           : 'text-slate-300 hover:text-white hover:bg-slate-900/60 border border-transparent',
@@ -656,7 +656,7 @@ export function Sidebar({
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         <div
-          className={`relative flex h-full flex-col ${collapsed ? 'rounded-[12px]' : 'rounded-[18px]'} bg-slate-950/78 text-slate-100 shadow-none backdrop-blur-[24px] transition-all duration-300`}
+          className={`relative flex h-full flex-col ${collapsed ? 'rounded-[12px]' : 'rounded-[18px]'} bg-slate-950/85 text-slate-100 shadow-none backdrop-blur-[24px] transition-all duration-300`}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           {onToggleCollapse && (

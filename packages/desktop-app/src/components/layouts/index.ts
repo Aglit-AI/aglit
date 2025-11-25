@@ -1,6 +1,7 @@
 // Layout components
 export { TwoPaneLayout } from './TwoPaneLayout';
 export { ListSidebar } from './ListSidebar';
+export { FullPageDetail } from './FullPageDetail';
 export { DetailPanel } from './DetailPanel';
 export { DetailView } from './DetailView';
 export { DetailHeader } from './DetailHeader';

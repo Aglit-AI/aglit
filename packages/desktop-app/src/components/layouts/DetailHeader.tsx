@@ -1,6 +1,7 @@
 import React from 'react';
 
 import type { AgentExamplePhrase } from '@aglit-ai/types';
+import { ArrowLeft } from 'lucide-react';
 
 import { ExamplePhraseCarousel } from '../ExamplePhraseCarousel';
 import { GradientButton } from '../GradientButton';
@@ -14,6 +15,7 @@ interface DetailHeaderProps {
   quickActions?: QuickAction[];
   children?: React.ReactNode;
   className?: string;
+  onBack?: () => void;
 }
 
 /**
@@ -26,17 +28,31 @@ export function DetailHeader({
   actions = [],
   quickActions = [],
   children,
-  className = 'px-12 sm:px-16 lg:px-20',
+  className = 'px-6 md:px-16 lg:px-32 xl:px-48',
+  onBack,
 }: DetailHeaderProps) {
   return (
     <div className={`${className} pt-6 pb-4`}>
       <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-4">
         {/* Header content - flexible, allows content to expand naturally */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-2">
-            <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 truncate">
-              {title}
-            </h1>
+          <div className="flex items-center gap-3 mb-2">
+            {/* Back button - circular */}
+            {onBack && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onBack();
+                }}
+                className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-800/50 text-slate-400 hover:text-slate-200 hover:bg-slate-700 hover:border-slate-600 transition-colors"
+                title="Go back"
+              >
+                <ArrowLeft size={18} />
+              </button>
+            )}
+            <h1 className="text-2xl font-semibold text-slate-100 truncate">{title}</h1>
             {/* Quick actions next to title */}
             {quickActions.length > 0 && (
               <div className="flex items-center gap-1">
@@ -46,7 +62,7 @@ export function DetailHeader({
                     onClick={action.onClick}
                     disabled={action.disabled}
                     title={action.title}
-                    className="p-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="p-1 text-slate-500 hover:text-slate-300 hover:bg-slate-800 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {action.icon}
                   </button>
@@ -54,11 +70,7 @@ export function DetailHeader({
               </div>
             )}
           </div>
-          {subtitle && (
-            <p className={subtitleClassName || 'text-neutral-600 dark:text-neutral-400 text-sm'}>
-              {subtitle}
-            </p>
-          )}
+          {subtitle && <p className={subtitleClassName || 'text-slate-400 text-sm'}>{subtitle}</p>}
           {children}
         </div>
 

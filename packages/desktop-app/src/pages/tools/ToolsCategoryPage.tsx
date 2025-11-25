@@ -3,35 +3,35 @@ import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
-    AgentExamplePhrase,
-    RootAgentContextId,
-    SessionConversation,
-    Provider as SessionProvider,
+  AgentExamplePhrase,
+  RootAgentContextId,
+  SessionConversation,
+  Provider as SessionProvider,
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types/src/defaults/builder-copy';
 import {
-    Code,
-    Copy,
-    FileText,
-    History,
-    MessageSquare,
-    Play,
-    Shield,
-    SlidersHorizontal,
-    Trash2,
+  Code,
+  Copy,
+  FileText,
+  History,
+  MessageSquare,
+  Play,
+  Shield,
+  SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { GradientButton } from '../../components/GradientButton';
 import {
-    ActionConfig,
-    BaseListItem,
-    DetailView,
-    FilterPill,
-    FooterAction,
-    ListSidebar,
-    TabConfig,
-    TwoPaneLayout,
+  ActionConfig,
+  BaseListItem,
+  DetailView,
+  FilterPill,
+  FooterAction,
+  ListSidebar,
+  TabConfig,
+  TwoPaneLayout,
 } from '../../components/layouts';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
@@ -44,10 +44,10 @@ import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import {
-    ExamplePhraseWithTags,
-    filterExamplePhrasesByTags,
-    normalizeExamplePhrase,
-    normalizeExamplePhraseList,
+  ExamplePhraseWithTags,
+  filterExamplePhrasesByTags,
+  normalizeExamplePhrase,
+  normalizeExamplePhraseList,
 } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
@@ -1645,16 +1645,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       setTools(combined);
       setLoading(false);
 
-      // Always default to first available tool if no selection exists
-      const firstValidTool = combined.find(tool => Boolean(tool.id)) || null;
-
+      // Clear selection if it no longer exists, but don't auto-select
       setSelectedToolId(prev => {
-        // If there's a previous selection and it still exists, keep it
         if (prev && combined.some(tool => tool.id === prev)) {
           return prev;
         }
-        // Otherwise, default to first available tool
-        return firstValidTool?.id ?? null;
+        return null;
       });
     } catch (loadError) {
       console.error('Failed to load tools:', loadError);
@@ -1947,19 +1943,15 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [filteredTools, isMcpCategory]);
 
+  // Clear server selection if it no longer exists, but don't auto-select
   useEffect(() => {
     if (!isMcpCategory) {
       setSelectedServerId(null);
       return;
     }
 
-    if (mcpServers.length === 0) {
+    if (selectedServerId && !mcpServers.some(server => server.id === selectedServerId)) {
       setSelectedServerId(null);
-      return;
-    }
-
-    if (!selectedServerId || !mcpServers.some(server => server.id === selectedServerId)) {
-      setSelectedServerId(mcpServers[0].id);
     }
   }, [isMcpCategory, mcpServers, selectedServerId]);
 
@@ -2477,7 +2469,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
       const remaining = tools.filter(tool => tool.id !== selectedTool.id);
       setTools(remaining);
-      setSelectedToolId(remaining.length > 0 ? remaining[0].id : null);
+      setSelectedToolId(null);
       setFormState(null);
       setInitialFormState(null);
       setCurrentMeta(null);
@@ -3133,8 +3125,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const sidebarElement = isMcpCategory ? (
     <ListSidebar
-      title={pageCopy.title}
-      description={pageCopy.description}
       items={mcpServers}
       selectedId={selectedServerId}
       onSelect={id => setSelectedServerId(id)}
@@ -3148,7 +3138,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
       onCreateAction={showCreateButton ? createAction : undefined}
       createButtonText={createButtonText}
-      renderItem={renderMcpServerItem}
       emptyStateTitle="No MCP providers configured"
       emptyStateDescription="Connect a provider to view its tools"
       noResultsTitle="No matching MCP providers"
@@ -3156,8 +3145,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     />
   ) : (
     <ListSidebar
-      title={pageCopy.title}
-      description={pageCopy.description}
       sections={sidebarSections}
       selectedId={selectedToolId}
       onSelect={setSelectedToolId}
@@ -3171,7 +3158,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
       onCreateAction={showCreateButton ? createAction : undefined}
       createButtonText={createButtonText}
-      renderItem={renderListItem}
       emptyStateTitle="No tools match your filters"
       emptyStateDescription="Adjust search or filters to find tools"
       noResultsTitle="No tools match your filters"
@@ -3264,12 +3250,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       footerLeftActions={leftFooterActions}
       footerRightActions={rightFooterActions}
       footerClassName="bg-white dark:bg-neutral-800"
+      onBack={() => setSelectedToolId(null)}
     />
   );
 
   return (
     <div className="h-full">
-      <TwoPaneLayout>
+      <TwoPaneLayout selectedId={selectedToolId} onBack={() => setSelectedToolId(null)}>
         {sidebarElement}
         {detailElement}
       </TwoPaneLayout>

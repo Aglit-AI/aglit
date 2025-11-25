@@ -63,11 +63,11 @@ export function FlexibleTabs({
               className={`inline-flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-all relative whitespace-nowrap ${
                 activeTab === tab.id
                   ? tone === 'glass'
-                    ? 'text-blue-100 dark:text-blue-100 bg-white/10 dark:bg-white/10 border border-white/10 shadow-[inset_0_0_12px_rgba(148,163,184,0.15)] backdrop-blur-sm'
-                    : 'text-neutral-900 dark:text-neutral-100 bg-neutral-200/80 dark:bg-neutral-700/50'
+                    ? 'text-blue-100 bg-white/10 border border-white/10 shadow-[inset_0_0_12px_rgba(148,163,184,0.15)] backdrop-blur-sm'
+                    : 'text-slate-100 bg-slate-800/80'
                   : tone === 'glass'
-                    ? 'text-blue-100/60 dark:text-blue-100/60 hover:text-blue-100 dark:hover:text-blue-100 hover:bg-white/5 dark:hover:bg-white/5'
-                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                    ? 'text-blue-100/60 hover:text-blue-100 hover:bg-white/5'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
               }`}
             >
               {tab.icon}

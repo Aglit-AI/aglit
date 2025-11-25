@@ -17,14 +17,12 @@ export function DetailSectionCard({
 }: DetailSectionCardProps) {
   return (
     <section
-      className={`rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700 ${className || ''}`}
+      className={`rounded-2xl bg-slate-900/70 p-6 shadow-sm ring-1 ring-slate-700/50 ${className || ''}`}
     >
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">{title}</h3>
-          {description && (
-            <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">{description}</p>
-          )}
+          <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
+          {description && <p className="mt-1 text-sm text-slate-400">{description}</p>}
         </div>
         {headerRight ? <div className="flex-shrink-0">{headerRight}</div> : null}
       </div>

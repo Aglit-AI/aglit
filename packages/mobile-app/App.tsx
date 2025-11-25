@@ -33,6 +33,7 @@ import {
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   DEFAULT_BUILD_SHORTCUT_ORDER,
+  HOME_PAGE_COPY,
   type RootAgentContextId,
   buildRootAgentSession,
 } from '@aglit-ai/types';
@@ -1999,13 +2000,29 @@ true;
   }, [buildShortcuts]);
 
   const buildCardSize = useMemo(() => {
-    const availableWidth = Math.max(windowWidth - 40, 320);
-    const gap = 16;
-    const isTabletDevice = isTablet();
-    const columns = isTabletDevice ? 4 : 3; // Use 4 columns on tablets
+    const gap = 12;
+    const columns = 2;
+    // Use width-based detection for more reliable tablet sizing
+    let maxCardSize = 160; // Phone default
+    if (windowWidth >= 768) {
+      maxCardSize = 300; // Large tablet
+    } else if (windowWidth >= 600) {
+      maxCardSize = 260; // Small tablet
+    }
+    const availableWidth = Math.max(windowWidth - 48, 280);
     const computed = (availableWidth - gap * (columns - 1)) / columns;
-    const maxCardSize = isTabletDevice ? 280 : 240; // Larger cards on tablets
-    return Math.max(160, Math.min(computed, maxCardSize));
+    return Math.max(120, Math.min(computed, maxCardSize));
+  }, [windowWidth]);
+
+  const sectionMaxWidth = useMemo(() => {
+    // Use width-based detection for more reliable tablet sizing
+    // iPads typically have 768px+ width
+    if (windowWidth >= 768) {
+      return 620; // Large tablet
+    } else if (windowWidth >= 600) {
+      return 540; // Small tablet / large phone
+    }
+    return 400; // Phone
   }, [windowWidth]);
 
   const agentPageWidth = useMemo(() => {
@@ -2409,7 +2426,39 @@ true;
               startInLoadingState
               renderLoading={() => (
                 <View style={styles.chatLoader}>
-                  <ActivityIndicator size="large" color="#38bdf8" />
+                  {/* Ambient glow effects */}
+                  <View style={styles.loaderGlow1} />
+                  <View style={styles.loaderGlow2} />
+
+                  {/* Loading content */}
+                  <View style={styles.loaderContent}>
+                    {/* Logo box */}
+                    <LinearGradient
+                      colors={['#3b82f6', '#22d3ee']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={styles.loaderLogoBox}
+                    >
+                      <Image
+                        source={{ uri: AGLIT_LOGO_URI }}
+                        style={styles.loaderLogo}
+                        resizeMode="contain"
+                      />
+                    </LinearGradient>
+
+                    {/* Loading text */}
+                    <Text style={styles.loaderText}>Loading...</Text>
+
+                    {/* Progress bar track */}
+                    <View style={styles.loaderProgressTrack}>
+                      <LinearGradient
+                        colors={['#3b82f6', '#22d3ee', '#3b82f6']}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 0 }}
+                        style={styles.loaderProgressBar}
+                      />
+                    </View>
+                  </View>
                 </View>
               )}
               style={styles.chatWebView}
@@ -2591,7 +2640,7 @@ true;
         ) : null}
 
         <ScrollView
-          contentContainerStyle={[styles.content, !hasSession && styles.centeredContent]}
+          contentContainerStyle={styles.content}
           refreshControl={
             hasSession ? (
               <RefreshControl
@@ -2670,13 +2719,13 @@ true;
 
           {hasSession ? (
             <>
-              <View style={styles.section}>
+              <View style={[styles.section, { maxWidth: sectionMaxWidth }]}>
                 <View style={styles.sectionHeader}>
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                   <View>
-                    <Text style={styles.sectionTitle}>Build Something New</Text>
+                    <Text style={styles.sectionTitle}>{HOME_PAGE_COPY.buildSection.title}</Text>
                     <Text style={styles.sectionSubtitle}>
-                      Spin up an agent, automation, or tool in seconds.
+                      {HOME_PAGE_COPY.buildSection.subtitle}
                     </Text>
                   </View>
                 </View>
@@ -2699,7 +2748,7 @@ true;
                             styles.buildButton,
                             {
                               width: buildCardSize,
-                              minHeight: Math.max(110, buildCardSize * 0.55),
+                              minHeight: Math.max(90, buildCardSize * 0.5),
                             },
                             isRestoringSession && styles.buildButtonDisabled,
                           ]}
@@ -2734,13 +2783,13 @@ true;
                 </ScrollView>
               </View>
 
-              <View style={styles.section}>
+              <View style={[styles.section, { maxWidth: sectionMaxWidth }]}>
                 <View style={styles.sectionHeader}>
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                   <View>
-                    <Text style={styles.sectionTitle}>Your Agents</Text>
+                    <Text style={styles.sectionTitle}>{HOME_PAGE_COPY.agentsSection.title}</Text>
                     <Text style={styles.sectionSubtitle}>
-                      Tap an agent to use it. This runs the agent on your computer.
+                      {HOME_PAGE_COPY.agentsSection.subtitle}
                     </Text>
                   </View>
                 </View>
@@ -2761,10 +2810,9 @@ true;
                   </View>
                 ) : agents.length === 0 ? (
                   <View style={styles.menuEmpty}>
-                    <Text style={styles.menuEmptyTitle}>No agents created yet</Text>
+                    <Text style={styles.menuEmptyTitle}>{HOME_PAGE_COPY.emptyAgents.title}</Text>
                     <Text style={styles.menuEmptyBody}>
-                      Create an agent from your desktop app, enable anywhere access, and it will
-                      appear here automatically.
+                      {HOME_PAGE_COPY.emptyAgents.description}
                     </Text>
                   </View>
                 ) : (
@@ -2882,36 +2930,6 @@ true;
       {renderToolBuilderModal()}
       {renderNavigationDrawer()}
       {renderAccountDrawer()}
-      <View pointerEvents="box-none" style={styles.assistantFabWrapper}>
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={`Launch ${ROOT_AGENT_NAME}`}
-          activeOpacity={0.85}
-          onPress={openRootAgentChat}
-          style={styles.assistantFabTouchable}
-        >
-          <Animated.View
-            style={[styles.assistantFabAnimated, { transform: [{ scale: assistantPulseScale }] }]}
-          >
-            <LinearGradient
-              colors={['#38bdf8', '#2563eb']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={[styles.assistantFabGradient, isTablet() && styles.assistantFabGradientTablet]}
-            >
-              <View
-                style={[styles.assistantFabInner, isTablet() && styles.assistantFabInnerTablet]}
-              >
-                <Image
-                  source={{ uri: AGLIT_LOGO_URI }}
-                  style={[styles.assistantFabLogo, isTablet() && styles.assistantFabLogoTablet]}
-                  resizeMode="contain"
-                />
-              </View>
-            </LinearGradient>
-          </Animated.View>
-        </TouchableOpacity>
-      </View>
       {renderChatModal()}
       {renderInfoModal()}
     </SafeAreaView>
@@ -2929,7 +2947,7 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    paddingHorizontal: 20,
+    paddingHorizontal: 24,
     paddingBottom: 16,
   },
   topBar: {
@@ -2978,9 +2996,11 @@ const styles = StyleSheet.create({
     pointerEvents: 'none',
   },
   content: {
+    flexGrow: 1,
+    alignItems: 'center',
     paddingTop: 24,
     paddingBottom: 48,
-    gap: 28,
+    gap: 20,
   },
   sessionAlert: {
     flexDirection: 'row',
@@ -3000,10 +3020,6 @@ const styles = StyleSheet.create({
     color: '#facc15',
     fontSize: 13,
     lineHeight: 18,
-  },
-  centeredContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
   },
   heroCard: {
     position: 'relative',
@@ -3235,8 +3251,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   section: {
-    marginBottom: 24,
-    gap: 14,
+    width: '100%',
+    maxWidth: 400,
+    marginBottom: 20,
+    gap: 12,
   },
   sectionSurface: {
     gap: 12,
@@ -3258,13 +3276,13 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: '#f8fafc',
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '600',
   },
   sectionSubtitle: {
     color: '#94a3b8',
-    fontSize: 12,
-    maxWidth: 300,
+    fontSize: 11,
+    maxWidth: 280,
   },
   buildButtonsScrollView: {
     marginHorizontal: -4,
@@ -3929,6 +3947,70 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#020617',
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 10,
+  },
+  loaderGlow1: {
+    position: 'absolute',
+    top: -144,
+    left: '25%',
+    width: 384,
+    height: 384,
+    borderRadius: 192,
+    backgroundColor: 'rgba(14, 165, 233, 0.15)',
+    // Note: blur effect would need react-native-blur or similar
+  },
+  loaderGlow2: {
+    position: 'absolute',
+    bottom: -170,
+    right: '14%',
+    width: 440,
+    height: 440,
+    borderRadius: 220,
+    backgroundColor: 'rgba(59, 130, 246, 0.12)',
+  },
+  loaderContent: {
+    alignItems: 'center',
+    gap: 24,
+    zIndex: 1,
+  },
+  loaderLogoBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#3b82f6',
+    shadowOpacity: 0.3,
+    shadowRadius: 25,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
+  },
+  loaderLogo: {
+    width: 36,
+    height: 36,
+    tintColor: '#ffffff',
+  },
+  loaderText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#94a3b8',
+  },
+  loaderProgressTrack: {
+    width: 192,
+    height: 4,
+    borderRadius: 9999,
+    backgroundColor: 'rgba(51, 65, 85, 0.6)',
+    overflow: 'hidden',
+  },
+  loaderProgressBar: {
+    width: '85%',
+    height: '100%',
+    borderRadius: 9999,
   },
   chatWebView: {
     flex: 1,

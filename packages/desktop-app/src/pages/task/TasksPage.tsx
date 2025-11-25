@@ -1006,12 +1006,9 @@ export function TasksPage() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [isCloneDialogOpen, setIsCloneDialogOpen] = useState(false);
 
+  // Clear selection if selected task no longer exists, but don't auto-select
   useEffect(() => {
-    if (!selectedTaskId && tasks.length > 0) {
-      setSelectedTaskId(tasks[0].id);
-    }
-
-    if (tasks.length === 0) {
+    if (selectedTaskId && !tasks.some(task => task.id === selectedTaskId)) {
       setSelectedTaskId(null);
     }
   }, [tasks, selectedTaskId]);
@@ -1569,10 +1566,8 @@ export function TasksPage() {
 
   return (
     <div className="h-full">
-      <TwoPaneLayout>
+      <TwoPaneLayout selectedId={selectedTaskId} onBack={() => setSelectedTaskId(null)}>
         <ListSidebar
-          title="Tasks"
-          description="Automate recurring work by triggering agents on a schedule"
           items={filteredTaskItems}
           selectedId={selectedTaskId}
           onSelect={setSelectedTaskId}
@@ -1614,6 +1609,7 @@ export function TasksPage() {
           emptyStateDescription="Choose a task or create a new one to begin"
           footerLeftActions={footerLeftActions}
           footerRightActions={footerRightActions}
+          onBack={() => setSelectedTaskId(null)}
         />
       </TwoPaneLayout>
 

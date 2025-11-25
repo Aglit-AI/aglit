@@ -418,37 +418,16 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'stopped' || lastEvent.type === 'session_stop') {
-      // Session ended completely - update status and unsubscribe
-      let changed = false;
+      // Session stop event - only clear streaming state, do NOT mutate session.status
+      // Status should only come from the main active sessions SSE stream
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
-        changed = true;
-      }
-      if (session.status !== 'stopped') {
-        session.status = 'stopped';
-        changed = true;
-        // Unsubscribe from stopped sessions
-        sessionEventsManager.unsubscribeFromSession(sessionId);
-      }
-      if (changed) {
-        // IMMEDIATE notification for stop events - no debouncing
         this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'session_end' || lastEvent.type === 'ended') {
-      // Session ended (success) - update status and unsubscribe
-      let changed = false;
+      // Session end event - only clear streaming state, do NOT mutate session.status
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
-        changed = true;
-      }
-      if (session.status !== 'ended') {
-        session.status = 'ended';
-        changed = true;
-        // Unsubscribe from ended sessions
-        sessionEventsManager.unsubscribeFromSession(sessionId);
-      }
-      if (changed) {
-        // IMMEDIATE notification for end events - no debouncing
         this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'tool_complete' || lastEvent.type === 'tool_error') {

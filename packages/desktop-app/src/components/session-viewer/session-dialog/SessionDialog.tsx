@@ -2006,13 +2006,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   }, [derivedFileHistoryByPath, findDerivedHistoryForPath, liveStreams]);
 
   const orderedStreamCards = useMemo(() => {
-    // Always sort by recency (most recent first), with terminals prioritized
+    // Sort by recency (most recent first) - the stream with the latest update appears first/left-most
     const sorted = [...streamCards].sort((a, b) => {
-      const isTerminalA = a.kind === 'terminal';
-      const isTerminalB = b.kind === 'terminal';
-      if (isTerminalA !== isTerminalB) {
-        return isTerminalA ? -1 : 1;
-      }
       const aTime = a.lastUpdatedAt ?? a.timestamp?.getTime() ?? 0;
       const bTime = b.lastUpdatedAt ?? b.timestamp?.getTime() ?? 0;
       return bTime - aTime;

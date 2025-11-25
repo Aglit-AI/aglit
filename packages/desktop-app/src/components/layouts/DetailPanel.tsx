@@ -14,12 +14,10 @@ function TabNavigation({
   tabs,
   activeTab,
   onTabChange,
-  paddingClassName = 'px-12 sm:px-16 lg:px-20',
+  paddingClassName = 'px-6 md:px-16 lg:px-32 xl:px-48',
 }: TabNavigationProps) {
   return (
-    <div
-      className={`${paddingClassName} border-b border-neutral-200/60 dark:border-neutral-800/60 overflow-x-auto`}
-    >
+    <div className={`${paddingClassName} border-b border-slate-800/60 overflow-x-auto`}>
       <div className="flex min-w-max space-x-6 sm:space-x-8">
         {tabs.map(tab => {
           const isActive = activeTab === tab.id;
@@ -29,8 +27,8 @@ function TabNavigation({
               onClick={() => onTabChange(tab.id)}
               className={`flex items-center gap-2 py-3 px-1 border-b-2 font-medium text-sm transition-colors ${
                 isActive
-                  ? 'border-sky-400 text-sky-600 dark:text-sky-400'
-                  : 'border-transparent text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200'
+                  ? 'border-sky-400 text-sky-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-300'
               }`}
             >
               {tab.icon}
@@ -41,9 +39,7 @@ function TabNavigation({
               {tab.badge && (
                 <span
                   className={`ml-2 px-2 py-0.5 rounded-full text-xs ${
-                    isActive
-                      ? 'bg-sky-100 text-sky-700 dark:bg-sky-900 dark:text-sky-300'
-                      : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-400'
+                    isActive ? 'bg-sky-900/50 text-sky-300' : 'bg-slate-800 text-slate-400'
                   }`}
                 >
                   {tab.badge}
@@ -70,9 +66,10 @@ export function DetailPanel<T>({
   subtitleClassName,
   quickActions = [],
   renderHeader,
-  headerPaddingClassName = 'px-12 sm:px-16 lg:px-20',
-  tabPaddingClassName = 'px-12 sm:px-16 lg:px-20',
-  contentPaddingClassName = 'px-12 sm:px-16 lg:px-20',
+  headerPaddingClassName = 'px-6 md:px-16 lg:px-32 xl:px-48',
+  tabPaddingClassName = 'px-6 md:px-16 lg:px-32 xl:px-48',
+  contentPaddingClassName = 'px-6 md:px-16 lg:px-32 xl:px-48',
+  onBack,
   emptyStateTitle = 'Select an item to view details',
   emptyStateDescription = 'Choose an item from the list to see more information',
   emptyStateIcon,
@@ -93,13 +90,11 @@ export function DetailPanel<T>({
   // Empty state when no item is selected
   if (!item) {
     return (
-      <div className="flex-1 flex items-center justify-center">
+      <div className="flex-1 flex items-center justify-center bg-slate-950">
         <div className="text-center">
           {emptyStateIcon}
-          <div className="text-neutral-500 dark:text-neutral-400 mb-2">{emptyStateTitle}</div>
-          <div className="text-sm text-neutral-400 dark:text-neutral-500">
-            {emptyStateDescription}
-          </div>
+          <div className="text-slate-400 mb-2">{emptyStateTitle}</div>
+          <div className="text-sm text-slate-500">{emptyStateDescription}</div>
         </div>
       </div>
     );
@@ -108,10 +103,10 @@ export function DetailPanel<T>({
   // Loading state
   if (loading) {
     return (
-      <div className="flex-1 flex items-center justify-center">
+      <div className="flex-1 flex items-center justify-center bg-slate-950">
         <div className="flex items-center gap-3">
-          <div className="w-5 h-5 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
-          <span className="text-neutral-600 dark:text-neutral-400">Loading...</span>
+          <div className="w-5 h-5 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
+          <span className="text-slate-400">Loading...</span>
         </div>
       </div>
     );
@@ -123,7 +118,7 @@ export function DetailPanel<T>({
   const resolvedTitle = title ?? 'Details';
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-neutral-900">
+    <div className="flex-1 flex flex-col min-h-0 bg-slate-950">
       {/* Header */}
       {renderHeader ? (
         renderHeader(item)
@@ -135,6 +130,7 @@ export function DetailPanel<T>({
           actions={actions}
           quickActions={quickActions}
           className={headerPaddingClassName}
+          onBack={onBack}
         />
       )}
 
@@ -149,16 +145,12 @@ export function DetailPanel<T>({
       )}
 
       {/* Tab Content */}
-      <div
-        className={`flex-1 overflow-y-auto bg-neutral-100 dark:bg-neutral-800 ${contentPaddingClassName}`}
-      >
+      <div className={`flex-1 overflow-y-auto bg-slate-900/50 ${contentPaddingClassName}`}>
         {TabComponent ? (
           <TabComponent key={activeTab} item={item} {...(activeTabConfig?.additionalProps || {})} />
         ) : (
           <div className="p-6">
-            <div className="text-center text-neutral-500 dark:text-neutral-400">
-              No content available for this tab
-            </div>
+            <div className="text-center text-slate-500">No content available for this tab</div>
           </div>
         )}
       </div>
