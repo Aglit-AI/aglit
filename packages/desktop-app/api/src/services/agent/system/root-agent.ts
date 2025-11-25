@@ -328,8 +328,7 @@ export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
   version: 4,
-  shortDescription:
-    'Assistant for the entire Aglit AI platform. It can orchestrate browser, terminal, MCP, and desktop automations (including Finder/file dialogs via the macOS desktop tools) to complete uploads and end-to-end flows.',
+  shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
   categories: ['System'],

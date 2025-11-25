@@ -1354,10 +1354,8 @@ export function BrowserPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <TwoPaneLayout>
+      <TwoPaneLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
         <ListSidebar
-          title="Browsers"
-          description="Manage browser profiles and security settings for automated browser tasks"
           headerActions={
             <button
               onClick={() => setShowSettingsModal(true)}
@@ -1379,7 +1377,6 @@ export function BrowserPage() {
           onFilterChange={() => {}}
           onCreateAction={handleQuickCreateBrowserProfile}
           createButtonText="Create"
-          renderItem={renderListItem}
           emptyStateTitle="No browser profiles yet"
           emptyStateDescription="Create your first browser profile"
           noResultsTitle="No profiles match your search"
@@ -1416,6 +1413,7 @@ export function BrowserPage() {
           emptyStateDescription="Create a new profile or choose one from the list"
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
+          onBack={() => setSelectedProfileId(null)}
         />
       </TwoPaneLayout>
 

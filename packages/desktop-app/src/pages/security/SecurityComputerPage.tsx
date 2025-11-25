@@ -120,7 +120,7 @@ export function SecurityComputerPage() {
   const { vmOptions, loadingVms, error: vmError, refetch: refetchVms } = useVmInventory();
   const [runInVm, setRunInVm] = useState(false);
   const [activeVmId, setActiveVmId] = useState<string>(LOCAL_EXECUTION_ID);
-  const [selectedVmId, setSelectedVmId] = useState<string>(LOCAL_EXECUTION_ID);
+  const [selectedVmId, setSelectedVmId] = useState<string | null>(null);
   const [savingTarget, setSavingTarget] = useState(false);
   const [pendingVmId, setPendingVmId] = useState<string | null>(null);
   const [isSetupRunning] = useState(false);
@@ -262,12 +262,9 @@ export function SecurityComputerPage() {
             : null;
 
         if (remoteCandidate) {
-          setSelectedVmId(prev => (prev && prev !== LOCAL_EXECUTION_ID ? prev : remoteCandidate));
+          // Only set activeVmId for execution purposes, don't auto-select in UI
           setActiveVmId(nextRunInVm ? remoteCandidate : LOCAL_EXECUTION_ID);
         } else {
-          setSelectedVmId(prev =>
-            prev && prev !== LOCAL_EXECUTION_ID ? prev : LOCAL_EXECUTION_ID
-          );
           setActiveVmId(LOCAL_EXECUTION_ID);
         }
       } else {
@@ -731,17 +728,13 @@ export function SecurityComputerPage() {
     return items;
   }, [machineItems, activeFilter, searchQuery]);
 
+  // Clear selection if it no longer exists, but don't auto-select
   useEffect(() => {
-    if (machineItems.length === 0) {
-      if (selectedVmId !== LOCAL_EXECUTION_ID) {
-        setSelectedVmId(LOCAL_EXECUTION_ID);
+    if (selectedVmId && selectedVmId !== LOCAL_EXECUTION_ID) {
+      const hasSelection = machineItems.some(item => item.id === selectedVmId);
+      if (!hasSelection) {
+        setSelectedVmId(null);
       }
-      return;
-    }
-
-    const hasSelection = machineItems.some(item => item.id === selectedVmId);
-    if (!hasSelection) {
-      setSelectedVmId(machineItems[0].id);
     }
   }, [machineItems, selectedVmId]);
 
@@ -751,19 +744,18 @@ export function SecurityComputerPage() {
     }
   }, [activeFilter, machineItems]);
 
+  // Clear selection if it's not visible after filtering, but don't auto-select
   useEffect(() => {
-    if (filteredItems.length === 0) {
-      return;
-    }
-
-    const isSelectedVisible = filteredItems.some(item => item.id === selectedVmId);
-    if (!isSelectedVisible) {
-      setSelectedVmId(filteredItems[0].id);
+    if (selectedVmId && selectedVmId !== LOCAL_EXECUTION_ID) {
+      const isSelectedVisible = filteredItems.some(item => item.id === selectedVmId);
+      if (!isSelectedVisible) {
+        setSelectedVmId(null);
+      }
     }
   }, [filteredItems, selectedVmId]);
 
   const selectedItem = useMemo(
-    () => machineItems.find(item => item.id === selectedVmId) ?? machineItems[0] ?? null,
+    () => (selectedVmId ? machineItems.find(item => item.id === selectedVmId) : null) ?? null,
     [machineItems, selectedVmId]
   );
 
@@ -1362,10 +1354,8 @@ export function SecurityComputerPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <TwoPaneLayout>
+      <TwoPaneLayout selectedId={selectedItem?.id ?? null} onBack={() => setSelectedVmId(null)}>
         <ListSidebar<ComputerListItem>
-          title="Computer"
-          description={sidebarDescription}
           items={filteredItems}
           selectedId={selectedItem?.id ?? null}
           onSelect={setSelectedVmId}
@@ -1379,7 +1369,6 @@ export function SecurityComputerPage() {
           onFilterChange={handleFilterChange}
           onCreateAction={() => setShowCreateGuide(true)}
           createButtonText="Create"
-          renderItem={renderListItem}
           emptyStateTitle="No computers found"
           emptyStateDescription="Adjust your filters or create a new VM to get started."
           noResultsTitle="No results match your search"
@@ -1394,6 +1383,7 @@ export function SecurityComputerPage() {
           subtitle={detailSubtitle}
           emptyStateTitle="Select a computer or VM to view details"
           emptyStateDescription="Choose a target from the sidebar to manage execution."
+          onBack={() => setSelectedVmId(null)}
         />
       </TwoPaneLayout>
 

@@ -21,14 +21,14 @@ export function PageFooter({
     return null;
   }
 
-  const paddingClass = paddingClassName ?? 'px-12 sm:px-16 lg:px-20';
+  const paddingClass = paddingClassName ?? 'px-6 md:px-16 lg:px-32 xl:px-48';
 
   const getButtonClasses = (action: FooterAction) => {
     const baseClasses =
-      'inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-400 dark:focus-visible:ring-offset-neutral-900 disabled:cursor-not-allowed disabled:shadow-none';
+      'inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-400 focus-visible:ring-offset-slate-950 disabled:cursor-not-allowed disabled:shadow-none';
 
     if (action.disabled || action.loading) {
-      return `${baseClasses} bg-neutral-200/80 dark:bg-neutral-800/70 text-neutral-500 dark:text-neutral-400 border border-neutral-200/80 dark:border-neutral-700/60`;
+      return `${baseClasses} bg-slate-800/70 text-slate-500 border border-slate-700/60`;
     }
 
     switch (action.variant) {
@@ -38,7 +38,7 @@ export function PageFooter({
         return `${baseClasses} bg-red-600 text-white shadow-sm hover:bg-red-700 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-transform`;
       case 'secondary':
       default:
-        return `${baseClasses} bg-neutral-200 text-neutral-700 shadow-sm hover:bg-neutral-300 hover:text-neutral-900 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-transform dark:bg-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-600`;
+        return `${baseClasses} bg-slate-800 text-slate-200 border border-slate-700/60 shadow-sm hover:bg-slate-700 hover:border-slate-600 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-transform`;
     }
   };
 

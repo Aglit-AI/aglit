@@ -17,6 +17,9 @@ import {
   normalizeProviderInput,
 } from '@aglit-ai/types';
 import {
+  ArrowLeft,
+  Bot,
+  ChevronRight,
   Clock,
   Copy,
   DownloadCloud,
@@ -576,6 +579,12 @@ export function AgentsPage() {
         createdAt: agent.createdAt || new Date().toISOString(),
         isActive: (agent.remoteMcpEnabled || agent.remotePublicChatEnabled) ?? false,
         tags: categoryTags,
+        icon:
+          agent.id === ROOT_AGENT_ID ? (
+            <Sparkles size={16} className="text-sky-400" />
+          ) : (
+            <Bot size={16} className="text-slate-400" />
+          ),
       } as AgentListItem;
     });
     if (import.meta.env.DEV) {
@@ -725,17 +734,15 @@ export function AgentsPage() {
   const current: AgentConfig | null =
     filteredBackendAgents.find(agent => agent.id === currentAgentId) ?? null;
 
+  // Clear selection if the selected agent no longer exists
   useEffect(() => {
-    if (!filteredBackendAgents.length) {
-      return;
-    }
-    if (!current) {
-      const fallback = filteredBackendAgents[0];
-      if (fallback && fallback.id !== currentAgentId) {
-        setCurrentAgent(fallback.id);
+    if (currentAgentId && filteredBackendAgents.length > 0) {
+      const stillExists = filteredBackendAgents.some(agent => agent.id === currentAgentId);
+      if (!stillExists) {
+        setCurrentAgent(null);
       }
     }
-  }, [filteredBackendAgents, current, currentAgentId, setCurrentAgent]);
+  }, [filteredBackendAgents, currentAgentId, setCurrentAgent]);
   const agentSessionContext = useMemo(() => {
     if (!current) {
       return null;
@@ -1012,20 +1019,20 @@ export function AgentsPage() {
       setIsImportingAgent(false);
     }
   }, [handleCloseImportDialog, importUrl, refetchAgents, setCurrentAgent, toast]);
-  const sidebarPrimaryActions = useMemo(
+
+  // Import button as a header action (not primary)
+  const importHeaderAction = useMemo(
     () => (
-      <div className="flex items-center gap-2">
-        <GradientButton variant="primary-light" size="sm" onClick={handleCreateAgent}>
-          <Plus size={14} />
-          Create
-        </GradientButton>
-        <GradientButton variant="secondary" size="sm" onClick={handleOpenImportDialog}>
-          <DownloadCloud size={14} />
-          Import
-        </GradientButton>
-      </div>
+      <button
+        type="button"
+        onClick={handleOpenImportDialog}
+        className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/50 px-3 py-2 text-sm font-medium text-slate-300 transition hover:border-slate-600/80 hover:bg-slate-800/80"
+      >
+        <DownloadCloud size={14} />
+        Import
+      </button>
     ),
-    [handleCreateAgent, handleOpenImportDialog]
+    [handleOpenImportDialog]
   );
 
   const handleLocalAgentPublish = useCallback(async () => {
@@ -2642,63 +2649,12 @@ export function AgentsPage() {
     ]
   );
 
-  // Custom render function for agent list items
-  const renderAgentItem = React.useCallback(
-    (agent: AgentListItem, isSelected: boolean, onClick: () => void) => (
-      <div
-        key={agent.id}
-        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-          isSelected
-            ? 'sidebar-selected text-white shadow-lg'
-            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-        }`}
-        onClick={onClick}
-      >
-        <div className="flex flex-col gap-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-              {agent.name}
-            </div>
-            <div className="flex-shrink-0">
-              <AgentStatusIndicator agentId={agent.id} size="sm" />
-            </div>
-          </div>
-          <div
-            className={`text-xs leading-relaxed line-clamp-2 ${
-              isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            {agent.description}
-          </div>
-          {agent.tags && agent.tags.length > 0 && (
-            <div className="flex items-center gap-1 overflow-hidden flex-nowrap">
-              {agent.tags.slice(0, 2).map(tag => (
-                <span
-                  key={tag.id}
-                  className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
-                  }`}
-                >
-                  {tag.name}
-                </span>
-              ))}
-              {agent.tags.length > 2 && (
-                <span
-                  className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
-                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/50 text-slate-100'
-                  }`}
-                >
-                  +{agent.tags.length - 2}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    ),
-    []
+  // Handle selecting an agent
+  const handleSelectAgent = React.useCallback(
+    (agentId: string) => {
+      setCurrentAgent(agentId);
+    },
+    [setCurrentAgent]
   );
 
   return (
@@ -2710,14 +2666,13 @@ export function AgentsPage() {
         className="hidden"
         onChange={handleDefaultsFileChange}
       />
-      <TwoPaneLayout>
+
+      <TwoPaneLayout selectedId={currentAgentId} onBack={() => setCurrentAgent(null)}>
         <ListSidebar
-          title="Agents"
-          description="Create and manage AI agents with custom tools and configurations"
           items={filteredAgents}
           sections={agentSections}
           selectedId={currentAgentId}
-          onSelect={agentId => setCurrentAgent(agentId)}
+          onSelect={handleSelectAgent}
           loading={agentsLoading}
           error={agentsErrorMessage}
           searchQuery={searchQuery}
@@ -2728,40 +2683,26 @@ export function AgentsPage() {
           onFilterChange={filterId => setActiveCategory(filterId as AgentCategoryTab)}
           onCreateAction={handleCreateAgent}
           createButtonText="Create"
-          headerPrimaryActions={sidebarPrimaryActions}
-          renderItem={renderAgentItem}
+          headerActions={importHeaderAction}
           emptyStateTitle="No agents yet"
           emptyStateDescription="Create your first agent to get started"
           noResultsTitle="No agents match your search"
-          noResultsDescription="Try adjusting your search or filters."
+          noResultsDescription="Try adjusting your search or filters"
         />
 
-        {/* Detail panel with footer */}
         <DetailView
           item={current}
           tabs={tabs}
           actions={actions}
           loading={agentLoading}
-          title={current?.name || 'Agent'}
-          subtitle={current?.shortDescription || 'AI Agent Configuration'}
-          subtitleClassName="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-2"
-          quickActions={
-            current
-              ? [
-                  {
-                    id: 'clone',
-                    icon: <Copy size={14} />,
-                    onClick: () => setShowCloneModal(true),
-                    title: 'Clone agent',
-                  },
-                ]
-              : []
-          }
-          emptyStateTitle="Select an agent"
-          emptyStateDescription="Choose an agent from the list to view its details and configuration"
+          title={current?.name || 'Select an agent'}
+          subtitle={current?.shortDescription || 'Choose an agent from the list'}
+          emptyStateTitle="Agent not found"
+          emptyStateDescription="The selected agent could not be loaded"
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
-          footerClassName="bg-white dark:bg-neutral-800"
+          footerClassName="bg-slate-950/50"
+          onBack={() => setCurrentAgent(null)}
         />
       </TwoPaneLayout>
 

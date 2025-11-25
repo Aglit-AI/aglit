@@ -381,12 +381,10 @@ export function SecuritySessionsPage() {
     });
   }, [sessions, searchQuery]);
 
+  // Clear selection if it no longer exists, but don't auto-select
   useEffect(() => {
-    if (filteredSessions.length === 0) {
-      return;
-    }
-    if (!selectedSessionId || !filteredSessions.some(item => item.id === selectedSessionId)) {
-      setSelectedSessionId(filteredSessions[0].id);
+    if (selectedSessionId && !filteredSessions.some(item => item.id === selectedSessionId)) {
+      setSelectedSessionId(null);
     }
   }, [filteredSessions, selectedSessionId]);
 
@@ -563,10 +561,8 @@ export function SecuritySessionsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <TwoPaneLayout>
+      <TwoPaneLayout selectedId={selectedSessionId} onBack={() => setSelectedSessionId(null)}>
         <ListSidebar<SessionListItem>
-          title="Remote Sessions"
-          description={sidebarDescription}
           items={filteredSessions}
           selectedId={selectedSessionId}
           onSelect={handleSelectSession}
@@ -578,7 +574,6 @@ export function SecuritySessionsPage() {
           filters={filters}
           activeFilter={activeFilter}
           onFilterChange={setActiveFilter}
-          renderItem={renderSessionListItem}
           emptyStateTitle="No active sessions"
           emptyStateDescription="Remote devices will appear here after completing 2FA."
           noResultsTitle="No sessions match your search"
@@ -609,6 +604,7 @@ export function SecuritySessionsPage() {
           }
           emptyStateTitle="Select a session to view details"
           emptyStateDescription="Choose an active session from the sidebar to inspect activity."
+          onBack={() => setSelectedSessionId(null)}
         />
       </TwoPaneLayout>
     </div>

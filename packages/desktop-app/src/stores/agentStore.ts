@@ -205,10 +205,11 @@ const initializeAgents = (() => {
           );
 
           set(state => {
+            // Only preserve current selection if it still exists, don't auto-select first agent
             const currentId =
               state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
                 ? state.currentAgentId
-                : (uniqueAgents[0]?.id ?? null);
+                : null;
             return {
               agents: uniqueAgents,
               currentAgentId: currentId,

@@ -19,6 +19,7 @@ export interface BaseListItem {
   createdAt: string;
   lastUsed?: string;
   isActive?: boolean;
+  icon?: React.ReactNode;
   tags?: Array<{
     id: string;
     name: string;
@@ -76,11 +77,9 @@ export interface ListSidebarSection<T extends BaseListItem> {
 }
 
 export interface ListSidebarProps<T extends BaseListItem> {
-  title: string;
-  description?: string;
   items?: T[];
   sections?: ListSidebarSection<T>[];
-  selectedId: string | null;
+  selectedId?: string | null;
   onSelect: (id: string) => void;
   loading?: boolean;
   error?: string | null;
@@ -91,9 +90,9 @@ export interface ListSidebarProps<T extends BaseListItem> {
   searchPlaceholder?: string;
 
   // Filter functionality
-  filters: FilterPill[];
-  activeFilter: string;
-  onFilterChange: (filterId: string) => void;
+  filters?: FilterPill[];
+  activeFilter?: string;
+  onFilterChange?: (filterId: string) => void;
 
   // Create action
   onCreateAction?: () => void;
@@ -103,7 +102,7 @@ export interface ListSidebarProps<T extends BaseListItem> {
   // Additional header actions (like settings icon)
   headerActions?: React.ReactNode;
 
-  // Custom list item renderer
+  // Custom list item renderer (optional - defaults to ListCard)
   renderItem?: (item: T, isSelected: boolean, onClick: () => void) => React.ReactNode;
 
   // Footer actions
@@ -133,6 +132,9 @@ export interface DetailPanelProps<T> {
   tabPaddingClassName?: string;
   contentPaddingClassName?: string;
 
+  // Back navigation
+  onBack?: () => void;
+
   // Empty state
   emptyStateTitle?: string;
   emptyStateDescription?: string;
@@ -141,8 +143,9 @@ export interface DetailPanelProps<T> {
 
 // Two pane layout props
 export interface TwoPaneLayoutProps {
-  children: [React.ReactNode, React.ReactNode]; // [sidebar, detail panel]
-  sidebarWidth?: number;
+  children: [React.ReactNode, React.ReactNode]; // [list view, detail panel]
+  selectedId?: string | null; // When set, shows detail view instead of list
+  onBack?: () => void; // Callback when back button is clicked
   className?: string;
 }
 

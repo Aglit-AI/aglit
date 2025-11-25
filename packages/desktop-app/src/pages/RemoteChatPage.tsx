@@ -377,18 +377,24 @@ export function RemoteChatPage() {
     []
   );
 
-  // Handle smooth loading screen transition (door opening effect)
+  // Handle smooth loading screen transition
   useEffect(() => {
-    // Transition out when no longer initializing and not showing login
-    const shouldHideLoader = !isInitializing || showLoginDialog;
+    // Transition out when no longer initializing OR showing login dialog
+    const shouldHideLoader = !isInitializing || showLoginDialog || isAuthenticated;
     if (shouldHideLoader && isLoadingScreenVisible && !isLoadingScreenFadingOut) {
       setIsLoadingScreenFadingOut(true);
       const timer = setTimeout(() => {
         setIsLoadingScreenVisible(false);
-      }, 700); // Match the CSS door transition duration
+      }, 400); // Match the CSS transition duration
       return () => clearTimeout(timer);
     }
-  }, [isInitializing, showLoginDialog, isLoadingScreenVisible, isLoadingScreenFadingOut]);
+  }, [
+    isInitializing,
+    showLoginDialog,
+    isAuthenticated,
+    isLoadingScreenVisible,
+    isLoadingScreenFadingOut,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -1278,17 +1284,13 @@ export function RemoteChatPage() {
   // Show error only if we have an error OR (no agent/agentId AND not showing login dialog AND not initializing)
   if (error || ((!agent || !agentId) && !showLoginDialog && !isInitializing)) {
     return (
-      <div className="safe-area-container w-full flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50 dark:from-slate-900 dark:to-blue-950">
+      <div className="safe-area-container min-h-screen w-full flex items-center justify-center bg-slate-950">
         <div className="text-center space-y-4 max-w-md mx-auto px-4">
-          <div className="w-12 h-12 mx-auto bg-red-100 dark:bg-red-900/20 rounded-full flex items-center justify-center">
+          <div className="w-12 h-12 mx-auto bg-red-900/20 rounded-full flex items-center justify-center">
             <span className="text-2xl">⚠️</span>
           </div>
-          <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">
-            Failed to Load
-          </h1>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            {error || 'Agent not found'}
-          </p>
+          <h1 className="text-xl font-semibold text-neutral-100">Failed to Load</h1>
+          <p className="text-sm text-neutral-400">{error || 'Agent not found'}</p>
           <div className="pt-2">
             <button
               type="button"
@@ -1303,7 +1305,7 @@ export function RemoteChatPage() {
                 }
                 window.location.assign('/');
               }}
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300/60 bg-white px-12 py-3 min-w-[160px] text-lg font-semibold text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 dark:border-slate-600/60 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-500 dark:hover:bg-slate-700"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800 px-12 py-3 min-w-[160px] text-lg font-semibold text-slate-100 shadow-sm transition hover:border-slate-500 hover:bg-slate-700"
             >
               Back
             </button>
@@ -1316,80 +1318,48 @@ export function RemoteChatPage() {
   // Render the session dialog in always-open mode, full screen
   return (
     <div className="remote-chat-page safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
-      {/* Loading screen overlay with door opening transition */}
+      {/* Loading screen overlay with fade transition */}
       {isLoadingScreenVisible && (
         <div
-          className="fixed inset-0 z-[99999] pointer-events-none"
-          style={{ perspective: '1500px' }}
+          className={`fixed inset-0 z-[99999] flex items-center justify-center bg-gradient-to-br from-slate-900 via-slate-950 to-black transition-opacity duration-400 ease-out ${
+            isLoadingScreenFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
         >
-          {/* Left door panel */}
-          <div
-            className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-br from-slate-900 via-slate-950 to-black overflow-hidden transition-transform duration-700 ease-in-out"
-            style={{
-              transformOrigin: 'left center',
-              transform: isLoadingScreenFadingOut ? 'rotateY(-95deg)' : 'rotateY(0deg)',
-              backfaceVisibility: 'hidden',
-            }}
-          >
-            {/* Ambient background layers - left half */}
-            <div className="absolute inset-0 overflow-hidden pointer-events-none">
-              <div className="absolute -top-36 left-1/2 h-[380px] w-[380px] rounded-full bg-sky-500/15 blur-[125px]"></div>
-              <div className="absolute bottom-[-170px] right-[-20%] h-[440px] w-[440px] rounded-full bg-blue-500/12 blur-[160px]"></div>
-              <div className="absolute top-1/2 left-full -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-slate-800/20 blur-[180px]"></div>
-            </div>
-            {/* Door edge highlight */}
-            <div className="absolute inset-y-0 right-0 w-[2px] bg-gradient-to-b from-blue-400/20 via-blue-400/40 to-blue-400/20"></div>
+          {/* Ambient background layers */}
+          <div className="absolute inset-0 overflow-hidden pointer-events-none">
+            <div className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full bg-sky-500/15 blur-[125px]"></div>
+            <div className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full bg-blue-500/12 blur-[160px]"></div>
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-slate-800/20 blur-[180px]"></div>
           </div>
 
-          {/* Right door panel */}
+          {/* Loading content with scale transition */}
           <div
-            className="absolute inset-y-0 right-0 w-1/2 bg-gradient-to-br from-slate-900 via-slate-950 to-black overflow-hidden transition-transform duration-700 ease-in-out"
-            style={{
-              transformOrigin: 'right center',
-              transform: isLoadingScreenFadingOut ? 'rotateY(95deg)' : 'rotateY(0deg)',
-              backfaceVisibility: 'hidden',
-            }}
-          >
-            {/* Ambient background layers - right half */}
-            <div className="absolute inset-0 overflow-hidden pointer-events-none">
-              <div className="absolute -top-36 right-1/2 h-[380px] w-[380px] rounded-full bg-sky-500/15 blur-[125px]"></div>
-              <div className="absolute bottom-[-170px] left-[-20%] h-[440px] w-[440px] rounded-full bg-blue-500/12 blur-[160px]"></div>
-              <div className="absolute top-1/2 right-full -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-slate-800/20 blur-[180px]"></div>
-            </div>
-            {/* Door edge highlight */}
-            <div className="absolute inset-y-0 left-0 w-[2px] bg-gradient-to-b from-blue-400/20 via-blue-400/40 to-blue-400/20"></div>
-          </div>
-
-          {/* Loading content - centered, fades out as doors open */}
-          <div
-            className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ease-out ${
-              isLoadingScreenFadingOut ? 'opacity-0' : 'opacity-100'
+            className={`relative z-10 flex flex-col items-center gap-6 transition-all duration-400 ease-out ${
+              isLoadingScreenFadingOut ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
             }`}
           >
-            <div className="relative z-10 flex flex-col items-center gap-6">
-              {/* App logo */}
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
-                <img
-                  src={getAssetPath('logo.png')}
-                  alt="Aglit AI"
-                  className="h-9 w-9 brightness-0 invert"
-                />
-              </div>
+            {/* App logo */}
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
+              <img
+                src={getAssetPath('logo.png')}
+                alt="Aglit AI"
+                className="h-9 w-9 brightness-0 invert"
+              />
+            </div>
 
-              {/* Loading text */}
-              <p className="text-sm font-medium text-slate-400">Loading chat interface...</p>
+            {/* Loading text */}
+            <p className="text-sm font-medium text-slate-400">Loading chat interface...</p>
 
-              {/* Animated progress bar */}
-              <div className="w-48 h-1 bg-slate-700/60 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-blue-500 via-cyan-400 to-blue-500 rounded-full"
-                  style={{
-                    backgroundSize: '200% 100%',
-                    animation:
-                      'startup-progress 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
-                  }}
-                />
-              </div>
+            {/* Animated progress bar */}
+            <div className="w-48 h-1 bg-slate-700/60 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-blue-500 via-cyan-400 to-blue-500 rounded-full"
+                style={{
+                  backgroundSize: '200% 100%',
+                  animation:
+                    'startup-progress 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
+                }}
+              />
             </div>
           </div>
 

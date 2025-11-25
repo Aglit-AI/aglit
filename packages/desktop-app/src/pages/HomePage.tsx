@@ -6,13 +6,7 @@ import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
-import { getAssetPath } from '@/utils/assets';
-import {
-  ExamplePhraseWithTags,
-  filterExamplePhrasesByTags,
-  normalizeExamplePhrase,
-  normalizeExamplePhraseList,
-} from '@/utils/examplePhraseUtils';
+import { normalizeExamplePhrase } from '@/utils/examplePhraseUtils';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
@@ -26,7 +20,8 @@ import type {
   RootAgentContextId,
   SessionConversation,
 } from '@aglit-ai/types';
-import { Sparkles } from 'lucide-react';
+import { BUILDER_SHORTCUT_COPY, HOME_PAGE_COPY } from '@aglit-ai/types';
+import { Bot, ChevronRight, Sparkles, Wrench } from 'lucide-react';
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
@@ -43,97 +38,17 @@ interface HomePageProps {
   onNavigateToAgents?: () => void;
 }
 
-// Carousel component for example phrases - Memoized to prevent unnecessary re-renders
 type LaunchOptions = {
   examplePhraseTagFilter?: string | string[] | null;
 };
 
-const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
-  phrases,
-  onPhraseClick,
-  variant = 'default',
-}: {
-  phrases?: ExamplePhraseWithTags[];
-  onPhraseClick?: (phrase: AgentExamplePhrase) => void;
-  variant?: 'default' | 'hero';
-}) {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [isVisible, setIsVisible] = useState(true);
-
-  useEffect(() => {
-    // Reset carousel to the start when the phrase list changes
-    setCurrentIndex(0);
-    setIsVisible(true);
-  }, [phrases]);
-
-  useEffect(() => {
-    if (!phrases || phrases.length <= 1) return;
-
-    let visibilityTimeout: ReturnType<typeof setTimeout> | null = null;
-    const interval = setInterval(() => {
-      setIsVisible(false);
-      visibilityTimeout = setTimeout(() => {
-        setCurrentIndex(prev => (prev + 1) % phrases.length);
-        setIsVisible(true);
-      }, 400);
-    }, 8000);
-
-    return () => {
-      clearInterval(interval);
-      if (visibilityTimeout) {
-        clearTimeout(visibilityTimeout);
-      }
-    };
-  }, [phrases]);
-
-  if (!phrases || phrases.length === 0) return null;
-
-  const currentPhrase = phrases?.[currentIndex];
-  const normalizedPhrase = (currentPhrase?.phrase ?? '').trim();
-  const displayPhrase = normalizedPhrase
-    ? normalizedPhrase.charAt(0).toUpperCase() + normalizedPhrase.slice(1)
-    : '';
-
-  const isHero = variant === 'hero';
-  const containerClasses = isHero
-    ? `relative w-full transition-all duration-500 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`
-    : `text-left overflow-hidden w-full transition-all duration-400 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`;
-
-  const MAX_DISPLAY_LENGTH = 60;
-  const truncatedPhrase =
-    displayPhrase.length > MAX_DISPLAY_LENGTH
-      ? `${displayPhrase.slice(0, MAX_DISPLAY_LENGTH).trimEnd()}…`
-      : displayPhrase;
-
-  const textClasses = isHero
-    ? 'text-xs italic text-blue-200/90 cursor-pointer hover:text-blue-100 hover:underline text-left w-full'
-    : 'text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline line-clamp-2 w-full text-left';
-
-  return (
-    <div className={containerClasses}>
-      <button
-        type="button"
-        onClick={() => {
-          if (currentPhrase && currentPhrase.phrase && onPhraseClick) {
-            onPhraseClick(currentPhrase);
-          }
-        }}
-        className={`${textClasses} focus:outline-none transition-colors duration-300`}
-      >
-        “{truncatedPhrase}”
-      </button>
-    </div>
-  );
-});
-
 // Memoized agent card to prevent unnecessary re-renders during scroll
+// Matches the web/mobile app design: no icon, description, no example phrases
 const AgentCard = memo(function AgentCard({
   agent,
   onLaunchAgent,
   onNavigateToAgent,
-  onPhraseClick,
   examplePhraseTagFilter,
-  examplePhraseVariant = 'default',
 }: {
   agent: Agent;
   onLaunchAgent: (
@@ -142,25 +57,12 @@ const AgentCard = memo(function AgentCard({
     options?: LaunchOptions
   ) => void;
   onNavigateToAgent: (agentId: string) => void;
-  onPhraseClick: (agentId: string, phrase: AgentExamplePhrase, options?: LaunchOptions) => void;
   examplePhraseTagFilter?: string | string[] | null;
-  examplePhraseVariant?: 'default' | 'hero';
 }) {
-  const initials = (agent.name || 'Agent')
-    .split(' ')
-    .map((part: string) => part.charAt(0))
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-  const trimmedDescription = agent.shortDescription?.trim();
+  const trimmedDescription = agent.shortDescription?.trim() || agent.description?.trim();
   const displayDescription = trimmedDescription
     ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
-    : 'No description provided yet.';
-
-  const normalizedExamplePhrases = useMemo(
-    () => normalizeExamplePhraseList(agent.examplePhrases as any),
-    [agent.examplePhrases]
-  );
+    : 'Ready to help anywhere you need it.';
 
   const launchOptions = useMemo<LaunchOptions | undefined>(() => {
     if (typeof examplePhraseTagFilter === 'undefined') {
@@ -169,77 +71,29 @@ const AgentCard = memo(function AgentCard({
     return { examplePhraseTagFilter };
   }, [examplePhraseTagFilter]);
 
-  const carouselPhrases = useMemo(() => {
-    if (!examplePhraseTagFilter) {
-      return normalizedExamplePhrases;
-    }
-    return filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
-  }, [examplePhraseTagFilter, normalizedExamplePhrases]);
-
-  const handleCardPhraseClick = useCallback(
-    (phrase: AgentExamplePhrase) => {
-      onPhraseClick(agent.id, phrase, launchOptions);
-    },
-    [agent.id, launchOptions, onPhraseClick]
-  );
-
   return (
     <article
       key={agent.id}
-      className="group relative flex min-w-[300px] sm:min-w-[320px] max-w-[360px] flex-1 basis-[300px] snap-start rounded-2xl p-[1px] transition duration-300 hover:-translate-y-1 h-[220px]"
+      className="flex h-full flex-col justify-between rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 transition hover:border-sky-400/30 hover:bg-slate-900"
     >
-      <span
-        className="absolute inset-0 rounded-3xl bg-gradient-to-br from-blue-500/30 via-slate-700/30 to-cyan-500/30"
-        aria-hidden
-      />
-      {/* Radial glow effect around entire card */}
-      <div className="relative flex h-full w-full flex-col justify-between rounded-[1.45rem] border border-blue-400/20 bg-slate-800/80 backdrop-blur-xl p-5 shadow-sm">
-        <div className="flex items-center gap-3">
-          {agent.picture ? (
-            <img
-              src={agent.picture}
-              alt={agent.name}
-              loading="eager"
-              className="w-11 h-11 rounded-lg object-cover shadow-sm flex-shrink-0"
-            />
-          ) : (
-            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 text-base font-semibold text-cyan-300 border border-cyan-400/30">
-              {initials}
-            </div>
-          )}
-          <div className="flex flex-1 flex-col gap-0.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => onNavigateToAgent(agent.id)}
-              className="text-lg font-semibold text-white leading-tight text-left hover:text-blue-200 transition-colors cursor-pointer focus:outline-none focus:text-blue-200"
-            >
-              {agent.name}
-            </button>
-            {/* Example phrase carousel */}
-            <ExamplePhraseCarousel
-              phrases={carouselPhrases}
-              onPhraseClick={handleCardPhraseClick}
-              variant={examplePhraseVariant}
-            />
-          </div>
-        </div>
-
-        <p className="text-sm leading-relaxed text-blue-100/80 line-clamp-3 mt-1">
-          {displayDescription}
-        </p>
-
-        {/* Launch buttons footer */}
-        <div className="flex">
-          <button
-            type="button"
-            onClick={() => onLaunchAgent(agent.id, undefined, launchOptions)}
-            className="flex-1 group inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_40px_rgba(59,130,246,0.6)] hover:scale-105 transition-all duration-300"
-          >
-            <Sparkles size={14} />
-            <span>Launch</span>
-          </button>
-        </div>
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => onNavigateToAgent(agent.id)}
+          className="text-lg font-semibold text-slate-50 line-clamp-1 text-left hover:text-sky-200 transition-colors cursor-pointer focus:outline-none"
+        >
+          {agent.name}
+        </button>
+        <p className="text-sm text-slate-300 line-clamp-3">{displayDescription}</p>
       </div>
+      <button
+        type="button"
+        onClick={() => onLaunchAgent(agent.id, undefined, launchOptions)}
+        className="mt-5 inline-flex items-center justify-center gap-2 rounded-2xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
+      >
+        Launch
+        <Sparkles size={14} />
+      </button>
     </article>
   );
 });
@@ -259,8 +113,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
-  const rootAgent = useMemo(() => agents.find(agent => agent.id === AGLIT_ASSISTANT_ID), [agents]);
-  const assistantName = rootAgent?.name?.trim() || 'Aglit Assistant';
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: Provider;
@@ -581,19 +433,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider]
   );
 
-  const handlePhraseClick = useCallback(
-    (agentId: string, phrase: AgentExamplePhrase, options?: LaunchOptions) => {
-      void handleLaunchAgent(agentId, phrase, options).catch(error => {
-        console.error('Failed to handle phrase click:', error);
-      });
-    },
-    [handleLaunchAgent]
-  );
-  const handleOpenAssistant = useCallback(() => {
-    setSessionContext(null);
-    void handleLaunchAgent(AGLIT_ASSISTANT_ID, undefined, { examplePhraseTagFilter: 'help' });
-  }, [handleLaunchAgent]);
-
   const handleNavigateToAgent = useCallback(
     (agentId: string) => {
       setCurrentAgent(agentId);
@@ -603,218 +442,140 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 dark:from-slate-950 dark:via-slate-900 dark:to-neutral-950">
-      {/* Epic animated mesh background - Fixed position for smooth scrolling */}
-      <div
-        className="fixed inset-0 overflow-hidden pointer-events-none"
-        style={{ willChange: 'transform' }}
-      >
-        {/* Large animated orbs */}
-        <div
-          className="absolute top-0 left-1/4 w-[800px] h-[800px] bg-blue-500/30 dark:bg-blue-500/30 rounded-full blur-[150px] animate-pulse"
-          style={{ transform: 'translateZ(0)' }}
-        ></div>
-        <div
-          className="absolute bottom-0 right-1/4 w-[700px] h-[700px] bg-slate-700/30 dark:bg-slate-700/30 rounded-full blur-[150px] animate-pulse"
-          style={{ animationDelay: '1s', transform: 'translateZ(0)' }}
-        ></div>
-        <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] bg-sky-500/20 dark:bg-sky-500/20 rounded-full blur-[180px] animate-pulse"
-          style={{ animationDelay: '2s', transform: 'translateZ(0)' }}
-        ></div>
+    <div className="relative flex h-full flex-col overflow-y-auto bg-slate-950 text-slate-100">
+      {/* Background gradient matching web app */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950" />
+      <div className="pointer-events-none absolute inset-x-0 top-[-30%] h-[480px] bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.25),transparent_65%)] opacity-50 blur-3xl" />
 
-        {/* Additional accent orbs */}
-        <div
-          className="absolute top-1/4 right-1/3 w-[400px] h-[400px] bg-cyan-500/20 dark:bg-cyan-500/20 rounded-full blur-[120px] animate-pulse"
-          style={{ animationDelay: '1.5s', transform: 'translateZ(0)' }}
-        ></div>
-        <div
-          className="absolute bottom-1/4 left-1/3 w-[500px] h-[500px] bg-blue-600/20 dark:bg-blue-600/20 rounded-full blur-[140px] animate-pulse"
-          style={{ animationDelay: '2.5s', transform: 'translateZ(0)' }}
-        ></div>
+      {/* Grid overlay */}
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]" />
+
+      {/* Floating particles */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {[...Array(12)].map((_, i) => (
+          <div
+            key={i}
+            className="absolute rounded-full animate-pulse"
+            style={{
+              width: `${2 + Math.random() * 3}px`,
+              height: `${2 + Math.random() * 3}px`,
+              background:
+                i % 3 === 0
+                  ? 'rgba(56, 189, 248, 0.4)'
+                  : i % 3 === 1
+                    ? 'rgba(37, 99, 235, 0.4)'
+                    : 'rgba(147, 197, 253, 0.3)',
+              left: `${10 + ((i * 7) % 80)}%`,
+              top: `${5 + ((i * 11) % 40)}%`,
+              animationDelay: `${i * 0.3}s`,
+              animationDuration: `${2 + (i % 3)}s`,
+            }}
+          />
+        ))}
       </div>
 
-      {/* Animated grid overlay - Fixed position */}
-      <div
-        className="fixed inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse pointer-events-none"
-        style={{ animationDuration: '4s', transform: 'translateZ(0)' }}
-      ></div>
-
-      {/* Content Container - Centered */}
-      <div className="relative z-10 mx-auto flex w-full flex-1 flex-col items-center justify-center max-w-6xl">
-        {/* Hero Section */}
-        <div className="mx-auto flex flex-col items-center justify-center gap-4 px-6 sm:px-8 lg:px-12 py-8">
-          <div className="text-center space-y-4 w-full max-w-5xl">
-            {/* Epic Badge */}
-            <div className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-4 py-2 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group opacity-0 animate-fade-in-up animate-float hover:scale-110">
-              <img
-                src={getAssetPath('logo.png')}
-                alt="Aglit AI"
-                className="h-4 w-4 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700"
-              />
-              <span className="text-xs font-bold uppercase tracking-[0.4em] bg-gradient-to-r from-blue-200 via-cyan-200 to-slate-300 bg-clip-text text-transparent animate-gradient bg-[length:200%_auto]">
-                Aglit AI
-              </span>
-            </div>
-
-            {/* Compact Headline */}
-            <div className="space-y-2" style={{ overflow: 'visible' }}>
-              <h1
-                className="mx-auto flex w-full max-w-5xl flex-nowrap items-baseline justify-center whitespace-nowrap text-center font-black leading-[1.05] tracking-tight sm:tracking-tighter px-4"
-                style={{ fontSize: 'clamp(0.6rem, 4vw, 4.5rem)', overflow: 'visible' }}
-              >
-                <span
-                  className="inline-flex pr-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]"
-                  style={{ animationDelay: '0.1s' }}
-                >
-                  Let your
-                </span>
-                <span
-                  className="relative inline-block mx-[0.04em] opacity-0 animate-fade-in-up"
-                  style={{ animationDelay: '0.3s' }}
-                >
-                  {/* Main text with animated gradient and natural glow */}
-                  <span
-                    className="relative px-[0.12em] text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-sky-400 animate-gradient bg-[length:200%_auto] hover:scale-105 transition-transform duration-300"
-                    style={{
-                      filter:
-                        'drop-shadow(0 0 40px rgba(56, 189, 248, 0.5)) drop-shadow(0 0 20px rgba(56, 189, 248, 0.4))',
-                    }}
-                  >
-                    computer
-                  </span>
-                </span>
-                <span
-                  className="inline-flex pl-[0.08em] text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-white opacity-0 animate-fade-in-up drop-shadow-[0_0_30px_rgba(255,255,255,0.5)]"
-                  style={{ animationDelay: '0.5s' }}
-                >
-                  <span className="px-[0.1em]">work for you</span>
-                </span>
-              </h1>
-
-              <p
-                className="mx-auto w-full max-w-5xl whitespace-nowrap text-center text-blue-100/90 leading-relaxed font-light pt-1 opacity-0 animate-fade-in-up"
-                style={{ animationDelay: '0.7s', fontSize: 'clamp(0.65rem, 1.8vw, 1.125rem)' }}
-              >
-                <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">
-                  With Aglit Assistant, you can do anything anywhere anytime
-                </span>
-              </p>
-
-              {/* CTA Buttons */}
-              <div
-                className="flex flex-wrap items-center justify-center gap-3 pt-3 opacity-0 animate-fade-in-up"
-                style={{ animationDelay: '0.9s' }}
-              >
-                <button
-                  type="button"
-                  onClick={openBuildAgentDialog}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_60px_rgba(59,130,246,0.6)] hover:shadow-[0_0_100px_rgba(59,130,246,1)] hover:scale-110 transition-all duration-500"
-                >
-                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
-                  <span className="tracking-wide">Build an Agent</span>
-                </button>
-
-                {/* Temporarily hidden - Build a Task button
-                <button
-                  type="button"
-                  onClick={openBuildTaskDialog}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-50 via-blue-50 to-cyan-50 dark:from-sky-900/40 dark:via-blue-900/40 dark:to-cyan-900/40 border border-sky-300/70 dark:border-sky-600/50 px-6 py-3 text-sm font-bold text-sky-700 dark:text-sky-300 shadow-[0_0_40px_rgba(56,189,248,0.25)] hover:from-sky-100 hover:via-blue-100 hover:to-cyan-100 dark:hover:from-sky-800/50 dark:hover:via-blue-800/50 dark:hover:to-cyan-800/50 hover:border-sky-300 hover:shadow-[0_0_70px_rgba(56,189,248,0.35)] hover:scale-110 transition-all duration-500"
-                >
-                  <Sparkles className="h-4 w-4 text-sky-600 dark:text-white group-hover:rotate-[360deg] transition-all duration-700" />
-                  <span className="tracking-wide text-white ">Build a Task</span>
-                </button>
-                */}
-
-                <button
-                  type="button"
-                  onClick={openBuildToolDialog}
-                  className="group relative inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(100,116,139,0.4)] hover:shadow-[0_0_80px_rgba(100,116,139,0.8)] hover:scale-110 transition-all duration-500"
-                >
-                  <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-700" />
-                  <span className="tracking-wide">Build a Tool</span>
-                </button>
-              </div>
+      {/* Content Container - centered vertically */}
+      <div className="relative z-10 mx-auto flex w-full flex-1 flex-col justify-center max-w-4xl px-4 sm:px-6 py-8">
+        {/* Build Something New Section */}
+        <section className="mb-8">
+          <div className="flex items-center gap-2 mb-4">
+            <Sparkles className="h-4 w-4 text-sky-400" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-50">
+                {HOME_PAGE_COPY.buildSection.title}
+              </h2>
+              <p className="text-xs text-slate-400">{HOME_PAGE_COPY.buildSection.subtitle}</p>
             </div>
           </div>
-        </div>
+          <div className="flex gap-3 max-w-md md:max-w-lg lg:max-w-xl">
+            {/* Build Agents Card */}
+            <button
+              type="button"
+              onClick={openBuildAgentDialog}
+              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-3 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+            >
+              <div className="flex items-center gap-2 mb-1.5">
+                <Bot className="h-3.5 w-3.5 text-slate-50" />
+                <span className="text-xs font-semibold text-slate-50">
+                  {BUILDER_SHORTCUT_COPY['build-agents'].title}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mb-2 line-clamp-2">
+                {BUILDER_SHORTCUT_COPY['build-agents'].description}
+              </p>
+              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
+                <span>Build</span>
+                <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+              </div>
+            </button>
 
-        {/* Featured Agents Section */}
-        <div className="mx-auto w-full max-w-6xl pb-6">
-          <section className="px-6 sm:px-8 lg:px-12 pt-2">
-            <h2 className="text-xl font-semibold text-white dark:text-white sm:text-2xl">
-              <span className="bg-gradient-to-r from-blue-300 via-cyan-300 to-slate-300 bg-clip-text text-transparent">
-                Your Agents
-              </span>
-            </h2>
-          </section>
+            {/* Build Tools Card */}
+            <button
+              type="button"
+              onClick={openBuildToolDialog}
+              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-3 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+            >
+              <div className="flex items-center gap-2 mb-1.5">
+                <Wrench className="h-3.5 w-3.5 text-slate-50" />
+                <span className="text-xs font-semibold text-slate-50">
+                  {BUILDER_SHORTCUT_COPY['build-tools'].title}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mb-2 line-clamp-2">
+                {BUILDER_SHORTCUT_COPY['build-tools'].description}
+              </p>
+              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
+                <span>Build</span>
+                <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+              </div>
+            </button>
+          </div>
+        </section>
 
-          <section className="flex-1 pb-3">
-            <div className="relative">
-              <div
-                className="flex gap-6 overflow-x-auto overflow-y-visible px-6 sm:px-8 lg:px-12 pb-12 pt-8 scrollbar-hide"
-                style={{
-                  WebkitMaskImage:
-                    'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)',
-                  maskImage:
-                    'linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,1) 32px, rgba(0,0,0,1) calc(100% - 32px), rgba(0,0,0,0) 100%)',
-                }}
-              >
-                {featuredAgents.length === 0 ? (
-                  <div className="flex min-h-[200px] w-full items-center justify-center rounded-3xl border border-dashed border-blue-400/30 bg-slate-800/40 backdrop-blur-sm p-6 text-center text-sm text-blue-100/70">
-                    <div className="space-y-2 max-w-md">
-                      <p>Your workspace doesn&apos;t have any agents yet.</p>
-                      <button
-                        type="button"
-                        onClick={onNavigateToAgents}
-                        className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-4 py-2 text-sm font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
-                      >
-                        Build your first agent
-                        <span aria-hidden>→</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  featuredAgents.map(agent => (
-                    <AgentCard
-                      key={agent.id}
-                      agent={agent}
-                      onLaunchAgent={handleLaunchAgent}
-                      onNavigateToAgent={handleNavigateToAgent}
-                      onPhraseClick={handlePhraseClick}
-                      examplePhraseTagFilter={
-                        agent.id === AGLIT_ASSISTANT_ID ? ('hero' as const) : undefined
-                      }
-                      examplePhraseVariant={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : 'default'}
-                    />
-                  ))
-                )}
+        {/* Your Agents Section */}
+        <section>
+          <div className="flex items-center gap-2 mb-4">
+            <Sparkles className="h-4 w-4 text-sky-400" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-50">
+                {HOME_PAGE_COPY.agentsSection.title}
+              </h2>
+              <p className="text-xs text-slate-400">{HOME_PAGE_COPY.agentsSection.subtitle}</p>
+            </div>
+          </div>
+          {featuredAgents.length === 0 ? (
+            <div className="flex min-h-[160px] w-full items-center justify-center rounded-xl border border-slate-800/60 bg-slate-900/70 p-5 text-center text-xs text-slate-400">
+              <div className="space-y-2 max-w-sm">
+                <p>{HOME_PAGE_COPY.emptyAgents.title}</p>
+                <p className="text-[11px] text-slate-500">
+                  {HOME_PAGE_COPY.emptyAgents.description}
+                </p>
+                <button
+                  type="button"
+                  onClick={onNavigateToAgents}
+                  className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
+                >
+                  Build your first agent
+                  <span aria-hidden>→</span>
+                </button>
               </div>
             </div>
-          </section>
-        </div>
-      </div>
-
-      {/* Aglit Assistant Launcher */}
-      <div className="pointer-events-none fixed bottom-5 right-4 z-[60] sm:bottom-8 sm:right-8">
-        <button
-          type="button"
-          onClick={handleOpenAssistant}
-          className="pointer-events-auto group flex items-center justify-center rounded-full animate-pulse-glow"
-          aria-label={`Launch ${assistantName}`}
-        >
-          <span className="sr-only">Launch {assistantName}</span>
-          <span className="relative flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 p-[2px] opacity-95 transition duration-500 group-hover:opacity-100 shadow-[0_0_18px_rgba(30,64,175,0.35)]">
-            <span className="flex h-full w-full items-center justify-center rounded-full bg-slate-950/95">
-              <img
-                src={getAssetPath('logo.png')}
-                alt=""
-                className="relative h-6 w-6 select-none rounded-full filter brightness-0 invert"
-                draggable={false}
-              />
-            </span>
-          </span>
-        </button>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {featuredAgents.map(agent => (
+                <AgentCard
+                  key={agent.id}
+                  agent={agent}
+                  onLaunchAgent={handleLaunchAgent}
+                  onNavigateToAgent={handleNavigateToAgent}
+                  examplePhraseTagFilter={
+                    agent.id === AGLIT_ASSISTANT_ID ? ('hero' as const) : undefined
+                  }
+                />
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       <ToolTypeSelectionDialog

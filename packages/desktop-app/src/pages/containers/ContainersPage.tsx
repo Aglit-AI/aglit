@@ -1765,10 +1765,8 @@ export function ContainersPage() {
   return (
     <>
       <div className="flex h-full flex-col gap-4">
-        <TwoPaneLayout>
+        <TwoPaneLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
           <ListSidebar
-            title="Containers"
-            description="Create, secure, and launch predefined container environments for your agents."
             headerActions={
               <button
                 onClick={() => setShowSettingsModal(true)}
@@ -1790,7 +1788,6 @@ export function ContainersPage() {
             onFilterChange={() => {}}
             onCreateAction={handleQuickCreateProfile}
             createButtonText="Create"
-            renderItem={renderListItem}
             emptyStateTitle="No container profiles yet"
             emptyStateDescription="Create your first container profile"
           />
@@ -1825,6 +1822,7 @@ export function ContainersPage() {
             footerLeftActions={leftFooterActions}
             footerRightActions={rightFooterActions}
             afterPanel={vmExecutionHint}
+            onBack={() => setSelectedProfileId(null)}
           />
         </TwoPaneLayout>
 

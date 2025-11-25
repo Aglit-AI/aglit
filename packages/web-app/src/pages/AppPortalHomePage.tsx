@@ -6,6 +6,7 @@ import {
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   DEFAULT_BUILD_SHORTCUT_ORDER,
+  HOME_PAGE_COPY,
   type RootAgentContextId,
 } from '@aglit-ai/types';
 
@@ -41,7 +42,6 @@ import {
 } from '../utils/rootAgentContext';
 
 const ROOT_AGENT_ID = 'root-agent';
-const ROOT_AGENT_NAME = 'Aglit Assistant';
 
 const AGENTS_PER_PAGE = 4;
 const AGENTS_PER_ROW = 2;
@@ -150,7 +150,6 @@ export function AppPortalHomePage() {
 
   const [authError, setAuthError] = useState<string | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
-  const [assistantButtonOffset, setAssistantButtonOffset] = useState(112);
 
   const userInitials =
     user?.email && user.email.length > 0
@@ -169,13 +168,6 @@ export function AppPortalHomePage() {
     });
     const url = new URL(path, window.location.origin);
     window.open(url.toString(), '_blank', 'noopener,noreferrer');
-  }, []);
-
-  const openRootAgentChat = useCallback(() => {
-    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(ROOT_AGENT_ID, {
-      examplePhraseFilter: 'help',
-    })}`;
-    window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
 
   const handleOpenToolBuilder = useCallback(() => {
@@ -623,23 +615,6 @@ export function AppPortalHomePage() {
       return;
     }
 
-    const updateAssistantOffset = () => {
-      const footerHeight = footerRef.current?.offsetHeight ?? 0;
-      setAssistantButtonOffset(Math.max(footerHeight + 24, 96));
-    };
-
-    updateAssistantOffset();
-    window.addEventListener('resize', updateAssistantOffset);
-    return () => {
-      window.removeEventListener('resize', updateAssistantOffset);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
@@ -1043,7 +1018,9 @@ export function AppPortalHomePage() {
   return (
     <div className="relative flex min-h-screen flex-col bg-slate-950 text-slate-100">
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950" />
-      <div className="pointer-events-none absolute inset-x-0 top-[-30%] h-[480px] bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.45),transparent_65%)] opacity-70 blur-3xl" />
+      <div className="pointer-events-none absolute inset-x-0 top-[-30%] h-[480px] bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.25),transparent_65%)] opacity-50 blur-3xl" />
+      {/* Grid overlay */}
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]" />
 
       <div className="relative z-10 flex h-screen min-h-screen flex-col overflow-hidden">
         <div className="flex flex-col flex-shrink-0">
@@ -1129,45 +1106,44 @@ export function AppPortalHomePage() {
           )}
         </div>
 
-        <main className="relative z-10 flex-1 overflow-y-auto pb-32 pt-10 sm:pb-36 sm:pt-16">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 sm:px-6">
+        <main className="relative z-10 flex flex-1 flex-col justify-center overflow-y-auto px-6 sm:px-10 lg:px-16 py-8">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
             {user && (
-              <section className="space-y-12">
-                <div className="space-y-6">
-                  <div className="flex flex-col gap-2">
-                    <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
-                      Builder
-                    </p>
-                    <h2 className="text-3xl font-semibold text-slate-50">Build something new</h2>
-                    <p className="text-sm text-slate-400">
-                      Spin up agents, automations, or tools in seconds. Everything syncs instantly
-                      across desktop, web, and mobile.
-                    </p>
+              <section className="space-y-8">
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-sky-400" />
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-50">
+                        {HOME_PAGE_COPY.buildSection.title}
+                      </h2>
+                      <p className="text-xs text-slate-400">
+                        {HOME_PAGE_COPY.buildSection.subtitle}
+                      </p>
+                    </div>
                   </div>
-                  <div className="grid gap-4 md:grid-cols-3">
-                    {homeBuildShortcuts.map(item => {
+                  <div className="flex gap-3 max-w-md md:max-w-lg lg:max-w-xl">
+                    {homeBuildShortcuts.slice(0, 2).map(item => {
                       const Icon = item.icon;
                       return (
                         <button
                           key={item.key}
                           type="button"
                           onClick={() => item.onPress()}
-                          className="group flex h-full flex-col justify-between rounded-3xl border border-sky-400/25 bg-slate-950/70 p-6 text-left shadow-lg shadow-sky-950/40 transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                          className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-3 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                         >
-                          <div className="flex flex-1 flex-col gap-4">
-                            <div className="flex items-center gap-3">
-                              <span className="inline-flex items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/15 p-2 text-sky-200">
-                                <Icon className="h-4 w-4" />
-                              </span>
-                              <h3 className="text-lg font-semibold text-slate-50">{item.title}</h3>
-                            </div>
-                            <p className="text-sm leading-relaxed text-slate-300">
-                              {item.description}
-                            </p>
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <Icon className="h-3.5 w-3.5 text-slate-50" />
+                            <span className="text-xs font-semibold text-slate-50">
+                              {item.title}
+                            </span>
                           </div>
-                          <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-sky-400/35 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition group-hover:border-sky-300 group-hover:bg-sky-500/30">
-                            Build
-                            <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1.5" />
+                          <p className="text-[11px] text-slate-400 mb-2 line-clamp-2">
+                            {item.description}
+                          </p>
+                          <div className="mt-auto inline-flex w-fit items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
+                            <span>Build</span>
+                            <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
                           </div>
                         </button>
                       );
@@ -1175,12 +1151,17 @@ export function AppPortalHomePage() {
                   </div>
                 </div>
 
-                <div className="space-y-6">
-                  <div className="flex flex-col gap-2">
-                    <h2 className="text-3xl font-semibold text-slate-50">Your Agents</h2>
-                    <p className="text-sm text-slate-400">
-                      Tap an agent to use it. This runs the agent on your computer.
-                    </p>
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-sky-400" />
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-50">
+                        {HOME_PAGE_COPY.agentsSection.title}
+                      </h2>
+                      <p className="text-xs text-slate-400">
+                        {HOME_PAGE_COPY.agentsSection.subtitle}
+                      </p>
+                    </div>
                   </div>
 
                   {agentsLoading ? (
@@ -1194,15 +1175,18 @@ export function AppPortalHomePage() {
                     </div>
                   ) : agents.length === 0 ? (
                     <div className="rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-sm text-slate-400">
-                      Publish an agent from your desktop app and it will appear here automatically.
+                      <p className="font-medium text-slate-300">
+                        {HOME_PAGE_COPY.emptyAgents.title}
+                      </p>
+                      <p className="mt-1">{HOME_PAGE_COPY.emptyAgents.description}</p>
                     </div>
                   ) : (
-                    <>
-                      <div className="grid gap-4 md:grid-cols-2">
-                        {chunkedAgents.flat().map(agent => (
+                    <div className="overflow-x-auto pb-2 -mx-6 px-6 sm:-mx-10 sm:px-10 lg:-mx-16 lg:px-16">
+                      <div className="flex gap-4" style={{ minWidth: 'min-content' }}>
+                        {agents.map(agent => (
                           <div
                             key={agent.id}
-                            className="flex h-full flex-col justify-between rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 transition hover:border-sky-400/30 hover:bg-slate-900"
+                            className="flex w-64 flex-shrink-0 flex-col justify-between rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 transition hover:border-sky-400/30 hover:bg-slate-900"
                           >
                             <div className="space-y-3">
                               <h3 className="text-lg font-semibold text-slate-50 line-clamp-1">
@@ -1225,33 +1209,7 @@ export function AppPortalHomePage() {
                           </div>
                         ))}
                       </div>
-
-                      {totalAgentPages > 1 && (
-                        <div className="flex items-center justify-center gap-4">
-                          <button
-                            type="button"
-                            onClick={handleAgentsPrev}
-                            disabled={agentsPage === 0}
-                            className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 transition enabled:hover:border-sky-300 enabled:hover:text-sky-200 disabled:opacity-40"
-                            aria-label="Previous agents page"
-                          >
-                            <ArrowRight className="h-4 w-4 rotate-180" />
-                          </button>
-                          <span className="text-sm text-slate-400">
-                            Page {agentsPage + 1} of {totalAgentPages}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleAgentsNext}
-                            disabled={agentsPage >= totalAgentPages - 1}
-                            className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 transition enabled:hover:border-sky-300 enabled:hover:text-sky-200 disabled:opacity-40"
-                            aria-label="Next agents page"
-                          >
-                            <ArrowRight className="h-4 w-4" />
-                          </button>
-                        </div>
-                      )}
-                    </>
+                    </div>
                   )}
                 </div>
               </section>
@@ -1288,30 +1246,6 @@ export function AppPortalHomePage() {
         onClose={() => setShowToolBuilderModal(false)}
         onSelect={handleSelectToolBuilder}
       />
-
-      <div
-        className="pointer-events-none fixed right-4 z-[65] sm:right-8"
-        style={{ bottom: assistantButtonOffset }}
-      >
-        <button
-          type="button"
-          onClick={openRootAgentChat}
-          className="pointer-events-auto group flex items-center justify-center rounded-full animate-pulse-glow"
-          aria-label={`Launch ${ROOT_AGENT_NAME}`}
-        >
-          <span className="sr-only">Launch {ROOT_AGENT_NAME}</span>
-          <span className="relative flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 p-[2px] opacity-95 transition duration-500 group-hover:opacity-100 shadow-[0_0_18px_rgba(30,64,175,0.35)]">
-            <span className="flex h-full w-full items-center justify-center rounded-full bg-slate-950/95">
-              <img
-                src="/logo.png"
-                alt=""
-                className="relative h-6 w-6 select-none rounded-full filter brightness-0 invert"
-                draggable={false}
-              />
-            </span>
-          </span>
-        </button>
-      </div>
 
       {renderNavDrawer()}
       {renderAccountDrawer()}

@@ -19,20 +19,19 @@ export interface BuilderShortcutCopy {
 export const BUILDER_SHORTCUT_COPY: Record<BuilderShortcutKey, BuilderShortcutCopy> = {
   'build-agents': {
     title: 'Agents',
-    description: 'Create and manage AI agents with custom tools and configurations',
+    description: 'Create agents with custom access, tools, and prompts.',
   },
   'build-tasks': {
     title: 'Tasks',
-    description: 'Automate recurring work by triggering agents on a schedule',
+    description: 'Automate recurring work by triggering agents on a schedule.',
   },
   'build-tools': {
     title: 'Tools',
-    description:
-      'Browse and test available tools for agents including browser automation and custom code',
+    description: 'Build or find browser, app, or scripting automations.',
   },
   'build-browsers': {
     title: 'Browser Tools',
-    description: 'Manage browser profiles and security settings for automated browser tasks',
+    description: 'Manage browser profiles and security settings for automated browser tasks.',
   },
   'build-containers': {
     title: 'Containers',
@@ -50,3 +49,22 @@ export const DEFAULT_BUILD_SHORTCUT_ORDER: BuilderShortcutKey[] = [
   'build-browsers',
   'build-containers',
 ];
+
+/**
+ * Section headers and descriptions for home page sections.
+ */
+export const HOME_PAGE_COPY = {
+  buildSection: {
+    title: 'Build Something New',
+    subtitle: 'Spin up an agent, automation, or tool in seconds.',
+  },
+  agentsSection: {
+    title: 'Your Agents',
+    subtitle: 'Tap an agent to launch it on your computer.',
+  },
+  emptyAgents: {
+    title: 'No agents created yet',
+    description:
+      'Create an agent from your desktop app, enable anywhere access, and it will appear here automatically.',
+  },
+} as const;

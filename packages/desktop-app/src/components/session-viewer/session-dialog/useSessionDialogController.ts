@@ -2567,7 +2567,7 @@ const appendToolStreamUpdate = ({
       media: existing.media,
       streamType: 'terminal',
       createdAt: existing.createdAt,
-      updatedAt: existing.updatedAt,
+      updatedAt: Date.now(), // Update timestamp so stream moves to front when sorted by recency
       status: existing.status ?? 'running',
       interaction: existing.interaction ?? {
         actions: ['type'],

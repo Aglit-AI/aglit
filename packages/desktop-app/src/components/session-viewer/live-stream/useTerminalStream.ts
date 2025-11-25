@@ -317,8 +317,26 @@ export function useTerminalStream({
     return numericCandidates.length > 0 ? Math.max(...numericCandidates) : undefined;
   }, [metadataRecord, liveStreamEntry]);
 
-  const initialSeed = initialContent ?? '';
-  const [content, setContent] = useState<string>(initialSeed);
+  // On mount, prefer store content over initialContent if available
+  // This ensures fullscreen mode and page switches show existing terminal content immediately
+  const storeContent = useMemo(() => {
+    if (liveStreamEntry?.media?.kind === 'text' && typeof liveStreamEntry.media.text === 'string') {
+      return liveStreamEntry.media.text;
+    }
+    return null;
+  }, [liveStreamEntry]);
+
+  const initialSeed = storeContent ?? initialContent ?? '';
+  // Determine if we have content at mount time (from store or prop)
+  const hasInitialContent = initialSeed.length > 0;
+
+  const [content, setContent] = useState<string>(() => {
+    // Lazy initializer to prefer store content on mount
+    if (storeContent && storeContent.length > 0) {
+      return storeContent;
+    }
+    return initialContent ?? '';
+  });
   const contentRef = useRef(content);
   useEffect(() => {
     contentRef.current = content;
@@ -327,8 +345,9 @@ export function useTerminalStream({
   const [lastChunk, setLastChunk] = useState<string | null>(null);
   const [lastChunkRevision, setLastChunkRevision] = useState(0);
   const lastSequenceRef = useRef<number>(0);
-  const historyHydratedRef = useRef(false);
-  const hasRealtimeUpdatesRef = useRef(false);
+  // If we have content at mount, mark as hydrated to prevent overwriting
+  const historyHydratedRef = useRef(hasInitialContent);
+  const hasRealtimeUpdatesRef = useRef(hasInitialContent && Boolean(storeContent));
   const latestInitialContentRef = useRef(initialSeed);
   const lastAppliedContentRef = useRef(initialSeed);
 
@@ -365,8 +384,24 @@ export function useTerminalStream({
     setLastChunkRevision(0);
   }, [applyContentUpdate]);
 
+  // Only reset when sessionId or streamId actually changes to a different value
+  // Use refs to track previous values and avoid resetting on remount with same IDs
+  const prevSessionIdRef = useRef<string | null>(null);
+  const prevStreamIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    resetStreamState();
+    const sessionChanged =
+      prevSessionIdRef.current !== null && prevSessionIdRef.current !== sessionId;
+    const streamChanged = prevStreamIdRef.current !== null && prevStreamIdRef.current !== streamId;
+
+    // Only reset if we're switching to a DIFFERENT session/stream, not on initial mount
+    // or remount with the same IDs (e.g., fullscreen mode, page switch)
+    if (sessionChanged || streamChanged) {
+      resetStreamState();
+    }
+
+    prevSessionIdRef.current = sessionId;
+    prevStreamIdRef.current = streamId;
   }, [sessionId, streamId, resetStreamState]);
 
   useEffect(() => {

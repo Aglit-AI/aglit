@@ -958,38 +958,6 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
   };
 };
 
-const snapshotToActiveSessionEntry = (
-  snapshot: ActiveSessionSnapshot
-): ActiveSessionEntry | null => {
-  const sessionId = snapshot.sessionId ?? snapshot.streamId;
-  if (!sessionId) {
-    return null;
-  }
-
-  const normalizedStatus = snapshot.status ?? 'active';
-  if (normalizedStatus === 'ended' || normalizedStatus === 'stopped') {
-    return null;
-  }
-
-  const lastActivity = snapshot.lastActivity ?? Date.now();
-
-  return {
-    startedAt: snapshot.startTime ?? Date.now(),
-    agentId: snapshot.agentId,
-    agentName: snapshot.agentName,
-    title: snapshot.title,
-    provider: snapshot.provider,
-    lastActivity,
-    streamId: snapshot.streamId,
-    status: normalizedStatus,
-    streamingOutput: null,
-    streamingUpdatedAt: lastActivity,
-    isStreaming: false,
-    hasPendingApproval: false,
-    pausedAction: null,
-  };
-};
-
 /**
  * Zustand store that proxies to SSESubscriptionManager.
  * This is a compatibility layer - new code should use hooks directly.
@@ -1542,43 +1510,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     },
 
     // Called by SSE stream to sync backend state
-    syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => {
-      set(state => {
-        const nextActive: Record<string, ActiveSessionEntry> = {};
-        const nextEnded = { ...state.endedSessions };
-
-        if (Array.isArray(snapshots)) {
-          snapshots.forEach(snapshot => {
-            const sessionId = snapshot.sessionId ?? snapshot.streamId;
-            if (!sessionId) {
-              return;
-            }
-            const normalizedStatus = snapshot.status ?? 'active';
-
-            if (normalizedStatus === 'ended' || normalizedStatus === 'stopped') {
-              nextEnded[sessionId] = true;
-              return;
-            }
-
-            const entry = snapshotToActiveSessionEntry(snapshot);
-            if (entry) {
-              nextActive[sessionId] = entry;
-            }
-          });
-        }
-
-        const previousActiveSessions = state.activeSessions ?? {};
-        Object.keys(previousActiveSessions).forEach(previousId => {
-          if (!nextActive[previousId]) {
-            nextEnded[previousId] = true;
-          }
-        });
-
-        return {
-          activeSessions: nextActive,
-          endedSessions: nextEnded,
-        };
-      });
+    syncActiveSessions: (_snapshots: ActiveSessionSnapshot[]) => {
+      // No-op: The SSE manager handles updates automatically via performStateUpdate
+      // This method is deprecated but kept for compatibility
     },
   };
 });
