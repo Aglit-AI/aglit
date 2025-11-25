@@ -5,6 +5,7 @@ import {
   buildTerminalHistoryPaths,
 } from '../terminal-history-service';
 import type { DesktopService } from '../../../../core/desktop-service';
+import { annotateTerminalToolResult, applyTerminalReasonMetadata } from './terminal-tool-utils';
 
 /**
  * Snapshot tool - captures complete terminal session state for flow recreation
@@ -42,6 +43,11 @@ export class TerminalSnapshotTool {
     return {
       type: 'object' as const,
       properties: {
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of what this snapshot captures (e.g., "Before build", "After deployment"). Displayed in the live stream footer.',
+        },
         description: {
           type: 'string',
           description:
@@ -53,11 +59,17 @@ export class TerminalSnapshotTool {
             'Optional terminal ID to snapshot. Defaults to the most recently used terminal for this session context.',
         },
       },
-      required: [],
+      required: ['reason'],
     };
   }
 
   validateArgs(args: any): void {
+    if (!args || typeof args !== 'object') {
+      throw new Error('Arguments must be an object and include a reason.');
+    }
+    if (typeof args.reason !== 'string' || !args.reason.trim()) {
+      throw new Error('reason is required and must be a non-empty string.');
+    }
     if (args?.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
       throw new Error('terminal_id must be a string when provided.');
     }
@@ -73,9 +85,11 @@ export class TerminalSnapshotTool {
   ): Promise<CallToolResult> {
     let sessionId: string | undefined;
     let terminalId: string | undefined;
+    let reason = '';
 
     try {
       this.validateArgs(args);
+      reason = (args.reason as string).trim();
 
       const conversationSessionId = context?.sessionId?.trim();
       const requestedTerminalId =
@@ -96,7 +110,7 @@ export class TerminalSnapshotTool {
       }
 
       if (!terminalId) {
-        return {
+        const missingResult: CallToolResult = {
           content: [
             {
               type: 'text',
@@ -104,7 +118,15 @@ export class TerminalSnapshotTool {
             },
           ],
           isError: true,
+          _meta: {
+            action: 'terminal_snapshot',
+            reason,
+            toolReason: reason,
+            toolName: 'terminal_snapshot',
+          },
         };
+        applyTerminalReasonMetadata(missingResult, reason, 'terminal_snapshot');
+        return missingResult;
       }
 
       sessionId = conversationSessionId ?? terminalId;
@@ -185,7 +207,7 @@ export class TerminalSnapshotTool {
 
       // Verify session was successfully created/recovered
       if (!session) {
-        return {
+        const sessionError: CallToolResult = {
           content: [
             {
               type: 'text',
@@ -201,8 +223,13 @@ Please check the terminal service logs for more details.`,
             error: 'Session creation failed',
             sessionId,
             terminalId,
+            action: 'terminal_snapshot',
+            reason,
+            toolReason: reason,
           },
         };
+        applyTerminalReasonMetadata(sessionError, reason, 'terminal_snapshot');
+        return sessionError;
       }
 
       const snapshotTimestamp = new Date();
@@ -278,6 +305,8 @@ Please check the terminal service logs for more details.`,
 **Snapshot ID**: ${snapshotId}
 **Storage Namespace**: \`${storageNamespace}\`
 
+**Reason:** ${reason}
+
 **Command History**: ${commandHistory.length} entries captured
 **Terminal Buffer Size**: ${terminalBuffer.length} characters
 
@@ -301,19 +330,34 @@ Use this snapshot as a comprehensive reference point for recreating terminal ses
           storageNamespace,
           commandCount: commandHistory.length,
           terminalBufferLength: terminalBuffer.length,
+          action: 'terminal_snapshot',
+          reason,
+          toolReason: reason,
         },
       };
 
-      return augmentResultWithTerminalHistory(
+      applyTerminalReasonMetadata(baseResult, reason, 'terminal_snapshot');
+
+      const augmentedResult = augmentResultWithTerminalHistory(
         baseResult,
         session.sessionId,
         session.terminalId,
         session.agentId
       );
+
+      await annotateTerminalToolResult({
+        agentId: context?.agentId ?? session.agentId,
+        sessionId: session.sessionId,
+        terminalId: session.terminalId,
+        toolResult: augmentedResult,
+        loggerPrefix: 'TerminalSnapshotTool',
+      });
+
+      return augmentedResult;
     } catch (error: any) {
       console.error(`❌ [TerminalSnapshot] Error:`, error);
 
-      return {
+      const errorResult: CallToolResult = {
         content: [
           {
             type: 'text',
@@ -335,8 +379,14 @@ Use \`open_terminal\` to create a session or check session status with \`view_te
           toolName: 'terminal_snapshot',
           sessionId,
           terminalId,
+          action: 'terminal_snapshot',
+          reason,
+          toolReason: reason,
         },
       };
+
+      applyTerminalReasonMetadata(errorResult, reason, 'terminal_snapshot');
+      return errorResult;
     }
   }
 }

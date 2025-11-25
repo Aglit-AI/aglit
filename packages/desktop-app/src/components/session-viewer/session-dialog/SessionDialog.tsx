@@ -1404,8 +1404,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     const rect = timelineContainerRef.current?.getBoundingClientRect();
     const containerHeight = rect?.height ?? window.innerHeight;
     const viewportHeight = window.innerHeight;
-    const minContainerHeight = 500;
-    const minViewportHeight = 550;
+    const minContainerHeight = 550;
+    const minViewportHeight = 650;
     const compactByContainer = containerHeight <= minContainerHeight;
     const compactByViewport = viewportHeight <= minViewportHeight;
     const shouldCompact = compactByContainer || compactByViewport;
