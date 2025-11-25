@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 
-export function TermsOfServicePage(): JSX.Element {
+export function TermsOfServicePage(): React.JSX.Element {
   const lastUpdated = new Date().toLocaleDateString();
   const location = useLocation();
   const params = new URLSearchParams(location.search);

@@ -875,11 +875,7 @@ function buildTimelineItems(
           const roundedTimestamp = Number.isFinite(timestampMs)
             ? Math.floor(timestampMs / 1000)
             : Math.floor(item.timestamp.getTime() / 1000);
-          const argsKey =
-            existingTool.arguments && typeof existingTool.arguments === 'object'
-              ? JSON.stringify(existingTool.arguments)
-              : '';
-          const derivedKey = `${toolName}-${roundedTimestamp}-${argsKey}`;
+          const derivedKey = `${toolName}-${roundedTimestamp}`;
           addedToolKeys.add(idKey ?? derivedKey);
         });
       }
@@ -929,8 +925,7 @@ function buildTimelineItems(
 
       const timestampMs = new Date(execution.timestamp).getTime();
       const roundedTimestamp = Math.floor(timestampMs / 1000);
-      const argsKey = execution.arguments ? JSON.stringify(execution.arguments) : '';
-      const derivedKey = `${execution.toolName}-${roundedTimestamp}-${argsKey}`;
+      const derivedKey = `${execution.toolName}-${roundedTimestamp}`;
       const toolKey =
         typeof execution.id === 'string' && execution.id.trim().length > 0
           ? `id:${execution.id.trim()}`
@@ -1150,6 +1145,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     onBack,
     providerArgs,
     containerClassName = '',
+    onSessionIdChange,
   } = props;
 
   const {
@@ -1198,6 +1194,13 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const activeSessionId = currentSession?.id ?? agentId;
   const sessionId = currentSession?.id ?? null;
   const layoutAgentId = currentSession?.agentId ?? agentId;
+
+  useEffect(() => {
+    if (!onSessionIdChange) {
+      return;
+    }
+    onSessionIdChange(currentSession?.id ?? null);
+  }, [currentSession?.id, onSessionIdChange]);
 
   // Performance monitoring
   usePerformanceMonitor('SessionDialog');

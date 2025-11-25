@@ -1017,7 +1017,9 @@ export class LiveStreamControllerService {
       },
     };
     if (!currentStream.streamType) {
-      updatePayload.streamType = fallbackStreamType ?? this.inferStreamType(resolvedStreamId);
+      throw new Error(
+        `[LiveStreamControllerService] Stream ${resolvedStreamId} has no streamType - streams must always have a type`
+      );
     }
 
     // Only update lastAction and statusMessage for non-scroll actions
@@ -1040,13 +1042,25 @@ export class LiveStreamControllerService {
     // Only broadcast annotation event for non-scroll actions
     // Scroll actions are too noisy and hide meaningful user actions
     if (!isScrollAction) {
-      await this.broadcastAnnotationEvent(agentId, sessionId, resolvedStreamId, currentStream, {
-        statusMessage: statusLabel,
-        lastAction: actionData,
-        actionHistory,
-        ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
-        ...(actionReason ? { toolReason: actionReason } : {}),
-      });
+      if (!currentStream.streamType) {
+        throw new Error(
+          `[LiveStreamControllerService] Cannot broadcast annotation - stream ${resolvedStreamId} has no streamType`
+        );
+      }
+      await this.broadcastAnnotationEvent(
+        agentId,
+        sessionId,
+        resolvedStreamId,
+        currentStream.streamType,
+        currentStream,
+        {
+          statusMessage: statusLabel,
+          lastAction: actionData,
+          actionHistory,
+          ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
+          ...(actionReason ? { toolReason: actionReason } : {}),
+        }
+      );
     }
   }
 
@@ -1440,6 +1454,7 @@ export class LiveStreamControllerService {
     agentId: string,
     sessionId: string,
     streamId: string,
+    streamType: string,
     streamSnapshot: {
       title?: string;
       status?: string;
@@ -1449,7 +1464,7 @@ export class LiveStreamControllerService {
   ): Promise<void> {
     try {
       const event: LiveStreamEvent = {
-        type: 'live_stream_action',
+        type: streamType,
         streamId,
         streamName: streamSnapshot.title || 'Live Stream',
         timestamp: Date.now(),

@@ -1,8 +1,10 @@
 import { autoUpdater } from 'electron-updater';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, dialog, shell, BrowserWindow } from 'electron';
+import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
+
+const VERSION_FILE = 'last-version.txt';
 
 export interface UpdateInfo {
   version: string;
@@ -159,8 +161,76 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    console.log('🧹 Clearing cache before update install...');
+    this.clearCache();
+
     console.log('🚀 Installing update and restarting...');
     setImmediate(() => autoUpdater.quitAndInstall());
+  }
+
+  /**
+   * Clears Electron's cache directories (Cache, Code Cache, GPU Cache, etc.)
+   * Called before installing updates and on startup after version change
+   */
+  private clearCache(): void {
+    const userDataPath = app.getPath('userData');
+    const cacheDirs = ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache'];
+
+    for (const dir of cacheDirs) {
+      const cachePath = path.join(userDataPath, dir);
+      try {
+        if (fs.existsSync(cachePath)) {
+          fs.rmSync(cachePath, { recursive: true, force: true });
+          console.log(`🧹 Cleared cache: ${dir}`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ Failed to clear cache ${dir}:`, error);
+      }
+    }
+
+    // Also clear session storage cache
+    try {
+      const defaultSession = session.defaultSession;
+      defaultSession
+        .clearCache()
+        .then(() => {
+          console.log('🧹 Cleared session cache');
+        })
+        .catch(err => {
+          console.warn('⚠️ Failed to clear session cache:', err);
+        });
+    } catch (error) {
+      console.warn('⚠️ Failed to clear session cache:', error);
+    }
+  }
+
+  /**
+   * Checks if the app version has changed since last run
+   * If so, clears the cache to prevent stale asset issues
+   */
+  public checkAndClearCacheOnVersionChange(): void {
+    const userDataPath = app.getPath('userData');
+    const versionFilePath = path.join(userDataPath, VERSION_FILE);
+    const currentVersion = app.getVersion();
+
+    try {
+      let lastVersion: string | null = null;
+      if (fs.existsSync(versionFilePath)) {
+        lastVersion = fs.readFileSync(versionFilePath, 'utf-8').trim();
+      }
+
+      if (lastVersion !== currentVersion) {
+        console.log(
+          `🔄 Version changed from ${lastVersion || 'unknown'} to ${currentVersion}, clearing cache...`
+        );
+        this.clearCache();
+      }
+
+      // Update the version file
+      fs.writeFileSync(versionFilePath, currentVersion, 'utf-8');
+    } catch (error) {
+      console.warn('⚠️ Failed to check/update version file:', error);
+    }
   }
 
   public async showUpdateDialog(updateInfo: UpdateInfo): Promise<boolean> {

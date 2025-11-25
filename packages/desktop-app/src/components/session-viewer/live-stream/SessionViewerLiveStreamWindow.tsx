@@ -392,10 +392,27 @@ function SessionViewerLiveStreamWindowComponent({
     stream.kind === 'terminal' ||
     (streamMedia?.kind === 'text' && streamMedia.format === 'ansi') ||
     stream.id.includes(':terminal');
-  const terminalSnapshotText =
-    isTerminalStream && streamMedia?.kind === 'text'
-      ? stripTruncationNotice(streamMedia.text ?? '')
-      : '';
+  // For terminals, prefer liveEntry.media.text from the store (most up-to-date),
+  // then fall back to streamMedia.text from props. This ensures full screen mode
+  // shows the same content the preview already has loaded.
+  const terminalSnapshotText = useMemo(() => {
+    if (!isTerminalStream) {
+      return '';
+    }
+    // Check liveEntry from store first (already populated by preview/SSE)
+    if (
+      liveEntry?.media?.kind === 'text' &&
+      typeof liveEntry.media.text === 'string' &&
+      liveEntry.media.text.length > 0
+    ) {
+      return stripTruncationNotice(liveEntry.media.text);
+    }
+    // Fall back to props media
+    if (streamMedia?.kind === 'text' && typeof streamMedia.text === 'string') {
+      return stripTruncationNotice(streamMedia.text);
+    }
+    return '';
+  }, [isTerminalStream, liveEntry?.media, streamMedia]);
   const hasTerminalSnapshot = terminalSnapshotText.length > 0;
 
   // Frame-based playback for desktop/app/browser streams
@@ -3609,6 +3626,13 @@ function SessionViewerLiveStreamWindowComponent({
                     />
                   </div>
                 )}
+              </div>
+            ) : streamMedia?.format === 'plain' ? (
+              // Render plain text status messages (like "Desktop stream starting…") as centered text
+              <div className="flex h-full w-full items-center justify-center p-4 text-center">
+                <span className="text-sm font-medium text-slate-200">
+                  {stripTruncationNotice(streamMedia.text ?? '')}
+                </span>
               </div>
             ) : (
               <div className="flex h-full min-h-0 flex-col overflow-hidden">

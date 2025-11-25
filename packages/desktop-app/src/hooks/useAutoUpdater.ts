@@ -16,6 +16,17 @@ interface UpdateStatus {
   version?: string;
 }
 
+const UPDATE_NOTIFICATION_DEDUPE_GROUPS: Record<
+  UpdateNotification['type'],
+  UpdateNotification['type'][]
+> = {
+  checking: ['checking'],
+  available: ['available', 'downloading', 'downloaded'],
+  downloading: ['available', 'downloading', 'downloaded'],
+  downloaded: ['available', 'downloading', 'downloaded'],
+  error: [],
+};
+
 export const useAutoUpdater = () => {
   const [notifications, setNotifications] = useState<UpdateNotification[]>([]);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
@@ -28,7 +39,12 @@ export const useAutoUpdater = () => {
 
   const addNotification = useCallback((notification: Omit<UpdateNotification, 'id'>) => {
     const id = `update-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-    setNotifications(prev => [...prev, { ...notification, id }]);
+    setNotifications(prev => {
+      const dedupeTypes = UPDATE_NOTIFICATION_DEDUPE_GROUPS[notification.type] ?? [];
+      const filtered =
+        dedupeTypes.length > 0 ? prev.filter(n => !dedupeTypes.includes(n.type)) : prev;
+      return [...filtered, { ...notification, id }];
+    });
     return id;
   }, []);
 

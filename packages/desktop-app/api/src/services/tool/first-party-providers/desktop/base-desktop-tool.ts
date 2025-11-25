@@ -103,6 +103,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       format?: 'webp' | 'png' | 'jpg';
       generateVision?: boolean;
       deferVision?: boolean;
+      allowFocus?: boolean;
     }
   ): Promise<{
     outputPath: string;
@@ -142,6 +143,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         format,
         recordLatest: true,
         generateVision: options?.generateVision,
+        allowFocus: options?.allowFocus,
       });
 
       return capture;
@@ -168,6 +170,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       quality?: number;
       generateVision?: boolean;
       deferVision?: boolean;
+      allowFocus?: boolean;
     }
   ): Promise<{
     outputPath: string;
@@ -192,6 +195,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
     const bundleId = options?.bundleId ?? window.bundleId;
     const appName = options?.appName ?? window.ownerName ?? bundleId;
+    const allowFocus = options?.allowFocus === true;
     const sessionDirs = options?.sessionDirs ?? this.resolveSessionDirectories(context);
     if (!sessionDirs) {
       const errorMsg = `Screenshot capture requires valid session context (agentId and sessionId). Context received: ${JSON.stringify({ agentId: context?.agentId, sessionId: context?.sessionId })}`;
@@ -221,6 +225,31 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       throw new Error('DesktopCapturerService not available');
     }
 
+    if (!allowFocus) {
+      const numericWindowId =
+        typeof window.id === 'number' && Number.isFinite(window.id)
+          ? window.id
+          : typeof window.numericId === 'number' && Number.isFinite(window.numericId)
+            ? window.numericId
+            : null;
+      let isFrontmost = window.isFrontmost;
+      if (isFrontmost !== true && Number.isFinite(numericWindowId) && bundleId) {
+        try {
+          const latest = await this.desktopService.getWindowById(Number(numericWindowId), bundleId);
+          if (latest && typeof latest.isFrontmost === 'boolean') {
+            isFrontmost = latest.isFrontmost;
+          }
+        } catch (lookupError) {
+          console.warn('⚠️ [DesktopTool] Unable to refresh window focus state:', lookupError);
+        }
+      }
+      if (isFrontmost !== true) {
+        throw new Error(
+          'Bring the target window to the foreground before capturing. Only App View may auto-focus windows.'
+        );
+      }
+    }
+
     await this.desktopService.desktopCapturerService.captureWindowScreenshot(
       {
         id: `window:${window.id}:0`,
@@ -241,6 +270,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
               : options?.quality,
         width: options?.dimensions?.width,
         height: options?.dimensions?.height,
+        allowFocus,
       }
     );
 

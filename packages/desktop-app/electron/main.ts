@@ -19,15 +19,12 @@ import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
-const SELF_AUTOMATION_ENV = `${process.env.AGLIT_SELF_AUTOMATION ?? ''}`.trim().toLowerCase();
-const SELF_AUTOMATION_DISABLE =
-  SELF_AUTOMATION_ENV === '0' || SELF_AUTOMATION_ENV === 'false' || SELF_AUTOMATION_ENV === 'off';
-const SELF_AUTOMATION_ENABLED =
-  !SELF_AUTOMATION_DISABLE &&
-  (SELF_AUTOMATION_ENV === '' ||
-    SELF_AUTOMATION_ENV === '1' ||
-    SELF_AUTOMATION_ENV === 'true' ||
-    SELF_AUTOMATION_ENV === 'on');
+// Self-automation check must be a function to read env AFTER dotenv loads
+const isSelfAutomationEnabled = (): boolean => {
+  const envVal = `${process.env.AGLIT_SELF_AUTOMATION ?? ''}`.trim().toLowerCase();
+  const isDisabled = envVal === '0' || envVal === 'false' || envVal === 'off';
+  return !isDisabled && (envVal === '' || envVal === '1' || envVal === 'true' || envVal === 'on');
+};
 const SELF_AUTOMATION_DEFAULT_PORT = 45315;
 const SELF_AUTOMATION_PORT_MIN = 42001;
 const SELF_AUTOMATION_PORT_MAX = 62000;
@@ -91,6 +88,14 @@ try {
   ipcMain = electron.ipcMain;
   BrowserView = electron.BrowserView;
   protocol = electron.protocol;
+
+  // Disable GPU compositing to prevent black box flickering during scroll
+  // Must be called before app.whenReady()
+  // See: https://github.com/electron/electron/issues/36547
+  if (app?.commandLine?.appendSwitch) {
+    app.commandLine.appendSwitch('disable-gpu-compositing');
+  }
+
   if (protocol?.registerSchemesAsPrivileged) {
     try {
       protocol.registerSchemesAsPrivileged([
@@ -598,7 +603,7 @@ const createSelfAutomationProxy = async (params: {
 const ensureSelfAutomationDebugging = () => {
   const configPath = PathManager.getSelfAutomationConfigPath(SELF_AUTOMATION_APP_ID);
 
-  if (!SELF_AUTOMATION_ENABLED) {
+  if (!isSelfAutomationEnabled()) {
     void closeSelfAutomationProxy();
     try {
       if (fs.existsSync(configPath)) {
@@ -671,7 +676,7 @@ const ensureSelfAutomationDebugging = () => {
   })();
 };
 
-ensureSelfAutomationDebugging();
+// NOTE: ensureSelfAutomationDebugging() is called AFTER env files are loaded (see below)
 const { PermissionManager } = require('../api/dist/utils/permission-manager') as {
   PermissionManager: typeof PermissionManagerType;
 };
@@ -770,6 +775,9 @@ for (const file of candidateFiles) {
 if (!envLoaded) {
   console.warn('⚠️ [Env] No environment file could be loaded. Using defaults.');
 }
+
+// Initialize self-automation AFTER env files are loaded so AGLIT_SELF_AUTOMATION is respected
+ensureSelfAutomationDebugging();
 
 async function destroyExistingWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1760,6 +1768,8 @@ async function initializeServices() {
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
         autoUpdaterService = new AutoUpdaterService();
+        // Clear cache if app version changed (prevents stale asset issues after updates)
+        autoUpdaterService.checkAndClearCacheOnVersionChange();
         container.registerInstance('AutoUpdaterService', autoUpdaterService);
         console.log('✅ Auto-updater service initialized');
       }
@@ -1933,7 +1943,7 @@ async function initializeServices() {
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: file: http://localhost:* aglit-session:; media-src 'self' data: blob: http://localhost:* https: file: aglit-session:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: file: http://localhost:* aglit-session:; media-src 'self' data: blob: http://localhost:* https: file: aglit-session:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         if (DEBUG_LOGS) {
           console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');

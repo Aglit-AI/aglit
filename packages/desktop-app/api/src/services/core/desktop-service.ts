@@ -47,10 +47,10 @@ export class DesktopService {
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
   private static readonly STREAM_INACTIVITY_TIMEOUT_MS = (() => {
     const parsed = Number(process.env.AGLIT_DESKTOP_STREAM_INACTIVITY_MS);
-    if (Number.isFinite(parsed) && parsed >= 5000) {
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed) && parsed >= 5000) {
       return parsed;
     }
-    return 15000;
+    return Number.POSITIVE_INFINITY;
   })();
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
   private readonly desktopStreamLabels = new Map<string, string>();
@@ -615,10 +615,31 @@ export class DesktopService {
       });
     } catch (error) {
       console.warn('⚠️  [DesktopService] Failed to capture live stream frame:', error);
+      if (this.shouldStopStreamAfterError(error)) {
+        await this.stopDesktopStream(
+          params.agentId,
+          params.sessionId,
+          params.streamId,
+          'error',
+          params.label,
+          params.streamType
+        );
+        return;
+      }
     }
 
     if (captureResult) {
       this.streamLastActivity.set(key, Date.now());
+    } else if (this.shouldStopStreamAfterError('capture_returned_null')) {
+      await this.stopDesktopStream(
+        params.agentId,
+        params.sessionId,
+        params.streamId,
+        'error',
+        params.label,
+        params.streamType
+      );
+      return;
     }
 
     if (!this.desktopStreamCaptureTargets.has(key)) {
@@ -628,7 +649,7 @@ export class DesktopService {
 
     // Check for inactivity timeout
     const lastActivity = this.streamLastActivity.get(key);
-    if (lastActivity) {
+    if (lastActivity && Number.isFinite(DesktopService.STREAM_INACTIVITY_TIMEOUT_MS)) {
       const inactiveMs = Date.now() - lastActivity;
       if (inactiveMs > DesktopService.STREAM_INACTIVITY_TIMEOUT_MS) {
         console.log(
@@ -647,6 +668,29 @@ export class DesktopService {
     }
 
     scheduleNextRun();
+  }
+
+  private shouldStopStreamAfterError(error: unknown): boolean {
+    if (error === 'capture_returned_null') {
+      return true;
+    }
+    if (!error) {
+      return false;
+    }
+    const message =
+      typeof (error as any)?.message === 'string'
+        ? (error as any).message
+        : typeof error === 'string'
+          ? error
+          : '';
+    if (!message) {
+      return false;
+    }
+    return (
+      /window not found/i.test(message) ||
+      /could not create image from window/i.test(message) ||
+      /screencapture(?:[^A-Za-z]+)failed/i.test(message)
+    );
   }
 
   private async stopDesktopCaptureForStream(key: string): Promise<void> {
@@ -709,6 +753,7 @@ export class DesktopService {
       await this.desktopCapturerService.captureWindowScreenshot(windowInfo, hostPath, {
         format: 'webp',
         quality: 60,
+        allowFocus: false,
       });
     }
 

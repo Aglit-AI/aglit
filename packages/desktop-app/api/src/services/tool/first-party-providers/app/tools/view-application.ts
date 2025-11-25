@@ -233,6 +233,7 @@ export class AppViewTool extends BaseDesktopTool {
             recordLatest: index === 0,
             sessionDirs,
             deferVision: APP_VIEW_DEFER_VISION,
+            allowFocus: true,
           });
           const screenshotTime = performance.now() - screenshotStart;
           console.log(

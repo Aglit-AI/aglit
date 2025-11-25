@@ -79,6 +79,7 @@ export type SessionDialogProps = {
   examplePhraseTagFilter?: string | string[] | null;
   providerArgs?: string[];
   containerClassName?: string;
+  onSessionIdChange?: (sessionId: string | null) => void;
 };
 
 export type SessionAgentSummary = {
