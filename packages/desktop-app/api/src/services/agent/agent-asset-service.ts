@@ -99,14 +99,14 @@ export function buildSystemPromptWithAssets(
 
   const mcpOnlyInstruction =
     "IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. TaskPlan, ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.";
-  const terminalWorkflowChecklist = [
-    'Terminal Workflow (always follow these steps instead of calling `shell`):',
-    '1. Open a terminal with `p1_terminal_open_terminal` (one per task is OK).',
-    '2. Send commands via `p1_terminal_terminal_type`, remembering to include `\\n` to press Enter.',
-    '3. View output with `p1_terminal_view_terminal` and keep using the same terminal_id for follow-up commands.',
-    '4. Use `p1_terminal_file_write` / `file_update` for edits; never rely on direct shell redirections.',
-    '5. Close finished sessions with `p1_terminal_close_terminal` to keep things tidy.',
-  ].join('\n');
+  // const terminalWorkflowChecklist = [
+  //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
+  //   '1. Open a terminal with `p1_terminal_open_terminal` (one per task is OK).',
+  //   '2. Send commands via `p1_terminal_terminal_type`, remembering to include `\\n` to press Enter.',
+  //   '3. View output with `p1_terminal_view_terminal` and keep using the same terminal_id for follow-up commands.',
+  //   '4. Use `p1_terminal_file_write` / `file_update` for edits; never rely on direct shell redirections.',
+  //   '5. Close finished sessions with `p1_terminal_close_terminal` to keep things tidy.',
+  // ].join('\n');
   const communicationGuidance = [
     'You are running from the Aglit AI Desktop App.',
     'Communication and Formatting:',
@@ -152,7 +152,7 @@ export function buildSystemPromptWithAssets(
 
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
-  parts.push(terminalWorkflowChecklist);
+  // parts.push(terminalWorkflowChecklist);
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);

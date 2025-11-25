@@ -204,9 +204,13 @@ export class LiveStreamControllerService {
   private readonly lastCopiedTimestamp = new Map<string, number>(); // Track last copied frame timestamp to copy all new frames
   private readonly frameTimestamps = new Map<string, Record<number, number>>(); // Tracks timestamps for each frame by stream
   private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Max 2 frames per second
+  private static readonly PERSISTENCE_WARNING_THROTTLE_MS = 2000;
+  private static readonly MISSING_SOURCE_COOLDOWN_MS = 2000;
 
   // Session-level locks to prevent race conditions on state.json writes
   private readonly persistLocks = new Map<string, Promise<void>>();
+  private readonly persistenceWarningTimestamps = new Map<string, number>();
+  private readonly missingSourceCooldowns = new Map<string, number>();
 
   constructor(
     @inject(StreamStateRepository)
@@ -572,10 +576,20 @@ export class LiveStreamControllerService {
         ensureDirectory: false,
       });
 
+      const missingKey = `${cacheKey}:missing-source`;
       if (!fs.existsSync(sourcePath)) {
-        console.warn(`⚠️  [ContinuousPersistence] Source path does not exist: ${sourcePath}`);
+        const lastMissing = this.missingSourceCooldowns.get(missingKey) ?? 0;
+        if (now - lastMissing < LiveStreamControllerService.MISSING_SOURCE_COOLDOWN_MS) {
+          return;
+        }
+        this.missingSourceCooldowns.set(missingKey, now);
+        this.logPersistenceWarning(
+          missingKey,
+          `⚠️  [ContinuousPersistence] Source path does not exist: ${sourcePath}`
+        );
         return;
       }
+      this.missingSourceCooldowns.delete(missingKey);
 
       // Get all frame files sorted by timestamp (oldest first)
       const frameFiles = fs
@@ -588,7 +602,10 @@ export class LiveStreamControllerService {
         .sort((a, b) => a.timestamp - b.timestamp); // Sort ascending to copy in chronological order
 
       if (frameFiles.length === 0) {
-        console.warn(`⚠️  [ContinuousPersistence] No frames found in ${sourcePath}`);
+        this.logPersistenceWarning(
+          `${cacheKey}:no-frames`,
+          `⚠️  [ContinuousPersistence] No frames found in ${sourcePath}`
+        );
         return;
       }
 
@@ -620,7 +637,8 @@ export class LiveStreamControllerService {
         // Validate source frame is non-empty
         const sourceStats = await fs.promises.stat(frame.path);
         if (sourceStats.size === 0) {
-          console.warn(
+          this.logPersistenceWarning(
+            `${cacheKey}:empty-source`,
             `⚠️  [ContinuousPersistence] Skipping empty source frame (0 bytes): ${frame.filename}`
           );
           continue;
@@ -637,7 +655,8 @@ export class LiveStreamControllerService {
         // Verify destination file was written correctly
         const destStats = await fs.promises.stat(destFilePath);
         if (destStats.size === 0) {
-          console.error(
+          this.logPersistenceWarning(
+            `${cacheKey}:empty-destination`,
             `❌ [ContinuousPersistence] Destination frame is empty after copy! Source was ${sourceStats.size} bytes`
           );
           // Delete the empty file
@@ -2872,5 +2891,15 @@ export class LiveStreamControllerService {
     }
 
     return null;
+  }
+
+  private logPersistenceWarning(key: string, message: string): void {
+    const now = Date.now();
+    const lastLog = this.persistenceWarningTimestamps.get(key) ?? 0;
+    if (now - lastLog < LiveStreamControllerService.PERSISTENCE_WARNING_THROTTLE_MS) {
+      return;
+    }
+    this.persistenceWarningTimestamps.set(key, now);
+    console.warn(message);
   }
 }

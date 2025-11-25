@@ -18,10 +18,8 @@ import type {
 import {
   AlertCircle,
   Bot,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Loader2,
   MessageCircle,
   Paperclip,
@@ -40,6 +38,18 @@ import {
 } from '../../utils/sessionAssetUtils';
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
+
+const resolveToolExecutionKey = (execution: ToolExecutionRecord, fallback: string): string => {
+  if (execution && typeof execution.id === 'string' && execution.id.trim().length > 0) {
+    return execution.id.trim();
+  }
+  const timestampSource =
+    typeof execution?.timestamp === 'string' || execution?.timestamp instanceof Date
+      ? new Date(execution.timestamp).getTime()
+      : Date.now();
+  const toolName = execution?.toolName || 'tool';
+  return `${fallback}-${toolName}-${timestampSource}`;
+};
 
 const hasRenderableContent = (content: unknown): boolean => {
   if (typeof content === 'string') {
@@ -710,6 +720,25 @@ const MessageItem = memo(
     const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
       ? (message.attachments as SessionMessageAttachment[])
       : [];
+    const toolScrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const previousToolCountRef = useRef<number>(tools.length);
+
+    useEffect(() => {
+      if (!isAssistantMessage) {
+        previousToolCountRef.current = tools.length;
+        return;
+      }
+      if (tools.length > previousToolCountRef.current) {
+        const container = toolScrollContainerRef.current;
+        if (container) {
+          container.scrollTo({
+            left: container.scrollWidth,
+            behavior: previousToolCountRef.current > 0 ? 'smooth' : 'auto',
+          });
+        }
+      }
+      previousToolCountRef.current = tools.length;
+    }, [isAssistantMessage, tools.length]);
 
     const containerClass =
       isAssistantMessage || isSystemMessage
@@ -841,8 +870,15 @@ const MessageItem = memo(
 
           {isAssistantMessage && tools.length > 0 && (
             <div className="mt-3">
-              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
+              <div
+                ref={toolScrollContainerRef}
+                className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
+              >
                 {tools.map((tool, toolIdx) => {
+                  const executionKey = resolveToolExecutionKey(
+                    tool,
+                    `${item.timestamp instanceof Date ? item.timestamp.getTime() : 'tool'}-${toolIdx}`
+                  );
                   const formattedName = formatToolName(tool.toolName || 'Tool');
                   const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
                   const approvalStatus = (tool.approvalStatus ?? null) as
@@ -877,7 +913,7 @@ const MessageItem = memo(
 
                   return (
                     <button
-                      key={toolIdx}
+                      key={executionKey}
                       onClick={() => onToolBadgeClick?.(tool)}
                       className={pillClass}
                       title={tool.toolName || 'Tool'}
@@ -1946,32 +1982,35 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
             </div>
 
             <ul className="space-y-1">
-              {tools.map((tool, toolIdx) => (
-                <li key={toolIdx}>
-                  <button
-                    onClick={() => {
-                      setExpandedGroupTools(prev => ({
-                        ...prev,
-                        [groupKey]: prev[groupKey] === toolIdx ? null : toolIdx,
-                      }));
-                    }}
-                    className="w-full text-left flex items-start gap-2 px-2 py-1.5 rounded hover:bg-slate-700/40 transition-colors group"
-                  >
-                    <span className="text-slate-400 group-hover:text-sky-400 transition-colors mt-0.5">
-                      {expandedToolIndex === toolIdx ? '▼' : '▶'}
-                    </span>
-                    <span className="text-slate-200 group-hover:text-sky-300 transition-colors text-sm">
-                      {formatToolName(tool.toolName || 'Unnamed tool')}
-                    </span>
-                  </button>
+              {tools.map((tool, toolIdx) => {
+                const toolKey = resolveToolExecutionKey(tool, `${groupKey}-${toolIdx}`);
+                return (
+                  <li key={toolKey}>
+                    <button
+                      onClick={() => {
+                        setExpandedGroupTools(prev => ({
+                          ...prev,
+                          [groupKey]: prev[groupKey] === toolIdx ? null : toolIdx,
+                        }));
+                      }}
+                      className="w-full text-left flex items-start gap-2 px-2 py-1.5 rounded hover:bg-slate-700/40 transition-colors group"
+                    >
+                      <span className="text-slate-400 group-hover:text-sky-400 transition-colors mt-0.5">
+                        {expandedToolIndex === toolIdx ? '▼' : '▶'}
+                      </span>
+                      <span className="text-slate-200 group-hover:text-sky-300 transition-colors text-sm">
+                        {formatToolName(tool.toolName || 'Unnamed tool')}
+                      </span>
+                    </button>
 
-                  {expandedToolIndex === toolIdx && (
-                    <div className="ml-4 mt-2 mb-3">
-                      {renderSingleTool(tool, `${groupKey}-${toolIdx}`, true)}
-                    </div>
-                  )}
-                </li>
-              ))}
+                    {expandedToolIndex === toolIdx && (
+                      <div className="ml-4 mt-2 mb-3">
+                        {renderSingleTool(tool, `${groupKey}-${toolIdx}`, true)}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </div>
@@ -2783,20 +2822,6 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
     return (
       <div className="flex flex-1 min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain px-4 py-6 text-center text-slate-300 sm:px-6">
-        <MessageCircle
-          className="mx-auto mb-3 h-10 w-10 text-sky-300/80 sm:h-14 sm:w-14"
-          aria-hidden="true"
-        />
-        <h3 className="text-base font-semibold text-white sm:text-lg">{derivedAgentName}</h3>
-        {trimmedDescription ? (
-          <p className="max-w-2xl text-sm leading-relaxed text-slate-300/85 sm:text-base">
-            {trimmedDescription}
-          </p>
-        ) : (
-          <p className="max-w-2xl text-sm text-slate-400/80 sm:text-base">
-            Start the conversation to see this agent in action.
-          </p>
-        )}
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
           isCompactExampleCarousel ? (
             <div className="mt-4 w-full max-w-2xl px-2 sm:px-0 mx-auto">

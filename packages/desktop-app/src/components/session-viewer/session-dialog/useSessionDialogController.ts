@@ -35,6 +35,7 @@ import {
   useSessionStreamingStore,
   type LiveStreamEntry,
   type SessionLiveStreamMap,
+  normalizeTerminalStreamId,
 } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import {
@@ -1539,6 +1540,7 @@ const snapshotToLiveStreamEntry = (
     streamType,
     createdAt,
     updatedAt,
+    activityUpdatedAt: updatedAt,
     status: replayMissing && normalizedStatus === 'ended' ? 'error' : normalizedStatus,
     recordingPath: resolvedRecordingPath ?? undefined,
     thumbnailPath: resolvedThumbnailPath ?? undefined,
@@ -3228,8 +3230,47 @@ export function useSessionDialogController({
       }
 
       const streamingStore = useSessionStreamingStore.getState();
+      const sessionStreams = streamingStore.liveStreams[targetSessionId] ?? {};
+
       snapshotEntries.forEach(entry => {
-        streamingStore.updateLiveStream(targetSessionId, entry);
+        let mergedEntry = entry;
+        if (entry.streamType === 'terminal' && entry.streamId) {
+          const normalizedStreamId = normalizeTerminalStreamId(entry.streamId);
+          const existing =
+            sessionStreams[normalizedStreamId] ??
+            sessionStreams[entry.streamId] ??
+            sessionStreams[`terminal-${normalizedStreamId}`];
+
+          if (existing) {
+            const existingText =
+              existing.media?.kind === 'text' && typeof existing.media.text === 'string'
+                ? existing.media.text
+                : '';
+            const incomingText =
+              entry.media?.kind === 'text' && typeof entry.media.text === 'string'
+                ? entry.media.text
+                : '';
+            const existingLength = existingText.length;
+            const incomingLength = incomingText.length;
+            const shouldPreserveExisting =
+              existingLength > 0 && (incomingLength === 0 || incomingLength < existingLength);
+
+            if (shouldPreserveExisting && existing.media?.kind === 'text') {
+              mergedEntry = {
+                ...entry,
+                media: {
+                  ...(existing.media as any),
+                  metadata: {
+                    ...(existing.media.metadata ?? null),
+                    ...(entry.media?.metadata ?? null),
+                  },
+                },
+              };
+            }
+          }
+        }
+
+        streamingStore.updateLiveStream(targetSessionId, mergedEntry);
       });
     },
     []
@@ -5296,20 +5337,34 @@ export function useSessionDialogController({
   }, [autoLaunch, handleStream, isOpen]);
 
   const liveStreams = useMemo(() => {
+    const resolveActivityTimestamp = (entry: LiveStreamEntry): number => {
+      if (typeof entry.activityUpdatedAt === 'number' && Number.isFinite(entry.activityUpdatedAt)) {
+        return entry.activityUpdatedAt;
+      }
+      if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
+        return entry.updatedAt;
+      }
+      return typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
+        ? entry.createdAt
+        : Date.now();
+    };
+
     const normalizeAndSort = (entries: LiveStreamEntry[]): LiveStreamEntry[] =>
       entries.sort((a, b) => {
+        const aActivity = resolveActivityTimestamp(a);
+        const bActivity = resolveActivityTimestamp(b);
+        if (aActivity !== bActivity) {
+          return bActivity - aActivity;
+        }
         const aCreated =
           typeof a.createdAt === 'number' && Number.isFinite(a.createdAt)
             ? a.createdAt
-            : a.updatedAt;
+            : resolveActivityTimestamp(a);
         const bCreated =
           typeof b.createdAt === 'number' && Number.isFinite(b.createdAt)
             ? b.createdAt
-            : b.updatedAt;
-        if (aCreated !== bCreated) {
-          return bCreated - aCreated;
-        }
-        return b.updatedAt - a.updatedAt;
+            : resolveActivityTimestamp(b);
+        return bCreated - aCreated;
       });
 
     const getTextLength = (entry: LiveStreamEntry): number => {

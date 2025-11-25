@@ -43,9 +43,6 @@ import {
 
 const ROOT_AGENT_ID = 'root-agent';
 
-const AGENTS_PER_PAGE = 4;
-const AGENTS_PER_ROW = 2;
-
 type AgentSummary = {
   id: string;
   name: string;
@@ -137,7 +134,6 @@ export function AppPortalHomePage() {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
-  const [agentsPage, setAgentsPage] = useState(0);
 
   const [chats, setChats] = useState<ConversationSummary[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
@@ -236,22 +232,6 @@ export function AppPortalHomePage() {
     );
   }, [buildShortcuts]);
 
-  const chunkedAgents = useMemo(() => {
-    if (agents.length === 0) {
-      return [];
-    }
-
-    const start = agentsPage * AGENTS_PER_PAGE;
-    const pageAgents = agents.slice(start, start + AGENTS_PER_PAGE);
-    const rows: AgentSummary[][] = [];
-    for (let i = 0; i < pageAgents.length; i += AGENTS_PER_ROW) {
-      rows.push(pageAgents.slice(i, i + AGENTS_PER_ROW));
-    }
-    return rows;
-  }, [agents, agentsPage]);
-
-  const totalAgentPages = Math.max(1, Math.ceil(Math.max(agents.length, 1) / AGENTS_PER_PAGE));
-
   const totalChatPages = Math.max(1, Math.ceil(Math.max(chats.length, 1) / CHAT_PAGE_SIZE));
   const paginatedChats = useMemo(() => {
     if (chats.length === 0) {
@@ -273,14 +253,6 @@ export function AppPortalHomePage() {
   }, [chatFetchLimit, chats.length, totalChatCount]);
   const reachedLastLoadedPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
   const isOnLastChatPage = reachedLastLoadedPage && !hasMoreChatsAvailable;
-
-  const handleAgentsPrev = useCallback(() => {
-    setAgentsPage(prev => Math.max(0, prev - 1));
-  }, []);
-
-  const handleAgentsNext = useCallback(() => {
-    setAgentsPage(prev => Math.min(totalAgentPages - 1, prev + 1));
-  }, [totalAgentPages]);
 
   const handleChatPrev = useCallback(() => {
     setChatPage(prev => Math.max(0, prev - 1));
@@ -537,7 +509,6 @@ export function AppPortalHomePage() {
       );
 
       setAgents(filtered);
-      setAgentsPage(0);
     } catch (error) {
       console.error('Failed to load agents', error);
       setAgentsError(
@@ -585,10 +556,6 @@ export function AppPortalHomePage() {
       setChatPage(0);
     }
   }, [showNavDrawer]);
-
-  useEffect(() => {
-    setAgentsPage(0);
-  }, [agents.length]);
 
   useEffect(() => {
     const updateLayout = () => {

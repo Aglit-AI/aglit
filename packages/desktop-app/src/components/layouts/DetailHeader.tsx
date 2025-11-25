@@ -1,9 +1,7 @@
 import React from 'react';
 
-import type { AgentExamplePhrase } from '@aglit-ai/types';
 import { ArrowLeft } from 'lucide-react';
 
-import { ExamplePhraseCarousel } from '../ExamplePhraseCarousel';
 import { GradientButton } from '../GradientButton';
 import { ActionConfig, QuickAction } from './types';
 
@@ -11,6 +9,7 @@ interface DetailHeaderProps {
   title: string;
   subtitle?: string;
   subtitleClassName?: string;
+  titleIcon?: React.ReactNode;
   actions?: ActionConfig[];
   quickActions?: QuickAction[];
   children?: React.ReactNode;
@@ -25,6 +24,7 @@ export function DetailHeader({
   title,
   subtitle,
   subtitleClassName,
+  titleIcon,
   actions = [],
   quickActions = [],
   children,
@@ -52,7 +52,10 @@ export function DetailHeader({
                 <ArrowLeft size={18} />
               </button>
             )}
-            <h1 className="text-2xl font-semibold text-slate-100 truncate">{title}</h1>
+            <div className="flex items-center gap-2 min-w-0">
+              {titleIcon ? <span className="text-slate-300 flex-shrink-0">{titleIcon}</span> : null}
+              <h1 className="text-2xl font-semibold text-slate-100 truncate">{title}</h1>
+            </div>
             {/* Quick actions next to title */}
             {quickActions.length > 0 && (
               <div className="flex items-center gap-1">
@@ -99,54 +102,6 @@ export function DetailHeader({
                   )}
                 </GradientButton>
               ))}
-            </div>
-            {/* Example phrases row - fixed height to prevent layout shift */}
-            <div className="h-4 flex items-center justify-end">
-              {(() => {
-                // Collect all example phrases from all actions
-                const allPhrases = actions.reduce<AgentExamplePhrase[]>((acc, action) => {
-                  if (action.loading) {
-                    return acc;
-                  }
-
-                  if (action.examplePhrases && action.examplePhrases.length > 0) {
-                    action.examplePhrases.forEach(example => {
-                      const phrase = (example?.phrase || '').trim();
-                      if (!phrase) return;
-                      acc.push({
-                        phrase,
-                      });
-                    });
-                  } else if (action.examplePhrase) {
-                    const phrase = action.examplePhrase.trim();
-                    if (phrase) {
-                      acc.push({ phrase });
-                    }
-                  }
-
-                  return acc;
-                }, []);
-
-                // Find the action with example phrases (typically the Enhance button)
-                const actionWithPhrases = actions.find(
-                  action =>
-                    !action.loading && (action.examplePhrases?.length || action.examplePhrase)
-                );
-
-                return allPhrases.length > 0 && actionWithPhrases ? (
-                  <ExamplePhraseCarousel
-                    phrases={allPhrases}
-                    variant="action-hint"
-                    onClick={phrase => {
-                      if (actionWithPhrases.onPhraseClick) {
-                        actionWithPhrases.onPhraseClick(phrase);
-                      } else {
-                        actionWithPhrases.onClick();
-                      }
-                    }}
-                  />
-                ) : null;
-              })()}
             </div>
           </div>
         )}

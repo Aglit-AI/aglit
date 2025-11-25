@@ -13,7 +13,6 @@ import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './utils/ansi-service';
 
 import { PathManager } from '../../utils/path-manager';
-import { appendSessionContext, readSessionConfig } from '../sessions-service';
 import { buildSystemPromptWithAssets } from '../agent/agent-asset-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
@@ -32,6 +31,7 @@ import {
   unregisterProviderInvocation,
 } from '../session/session-orchestrator-service';
 import type { SessionQueueService } from '../session/session-queue-service';
+import { appendSessionContext, readSessionConfig } from '../sessions-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { emitEventToSession } from './provider-invocation-service';
 
@@ -405,15 +405,15 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         );
       }
 
-      const toolCatalogSection = await chatContextBuilder.buildToolCatalogSection(agentConfig);
+      // const toolCatalogSection = await chatContextBuilder.buildToolCatalogSection(agentConfig);
 
       let systemPromptForSession = agentConfig
         ? buildSystemPromptWithAssets(agentConfig)
         : undefined;
-      systemPromptForSession = chatContextBuilder.appendToolCatalog(
-        systemPromptForSession,
-        toolCatalogSection
-      );
+      // systemPromptForSession = chatContextBuilder.appendToolCatalog(
+      //   systemPromptForSession,
+      //   toolCatalogSection
+      // );
       const agentVersion = agentConfig?.version ?? null;
       void agentVersion; // currently unused in simplified handler
 
@@ -650,7 +650,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             model: effectiveModelForAgent ?? null,
             agentConfig,
             workingDirectory: sessionPath,
-            toolCatalogSection,
+            // toolCatalogSection,
           })
           .then((invocationHandle: ProviderInvocationHandle) => {
             const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);

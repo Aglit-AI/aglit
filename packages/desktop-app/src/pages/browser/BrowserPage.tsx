@@ -1303,8 +1303,17 @@ export function BrowserPage() {
           }`}
         >
           <div className="flex flex-col gap-2 pr-2">
-            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-              {item.name}
+            <div className="flex items-center gap-2">
+              <span
+                className={`flex h-8 w-8 items-center justify-center rounded-lg ${
+                  isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/40 text-slate-400'
+                }`}
+              >
+                <Globe className="h-4 w-4" />
+              </span>
+              <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+                {item.name}
+              </div>
             </div>
             <div
               className={`text-xs leading-relaxed line-clamp-2 ${

@@ -50,7 +50,7 @@ export class DesktopService {
     if (!Number.isNaN(parsed) && Number.isFinite(parsed) && parsed >= 5000) {
       return parsed;
     }
-    return Number.POSITIVE_INFINITY;
+    return 30000;
   })();
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
   private readonly desktopStreamLabels = new Map<string, string>();
@@ -363,6 +363,41 @@ export class DesktopService {
         updatedAt: Date.now(),
       },
     });
+  }
+
+  async stopAllStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+    const prefix = `${agentId}:${sessionId}:`;
+    const targets = new Set<string>();
+
+    for (const key of this.activeDesktopStreams) {
+      if (key.startsWith(prefix)) {
+        targets.add(key);
+      }
+    }
+    for (const key of this.desktopStreamCaptureTargets.keys()) {
+      if (key.startsWith(prefix)) {
+        targets.add(key);
+      }
+    }
+
+    if (targets.size === 0) {
+      return;
+    }
+
+    for (const key of targets) {
+      const streamId = key.slice(prefix.length);
+      if (!streamId) {
+        continue;
+      }
+      try {
+        await this.stopDesktopStream(agentId, sessionId, streamId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopService] Failed to stop desktop stream ${streamId} during session cleanup:`,
+          error
+        );
+      }
+    }
   }
 
   /**

@@ -20,7 +20,9 @@ type LiveStreamEntryWithRecording = LiveStreamEntry & {
   recording?: LiveStreamRecordingInfo | null;
 };
 
-const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefined => {
+export const mapLiveStreamMedia = (
+  media: LiveStreamEntry['media']
+): SessionScreenMedia | undefined => {
   if (!media) {
     return undefined;
   }
@@ -122,6 +124,9 @@ const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
   image: 'Image',
   video: 'Video',
 };
+
+const FRAME_FILENAME_PATTERN = /^frame-[0-9]+/i;
+const IMAGE_TITLE_PATTERN = /\.(png|jpe?g|gif|webp)$/i;
 
 const DESKTOP_DISPLAY_REGEX = /display[:#\s-]*(\d+)/i;
 
@@ -364,7 +369,7 @@ export const mapLiveStreamEntryToScreenCard = (
     }
   }
 
-  const media = mapMedia(entry.media);
+  const media = mapLiveStreamMedia(entry.media);
   const mediaMetadata =
     entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
       ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
@@ -404,11 +409,14 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const baseTitle = DEFAULT_TITLE_BY_TYPE[entry.streamType] ?? 'Session';
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
+  const rawTitleLooksLikeFrame =
+    rawTitle && (FRAME_FILENAME_PATTERN.test(rawTitle) || IMAGE_TITLE_PATTERN.test(rawTitle));
+  const sanitizedRawTitle = rawTitleLooksLikeFrame ? '' : rawTitle;
   const metadataStreamLabel =
     effectiveMediaMetadataRecord && typeof effectiveMediaMetadataRecord.streamLabel === 'string'
       ? effectiveMediaMetadataRecord.streamLabel.trim()
       : '';
-  const effectiveTitle = rawTitle || metadataStreamLabel || baseTitle;
+  const effectiveTitle = sanitizedRawTitle || metadataStreamLabel || baseTitle;
   const hasCustomTitle = Boolean(rawTitle || metadataStreamLabel);
   const formattedTitle = formatStreamTitle(
     effectiveTitle,
@@ -473,7 +481,7 @@ export const mapLiveStreamEntryToScreenCard = (
     ...(statusMessage ? { description: statusMessage } : {}),
     media: effectiveMedia,
     isLive: screenStatus === 'running',
-    lastUpdatedAt: entry.updatedAt ?? undefined,
+    lastUpdatedAt: entry.activityUpdatedAt ?? entry.updatedAt ?? undefined,
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
     recordingPath: resolvedRecordingSrc,
     thumbnailPath: resolvedThumbnailSrc,

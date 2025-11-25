@@ -113,15 +113,15 @@ const buildLocationDetails = (session: RemoteClientSession) => {
   return details;
 };
 
-const resolveDeviceIcon = (session: RemoteClientSession) => {
+const resolveDeviceIcon = (session: RemoteClientSession, className = 'h-5 w-5') => {
   const ua = `${session.userAgent ?? ''} ${session.userAgentSummary ?? ''}`.toLowerCase();
   if (ua.includes('ipad') || ua.includes('tablet')) {
-    return <Tablet className="h-5 w-5" />;
+    return <Tablet className={className} />;
   }
   if (ua.includes('iphone') || ua.includes('android') || ua.includes('mobile')) {
-    return <Smartphone className="h-5 w-5" />;
+    return <Smartphone className={className} />;
   }
-  return <Laptop className="h-5 w-5" />;
+  return <Laptop className={className} />;
 };
 
 const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
@@ -560,6 +560,10 @@ export function SecuritySessionsPage() {
     ? 'Two-factor verification is required before new mobile and web clients can connect.'
     : 'Two-factor verification is disabled. Remote clients connect without a 2FA prompt.';
 
+  const sessionTitleIcon = selectedItem
+    ? resolveDeviceIcon(selectedItem.session, 'h-5 w-5 text-slate-300')
+    : undefined;
+
   return (
     <div className="flex h-full flex-col">
       <TwoPaneLayout selectedId={selectedSessionId} onBack={() => setSelectedSessionId(null)}>
@@ -596,6 +600,7 @@ export function SecuritySessionsPage() {
           tabs={detailTabs}
           actions={detailActions}
           title={selectedItem?.name ?? 'Session'}
+          titleIcon={sessionTitleIcon}
           subtitle={
             selectedItem
               ? `Last active ${formatDateTime(

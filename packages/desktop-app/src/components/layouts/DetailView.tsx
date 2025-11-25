@@ -27,6 +27,7 @@ export function DetailView<T>({
   actions,
   loading,
   title,
+  titleIcon,
   subtitle,
   subtitleClassName,
   quickActions,
@@ -53,6 +54,7 @@ export function DetailView<T>({
         actions={actions}
         loading={loading}
         title={title}
+        titleIcon={titleIcon}
         subtitle={subtitle}
         subtitleClassName={subtitleClassName}
         quickActions={quickActions}

@@ -1,7 +1,5 @@
 import React from 'react';
 
-import type { AgentExamplePhrase } from '@aglit-ai/types';
-
 // Quick action for detail header
 export interface QuickAction {
   id: string;
@@ -55,9 +53,6 @@ export interface ActionConfig {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void | Promise<void>;
-  onPhraseClick?: (phrase: AgentExamplePhrase) => void; // Optional handler when example phrase is clicked
-  examplePhrase?: string; // Deprecated: Use examplePhrases instead
-  examplePhrases?: AgentExamplePhrase[]; // Optional array of example phrases to display in carousel
   tooltip?: string;
   dropdownActions?: Array<{
     id: string;
@@ -124,6 +119,7 @@ export interface DetailPanelProps<T> {
 
   // Header customization
   title?: string;
+  titleIcon?: React.ReactNode;
   subtitle?: string;
   subtitleClassName?: string;
   quickActions?: QuickAction[];

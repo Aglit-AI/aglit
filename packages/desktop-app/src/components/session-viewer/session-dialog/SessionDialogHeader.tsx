@@ -35,10 +35,7 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
 }: SessionDialogHeaderProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
-  const subtitleText =
-    variant === 'publicChat'
-      ? 'Chatting with'
-      : agent?.shortDescription || agent?.description || 'Interactive session';
+  const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
 
   const isPublicChat = variant === 'publicChat';
   const isRootAgent = agentId === ROOT_AGENT_ID;
@@ -83,79 +80,41 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
             </div>
           )}
           <div className={`min-w-0 ${stackSpacing}`}>
-            {isPublicChat ? (
-              <>
-                <p className="text-xs text-slate-400 leading-tight whitespace-normal break-words">
-                  {subtitleText}
-                </p>
-                <div className="flex items-start gap-2 min-w-0">
-                  {onAgentClick ? (
-                    <button
-                      type="button"
-                      onClick={onAgentClick}
-                      className={`text-left font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 transition-all duration-300 ${textSize} break-words`}
-                      title={metadataTooltip ?? undefined}
-                    >
-                      {agentDisplayName}
-                    </button>
-                  ) : (
-                    <span
-                      className={`text-left font-semibold text-sky-100 transition-all duration-300 ${textSize} break-words`}
-                      title={metadataTooltip ?? undefined}
-                    >
-                      {agentDisplayName}
-                    </span>
-                  )}
-                  {onDownload ? (
-                    <button
-                      type="button"
-                      onClick={onDownload}
-                      disabled={!canDownload}
-                      className="inline-flex items-center justify-center text-slate-300 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50 flex-shrink-0"
-                      title={metadataTooltip ?? 'Download session transcript'}
-                    >
-                      <Download className="h-4 w-4" />
-                    </button>
-                  ) : null}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center gap-2 min-w-0">
-                  {onAgentClick ? (
-                    <button
-                      type="button"
-                      onClick={onAgentClick}
-                      className={`text-left font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 transition-all duration-300 ${textSize} break-words`}
-                      title={metadataTooltip ?? undefined}
-                    >
-                      {agentDisplayName}
-                    </button>
-                  ) : (
-                    <span
-                      className={`text-left font-semibold text-sky-100 transition-all duration-300 ${textSize} break-words`}
-                      title={metadataTooltip ?? undefined}
-                    >
-                      {agentDisplayName}
-                    </span>
-                  )}
-                  {onDownload ? (
-                    <button
-                      type="button"
-                      onClick={onDownload}
-                      disabled={!canDownload}
-                      className="inline-flex items-center justify-center text-slate-300 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50 flex-shrink-0"
-                      title={metadataTooltip ?? 'Download session transcript'}
-                    >
-                      <Download className="h-4 w-4" />
-                    </button>
-                  ) : null}
-                </div>
-                <p className="text-xs text-slate-400 leading-tight whitespace-normal break-words">
-                  {subtitleText}
-                </p>
-              </>
-            )}
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                {onAgentClick ? (
+                  <button
+                    type="button"
+                    onClick={onAgentClick}
+                    className={`text-left font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 transition-all duration-300 ${textSize} break-words`}
+                    title={metadataTooltip ?? undefined}
+                  >
+                    {agentDisplayName}
+                  </button>
+                ) : (
+                  <span
+                    className={`text-left font-semibold text-sky-100 transition-all duration-300 ${textSize} break-words`}
+                    title={metadataTooltip ?? undefined}
+                  >
+                    {agentDisplayName}
+                  </span>
+                )}
+                {onDownload ? (
+                  <button
+                    type="button"
+                    onClick={onDownload}
+                    disabled={!canDownload}
+                    className="inline-flex items-center justify-center text-slate-300 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50 flex-shrink-0"
+                    title={metadataTooltip ?? 'Download session transcript'}
+                  >
+                    <Download className="h-4 w-4" />
+                  </button>
+                ) : null}
+              </div>
+              <p className="text-xs text-slate-400 leading-tight whitespace-normal break-words">
+                {subtitleText}
+              </p>
+            </>
           </div>
         </div>
 

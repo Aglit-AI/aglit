@@ -15,11 +15,12 @@ import { Loader2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
-import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
+import { mapLiveStreamMedia } from '../../../services/live-stream/presentation';
 import { useAgentStore } from '../../../stores/agentStore';
 import { usePageStore } from '../../../stores/pageStore';
 import {
   type LiveStreamEntry,
+  normalizeTerminalStreamId,
   useSessionStreamingStore,
 } from '../../../stores/sessionStreamingStore';
 import {
@@ -157,7 +158,76 @@ function SessionViewerLiveStreamWindowComponent({
     return null;
   }
 
-  const streamKey = useMemo(() => streamId, [streamId]);
+  const sessionIdHint =
+    typeof stream.sessionId === 'string' && stream.sessionId.trim().length > 0
+      ? stream.sessionId.trim()
+      : null;
+  const normalizedStreamId = useMemo(() => {
+    if (!streamId) {
+      return null;
+    }
+    const shouldNormalize =
+      stream.kind === 'terminal' ||
+      streamId.includes(':terminal') ||
+      streamId.startsWith('terminal-');
+    if (!shouldNormalize) {
+      return streamId;
+    }
+    const normalized = normalizeTerminalStreamId(streamId);
+    return normalized && normalized.length > 0 ? normalized : streamId;
+  }, [streamId, stream.kind]);
+
+  const streamLookupIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (normalizedStreamId) {
+      ids.add(normalizedStreamId);
+    }
+    if (streamId && streamId !== normalizedStreamId) {
+      ids.add(streamId);
+    }
+    return Array.from(ids);
+  }, [normalizedStreamId, streamId]);
+
+  const streamKey = streamLookupIds.length > 0 ? streamLookupIds[0] : streamId;
+
+  const owningSessionId = useMemo(() => {
+    const tryResolve = (targetSessionId: string | null): string | null => {
+      if (!targetSessionId) {
+        return null;
+      }
+      if (streamLookupIds.length === 0) {
+        return targetSessionId;
+      }
+      const sessionStreams = liveStreams[targetSessionId];
+      if (!sessionStreams) {
+        return targetSessionId;
+      }
+      for (const candidateId of streamLookupIds) {
+        if (sessionStreams[candidateId]) {
+          return targetSessionId;
+        }
+      }
+      return null;
+    };
+
+    const hintMatch = tryResolve(sessionIdHint);
+    if (hintMatch) {
+      return hintMatch;
+    }
+
+    for (const [sessionId, streams] of Object.entries(liveStreams)) {
+      if (!streams) {
+        continue;
+      }
+      for (const candidateId of streamLookupIds) {
+        if (streams[candidateId]) {
+          return sessionId;
+        }
+      }
+    }
+
+    return sessionIdHint ?? null;
+  }, [liveStreams, sessionIdHint, streamLookupIds]);
 
   const { success: showSuccess, error: showError } = useToast();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -180,28 +250,14 @@ function SessionViewerLiveStreamWindowComponent({
     return (window as any).__PUBLIC_CHAT_MODE__ === true;
   }, []);
 
-  const owningSessionId = useMemo(() => {
-    if (!streamKey) {
-      return null;
-    }
-
-    for (const [sessionId, streams] of Object.entries(liveStreams)) {
-      if (streams && streams[streamKey]) {
-        return sessionId;
-      }
-    }
-
-    return null;
-  }, [liveStreams, streamKey]);
-
   const mediaElementRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
   const highFpsStateRef = useRef<{ browser: boolean; desktop: boolean }>({
     browser: false,
     desktop: false,
   });
-  const latestSessionIdRef = useRef<string | null>(owningSessionId ?? null);
-  const previousSessionIdRef = useRef<string | null>(owningSessionId ?? null);
+  const latestSessionIdRef = useRef<string | null>(owningSessionId ?? sessionIdHint ?? null);
+  const previousSessionIdRef = useRef<string | null>(owningSessionId ?? sessionIdHint ?? null);
   const activeDesktopWindowIdRef = useRef<string | null>(null);
 
   const setMediaElementRef = useCallback((node: HTMLVideoElement | HTMLImageElement | null) => {
@@ -276,18 +332,27 @@ function SessionViewerLiveStreamWindowComponent({
 
   // Get live entry from store - always includes liveStreams to ensure updates
   const liveEntry = useMemo(() => {
-    if (!owningSessionId || !streamKey) {
+    if (!owningSessionId) {
       return null;
     }
-    return liveStreams[owningSessionId]?.[streamKey] ?? null;
-  }, [liveStreams, owningSessionId, streamKey]);
+    const sessionStreams = liveStreams[owningSessionId];
+    if (!sessionStreams) {
+      return null;
+    }
+    for (const candidateId of streamLookupIds) {
+      const entry = sessionStreams[candidateId];
+      if (entry) {
+        return entry;
+      }
+    }
+    return null;
+  }, [liveStreams, owningSessionId, streamLookupIds]);
 
   const fallbackMedia = useMemo(() => {
-    if (!liveEntry) {
+    if (!liveEntry?.media) {
       return null;
     }
-    const fallbackCard = mapLiveStreamEntryToScreenCard(liveEntry);
-    return fallbackCard?.media ?? null;
+    return mapLiveStreamMedia(liveEntry.media) ?? null;
   }, [liveEntry]);
 
   const streamMedia = stream.media ?? fallbackMedia ?? null;
@@ -852,6 +917,30 @@ function SessionViewerLiveStreamWindowComponent({
         : typeof annotationMetadata.label === 'string'
           ? annotationMetadata.label.trim()
           : '';
+    if (!candidate) {
+      return '';
+    }
+
+    const rawLanguage =
+      typeof (annotationMetadata as Record<string, unknown>).language === 'string'
+        ? ((annotationMetadata as Record<string, unknown>).language as string)
+        : typeof (annotationMetadata as Record<string, unknown>).lang === 'string'
+          ? ((annotationMetadata as Record<string, unknown>).lang as string)
+          : null;
+    const normalizedLanguage = rawLanguage ? rawLanguage.toLowerCase() : '';
+    const normalizedLabel =
+      typeof annotationMetadata.label === 'string' ? annotationMetadata.label.toLowerCase() : '';
+    const normalizedType =
+      typeof (annotationMetadata as Record<string, unknown>).type === 'string'
+        ? ((annotationMetadata as Record<string, unknown>).type as string).toLowerCase()
+        : '';
+    const needsJsPrefix =
+      normalizedLanguage === 'javascript' ||
+      normalizedLabel === 'javascript' ||
+      normalizedType === 'execute_javascript';
+    if (needsJsPrefix && !/^javascript\s*:/i.test(candidate)) {
+      return `JavaScript: ${candidate}`;
+    }
     return candidate;
   }, [annotationMetadata]);
 
@@ -3122,7 +3211,6 @@ function SessionViewerLiveStreamWindowComponent({
 
                   // Find the agent in the agent store
                   const agent = agents.find(a => a.id === agentId);
-                  console.log('[Configure Credentials] Found agent:', agent);
 
                   if (!agent) {
                     console.error('[Configure Credentials] Agent not found in store');
@@ -3135,16 +3223,7 @@ function SessionViewerLiveStreamWindowComponent({
                   let browserProfileId = agent.securityConfig?.browserProfileId;
                   if (!browserProfileId && agentId === 'root-agent') {
                     browserProfileId = 'browser-profile-no-sandbox';
-                    console.log(
-                      '[Configure Credentials] Using default no-sandbox profile for root-agent'
-                    );
                   }
-
-                  console.log('[Configure Credentials] browserProfileId:', browserProfileId);
-                  console.log(
-                    '[Configure Credentials] Full security config:',
-                    agent.securityConfig
-                  );
 
                   if (!browserProfileId) {
                     console.error('[Configure Credentials] No browserProfileId in security config');
@@ -3152,11 +3231,8 @@ function SessionViewerLiveStreamWindowComponent({
                     return;
                   }
 
-                  console.log('[Configure Credentials] Making API call to launch profile...');
-
                   // Get the current stream URL (from liveEntry or stream)
                   const streamUrl = liveEntry?.url || stream.url || 'about:blank';
-                  console.log('[Configure Credentials] Opening browser at URL:', streamUrl);
 
                   // Launch browser profile without forking (so credentials persist)
                   const response = await api.call({
@@ -3170,10 +3246,7 @@ function SessionViewerLiveStreamWindowComponent({
                     },
                   });
 
-                  console.log('[Configure Credentials] API response:', response);
-
                   if (response.success) {
-                    console.log('[Configure Credentials] Success!');
                     showSuccess('Browser profile opened for credential configuration');
                   } else {
                     const errorMessage = response.error || 'Failed to launch browser profile.';
@@ -3402,7 +3475,6 @@ function SessionViewerLiveStreamWindowComponent({
                             onClick={e => {
                               e.stopPropagation();
                               // TODO: Open tool execution dialog
-                              console.log('Clicked tool annotation:', frameAction);
                             }}
                             title="Click to view tool execution details"
                           >
@@ -3477,46 +3549,29 @@ function SessionViewerLiveStreamWindowComponent({
                   {currentAction &&
                   currentAction.coordinates?.x !== undefined &&
                   currentAction.coordinates?.y !== undefined ? (
-                    <>
-                      {(() => {
-                        // Debug: Log coordinates and bounds
-                        const coords = currentAction.coordinates;
-                        console.log('[Click Marker Debug]', {
-                          x: coords.x,
-                          y: coords.y,
-                          windowBounds: coords.windowBounds,
-                          windowCoordinates: coords.windowCoordinates,
-                          calculatedPercentX:
-                            (coords.x / (coords.windowBounds?.width || 1280)) * 100,
-                          calculatedPercentY:
-                            (coords.y / (coords.windowBounds?.height || 720)) * 100,
-                        });
-                        return null;
-                      })()}
-                      <div
-                        className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2"
-                        style={{
-                          left: `${(currentAction.coordinates.x / (currentAction.coordinates.windowBounds?.width || 1280)) * 100}%`,
-                          top: `${(currentAction.coordinates.y / (currentAction.coordinates.windowBounds?.height || 720)) * 100}%`,
-                        }}
-                      >
-                        {/* Pulsing outer ring */}
-                        <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
-                        {/* Static ring */}
-                        <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
-                        {/* Center crosshair */}
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <div className="h-5 w-0.5 bg-red-600" />
-                        </div>
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <div className="h-0.5 w-5 bg-red-600" />
-                        </div>
-                        {/* Center dot */}
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <div className="h-2 w-2 rounded-full bg-red-600 ring-2 ring-white shadow-lg" />
-                        </div>
+                    <div
+                      className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2"
+                      style={{
+                        left: `${(currentAction.coordinates.x / (currentAction.coordinates.windowBounds?.width || 1280)) * 100}%`,
+                        top: `${(currentAction.coordinates.y / (currentAction.coordinates.windowBounds?.height || 720)) * 100}%`,
+                      }}
+                    >
+                      {/* Pulsing outer ring */}
+                      <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
+                      {/* Static ring */}
+                      <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
+                      {/* Center crosshair */}
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="h-5 w-0.5 bg-red-600" />
                       </div>
-                    </>
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="h-0.5 w-5 bg-red-600" />
+                      </div>
+                      {/* Center dot */}
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="h-2 w-2 rounded-full bg-red-600 ring-2 ring-white shadow-lg" />
+                      </div>
+                    </div>
                   ) : null}
                 </div>
               </div>

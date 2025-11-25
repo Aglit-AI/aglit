@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-import { AlertCircle, Clock, Download, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertCircle, Clock, RotateCcw, Trash2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 
@@ -115,13 +115,11 @@ export function VersionsTab({ tool }: VersionsTabProps) {
 
   if (!tool.isCustom) {
     return (
-      <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
+      <div className="min-h-full bg-slate-950/50">
         <div className="max-w-2xl mx-auto py-16 px-8 text-center">
-          <AlertCircle className="w-12 h-12 text-neutral-400 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-            No Version History
-          </h3>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          <AlertCircle className="w-12 h-12 text-slate-500 mx-auto mb-4" />
+          <h3 className="text-lg font-medium text-slate-100 mb-2">No Version History</h3>
+          <p className="text-sm text-slate-400">
             Version history is only available for custom tools. Built-in tools don't have version
             tracking.
           </p>
@@ -132,10 +130,10 @@ export function VersionsTab({ tool }: VersionsTabProps) {
 
   if (loading) {
     return (
-      <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
+      <div className="min-h-full bg-slate-950/50">
         <div className="max-w-2xl mx-auto py-16 px-8 text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-sky-500 mx-auto mb-4"></div>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">Loading versions...</p>
+          <p className="text-sm text-slate-400">Loading versions...</p>
         </div>
       </div>
     );
@@ -143,16 +141,14 @@ export function VersionsTab({ tool }: VersionsTabProps) {
 
   if (error) {
     return (
-      <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
+      <div className="min-h-full bg-slate-950/50">
         <div className="max-w-2xl mx-auto py-16 px-8 text-center">
           <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-            Failed to Load Versions
-          </h3>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-4">{error}</p>
+          <h3 className="text-lg font-medium text-slate-100 mb-2">Failed to Load Versions</h3>
+          <p className="text-sm text-slate-400 mb-4">{error}</p>
           <button
             onClick={loadVersions}
-            className="px-4 py-2 bg-sky-500 text-white rounded-lg hover:bg-sky-600 transition-colors"
+            className="px-4 py-2 rounded-lg bg-slate-800 text-slate-100 hover:bg-slate-700 transition-colors"
           >
             Retry
           </button>
@@ -163,13 +159,11 @@ export function VersionsTab({ tool }: VersionsTabProps) {
 
   if (versions.length === 0) {
     return (
-      <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
+      <div className="min-h-full bg-slate-950/50">
         <div className="max-w-2xl mx-auto py-16 px-8 text-center">
-          <Clock className="w-12 h-12 text-neutral-400 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-            No Versions Found
-          </h3>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          <Clock className="w-12 h-12 text-slate-500 mx-auto mb-4" />
+          <h3 className="text-lg font-medium text-slate-100 mb-2">No Versions Found</h3>
+          <p className="text-sm text-slate-400">
             This custom tool hasn't been saved yet, so there are no versions to display.
           </p>
         </div>
@@ -178,13 +172,11 @@ export function VersionsTab({ tool }: VersionsTabProps) {
   }
 
   return (
-    <div className="bg-neutral-100 dark:bg-neutral-800 min-h-full">
+    <div className="min-h-full bg-slate-950/50">
       <div className="max-w-4xl mx-auto py-8 px-8">
         <div className="mb-6">
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-            Version History
-          </h3>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+          <h3 className="text-lg font-semibold text-slate-100 mb-2">Version History</h3>
+          <p className="text-sm text-slate-400">
             Track changes and manage versions of your custom tool. You can rollback to any previous
             version.
           </p>
@@ -196,24 +188,24 @@ export function VersionsTab({ tool }: VersionsTabProps) {
               key={version.version}
               className={`border rounded-lg p-4 ${
                 version.isLatest
-                  ? 'border-sky-200 bg-sky-50 dark:border-sky-800 dark:bg-sky-900/20'
-                  : 'border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900'
+                  ? 'border-sky-500/40 bg-sky-900/30'
+                  : 'border-slate-800 bg-slate-950/40'
               }`}
             >
               <div className="flex items-start justify-between">
                 <div className="flex-1">
                   <div className="flex items-center gap-3 mb-2">
-                    <h4 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                    <h4 className="text-lg font-semibold text-slate-100">
                       Version {version.version}
                     </h4>
                     {version.isLatest && (
-                      <span className="px-2 py-1 text-xs font-medium bg-sky-100 text-sky-800 dark:bg-sky-800 dark:text-sky-200 rounded-full">
+                      <span className="px-2 py-1 text-xs font-medium bg-sky-800/50 text-sky-200 rounded-full">
                         Current
                       </span>
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-slate-300 mb-3">
                     <div>
                       <span className="font-medium">Tool Name:</span>{' '}
                       {(version.tool as any).displayName || version.tool.name}
@@ -231,9 +223,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                   </div>
 
                   {version.tool.description && (
-                    <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
-                      {version.tool.description}
-                    </p>
+                    <p className="text-sm text-slate-300 mb-3">{version.tool.description}</p>
                   )}
                 </div>
 
@@ -242,7 +232,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                     <button
                       onClick={() => handleRollback(version.version)}
                       disabled={actionLoading[`rollback-${version.version}`]}
-                      className="p-2 text-neutral-500 hover:text-sky-600 hover:bg-sky-50 dark:hover:text-sky-400 dark:hover:bg-sky-900/20 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="p-2 text-slate-400 hover:text-sky-200 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       title="Rollback to this version"
                     >
                       {actionLoading[`rollback-${version.version}`] ? (
@@ -257,7 +247,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                     <button
                       onClick={() => handleDeleteVersion(version.version)}
                       disabled={actionLoading[`delete-${version.version}`]}
-                      className="p-2 text-neutral-500 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-900/20 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="p-2 text-slate-400 hover:text-red-300 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       title="Delete this version"
                     >
                       {actionLoading[`delete-${version.version}`] ? (

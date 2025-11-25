@@ -267,6 +267,7 @@ export interface LiveStreamEntry {
   status: 'running' | 'ended' | 'error';
   createdAt: number;
   updatedAt: number;
+  activityUpdatedAt?: number;
   recordingPath?: string | null;
   thumbnailPath?: string | null;
   recording?: LiveStreamRecordingInfo | null;
@@ -1364,6 +1365,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
             }
           : (existingEntry?.recording ?? null);
 
+      const normalizedEventType =
+        typeof event.type === 'string' ? event.type.toLowerCase() : undefined;
+      const isFrameUpdate =
+        typeof normalizedEventType === 'string' && normalizedEventType.endsWith('_stream_update');
+      const activityUpdatedAt = isFrameUpdate
+        ? (existingEntry?.activityUpdatedAt ?? existingEntry?.updatedAt ?? eventTimestamp)
+        : eventTimestamp;
+
       const entry: LiveStreamEntry = {
         streamId,
         sessionId,
@@ -1373,6 +1382,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         status,
         createdAt: existingEntry?.createdAt ?? eventTimestamp,
         updatedAt: eventTimestamp,
+        activityUpdatedAt,
         recordingPath,
         thumbnailPath,
         recording: recordingInfo,

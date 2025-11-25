@@ -367,13 +367,13 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       case 'connected':
         return 'text-green-600 dark:text-green-400 bg-green-100 dark:bg-green-900/20';
       case 'disconnected':
-        return 'text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-900/20';
+        return 'text-slate-400 bg-slate-900/30';
       case 'error':
         return 'text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/20';
       case 'authenticating':
         return 'text-yellow-600 dark:text-yellow-400 bg-yellow-100 dark:bg-yellow-900/20';
       default:
-        return 'text-gray-600 dark:text-gray-400 bg-gray-100 dark:bg-gray-900/20';
+        return 'text-slate-400 bg-slate-900/30';
     }
   };
 
@@ -385,36 +385,26 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       onClick={onClose}
     >
       <div
-        className="bg-white dark:bg-neutral-800 rounded-xl shadow-xl w-[800px] max-w-[95vw] max-h-[90vh] overflow-hidden flex flex-col"
+        className="bg-slate-950/90 border border-slate-800 text-slate-100 rounded-xl shadow-xl w-[800px] max-w-[95vw] max-h-[90vh] overflow-hidden flex flex-col"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="relative p-6 border-b border-neutral-200 dark:border-neutral-700 flex-shrink-0">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            MCP Tool Providers
-          </h2>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-            Manage external MCP servers and their tools
-          </p>
+        <div className="relative p-6 border-b border-slate-800 flex-shrink-0">
+          <h2 className="text-lg font-semibold text-slate-100">MCP Tool Providers</h2>
+          <p className="text-sm text-slate-400 mt-1">Manage external MCP servers and their tools</p>
 
           {status && (
             <div className="flex items-center gap-4 mt-3 text-xs">
-              <span className="text-neutral-600 dark:text-neutral-400">Total: {status.total}</span>
-              <span className="text-green-600 dark:text-green-400">
-                Connected: {status.connected}
-              </span>
-              <span className="text-gray-600 dark:text-gray-400">
-                Disconnected: {status.disconnected}
-              </span>
-              {status.errors > 0 && (
-                <span className="text-red-600 dark:text-red-400">Errors: {status.errors}</span>
-              )}
+              <span className="text-slate-400">Total: {status.total}</span>
+              <span className="text-emerald-400">Connected: {status.connected}</span>
+              <span className="text-slate-400">Disconnected: {status.disconnected}</span>
+              {status.errors > 0 && <span className="text-red-400">Errors: {status.errors}</span>}
             </div>
           )}
 
           <button
             onClick={onClose}
-            className="absolute top-4 right-4 p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-700 text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+            className="absolute top-4 right-4 p-2 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
             aria-label="Close"
           >
             <svg
@@ -436,11 +426,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto bg-gray-100 dark:bg-neutral-800">
+        <div className="flex-1 overflow-y-auto bg-slate-950/40">
           {loading && (
             <div className="p-6 text-center">
               <div className="inline-block animate-spin rounded-full h-6 w-6 border-b-2 border-sky-500"></div>
-              <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">Loading...</p>
+              <p className="mt-2 text-sm text-slate-400">Loading...</p>
             </div>
           )}
 
@@ -448,19 +438,21 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
             <>
               {/* Add Provider Section */}
               {showAddForm && (
-                <div className="p-6 border-b border-neutral-200 dark:border-neutral-700">
-                  <h3 className="text-md font-medium text-neutral-900 dark:text-neutral-100 mb-4">
-                    Add MCP Server
-                  </h3>
+                <div className="p-6 border-b border-slate-800">
+                  <h3 className="text-md font-medium text-slate-100 mb-4">Add MCP Server</h3>
 
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">
+                      <label className="block text-sm font-medium text-slate-300 mb-2">
                         Connection Type
                       </label>
                       <div className="flex gap-3">
                         <label
-                          className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isHttpConnection ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300' : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-300'}`}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-lg border transition-colors ${
+                            isHttpConnection
+                              ? 'border-sky-500 bg-sky-500/20 text-sky-200'
+                              : 'border-slate-700 text-slate-400 hover:bg-slate-900/40'
+                          }`}
                         >
                           <input
                             type="radio"
@@ -474,7 +466,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           <span className="text-sm">HTTP(S) Endpoint</span>
                         </label>
                         <label
-                          className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isStdioConnection ? 'border-sky-500 bg-sky-500/10 text-sky-600 dark:text-sky-300' : 'border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-300'}`}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-lg border transition-colors ${
+                            isStdioConnection
+                              ? 'border-sky-500 bg-sky-500/20 text-sky-200'
+                              : 'border-slate-700 text-slate-400 hover:bg-slate-900/40'
+                          }`}
                         >
                           <input
                             type="radio"
@@ -492,7 +488,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                        <label className="block text-sm font-medium text-slate-100 mb-1">
                           Name
                         </label>
                         <input
@@ -501,14 +497,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           onChange={e =>
                             setNewProvider(prev => ({ ...prev, name: e.target.value }))
                           }
-                          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                          className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                           placeholder="Provider name"
                         />
                       </div>
 
                       {isHttpConnection && (
                         <div>
-                          <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                          <label className="block text-sm font-medium text-slate-100 mb-1">
                             Server URL
                           </label>
                           <input
@@ -517,7 +513,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                             onChange={e =>
                               setNewProvider(prev => ({ ...prev, url: e.target.value }))
                             }
-                            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                            className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             placeholder="https://example.com/mcp"
                           />
                         </div>
@@ -525,7 +521,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                      <label className="block text-sm font-medium text-slate-100 mb-1">
                         Description
                       </label>
                       <input
@@ -534,7 +530,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         onChange={e =>
                           setNewProvider(prev => ({ ...prev, description: e.target.value }))
                         }
-                        className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                        className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                         placeholder="Optional description"
                       />
                     </div>
@@ -542,7 +538,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                     {isStdioConnection && (
                       <div className="space-y-4">
                         <div>
-                          <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                          <label className="block text-sm font-medium text-slate-100 mb-1">
                             CLI Command
                           </label>
                           <input
@@ -551,14 +547,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                             onChange={e =>
                               setNewProvider(prev => ({ ...prev, command: e.target.value }))
                             }
-                            className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                            className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             placeholder="e.g. node ~/.mcp/my-server.js"
                           />
                         </div>
 
                         <div className="grid grid-cols-2 gap-4">
                           <div>
-                            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                            <label className="block text-sm font-medium text-slate-100 mb-1">
                               Arguments
                             </label>
                             <input
@@ -567,12 +563,12 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                               onChange={e =>
                                 setNewProvider(prev => ({ ...prev, args: e.target.value }))
                               }
-                              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                              className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                               placeholder="Optional. JSON array or space-separated list"
                             />
                           </div>
                           <div>
-                            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                            <label className="block text-sm font-medium text-slate-100 mb-1">
                               Working Directory
                             </label>
                             <input
@@ -581,14 +577,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                               onChange={e =>
                                 setNewProvider(prev => ({ ...prev, projectPath: e.target.value }))
                               }
-                              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                              className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                               placeholder="Optional. Folder to set before launching"
                             />
                           </div>
                         </div>
 
                         <div>
-                          <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                          <label className="block text-sm font-medium text-slate-100 mb-1">
                             Environment Variables
                           </label>
                           <textarea
@@ -596,14 +592,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                             onChange={e =>
                               setNewProvider(prev => ({ ...prev, env: e.target.value }))
                             }
-                            className="w-full h-24 px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                            className="w-full h-24 px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             placeholder="KEY=value (one per line) or JSON object"
                           />
                         </div>
 
                         <div className="grid grid-cols-2 gap-4">
                           <div>
-                            <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+                            <label className="block text-sm font-medium text-slate-100 mb-1">
                               CLI Provider
                             </label>
                             <select
@@ -614,7 +610,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                   cliProvider: e.target.value as 'codex' | 'claude',
                                 }))
                               }
-                              className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-800"
+                              className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             >
                               <option value="codex">Codex CLI</option>
                               <option value="claude">Claude Code CLI</option>
@@ -622,7 +618,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           </div>
                         </div>
 
-                        <p className="text-xs text-neutral-500 dark:text-neutral-500">
+                        <p className="text-xs text-slate-400">
                           The command will be launched via STDIO when tools run. Provide any
                           arguments and environment variables required to start your MCP server.
                         </p>
@@ -632,7 +628,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                     <div className="flex items-center justify-end gap-3">
                       <button
                         onClick={closeAddForm}
-                        className="px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
+                        className="px-4 py-2 text-sm font-medium text-slate-400 hover:text-slate-200 transition-colors"
                       >
                         Cancel
                       </button>
@@ -653,7 +649,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
               <div className="p-6">
                 {providers.length === 0 ? (
                   <div className="text-center py-8">
-                    <div className="text-neutral-400 dark:text-neutral-500 mb-2">
+                    <div className="text-slate-500 mb-2">
                       <svg
                         width="48"
                         height="48"
@@ -687,10 +683,8 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         />
                       </svg>
                     </div>
-                    <p className="text-neutral-600 dark:text-neutral-400 text-sm">
-                      No MCP servers configured
-                    </p>
-                    <p className="text-neutral-500 dark:text-neutral-500 text-xs mt-1">
+                    <p className="text-slate-400 text-sm">No MCP servers configured</p>
+                    <p className="text-slate-400 text-xs mt-1">
                       Add external tool providers to extend functionality
                     </p>
                   </div>
@@ -719,42 +713,40 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           return (
                             <div
                               key={provider.id}
-                              className="border border-neutral-200 dark:border-neutral-700 rounded-lg p-4"
+                              className="border border-slate-800 rounded-lg p-4"
                             >
                               <div className="flex items-start justify-between">
                                 <div className="flex-1">
                                   <div className="flex items-center gap-3 mb-2">
-                                    <h4 className="font-medium text-neutral-900 dark:text-neutral-100">
-                                      {provider.name}
-                                    </h4>
+                                    <h4 className="font-medium text-slate-100">{provider.name}</h4>
                                     <span
                                       className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(provider.status)}`}
                                     >
                                       {provider.status}
                                     </span>
-                                    <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                                    <span className="text-xs text-slate-400">
                                       {connectionLabel}
                                     </span>
                                     {provider.tools && provider.tools.length > 0 && (
-                                      <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                                      <span className="text-xs text-slate-400">
                                         {provider.tools.length} tools
                                       </span>
                                     )}
                                   </div>
 
-                                  <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-2 break-words">
+                                  <p className="text-sm text-slate-400 mb-2 break-words">
                                     {locationLabel}
                                   </p>
 
                                   {provider.connectionType === 'stdio' && argsLabel && (
-                                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
+                                    <p className="text-xs text-slate-400 mb-1">
                                       Arguments: {argsLabel}
                                     </p>
                                   )}
 
                                   {provider.connectionType === 'stdio' &&
                                     provider.cliConfig?.projectPath && (
-                                      <p className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
+                                      <p className="text-xs text-slate-400 mb-1">
                                         Working Directory: {provider.cliConfig.projectPath}
                                       </p>
                                     )}
@@ -762,9 +754,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                   {provider.connectionType === 'stdio' &&
                                     envEntries &&
                                     envEntries.length > 0 && (
-                                      <div className="text-xs text-neutral-500 dark:text-neutral-500 mb-1">
+                                      <div className="text-xs text-slate-400 mb-1">
                                         <p>Environment:</p>
-                                        <pre className="mt-1 whitespace-pre-wrap break-words bg-neutral-900/5 dark:bg-neutral-700/40 rounded-md px-2 py-1">
+                                        <pre className="mt-1 whitespace-pre-wrap break-words bg-slate-900/40 rounded-md px-2 py-1">
                                           {envEntries
                                             .map(([key, value]) => `${key}=${value}`)
                                             .join('\n')}
@@ -773,13 +765,13 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                     )}
 
                                   {provider.description && (
-                                    <p className="text-sm text-neutral-500 dark:text-neutral-500 mb-2">
+                                    <p className="text-sm text-slate-400 mb-2">
                                       {provider.description}
                                     </p>
                                   )}
 
                                   {provider.tools && provider.tools.length > 0 && (
-                                    <div className="text-sm text-neutral-600 dark:text-neutral-400">
+                                    <div className="text-sm text-slate-400">
                                       <strong className="font-medium">Tools:</strong>{' '}
                                       {provider.tools
                                         .map(tool => (tool as any).displayName || tool.name)
@@ -788,7 +780,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                   )}
 
                                   {provider.source && (
-                                    <p className="text-xs text-neutral-500 dark:text-neutral-500 mt-2">
+                                    <p className="text-xs text-slate-400 mt-2">
                                       Source: {provider.source}
                                     </p>
                                   )}
@@ -800,7 +792,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                   )}
 
                                   {provider.lastConnected && (
-                                    <p className="text-xs text-neutral-500 dark:text-neutral-500">
+                                    <p className="text-xs text-slate-400">
                                       Last connected:{' '}
                                       {new Date(provider.lastConnected).toLocaleString()}
                                     </p>
@@ -828,7 +820,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
                                   <button
                                     onClick={() => handleTestConnection(provider.id)}
-                                    className="px-3 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-md transition-colors"
+                                    className="px-3 py-1 text-xs font-medium text-slate-400 hover:text-slate-100 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors"
                                   >
                                     Test
                                   </button>
@@ -853,12 +845,12 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         <button
                           onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
                           disabled={currentPage === 1}
-                          className="px-3 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-3 py-1 text-sm font-medium text-slate-400 hover:text-slate-100 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Previous
                         </button>
 
-                        <span className="px-3 py-1 text-sm text-neutral-600 dark:text-neutral-400">
+                        <span className="px-3 py-1 text-sm text-slate-400">
                           Page {currentPage} of {Math.ceil(providers.length / providersPerPage)}
                         </span>
 
@@ -869,7 +861,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                             )
                           }
                           disabled={currentPage === Math.ceil(providers.length / providersPerPage)}
-                          className="px-3 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-3 py-1 text-sm font-medium text-slate-400 hover:text-slate-100 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Next
                         </button>
@@ -883,9 +875,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         </div>
 
         {/* Footer */}
-        <div className="border-t border-neutral-200 dark:border-neutral-700 px-6 py-4 flex-shrink-0">
+        <div className="border-t border-slate-800 px-6 py-4 flex-shrink-0">
           <div className="flex items-center justify-between">
-            <p className="text-xs text-neutral-500 dark:text-neutral-500">
+            <p className="text-xs text-slate-400">
               MCP servers provide external tools and capabilities
             </p>
             <div className="flex items-center gap-3">
@@ -896,7 +888,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
               )}
               <button
                 onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
+                className="px-4 py-2 text-sm font-medium text-slate-400 hover:text-slate-100 transition-colors"
               >
                 Close
               </button>
