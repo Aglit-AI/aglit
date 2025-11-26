@@ -47,6 +47,11 @@ export class AppScreenshotTool extends BaseDesktopTool {
           description:
             'Bundle identifier of the application to capture (for example "org.blenderfoundation.blender").',
         },
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why you are taking this screenshot (e.g. "checking current form state", "verifying button clicked").',
+        },
         format: {
           type: 'string',
           enum: ['png', 'jpg'],
@@ -64,7 +69,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
             'Window ID to capture. Use the App View tool to enumerate available windows.',
         },
       },
-      required: ['bundleId', 'windowId'],
+      required: ['bundleId', 'windowId', 'reason'],
     };
   }
 
@@ -72,6 +77,9 @@ export class AppScreenshotTool extends BaseDesktopTool {
     super.validateArgs(args);
     if (!args?.bundleId || typeof args.bundleId !== 'string') {
       throw new Error('bundleId is required and must be a string');
+    }
+    if (!args?.reason || typeof args.reason !== 'string') {
+      throw new Error('reason is required and must be a string');
     }
     if (args.format && !['png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: png, jpg');
@@ -91,6 +99,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
       this.validateArgs(args);
 
       const bundleId: string = args.bundleId.trim();
+      const reason: string = args.reason?.trim() || 'Screenshot requested';
       const format: 'png' | 'jpg' = args.format || 'png';
       const filename: string | undefined = args.filename;
       const appName = await this.getAppNameFromBundleId(bundleId);
@@ -111,6 +120,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
         format,
         filename,
         recordLatest: true,
+        allowFocus: true,
       });
 
       if (!capture) {
@@ -133,6 +143,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
       const desktopVisionCaptures = await this.captureDesktopVisionSnapshots(context, format);
 
       const summaryLines = [
+        `📷 **${reason}**`,
         `✅ Captured "${capture.windowTitle || 'Untitled'}" from ${capture.appName} (${bundleId}).`,
         `**Bounds:** x:${capture.bounds.x}, y:${capture.bounds.y}, width:${capture.bounds.width}, height:${capture.bounds.height}`,
         `**Screenshot:** \`${screenshotPath}\``,
@@ -175,6 +186,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
       const metadata = {
         action: 'visual_analysis',
         visualTarget: 'app',
+        reason,
         bundleId,
         appName: capture.appName,
         windowId: capture.windowId,

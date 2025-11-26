@@ -39,8 +39,9 @@ export class FileUpdateTool {
 Usage:
 - Provide \`file_path\` (absolute or relative to the terminal working directory).
 - Identify the target span with either \`start_line\`/\`end_line\` or \`line_numbers: [start, end]\` (1-indexed, inclusive).
+- **If no line numbers are specified, the entire file will be replaced** with the provided \`content\`.
 - Control behavior via optional \`mode\`:
-  - Omit or set to \`"replace"\` to overwrite the range with \`content\`.
+  - Omit or set to \`"replace"\` to overwrite the range (or entire file) with \`content\`.
   - Use \`"delete"\` to remove the selected range without providing \`content\`.
   - Use \`"insert_after"\` to insert \`content\` immediately after the selected range.
 - The tool rewrites only the affected block and returns a unified diff for quick review.`;
@@ -363,10 +364,10 @@ Usage:
       endLine = Math.trunc(args.end_line);
     }
 
+    // If no line numbers specified, default to entire file (1 to totalLines)
     if (startLine === undefined || Number.isNaN(startLine)) {
-      throw new Error(
-        'Provide line_numbers, start_line, or both start_line/end_line to identify the range.'
-      );
+      startLine = 1;
+      endLine = Math.max(1, totalLines);
     }
     if (startLine < 1) {
       throw new Error('line numbers must be 1-indexed and positive.');

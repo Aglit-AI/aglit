@@ -4,7 +4,6 @@ import { BookOpen, Bot, Download } from 'lucide-react';
 
 import { GradientButton } from '../../GradientButton';
 import type { SessionAgentSummary } from './types';
-import { ROOT_AGENT_ID } from './types';
 
 type SessionDialogHeaderProps = {
   agent: SessionAgentSummary | null;
@@ -40,10 +39,9 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
   const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
 
   const isPublicChat = variant === 'publicChat';
-  const isRootAgent = agentId === ROOT_AGENT_ID;
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
   const showPublishButton = !isPublicChat;
-  const publishDisabled = publishLoading || !allowSessionActions || isRootAgent;
+  const publishDisabled = publishLoading || !allowSessionActions;
   const iconSize = isPublicChat ? 'h-10 w-10' : 'h-12 w-12';
   const iconInnerSize = 'h-5 w-5';
   const iconRounding = 'rounded-2xl';
@@ -53,9 +51,11 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
   const showBackButton = isPublicChat && typeof onBack === 'function';
   const headerContentGap = isPublicChat ? (showBackButton ? 'gap-3' : 'gap-2.5') : 'gap-3';
 
+  const headerHeightClass = isPublicChat ? 'min-h-[10vh] flex items-center' : '';
+
   return (
     <header
-      className={`border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding}`}
+      className={`flex-none border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding} ${headerHeightClass}`.trim()}
       data-session-dialog-header="true"
     >
       <div className="flex items-center justify-between gap-4">
@@ -140,7 +140,6 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
                 disabled={publishDisabled}
                 size="md"
                 className="py-2.5 px-5 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
-                title={isRootAgent ? 'Root agent cannot be published' : undefined}
               >
                 {publishLoading ? 'Preparing…' : 'Publish'}
               </GradientButton>

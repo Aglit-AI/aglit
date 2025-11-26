@@ -203,6 +203,14 @@ const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
     installerScript: 'setup-python-deps.js',
     required: true,
   },
+  {
+    id: 'vision',
+    name: 'Screen Vision',
+    description: 'YOLO + OCR for UI element detection in screenshots',
+    checkCommand: `[ -f "${path.join(os.homedir(), '.aglit-ai', 'status', 'vision-installed.json')}" ] && [ -x "${path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'vision', 'bin', 'python3')}" ]`,
+    installerScript: 'setup-python-deps.js',
+    required: true,
+  },
 ];
 
 async function checkSystemDependency(
@@ -578,6 +586,36 @@ if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
   fi
 else
   warn "Piper installer unavailable; install manually from Settings → Dependencies."
+fi`;
+    case 'vision':
+      return `section "Ensuring Screen Vision (YOLO + OCR)"
+VISION_BIN="$HOME/.aglit-ai/python-venvs/vision/bin/python3"
+VISION_MARKER="$HOME/.aglit-ai/status/vision-installed.json"
+
+verify_vision() {
+  [[ -x "$VISION_BIN" ]] && "$VISION_BIN" -c "from ultralytics import YOLO; import easyocr" >/dev/null 2>&1
+}
+
+mark_vision_installed() {
+  mkdir -p "$HOME/.aglit-ai/status"
+  echo "{\\"installedAt\\":\\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\\"}" > "$VISION_MARKER"
+}
+
+if verify_vision; then
+  mark_vision_installed
+  success "Screen Vision already installed"
+else
+  if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
+    run_command "Installing Screen Vision environment" "$NODE_BIN" "$PIPER_INSTALLER" "--env" "vision"
+    if verify_vision; then
+      mark_vision_installed
+      success "Screen Vision installed"
+    else
+      warn "Screen Vision installation may have failed. Run Settings → Dependencies → Vision."
+    fi
+  else
+    warn "Vision installer unavailable; install manually from Settings → Dependencies."
+  fi
 fi`;
     default:
       return '';

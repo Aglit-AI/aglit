@@ -8,6 +8,7 @@ import {
 } from '@aglit-ai/types';
 import { BookOpen, Laptop, MapPin, RefreshCcw, Smartphone, Sparkles, Tablet } from 'lucide-react';
 
+import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import {
@@ -252,7 +253,54 @@ export function SecuritySessionsPage() {
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
   const [cancellingChallengeId, setCancellingChallengeId] = useState<string | null>(null);
   const [showSessionDocs, setShowSessionDocs] = useState(false);
+  const [docsTab, setDocsTab] = useState<'overview' | 'apis'>('overview');
   const streamRef = useRef<EventSource | null>(null);
+
+  const serverPortHint = useMemo(() => {
+    if (typeof window !== 'undefined' && typeof (window as any) === 'object') {
+      const fromWindow = (window as any).AGLIT_SERVER_PORT;
+      if (typeof fromWindow === 'string' && fromWindow.trim().length > 0) {
+        return fromWindow.trim();
+      }
+      if (typeof fromWindow === 'number') {
+        return String(fromWindow);
+      }
+    }
+    if (typeof process !== 'undefined' && process?.env) {
+      const envPort =
+        (typeof process.env.SERVER_PORT === 'string' && process.env.SERVER_PORT.trim()) ||
+        (typeof process.env.PORT === 'string' && process.env.PORT.trim());
+      if (envPort) {
+        return envPort;
+      }
+    }
+    return '49117';
+  }, []);
+
+  const sessionsApiBaseUrl = useMemo(
+    () => `http://localhost:${serverPortHint}`,
+    [serverPortHint]
+  );
+
+  const listSessionsCurl = useMemo(
+    () => `curl -X GET ${sessionsApiBaseUrl}/system/security/remote-sessions`,
+    [sessionsApiBaseUrl]
+  );
+
+  const streamSessionsCurl = useMemo(
+    () => `curl -N ${sessionsApiBaseUrl}/system/security/remote-sessions/stream`,
+    [sessionsApiBaseUrl]
+  );
+
+  const revokeSessionCurl = useMemo(
+    () => `curl -X DELETE ${sessionsApiBaseUrl}/system/security/remote-sessions/SESSION_ID`,
+    [sessionsApiBaseUrl]
+  );
+
+  const cancelChallengeCurl = useMemo(
+    () => `curl -X DELETE ${sessionsApiBaseUrl}/system/security/remote-challenges/CHALLENGE_ID`,
+    [sessionsApiBaseUrl]
+  );
 
   const applySummary = useCallback((summary: RemoteSessionSummary) => {
     const items = buildSessionItems(summary.sessions ?? []);
@@ -267,6 +315,7 @@ export function SecuritySessionsPage() {
     });
   }, []);
   const handleOpenSessionDocs = useCallback(() => {
+    setDocsTab('overview');
     setShowSessionDocs(true);
   }, []);
   const handleCloseSessionDocs = useCallback(() => {
@@ -636,39 +685,138 @@ export function SecuritySessionsPage() {
         <Dialog
           isOpen={showSessionDocs}
           onClose={handleCloseSessionDocs}
-          maxWidth="2xl"
+          maxWidth="3xl"
           headerContent={
-            <div className="flex items-center gap-3">
-              <Sparkles className="h-5 w-5 text-cyan-300" />
+            <div className="flex flex-col gap-4 px-4 pt-4 sm:px-6 sm:pt-6">
+              <div className="flex items-center gap-3">
+                <Sparkles className="h-5 w-5 text-cyan-300" />
+                <div>
+                  <h2 className="text-xl font-semibold text-white">Sessions reference</h2>
+                  <p className="text-xs text-slate-400">
+                    Device inventory for every client that authenticates with the desktop app.
+                  </p>
+                </div>
+              </div>
               <div>
-                <h2 className="text-xl font-semibold text-white">Sessions overview</h2>
-                <p className="text-xs text-slate-400">
-                  Device inventory for every client that authenticates with the desktop app.
-                </p>
+                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
+                  {[
+                    { id: 'overview', label: 'Overview' },
+                    { id: 'apis', label: 'APIs' },
+                  ].map(tab => {
+                    const isActive = docsTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setDocsTab(tab.id as 'overview' | 'apis')}
+                        className={`flex-shrink-0 rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold transition ${
+                          isActive
+                            ? 'border-sky-400 text-sky-100'
+                            : 'border-transparent text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           }
         >
-          <div className="space-y-4 text-slate-200">
-            <p>
-              The <strong>Sessions</strong> page is a live feed of every browser, desktop, or mobile
-              device that has connected to your desktop app. Each entry tracks the device
-              fingerprint, recent IP, approximate location, and any pending two-factor prompts so
-              you can quickly revoke compromised hardware.
-            </p>
-            <p>
-              Updates arrive through the streaming endpoint at{' '}
-              <code className="rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
-                /system/security/remote-sessions/stream
-              </code>
-              , which means the list mirrors what Anywhere Access clients see. If a teammate reports
-              an unknown login, search here by email or city and revoke the matching session before
-              auditing the host.
-            </p>
-            <p className="text-xs text-slate-400">
-              Historical entries stay until the device signs out or you revoke it manually. Use the
-              refresh icon if you pause the SSE connection during heavy debugging.
-            </p>
+          <div className="space-y-6 text-sm leading-relaxed text-blue-50/90">
+            {docsTab === 'overview' && (
+              <>
+                <section>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">What are sessions?</h3>
+                  <p>
+                    The <strong>Sessions</strong> page is a live feed of every browser, desktop, or
+                    mobile device that has connected to your desktop app. Each entry tracks the
+                    device fingerprint, recent IP, approximate location, and any pending two-factor
+                    prompts so you can quickly revoke compromised hardware.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">Live updates</h3>
+                  <p>
+                    Updates arrive through the streaming endpoint, which means the list mirrors what
+                    Anywhere Access clients see. If a teammate reports an unknown login, search here
+                    by email or city and revoke the matching session before auditing the host.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">Security actions</h3>
+                  <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
+                    <li>
+                      <span className="font-semibold text-white">Revoke access.</span> Immediately
+                      terminates the session and forces the device to re-authenticate.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-white">Two-factor challenges.</span>{' '}
+                      Pending 2FA prompts appear inline. Cancel suspicious challenges to block
+                      unauthorized access attempts.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-white">Location tracking.</span>{' '}
+                      Approximate city and IP address help identify suspicious login patterns.
+                    </li>
+                  </ul>
+                </section>
+                <p className="text-xs text-slate-400">
+                  Historical entries stay until the device signs out or you revoke it manually. Use
+                  the refresh icon if you pause the SSE connection during heavy debugging.
+                </p>
+              </>
+            )}
+            {docsTab === 'apis' && (
+              <>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">List active sessions</h3>
+                  <p>
+                    Fetch a snapshot of all authenticated devices and pending two-factor challenges.
+                  </p>
+                  <CopyableCodeSnippet code={listSessionsCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    Returns <code className="text-sky-200">sessions</code> array and{' '}
+                    <code className="text-sky-200">challenges</code> array. Each session includes
+                    device fingerprint, IP, location, and timestamps.
+                  </p>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Stream session updates</h3>
+                  <p>Subscribe to real-time session changes via Server-Sent Events.</p>
+                  <CopyableCodeSnippet code={streamSessionsCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    Events include <code className="text-sky-200">session_created</code>,{' '}
+                    <code className="text-sky-200">session_updated</code>, and{' '}
+                    <code className="text-sky-200">session_revoked</code>.
+                  </p>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Revoke a session</h3>
+                  <p>
+                    Immediately terminate a device session and invalidate its authentication token.
+                    Replace <code className="text-sky-200">SESSION_ID</code> with the target session.
+                  </p>
+                  <CopyableCodeSnippet code={revokeSessionCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    Returns <code className="text-sky-200">204 No Content</code> on success. The
+                    device will need to re-authenticate to regain access.
+                  </p>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Cancel 2FA challenge</h3>
+                  <p>
+                    Reject a pending two-factor authentication request. Replace{' '}
+                    <code className="text-sky-200">CHALLENGE_ID</code> with the target challenge.
+                  </p>
+                  <CopyableCodeSnippet code={cancelChallengeCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    Use this to block suspicious authentication attempts before they complete.
+                  </p>
+                </section>
+              </>
+            )}
           </div>
         </Dialog>
       )}

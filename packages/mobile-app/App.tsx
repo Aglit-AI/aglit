@@ -558,11 +558,13 @@ export default function App(): JSX.Element {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
+  const [chatReady, setChatReady] = useState(false);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
+  const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -573,8 +575,24 @@ export default function App(): JSX.Element {
     []
   );
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
+  const loaderProgress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    loaderProgress.setValue(0);
+    Animated.timing(loaderProgress, {
+      toValue: 1,
+      duration: 2500,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [loaderProgress, activeChat?.agentId, activeChat?.sessionId]);
 
   const renderChatLoadingScreen = useCallback(() => {
+    // Mobile loader goes 0-50%, RemoteChatPage continues 50-100%
+    const progressWidth = loaderProgress.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, 96],
+    });
     return (
       <View style={styles.chatLoader}>
         <View style={styles.loaderBackground} />
@@ -613,17 +631,19 @@ export default function App(): JSX.Element {
           </LinearGradient>
 
           <View style={styles.loaderProgressTrack}>
-            <LinearGradient
-              colors={['#3b82f6', '#22d3ee', '#3b82f6']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.loaderProgressBar}
-            />
+            <Animated.View style={[styles.loaderProgressAnimated, { width: progressWidth }]}>
+              <LinearGradient
+                colors={['#3b82f6', '#22d3ee', '#3b82f6']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.loaderProgressBar}
+              />
+            </Animated.View>
           </View>
         </View>
       </View>
     );
-  }, [loaderGridPatternId, windowHeight, windowWidth]);
+  }, [loaderGridPatternId, windowHeight, windowWidth, loaderProgress]);
 
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
@@ -982,12 +1002,18 @@ true;
   );
 
   const closeChatModal = useCallback(() => {
+    setActiveChat(null);
+    setChatReady(false);
+    // Reset refreshing state and scroll to top to unstick RefreshControl on iPad
     refreshingRef.current = false;
     setRefreshing(false);
     setIsRestoringSession(false);
     setAgentsLoading(false);
     setChatsLoading(false);
-    setActiveChat(null);
+    // Scroll to top after modal closes to reset RefreshControl visual state
+    setTimeout(() => {
+      mainScrollViewRef.current?.scrollTo({ y: 0, animated: false });
+    }, 100);
   }, []);
 
   const handleWebViewMessage = useCallback(
@@ -1005,6 +1031,11 @@ true;
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'REMOTE_CHAT_READY') {
+        setChatReady(true);
         return;
       }
 
@@ -1079,7 +1110,7 @@ true;
         console.warn('[notifications] Failed to schedule completion notification', error);
       }
     },
-    [closeChatModal, notificationsEnabled, setNotificationsEnabled]
+    [closeChatModal, notificationsEnabled, setNotificationsEnabled, setChatReady]
   );
 
   const updateAccessToken = useCallback(
@@ -2483,11 +2514,11 @@ true;
       <SafeAreaView style={styles.chatSafeArea}>
         <View style={styles.chatContent}>
           {chatSource ? (
-            <WebView
+            <>
+              <WebView
               key={`chat-webview-${webViewReloadKey}`}
               source={chatSource}
-              startInLoadingState
-              renderLoading={renderChatLoadingScreen}
+              startInLoadingState={false}
               style={styles.chatWebView}
               injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
               injectedJavaScript={webViewBridgeScript}
@@ -2540,11 +2571,13 @@ true;
                 handleTransientWebViewError(
                   nativeEvent?.code ? Number(nativeEvent.code) : undefined
                 );
+                setChatReady(true);
               }}
               onHttpError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
                 console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
                 handleTransientWebViewError(nativeEvent.statusCode);
+                setChatReady(true);
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
@@ -2560,6 +2593,8 @@ true;
                 );
               }}
             />
+              {!chatReady && renderChatLoadingScreen()}
+            </>
           ) : (
             renderChatLoadingScreen()
           )}
@@ -2598,6 +2633,22 @@ true;
       </SafeAreaView>
     </Modal>
   );
+
+  useEffect(() => {
+    if (activeChat) {
+      setChatReady(false);
+    }
+  }, [activeChat?.agentId, activeChat?.sessionId]);
+
+  useEffect(() => {
+    if (chatReady) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setChatReady(true);
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [chatReady]);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -2659,6 +2710,7 @@ true;
         ) : null}
 
         <ScrollView
+          ref={mainScrollViewRef}
           contentContainerStyle={styles.content}
           refreshControl={
             hasSession ? (
@@ -4008,10 +4060,14 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(51, 65, 85, 0.6)',
     overflow: 'hidden',
   },
-  loaderProgressBar: {
-    width: '85%',
+  loaderProgressAnimated: {
     height: '100%',
     borderRadius: 9999,
+    overflow: 'hidden',
+  },
+  loaderProgressBar: {
+    width: '100%',
+    height: '100%',
   },
   chatWebView: {
     flex: 1,

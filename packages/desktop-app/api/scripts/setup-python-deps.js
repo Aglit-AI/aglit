@@ -60,6 +60,78 @@ const ENVIRONMENTS = [
         }
       }
     }
+  },
+  {
+    name: 'vision',
+    packages: ['ultralytics>=8.1.0', 'easyocr>=1.7.1', 'pillow'],
+    testImport: 'from ultralytics import YOLO; import easyocr',
+    description: 'Screen vision analysis (YOLO + OCR)',
+    postInstall: async (venvPython) => {
+      // Download deki-yolo model for UI element detection (trained on UI elements, not COCO)
+      console.log('📥 Downloading UI-specific YOLO model (deki-yolo)...');
+      const modelDir = path.join(VENV_BASE, 'vision', 'models');
+      fs.mkdirSync(modelDir, { recursive: true });
+
+      // deki-yolo: trained to detect View, ImageView, Text, Line UI elements
+      const modelUrl = 'https://huggingface.co/orasul/deki-yolo/resolve/main/best.pt';
+      const modelPath = path.join(modelDir, 'deki-yolo.pt');
+
+      if (!fs.existsSync(modelPath) || fs.statSync(modelPath).size < 10000000) {
+        console.log('    Downloading from HuggingFace (~34MB)...');
+        const result = spawnSync('curl', ['-L', '-o', modelPath, modelUrl], { stdio: 'inherit' });
+        if (result.status !== 0) {
+          throw new Error('Failed to download UI YOLO model');
+        }
+        // Verify file size (should be ~34MB)
+        const stats = fs.statSync(modelPath);
+        if (stats.size < 10000000) {
+          fs.unlinkSync(modelPath);
+          throw new Error(`Downloaded YOLO model is too small (${stats.size} bytes), download may have failed`);
+        }
+        console.log(`✅ UI YOLO model downloaded (${(stats.size / 1024 / 1024).toFixed(1)}MB)`);
+      } else {
+        console.log('✅ UI YOLO model already exists');
+      }
+
+      // Copy model to resources path for the detector script
+      const resourcesModelDir = path.join(__dirname, '..', '..', 'resources', 'vision', 'models');
+      const resourcesModelPath = path.join(resourcesModelDir, 'deki-yolo.pt');
+
+      // Only copy if resources dir exists and model is missing or too small
+      if (fs.existsSync(path.dirname(resourcesModelDir))) {
+        try {
+          fs.mkdirSync(resourcesModelDir, { recursive: true });
+          const existingSize = fs.existsSync(resourcesModelPath) ? fs.statSync(resourcesModelPath).size : 0;
+          if (existingSize < 10000000) {
+            fs.copyFileSync(modelPath, resourcesModelPath);
+            console.log('✅ UI YOLO model copied to resources directory');
+          }
+        } catch (copyError) {
+          console.warn(`⚠️  Could not copy model to resources: ${copyError.message}`);
+        }
+      }
+
+      // Pre-initialize EasyOCR to download its models
+      console.log('📥 Pre-downloading EasyOCR models (this may take a few minutes)...');
+      const easyocrScript = `
+import easyocr
+import sys
+try:
+    # Initialize reader which downloads models (~100MB for English)
+    reader = easyocr.Reader(['en'], gpu=False, verbose=True)
+    print('EasyOCR models downloaded successfully')
+except Exception as e:
+    print(f'Warning: EasyOCR model download failed: {e}', file=sys.stderr)
+    # Don't fail the install, OCR will download on first use
+`;
+      const result = spawnSync(venvPython, ['-c', easyocrScript], {
+        stdio: 'inherit',
+        timeout: 300000 // 5 minute timeout for model download
+      });
+      if (result.status !== 0) {
+        console.warn('⚠️  EasyOCR model pre-download failed, will download on first use');
+      }
+    }
   }
 ];
 

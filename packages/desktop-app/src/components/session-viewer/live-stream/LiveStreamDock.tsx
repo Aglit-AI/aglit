@@ -79,7 +79,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
           <div
             ref={topScrollContainerRef}
             className={
-              'flex gap-3 overflow-x-auto pb-2 pr-1 [-webkit-overflow-scrolling:touch] justify-start'
+              'flex gap-3 overflow-x-auto py-0.5 sm:py-1 pr-1 [-webkit-overflow-scrolling:touch] justify-start'
             }
           >
             {validStreams.map(card => {
@@ -119,7 +119,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     : 'hidden shrink-0 lg:flex lg:w-[384px]';
   const outerClassName = mergeClasses(baseSideClasses, className);
   const stickyClasses = mergeClasses(
-    forceVisible ? 'sticky top-0 w-full h-full' : 'sticky top-6 w-full',
+    forceVisible ? 'sticky top-0 w-full h-full' : 'sticky top-0 w-full',
     stickyClassName
   );
   const maxHeightClass = forceVisible ? 'h-full max-h-full' : 'max-h-[calc(100vh-134px)]';

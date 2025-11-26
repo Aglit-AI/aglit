@@ -279,10 +279,6 @@ function ProviderStep({
   };
 
   type ProviderCostTier = 'free' | 'paid';
-  const providerCostBadgeClasses: Record<ProviderCostTier, string> = {
-    free: 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200',
-    paid: 'border-blue-400/40 bg-blue-400/10 text-blue-100',
-  };
   const allProviderCards: Array<{
     id: Provider;
     name: string;
@@ -386,16 +382,7 @@ function ProviderStep({
                       className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
                     />
                     <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <div className="text-sm font-semibold text-blue-100">{card.name}</div>
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
-                            providerCostBadgeClasses[card.costTier]
-                          }`}
-                        >
-                          {card.costTier === 'free' ? 'Free' : 'Paid'}
-                        </span>
-                      </div>
+                      <div className="text-sm font-semibold text-blue-100">{card.name}</div>
                       <div className="text-xs text-blue-200/70">{card.description}</div>
                     </div>
                     {isSelected && (

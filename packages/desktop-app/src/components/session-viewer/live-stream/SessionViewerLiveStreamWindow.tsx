@@ -18,11 +18,7 @@ import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamMedia } from '../../../services/live-stream/presentation';
 import { useAgentStore } from '../../../stores/agentStore';
 import { usePageStore } from '../../../stores/pageStore';
-import {
-  type LiveStreamEntry,
-  normalizeTerminalStreamId,
-  useSessionStreamingStore,
-} from '../../../stores/sessionStreamingStore';
+import { type LiveStreamEntry, useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
@@ -135,6 +131,11 @@ const stripTruncationNotice = (value: string | null | undefined): string => {
   return value.slice(0, markerIndex).trimEnd();
 };
 
+const normalizeTerminalText = (value: string | null | undefined): string => {
+  const stripped = stripTruncationNotice(value);
+  return stripped.trim().length > 0 ? stripped : '';
+};
+
 function SessionViewerLiveStreamWindowComponent({
   stream: streamProp,
   agentId,
@@ -152,11 +153,10 @@ function SessionViewerLiveStreamWindowComponent({
   const agents = useAgentStore(state => state.agents);
   const manualCloseRef = useRef(false);
 
-  const rawStreamId =
-    typeof stream.rawStreamId === 'string' && stream.rawStreamId.trim().length > 0
-      ? stream.rawStreamId.trim()
-      : null;
-  const streamId = stream.streamId ?? rawStreamId;
+  const streamId =
+    (typeof stream.streamId === 'string' && stream.streamId.trim().length > 0
+      ? stream.streamId.trim()
+      : null) ?? (typeof stream.id === 'string' ? stream.id.trim() : '');
   if (!streamId) {
     console.warn('[SessionViewerLiveStreamWindow] Missing streamId for stream', stream);
     return null;
@@ -166,49 +166,9 @@ function SessionViewerLiveStreamWindowComponent({
     typeof stream.sessionId === 'string' && stream.sessionId.trim().length > 0
       ? stream.sessionId.trim()
       : null;
-  const normalizationSource = rawStreamId ?? stream.streamId ?? streamId;
-  const normalizedStreamId = useMemo(() => {
-    if (!normalizationSource) {
-      return null;
-    }
-    const shouldNormalize =
-      stream.kind === 'terminal' ||
-      normalizationSource.includes(':terminal') ||
-      normalizationSource.startsWith('terminal-');
-    if (!shouldNormalize) {
-      return normalizationSource;
-    }
-    const normalized = normalizeTerminalStreamId(normalizationSource);
-    return normalized && normalized.length > 0 ? normalized : normalizationSource;
-  }, [normalizationSource, stream.kind]);
+  const streamLookupIds = useMemo(() => [streamId], [streamId]);
 
-  const streamLookupIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (normalizedStreamId) {
-      ids.add(normalizedStreamId);
-    }
-    if (stream.streamId && stream.streamId !== normalizedStreamId) {
-      ids.add(stream.streamId);
-    }
-    if (streamId && streamId !== normalizedStreamId && streamId !== stream.streamId) {
-      ids.add(streamId);
-    }
-    if (rawStreamId) {
-      ids.add(rawStreamId);
-      const normalizedRaw = normalizeTerminalStreamId(rawStreamId);
-      if (
-        normalizedRaw &&
-        normalizedRaw !== rawStreamId &&
-        normalizedRaw !== normalizedStreamId &&
-        normalizedRaw !== stream.streamId
-      ) {
-        ids.add(normalizedRaw);
-      }
-    }
-    return Array.from(ids);
-  }, [normalizedStreamId, rawStreamId, stream.streamId, streamId]);
-
-  const streamKey = streamLookupIds.length > 0 ? streamLookupIds[0] : streamId;
+  const streamKey = streamId;
 
   const owningSessionId = useMemo(() => {
     const tryResolve = (targetSessionId: string | null): string | null => {
@@ -227,7 +187,8 @@ function SessionViewerLiveStreamWindowComponent({
           return targetSessionId;
         }
       }
-      return null;
+      // Fall back to provided sessionId even if stream hasn't hydrated yet
+      return targetSessionId;
     };
 
     const hintMatch = tryResolve(sessionIdHint);
@@ -378,6 +339,40 @@ function SessionViewerLiveStreamWindowComponent({
   const streamMedia = stream.media ?? fallbackMedia ?? null;
   const streamMediaFormat = streamMedia && streamMedia.kind === 'text' ? streamMedia.format : null;
   const mediaMetadata = streamMedia?.metadata ?? null;
+  const liveMediaMetadata = useMemo(() => {
+    if (!liveEntry || !liveEntry.media || typeof liveEntry.media !== 'object') {
+      return null;
+    }
+    const metadata = (liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata;
+    return metadata ?? null;
+  }, [liveEntry]);
+
+  const combinedMetadata = useMemo(() => {
+    const merged: Record<string, unknown> = {};
+    let hasEntries = false;
+    const push = (source: unknown) => {
+      if (!source || typeof source !== 'object' || Array.isArray(source)) {
+        return;
+      }
+      hasEntries = true;
+      Object.entries(source as Record<string, unknown>).forEach(([key, value]) => {
+        if (value !== undefined && merged[key] === undefined) {
+          merged[key] = value;
+        }
+      });
+    };
+    push(mediaMetadata);
+    push(liveMediaMetadata);
+    if (stream.recording?.current) {
+      const rawMetadata = (stream.recording.current as { metadata?: Record<string, unknown> | null })
+        .metadata;
+      if (rawMetadata && typeof rawMetadata === 'object') {
+        push(rawMetadata);
+      }
+    }
+    return hasEntries ? merged : null;
+  }, [liveMediaMetadata, mediaMetadata, stream.recording]);
+
   const assetMetadata =
     stream.kind === 'file' && mediaMetadata && typeof mediaMetadata === 'object'
       ? (mediaMetadata as Record<string, unknown>)
@@ -480,24 +475,39 @@ function SessionViewerLiveStreamWindowComponent({
   // For terminals, prefer liveEntry.media.text from the store (most up-to-date),
   // then fall back to streamMedia.text from props. This ensures full screen mode
   // shows the same content the preview already has loaded.
+  const combinedMetadataRecord =
+    combinedMetadata && typeof combinedMetadata === 'object'
+      ? (combinedMetadata as Record<string, unknown>)
+      : null;
+
   const terminalSnapshotText = useMemo(() => {
     if (!isTerminalStream) {
       return '';
     }
-    // Check liveEntry from store first (already populated by preview/SSE)
     if (
       liveEntry?.media?.kind === 'text' &&
       typeof liveEntry.media.text === 'string' &&
       liveEntry.media.text.length > 0
     ) {
-      return stripTruncationNotice(liveEntry.media.text);
+      return normalizeTerminalText(liveEntry.media.text);
     }
-    // Fall back to props media
-    if (streamMedia?.kind === 'text' && typeof streamMedia.text === 'string') {
-      return stripTruncationNotice(streamMedia.text);
+    if (streamMedia?.kind === 'text' && typeof streamMedia.text === 'string' && streamMedia.text) {
+      return normalizeTerminalText(streamMedia.text);
+    }
+    if (combinedMetadataRecord && typeof combinedMetadataRecord.terminalSnapshot === 'string') {
+      const snapshot = combinedMetadataRecord.terminalSnapshot.trim();
+      if (snapshot.length > 0) {
+        if (process.env.NODE_ENV !== 'production') {
+          console.debug('[SessionViewerLiveStreamWindow] Using metadata terminal snapshot', {
+            streamId,
+            length: snapshot.length,
+          });
+        }
+        return normalizeTerminalText(snapshot);
+      }
     }
     return '';
-  }, [isTerminalStream, liveEntry?.media, streamMedia]);
+  }, [isTerminalStream, liveEntry?.media, streamMedia, combinedMetadataRecord]);
   const hasTerminalSnapshot = terminalSnapshotText.length > 0;
 
   // Frame-based playback for desktop/app/browser streams
@@ -1117,13 +1127,6 @@ function SessionViewerLiveStreamWindowComponent({
           ? stream.id.trim()
           : '';
 
-    const rawStreamId =
-      typeof stream.streamId === 'string' && stream.streamId.trim().length > 0
-        ? stream.streamId.trim()
-        : typeof stream.id === 'string'
-          ? stream.id.trim()
-          : '';
-
     const metadataRecord =
       mediaMetadata && typeof mediaMetadata === 'object'
         ? (mediaMetadata as Record<string, unknown>)
@@ -1137,7 +1140,7 @@ function SessionViewerLiveStreamWindowComponent({
     const resolved =
       resolveTerminalSessionIdentifier({
         sessionId: fallbackSessionId,
-        streamId: rawStreamId,
+        streamId,
         explicitTerminalSessionId: explicit,
         metadata: metadataRecord,
       }) ?? null;
@@ -1172,33 +1175,6 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return null;
   }, [liveEntry, activeSessions, mediaMetadata, owningSessionId, stream.agentId]);
-
-  const liveMediaMetadata = useMemo(() => {
-    if (!liveEntry || !liveEntry.media || typeof liveEntry.media !== 'object') {
-      return null;
-    }
-    const metadata = (liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata;
-    return metadata ?? null;
-  }, [liveEntry]);
-
-  const combinedMetadata = useMemo(() => {
-    const merged: Record<string, unknown> = {};
-    let hasEntries = false;
-    const push = (source: unknown) => {
-      if (!source || typeof source !== 'object' || Array.isArray(source)) {
-        return;
-      }
-      hasEntries = true;
-      Object.entries(source as Record<string, unknown>).forEach(([key, value]) => {
-        if (value !== undefined && merged[key] === undefined) {
-          merged[key] = value;
-        }
-      });
-    };
-    push(mediaMetadata);
-    push(liveMediaMetadata);
-    return hasEntries ? merged : null;
-  }, [liveMediaMetadata, mediaMetadata]);
 
   const metadataFileHistoryEntries = useMemo(() => {
     return extractMetadataFileHistory(combinedMetadata);
@@ -1362,11 +1338,8 @@ function SessionViewerLiveStreamWindowComponent({
   }, [baseLiveAvailability, isAppStream, isSessionPaused]);
 
   const liveModeDisabledReason = useMemo(() => {
-    if (!isStreamActive) {
-      return 'Session no longer streaming.';
-    }
-    if (streamFinished) {
-      return 'Stream has completed.';
+    if (!isStreamActive && !streamFinished) {
+      return 'Live stream temporarily unavailable.';
     }
     if (isSessionPaused) {
       return 'Session is paused.';
@@ -1376,10 +1349,6 @@ function SessionViewerLiveStreamWindowComponent({
   const terminalLiveEnabled = Boolean(owningSessionId);
 
   const streamRecording = stream.recording ?? null;
-  const combinedMetadataRecord =
-    combinedMetadata && typeof combinedMetadata === 'object'
-      ? (combinedMetadata as Record<string, unknown>)
-      : null;
   const normalizedTargetStreamId =
     typeof stream.streamId === 'string' && stream.streamId.trim().length > 0
       ? stream.streamId.trim()
@@ -3613,9 +3582,9 @@ function SessionViewerLiveStreamWindowComponent({
                   isLive={terminalLiveEnabled}
                   initialContent={terminalSnapshotText}
                 />
-                {!liveModeAvailable && !hasTerminalSnapshot ? (
+                {!liveModeAvailable && !hasTerminalSnapshot && liveModeDisabledReason ? (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center border border-dashed border-slate-700 bg-slate-900/80 px-4 text-center text-sm font-semibold text-slate-200">
-                    {liveModeDisabledReason ?? 'Live stream is unavailable.'}
+                    {liveModeDisabledReason}
                   </div>
                 ) : null}
               </div>
@@ -3726,7 +3695,7 @@ function SessionViewerLiveStreamWindowComponent({
             <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm font-semibold text-slate-200">
               {liveModeAvailable
                 ? 'Stream preview is not available.'
-                : (liveModeDisabledReason ?? 'Live stream is unavailable.')}
+                : liveModeDisabledReason ?? 'Stream preview is not available.'}
             </div>
           )}
 

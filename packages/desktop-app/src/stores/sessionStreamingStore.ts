@@ -259,7 +259,6 @@ export type LiveStreamMedia = StreamMedia;
 
 export interface LiveStreamEntry {
   streamId: string;
-  rawStreamId?: string;
   sessionId?: string;
   agentId?: string;
   title: string;
@@ -330,13 +329,6 @@ interface SessionStreamingState {
 // Increased from 20KB to 10MB to match backend limit and preserve complete terminal history
 const MAX_TERMINAL_TEXT_LENGTH = 10000000; // 10MB
 const DATA_URL_REGEX = /^data:([^;]+);base64,/i;
-
-export const normalizeTerminalStreamId = (value: string | null | undefined): string => {
-  if (!value || typeof value !== 'string') {
-    return '';
-  }
-  return value.trim().replace(/[^a-zA-Z0-9_-]+/g, '_');
-};
 
 const defaultTitleForType = (type: SessionStreamType): string => {
   switch (type) {
@@ -415,15 +407,6 @@ const deriveStreamType = (
 
   if (VALID_STREAM_TYPE_SET.has(normalized as SessionStreamType)) {
     return normalized as SessionStreamType;
-  }
-
-  // Handle granular event names like "browser_stream_update" / "file_stream_update"
-  const streamTokenIndex = normalized.indexOf('_stream_');
-  if (streamTokenIndex > 0) {
-    const candidate = normalized.slice(0, streamTokenIndex);
-    if (VALID_STREAM_TYPE_SET.has(candidate as SessionStreamType)) {
-      return candidate as SessionStreamType;
-    }
   }
 
   return fallback;
@@ -535,50 +518,6 @@ const extractRawTerminalChunk = (metadata?: Record<string, unknown> | null): str
     return decodeBase64ToString(rawValue);
   }
   return null;
-};
-
-const extractTerminalIdFromStream = (
-  streamId: string,
-  rawStreamId?: string | null,
-  metadata?: Record<string, unknown> | null
-): string | undefined => {
-  if (metadata) {
-    const direct =
-      (typeof metadata.terminalSessionId === 'string' && metadata.terminalSessionId.trim()) ||
-      (typeof metadata.terminalStreamId === 'string' && metadata.terminalStreamId.trim());
-    if (direct) {
-      return direct;
-    }
-  }
-
-  const candidates = [streamId, rawStreamId].filter(
-    (value): value is string => typeof value === 'string' && value.trim().length > 0
-  );
-
-  for (const candidate of candidates) {
-    const normalized = candidate.trim();
-    const segments = normalized.split(':');
-    const suffix = segments.length > 1 ? segments[segments.length - 1] : normalized;
-    if (suffix.startsWith('terminal_')) {
-      const trimmed = suffix.slice('terminal_'.length);
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-      return suffix;
-    }
-    if (suffix.startsWith('terminal-')) {
-      const trimmed = suffix.slice('terminal-'.length);
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-      return suffix;
-    }
-    if (/^terminal[a-z0-9_-]*$/i.test(suffix)) {
-      return suffix;
-    }
-  }
-
-  return candidates[0] || undefined;
 };
 
 const metadataShallowEqual = (
@@ -751,8 +690,7 @@ const buildMediaFromEvent = (
   title: string,
   event: LiveStreamEvent,
   existing: LiveStreamEntry | null,
-  streamId: string,
-  rawStreamId: string
+  streamId: string
 ): LiveStreamMedia | null => {
   const frame = typeof event.frame === 'string' ? event.frame : '';
   const eventMetadata =
@@ -785,12 +723,17 @@ const buildMediaFromEvent = (
     const terminalSequence =
       typeof rawSequence === 'number' && Number.isFinite(rawSequence) ? rawSequence : undefined;
 
-    const mergedMetadata =
-      mergeMetadata(previousTerminalMetadata, {
-        streamSubtype: 'terminal_log',
-        isTerminalStream: true,
-        terminalSequence,
-      }) || {};
+    // Merge event metadata (statusMessage, lastAction, toolReason from annotations)
+    // then previous terminal metadata, then stream-specific defaults
+      const mergedMetadata =
+        mergeMetadata(
+          mergeMetadata(previousTerminalMetadata, eventMetadata),
+          {
+            streamSubtype: 'terminal_log',
+            isTerminalStream: true,
+            terminalSequence,
+          }
+        ) || {};
 
     if (
       terminalSequence !== undefined &&
@@ -812,21 +755,11 @@ const buildMediaFromEvent = (
         ? truncateTerminalText(previousText + addition)
         : previousText;
 
-    if (rawStreamId && rawStreamId !== streamId && !mergedMetadata.rawStreamId) {
-      mergedMetadata.rawStreamId = rawStreamId;
+    if (!mergedMetadata.terminalSessionId) {
+      mergedMetadata.terminalSessionId = streamId;
     }
-
-    const inferredTerminalId = extractTerminalIdFromStream(streamId, rawStreamId, mergedMetadata);
-    if (inferredTerminalId) {
-      mergedMetadata.terminalSessionId = inferredTerminalId;
-      mergedMetadata.terminalStreamId = inferredTerminalId;
-    } else {
-      if (!mergedMetadata.terminalSessionId) {
-        mergedMetadata.terminalSessionId = streamId;
-      }
-      if (!mergedMetadata.terminalStreamId) {
-        mergedMetadata.terminalStreamId = streamId;
-      }
+    if (!mergedMetadata.terminalStreamId) {
+      mergedMetadata.terminalStreamId = streamId;
     }
 
     const metadataToUse = metadataShallowEqual(previousTerminalMetadata, mergedMetadata)
@@ -1004,41 +937,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         // If entry is null, clear all streams for this session
         delete nextStreams[sessionId];
       } else {
-        const rawStreamId = entry.streamId ?? '';
-        let normalizedStreamId =
-          entry.streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
-
-        if (entry.streamType === 'terminal') {
-          const mediaMetadata =
-            entry.media &&
-            entry.media.kind === 'text' &&
-            entry.media.metadata &&
-            typeof entry.media.metadata === 'object'
-              ? (entry.media.metadata as Record<string, unknown>)
-              : null;
-          const metadataTerminalStreamId =
-            typeof mediaMetadata?.terminalStreamId === 'string'
-              ? mediaMetadata.terminalStreamId.trim()
-              : null;
-          if (metadataTerminalStreamId) {
-            normalizedStreamId = metadataTerminalStreamId;
-          }
-        }
-
-        // Create immutable copy of session streams
         const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
-
-        // Remove old unnormalized terminal stream ID if applicable
-        if (
-          entry.streamType === 'terminal' &&
-          rawStreamId &&
-          rawStreamId !== normalizedStreamId &&
-          sessionStreams[rawStreamId]
-        ) {
-          delete sessionStreams[rawStreamId];
-        }
-
-        const existing = sessionStreams[normalizedStreamId];
+        const streamId = entry.streamId;
+        const existing = sessionStreams[streamId];
         const normalizedCreatedAt =
           typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
             ? entry.createdAt
@@ -1050,7 +951,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         const normalizedEntry: LiveStreamEntry = {
           ...entry,
           sessionId,
-          streamId: normalizedStreamId,
+          streamId,
           createdAt: normalizedCreatedAt,
           updatedAt: normalizedUpdatedAt,
         };
@@ -1059,27 +960,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
           normalizedEntry.fileHistory = existing.fileHistory;
         }
 
-        if (entry.streamType === 'terminal' && rawStreamId && rawStreamId !== normalizedStreamId) {
-          const existingMetadata =
-            normalizedEntry.media && typeof normalizedEntry.media === 'object'
-              ? ((normalizedEntry.media as { metadata?: Record<string, unknown> | null })
-                  .metadata ?? null)
-              : null;
-          const mergedMetadata = existingMetadata ? { ...existingMetadata } : {};
-          mergedMetadata.rawStreamId = rawStreamId;
-          normalizedEntry.media = normalizedEntry.media
-            ? {
-                ...(normalizedEntry.media as any),
-                metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
-              }
-            : normalizedEntry.media;
-        }
-
         if (existing && liveStreamEntriesEqual(existing, normalizedEntry)) {
           return;
         }
 
-        sessionStreams[normalizedStreamId] = normalizedEntry;
+        sessionStreams[streamId] = normalizedEntry;
         nextStreams[sessionId] = sessionStreams;
 
         if (
@@ -1096,12 +981,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
               metadataSequence = sequenceCandidate;
             }
           }
-          get().recordTerminalChunk(
-            sessionId,
-            normalizedEntry.streamId,
-            normalizedEntry.media.text,
-            metadataSequence
-          );
+          get().recordTerminalChunk(sessionId, streamId, normalizedEntry.media.text, metadataSequence);
         }
       }
 
@@ -1118,11 +998,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         if (nextStreams[sessionId]) {
           const sessionStreams = { ...nextStreams[sessionId] };
           delete sessionStreams[streamId];
-
-          const normalizedId = normalizeTerminalStreamId(streamId);
-          if (normalizedId && normalizedId !== streamId) {
-            delete sessionStreams[normalizedId];
-          }
 
           if (Object.keys(sessionStreams).length === 0) {
             delete nextStreams[sessionId];
@@ -1154,7 +1029,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         return;
       }
 
-      const rawStreamId = event.streamId.trim();
+      const streamId = event.streamId.trim();
       let streamType = deriveStreamType(event.type);
       if (streamType === 'desktop') {
         const eventExtras = event as unknown as {
@@ -1176,15 +1051,13 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
           streamType = 'app';
         }
       }
-      const streamId =
-        streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
       if (!streamId) {
         return;
       }
 
       const currentStreams = get().liveStreams;
       const existingSessionStreams = currentStreams[sessionId] ?? {};
-      let existingEntry = existingSessionStreams[streamId] ?? null;
+      const existingEntry = existingSessionStreams[streamId] ?? null;
       const resolvedStreamType =
         deriveStreamType(event.type, existingEntry?.streamType) ?? streamType;
 
@@ -1196,17 +1069,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         return;
       }
 
-      // Check if we need to migrate from old rawStreamId to normalized streamId
-      const needsMigration =
-        !existingEntry &&
-        resolvedStreamType === 'terminal' &&
-        rawStreamId &&
-        rawStreamId !== streamId &&
-        existingSessionStreams[rawStreamId];
-
-      if (needsMigration) {
-        existingEntry = existingSessionStreams[rawStreamId];
-      }
       const title =
         event.streamName?.trim() || existingEntry?.title || defaultTitleForType(resolvedStreamType);
 
@@ -1240,14 +1102,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         get().recordTerminalChunk(sessionId, streamId, terminalChunk, metadataSequence);
       }
 
-      const media = buildMediaFromEvent(
-        resolvedStreamType,
-        title,
-        event,
-        existingEntry,
-        streamId,
-        rawStreamId
-      );
+      const media = buildMediaFromEvent(resolvedStreamType, title, event, existingEntry, streamId);
       if (!media) {
         return;
       }
@@ -1385,17 +1240,29 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
             }
           : (existingEntry?.recording ?? null);
 
-      const normalizedEventType =
-        typeof event.type === 'string' ? event.type.toLowerCase() : undefined;
-      const isFrameUpdate =
-        typeof normalizedEventType === 'string' && normalizedEventType.endsWith('_stream_update');
-      const activityUpdatedAt = isFrameUpdate
-        ? (existingEntry?.activityUpdatedAt ?? existingEntry?.updatedAt ?? eventTimestamp)
-        : eventTimestamp;
+      // Only update activityUpdatedAt for tool annotation events (those with statusMessage, lastAction, or toolReason)
+      // Frame updates (identified via metadata flags) should preserve existing activity timestamp
+      const eventMetadataRecord =
+        event.metadata && typeof event.metadata === 'object'
+          ? (event.metadata as Record<string, unknown>)
+          : null;
+      const isMetadataFrameUpdate = Boolean(
+        eventMetadataRecord?.frameUpdate === true || eventMetadataRecord?.snapshot
+      );
+      const isFrameUpdateEvent = isMetadataFrameUpdate;
+      const hasToolAnnotationMetadata = Boolean(
+        eventMetadataRecord &&
+          (eventMetadataRecord.statusMessage ||
+            eventMetadataRecord.lastAction ||
+            eventMetadataRecord.toolReason)
+      );
+      const isToolAnnotationEvent = hasToolAnnotationMetadata && !isFrameUpdateEvent;
+      const activityUpdatedAt = isToolAnnotationEvent
+        ? eventTimestamp
+        : (existingEntry?.activityUpdatedAt ?? existingEntry?.updatedAt ?? eventTimestamp);
 
       const entry: LiveStreamEntry = {
         streamId,
-        rawStreamId: rawStreamId || undefined,
         sessionId,
         agentId: agentId ?? existingEntry?.agentId,
         title,
@@ -1420,10 +1287,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
 
       // Remove old unnormalized streamId if we're migrating
-      if (needsMigration && rawStreamId && rawStreamId !== streamId) {
-        delete sessionStreams[rawStreamId];
-      }
-
       sessionStreams[streamId] = entry;
       nextStreams[sessionId] = sessionStreams;
 
@@ -1453,7 +1316,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       }
 
       set(state => {
-        const normalizedId = normalizeTerminalStreamId(streamId);
+        const normalizedId = streamId.trim();
         if (!normalizedId) {
           return {};
         }
@@ -1509,11 +1372,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
           return { terminalChunks: next };
         }
 
-        const normalizedId = normalizeTerminalStreamId(streamId);
         const sessionChunks = { ...currentSession };
         delete sessionChunks[streamId];
-        if (normalizedId && normalizedId !== streamId) {
-          delete sessionChunks[normalizedId];
+        const trimmed = streamId.trim();
+        if (trimmed && trimmed !== streamId) {
+          delete sessionChunks[trimmed];
         }
 
         if (Object.keys(sessionChunks).length === 0) {

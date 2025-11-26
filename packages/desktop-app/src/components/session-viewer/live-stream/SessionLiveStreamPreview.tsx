@@ -95,6 +95,11 @@ const stripTruncationNotice = (value: string | null | undefined): string => {
   return value.slice(0, markerIndex).trimEnd();
 };
 
+const normalizeTerminalText = (value: string | null | undefined): string => {
+  const stripped = stripTruncationNotice(value);
+  return stripped.trim().length > 0 ? stripped : '';
+};
+
 const formatRecordingDuration = (durationMs?: number): string | null => {
   if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1000) {
     return null;
@@ -154,10 +159,10 @@ export function SessionLiveStreamPreview({
   canMoveBackward = false,
   skipStoreUpdate = false,
 }: LiveStreamPreviewProps) {
-  const previewHeightPx = appearance === 'compact' ? 180 : 280;
-  const previewFooterHeightPx = appearance === 'compact' ? 26 : 34;
+  const previewHeightPx = appearance === 'compact' ? 220 : 320;
+  const previewFooterHeightPx = appearance === 'compact' ? 28 : 36;
   const previewBodyHeightPx = Math.max(
-    appearance === 'compact' ? 120 : 180,
+    appearance === 'compact' ? 160 : 240,
     previewHeightPx - previewFooterHeightPx
   );
   const liveEntry = useSessionStreamingStore(
@@ -349,13 +354,22 @@ export function SessionLiveStreamPreview({
       terminalMetadata['terminalBacklogPath'].trim().length > 0
   );
 
+  const metadataTerminalSnapshot =
+    isTerminal &&
+    terminalMetadata &&
+    typeof terminalMetadata['terminalSnapshot'] === 'string'
+      ? normalizeTerminalText(terminalMetadata['terminalSnapshot'] as string)
+      : '';
   const persistedTerminalContent =
-    isTerminal && textMedia ? stripTruncationNotice(textMedia.text ?? '') : '';
+    isTerminal && typeof textMedia?.text === 'string'
+      ? normalizeTerminalText(textMedia.text)
+      : metadataTerminalSnapshot;
   const isLiveTerminalAvailable = Boolean(
     isTerminal &&
       // Enable terminal stream if we have a liveEntry OR if we have persisted content
-      // This ensures terminals work even when loading sessions from mobile before store is hydrated
-      (liveEntry || persistedTerminalContent || hasTerminalBacklogPath) &&
+      // (text media, metadata snapshot, or backlog path). This ensures terminals work even when
+      // loading sessions from mobile before store is hydrated.
+      (liveEntry || persistedTerminalContent || metadataTerminalSnapshot || hasTerminalBacklogPath) &&
       // Treat anything except an explicit error as "live" so snapshot replays don't disable the stream
       (!liveEntry || liveEntry.status !== 'error')
   );
@@ -374,10 +388,10 @@ export function SessionLiveStreamPreview({
     enabled: Boolean(isLiveTerminalAvailable),
     skipStoreUpdate,
   });
-  const resolvedTerminalPreview = stripTruncationNotice(
+  const resolvedTerminalPreview = normalizeTerminalText(
     terminalPreviewContent || persistedTerminalContent
   );
-  const textPreview = textMedia ? stripTruncationNotice(textMedia.text ?? '') : null;
+  const textPreview = textMedia ? normalizeTerminalText(textMedia.text ?? '') : null;
   const streamKey = streamId;
   const mediaKey =
     liveEntry?.updatedAt ?? displayCard.lastUpdatedAt ?? displayCard.timestamp.getTime();
@@ -614,7 +628,7 @@ export function SessionLiveStreamPreview({
 
   const recordingAvailable = recordingOptions.length > 0;
   const streamFinished =
-    displayCard.status === 'done' || displayCard.status === 'error' || displayCard.isLive === false;
+    displayCard.status === 'error' || (displayCard.status === 'done' && !displayCard.isLive);
 
   const [assetError, setAssetError] = useState(false);
   const [imageOverrideSrc, setImageOverrideSrc] = useState<string | null>(null);
@@ -1071,7 +1085,7 @@ export function SessionLiveStreamPreview({
       ? `relative ${containerRadiusClass} border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden`
       : `relative ${containerRadiusClass} border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden`;
   const previewHeightClass =
-    appearance === 'compact' ? 'h-[180px] min-h-[180px]' : 'h-[280px] min-h-[280px]';
+    appearance === 'compact' ? 'h-[220px] min-h-[220px]' : 'h-[320px] min-h-[320px]';
   const renderFooter = useCallback(
     (text?: string | null) => (
       <div
@@ -1242,12 +1256,14 @@ export function SessionLiveStreamPreview({
                 const resolvedSrc =
                   resolveSessionAssetSrc([imageMedia.src]) ?? imageMedia.src ?? '';
                 return (
-                  <img
-                    key={mediaKey}
-                    src={resolvedSrc}
-                    alt={annotationLabel}
-                    className="block w-full h-auto object-contain"
-                  />
+                  <div className="flex h-full w-full items-center justify-center">
+                    <img
+                      key={mediaKey}
+                      src={resolvedSrc}
+                      alt={annotationLabel}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
                 );
               })()}
               {renderAnnotationButton()}
@@ -1281,7 +1297,7 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             <div
-              className={bodyWrapperClassName}
+              className={`${bodyWrapperClassName} flex items-center justify-center bg-black/70`}
               style={{ height: `${previewBodyHeightPx}px` }}
               data-stream-preview-body="true"
               {...(bodyInteractionProps ?? {})}
@@ -1327,7 +1343,7 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             <div
-              className={bodyWrapperClassName}
+              className={`${bodyWrapperClassName} flex items-center justify-center bg-black/70`}
               style={{ height: `${previewBodyHeightPx}px` }}
               data-stream-preview-body="true"
               {...(bodyInteractionProps ?? {})}
@@ -1428,7 +1444,7 @@ export function SessionLiveStreamPreview({
                         key={streamKey}
                         src={srcToDisplay!}
                         alt={imageMedia?.label ?? 'Desktop stream preview'}
-                        className="h-full w-full rounded-lg object-contain"
+                        className="max-h-full max-w-full rounded-lg object-contain"
                         onError={handleImageError}
                         onLoad={() => handleImageLoad(srcToDisplay!)}
                       />
@@ -1476,11 +1492,11 @@ export function SessionLiveStreamPreview({
                   return renderAssetPlaceholder(streamStatusMessage ?? undefined);
                 }
 
-                return renderMediaShell(
-                  <div className="flex h-full w-full items-center justify-center px-4 py-8 text-center text-sm text-slate-400">
-                    Live preview unavailable.
-                  </div>
-                );
+                  return renderMediaShell(
+                    <div className="flex h-full w-full items-center justify-center px-4 py-8 text-center text-sm text-slate-400">
+                      Live preview unavailable.
+                    </div>
+                  );
               })()}
               {expandOverlay}
             </div>

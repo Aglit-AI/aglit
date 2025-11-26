@@ -390,6 +390,11 @@ export class BrowserProfileService {
       throw new Error(`Profile not found: ${profileId}`);
     }
 
+    // Prevent updates to managed/default profiles
+    if (profile.settings?.metadata?.managed || profile.isDefault) {
+      throw new Error('Default browser profiles cannot be modified.');
+    }
+
     // Update fields
     if (request.name !== undefined) profile.name = request.name;
     if (request.description !== undefined) profile.description = request.description;

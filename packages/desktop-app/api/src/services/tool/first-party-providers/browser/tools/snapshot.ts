@@ -41,6 +41,11 @@ export class SnapshotTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why you are capturing this snapshot (e.g. "checkpoint before login", "verifying form submission").',
+        },
         browserId: {
           type: 'string',
           description:
@@ -53,12 +58,14 @@ export class SnapshotTool extends BaseBrowserTool {
             'Optional description of what this snapshot captures (e.g., "Before login", "After form submission")',
         },
       },
-      required: [],
+      required: ['reason'],
     };
   }
 
   validateArgs(args: any): void {
-    // sessionId derived from MCP context
+    if (!args?.reason || typeof args.reason !== 'string') {
+      throw new Error('reason is required and must be a string');
+    }
   }
 
   protected async executeWithBrowser(
@@ -202,6 +209,8 @@ This snapshot contains:
           timestamp: snapshotSummary.timestamp,
         },
         _meta: {
+          action: 'snapshot',
+          reason: args?.reason?.trim() || 'Browser snapshot requested',
           snapshot: snapshotSummary,
           sessionId,
           browserId,

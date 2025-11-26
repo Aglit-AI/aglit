@@ -40,6 +40,11 @@ export class DesktopViewTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why you are capturing this screenshot (e.g. "checking current desktop state", "verifying window layout").',
+        },
         format: {
           type: 'string',
           enum: ['webp', 'png', 'jpg'],
@@ -47,11 +52,14 @@ export class DesktopViewTool extends BaseDesktopTool {
           default: 'webp',
         },
       },
-      required: [],
+      required: ['reason'],
     };
   }
 
   validateArgs(args: any): void {
+    if (!args?.reason || typeof args.reason !== 'string') {
+      throw new Error('reason is required and must be a string');
+    }
     if (args?.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
     }
@@ -66,6 +74,8 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
 
     const activeContext = context as ToolExecutionContext & { agentId: string; sessionId: string };
+
+    const reason: string = args?.reason?.trim() || 'Desktop screenshot requested';
 
     const reusedFrames = await this.collectLiveStreamFrames(context);
     if (reusedFrames.length > 0) {
@@ -127,6 +137,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
         action: 'view_desktop',
         visualTarget: 'desktop',
+        reason,
         source: args?.initiatedBy === 'user' ? 'user' : 'automation',
         streamKind: 'desktop',
         desktopStreamMode: 'desktop',
@@ -143,6 +154,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         ...(baseResult._meta ?? {}),
         action: 'view_desktop',
         visualTarget: 'desktop',
+        reason,
         displayIds,
       };
       finalMeta.skipAutoAnnotation = true;
@@ -306,6 +318,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
       action: 'view_desktop',
       visualTarget: 'desktop',
+      reason,
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
       streamKind: 'desktop',
       desktopStreamMode: 'desktop',
@@ -324,6 +337,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       ...(baseResult._meta ?? {}),
       action: 'view_desktop',
       visualTarget: 'desktop',
+      reason,
       displayIds,
     };
     if (primaryDisplayId !== undefined) {
