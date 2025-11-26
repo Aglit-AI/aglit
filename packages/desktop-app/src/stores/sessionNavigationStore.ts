@@ -1,7 +1,7 @@
 import type { Provider, SessionConversation } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-export interface SessionNavigationRequest {
+interface SessionNavigationRequest {
   agentId: string;
   provider: Provider;
   session: SessionConversation;

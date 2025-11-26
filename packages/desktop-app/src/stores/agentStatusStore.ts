@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 import api from '../hooks/api';
 
-export interface AgentStatus {
+interface AgentStatus {
   isOnline: boolean;
   lastHeartbeat?: string;
   remoteMcpEnabled: boolean;

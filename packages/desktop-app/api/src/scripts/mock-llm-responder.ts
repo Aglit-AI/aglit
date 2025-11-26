@@ -76,7 +76,7 @@ async function main() {
     terminal: false,
   });
 
-  rl.on('line', async line => {
+  rl.on('line', async () => {
     const entry = assistantAndToolMessages[currentMessageIndex];
     currentMessageIndex++;
 

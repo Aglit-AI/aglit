@@ -20,7 +20,8 @@ import { SystemSettingsService } from '../services/system-settings-service.js';
 
 const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
-const getSystemSettingsService = () => container.resolve<SystemSettingsService>(SystemSettingsService);
+const getSystemSettingsService = () =>
+  container.resolve<SystemSettingsService>(SystemSettingsService);
 
 async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
   try {
@@ -151,8 +152,7 @@ const applySystemDefaultsToAgent = (
 
   const needsProvider =
     systemProvider && (!currentProvider || currentProvider.toLowerCase() === 'system');
-  const needsModel =
-    systemModel && (!currentModel || currentModel.toLowerCase() === 'system');
+  const needsModel = systemModel && (!currentModel || currentModel.toLowerCase() === 'system');
 
   if (!needsProvider && !needsModel) {
     return agent;
@@ -327,7 +327,6 @@ export async function renderChatPage({
 
   const basePath = scope === 'user' ? '/remote-access/user' : '/remote-access/public';
   const apiBasePath = `${basePath}/api`;
-  const assetsPath = `${basePath}/assets`;
 
   const bootstrapStyle = `
     <style id="remote-chat-bootstrap-style">

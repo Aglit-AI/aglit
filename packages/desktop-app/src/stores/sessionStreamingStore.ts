@@ -19,7 +19,7 @@ import { sseSubscriptionManager, ActiveSession } from '../hooks/internal/sseSubs
 import { SessionStreamType, StreamMedia } from '../types/sessionStreamTypes';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 
-export interface ActivePausedAction {
+interface ActivePausedAction {
   id: string;
   type: 'tool';
   status: 'pending' | 'approved' | 'rejected';
@@ -37,7 +37,7 @@ export interface ActivePausedAction {
 
 type PausedActionInput = ActivePausedAction | SessionPausedAction | null | undefined;
 
-export interface ActiveSessionMetadata {
+interface ActiveSessionMetadata {
   agentId?: string;
   agentName?: string;
   title?: string;
@@ -57,7 +57,7 @@ export interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedA
   pausedAction?: ActivePausedAction | null;
 }
 
-export type LiveStreamRecordingAsset = {
+type LiveStreamRecordingAsset = {
   src: string;
   thumbnail?: string | null;
   updatedAt?: number;
@@ -65,7 +65,7 @@ export type LiveStreamRecordingAsset = {
   turnIndex?: number;
 };
 
-export type LiveStreamRecordingInfo = {
+type LiveStreamRecordingInfo = {
   current?: LiveStreamRecordingAsset | null;
   history?: LiveStreamRecordingAsset[];
   pending?: boolean;
@@ -248,14 +248,14 @@ const dedupeRecordingAssetList = (
   return results;
 };
 
-export interface SessionViewSnapshot {
+interface SessionViewSnapshot {
   conversation: SessionConversation | null;
   streamingOutput: string;
   pendingToolApproval?: SessionPausedAction | null;
   lastUpdated?: number;
 }
 
-export type LiveStreamMedia = StreamMedia;
+type LiveStreamMedia = StreamMedia;
 
 export interface LiveStreamEntry {
   streamId: string;
@@ -725,15 +725,12 @@ const buildMediaFromEvent = (
 
     // Merge event metadata (statusMessage, lastAction, toolReason from annotations)
     // then previous terminal metadata, then stream-specific defaults
-      const mergedMetadata =
-        mergeMetadata(
-          mergeMetadata(previousTerminalMetadata, eventMetadata),
-          {
-            streamSubtype: 'terminal_log',
-            isTerminalStream: true,
-            terminalSequence,
-          }
-        ) || {};
+    const mergedMetadata =
+      mergeMetadata(mergeMetadata(previousTerminalMetadata, eventMetadata), {
+        streamSubtype: 'terminal_log',
+        isTerminalStream: true,
+        terminalSequence,
+      }) || {};
 
     if (
       terminalSequence !== undefined &&
@@ -750,10 +747,27 @@ const buildMediaFromEvent = (
         }
       );
     }
-    const nextText =
-      addition && addition.length > 0
-        ? truncateTerminalText(previousText + addition)
-        : previousText;
+
+    let nextText = previousText;
+    if (addition && addition.length > 0) {
+      // Heuristic:
+      // 1. If the previous text starts with the new addition, it means the new addition
+      //    is a stale prefix re-transmission (e.g., backend re-sent the beginning of the stream).
+      //    In this case, we ignore the addition.
+      if (previousText.length > 0 && previousText.startsWith(addition)) {
+        nextText = previousText;
+      }
+      // 2. If the new addition starts with the previous text, it means the new addition
+      //    is a full history update (e.g., backend sent the entire buffer again).
+      //    In this case, we replace the previous text with the new addition.
+      else if (previousText.length > 0 && addition.startsWith(previousText)) {
+        nextText = truncateTerminalText(addition);
+      }
+      // 3. Otherwise, it's a normal append.
+      else {
+        nextText = truncateTerminalText(previousText + addition);
+      }
+    }
 
     if (!mergedMetadata.terminalSessionId) {
       mergedMetadata.terminalSessionId = streamId;
@@ -981,7 +995,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
               metadataSequence = sequenceCandidate;
             }
           }
-          get().recordTerminalChunk(sessionId, streamId, normalizedEntry.media.text, metadataSequence);
+          get().recordTerminalChunk(
+            sessionId,
+            streamId,
+            normalizedEntry.media.text,
+            metadataSequence
+          );
         }
       }
 
@@ -1419,7 +1438,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
 // Backward-compatible helper for callers that normalized terminal stream IDs.
 // Current store keys are raw streamIds; this now simply trims whitespace.
-export const normalizeTerminalStreamId = (value: string): string =>
+const normalizeTerminalStreamId = (value: string): string =>
   typeof value === 'string' ? value.trim() : value;
 
 // Debounce Zustand updates to reduce re-renders
@@ -1463,9 +1482,7 @@ const performStateUpdate = () => {
 const subscribeStoreToSseManager = () => {
   return sseSubscriptionManager.subscribe((immediate?: boolean) => {
     if (immediate) {
-      console.log(
-        '⚡ [SessionStreamingStore] Immediate state update triggered (session stop/end)'
-      );
+      console.log('⚡ [SessionStreamingStore] Immediate state update triggered (session stop/end)');
       if (debounceTimer !== null) {
         clearTimeout(debounceTimer);
         debounceTimer = null;

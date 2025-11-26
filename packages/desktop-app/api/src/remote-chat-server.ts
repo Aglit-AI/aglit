@@ -77,13 +77,6 @@ const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
   };
 };
 
-const buildChatStaticRouter = (
-  mountRouter: (routerPath: string, router: express.Router) => void,
-  router: express.Router
-) => {
-  mountRouter('/', router);
-};
-
 const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
 
@@ -105,7 +98,7 @@ async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
   }
 }
 
-export function createRemoteChatServer(config: RemoteChatServerConfig = {}) {
+export function createRemoteChatServer(_config: RemoteChatServerConfig = {}) {
   const app = express();
 
   app.use(express.json({ limit: '50mb' }));

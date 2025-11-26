@@ -214,7 +214,7 @@ export function createSessionHistoryRouter(
    * DELETE /sessions/all
    * Delete all agent session data from filesystem
    */
-  const deleteAllSessionsHandler = async (req: Request, res: Response) => {
+  const deleteAllSessionsHandler = async (_req: Request, res: Response) => {
     try {
       const deletedCount = await sessionHistoryService.deleteAllSessions();
 
@@ -454,7 +454,7 @@ export function createSessionHistoryRouter(
    * GET /sessions/speech-to-text/status
    * Check if speech-to-text is available
    */
-  const speechToTextStatusHandler = async (req: Request, res: Response) => {
+  const speechToTextStatusHandler = async (_req: Request, res: Response) => {
     try {
       const available = await isWhisperAvailable();
       res.json({

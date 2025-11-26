@@ -6,7 +6,7 @@
  */
 
 import { Request, Response } from 'express';
-import { Plan, CheckoutURLResponse, ISubscriptionService } from '@aglit-ai/types';
+import { Plan } from '@aglit-ai/types';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserOAuthRouter } from './user-oauth-router';
 import { getManagementApiBaseUrl } from '../config/remote-config';
@@ -52,7 +52,7 @@ export function createSubscriptionRouter(
   });
 
   // Helper function to get current authenticated user from unified storage
-  const getCurrentUser = async (req: Request) => {
+  const getCurrentUser = async () => {
     try {
       // Get access token from unified storage - this should be the authoritative source
       const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(deps.storageManager);
@@ -116,7 +116,11 @@ export function createSubscriptionRouter(
   // Create checkout URL for subscription
   const createCheckoutHandler = async (req: Request, res: Response) => {
     try {
-      const { plan, seatQuantity: rawSeatQuantity, seatAction: rawSeatAction } = req.body as {
+      const {
+        plan,
+        seatQuantity: rawSeatQuantity,
+        seatAction: rawSeatAction,
+      } = req.body as {
         plan?: Plan;
         seatQuantity?: unknown;
         seatAction?: unknown;
@@ -163,8 +167,8 @@ export function createSubscriptionRouter(
         typeof rawSeatQuantity === 'number'
           ? Math.max(1, Math.floor(rawSeatQuantity))
           : typeof rawSeatQuantity === 'string'
-          ? Math.max(1, Math.floor(Number.parseInt(rawSeatQuantity, 10)))
-          : undefined;
+            ? Math.max(1, Math.floor(Number.parseInt(rawSeatQuantity, 10)))
+            : undefined;
       const seatAction = rawSeatAction === 'addSeats' ? 'addSeats' : undefined;
 
       // Get a valid access token (automatically refreshes if expired using public API)
@@ -581,17 +585,3 @@ export function createSubscriptionRouter(
 }
 
 // Helper function to convert error codes to user-friendly messages
-function getErrorMessage(errorCode: string): string {
-  switch (errorCode) {
-    case 'INVALID_PLAN':
-      return 'Invalid plan selection. Please choose a valid plan.';
-    case 'ALREADY_ENTITLED':
-      return 'You already have this plan or higher.';
-    case 'INVALID_UPGRADE':
-      return 'This upgrade path is not supported. Please contact support.';
-    case 'MISSING_EMAIL_ADDRESS':
-      return 'Email address is required for subscription. Please update your profile.';
-    default:
-      return 'An unexpected error occurred. Please try again.';
-  }
-}

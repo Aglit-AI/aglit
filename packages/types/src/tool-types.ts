@@ -4,7 +4,7 @@ export interface ToolCall {
   arguments: Record<string, unknown>;
 }
 
-export interface ProposedAction {
+interface ProposedAction {
   id: string;
   tool: string;
   arguments: Record<string, unknown>;
@@ -13,7 +13,7 @@ export interface ProposedAction {
   error?: string;
 }
 
-export interface ToolExecution {
+interface ToolExecution {
   id: string;
   toolName: string;
   arguments: Record<string, unknown>;
@@ -121,10 +121,3 @@ export const SYSTEM_TOOLS = ['conversation_complete'] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
 // Re-export schema-derived tool builder types for convenience
-export type { ToolBuilderRequest } from './generated/tool-builder-input';
-
-export {
-  TOOL_BUILDER_INPUT_SCHEMA,
-  CREATE_TOOL_INPUT_SCHEMA,
-  UPDATE_TOOL_INPUT_SCHEMA,
-} from './generated/tool-builder-input';

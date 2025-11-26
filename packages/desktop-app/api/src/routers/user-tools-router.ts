@@ -20,7 +20,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   const toolsProviderService = deps.toolsProviderService || container.resolve(ToolsProviderService);
 
   // Get all available tools
-  const getUserToolsHandler = async (req: any, res: any) => {
+  const getUserToolsHandler = async (_req: any, res: any) => {
     try {
       // Note: For OAuth-required tools, we still check userId for OAuth connections
       const userId = 'default-user'; // Used only for OAuth connection lookups

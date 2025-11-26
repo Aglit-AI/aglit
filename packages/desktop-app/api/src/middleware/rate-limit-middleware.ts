@@ -93,7 +93,7 @@ export function createRateLimitMiddleware(config: RateLimitConfig) {
     skip,
   } = config;
 
-  return (req: Request, res: Response, next: NextFunction) => {
+  return (_req: Request, _res: Response, next: NextFunction) => {
     // Rate limiting disabled for development
     // TODO: Re-enable rate limiting for production
     return next();

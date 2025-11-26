@@ -26,31 +26,14 @@
   ],
   "author": "Aglit AI",
   "devDependencies": {
-    "@commitlint/cli": "^20.1.0",
-    "@commitlint/config-conventional": "^20.0.0",
-    "@eslint/js": "^9.37.0",
-    "@trivago/prettier-plugin-sort-imports": "^5.2.2",
-    "@types/express": "^5.0.3",
-    "@types/express-serve-static-core": "^5.1.0",
-    "@typescript-eslint/eslint-plugin": "^8.46.0",
-    "@typescript-eslint/parser": "^8.46.0",
-    "eslint": "^9.37.0",
-    "lint-staged": "^16.2.3",
-    "pino": "^10.0.0",
-    "pino-pretty": "^13.1.1",
-    "pino-roll": "^4.0.0",
     "prettier": "^3.6.2",
-    "typescript": "^5.3.3",
-    "wrangler": "^4.42.1"
+    "typescript": "^5.3.3"
   },
   "files": [
     "dist",
     "src"
   ],
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.22.0",
-    "@types/multer": "^2.0.0",
-    "commitlint": "^20.1.0",
-    "multer": "^2.0.2"
+    "@modelcontextprotocol/sdk": "^1.22.0"
   }
 }

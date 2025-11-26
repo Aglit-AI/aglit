@@ -355,9 +355,7 @@ export function SessionLiveStreamPreview({
   );
 
   const metadataTerminalSnapshot =
-    isTerminal &&
-    terminalMetadata &&
-    typeof terminalMetadata['terminalSnapshot'] === 'string'
+    isTerminal && terminalMetadata && typeof terminalMetadata['terminalSnapshot'] === 'string'
       ? normalizeTerminalText(terminalMetadata['terminalSnapshot'] as string)
       : '';
   const persistedTerminalContent =
@@ -369,7 +367,10 @@ export function SessionLiveStreamPreview({
       // Enable terminal stream if we have a liveEntry OR if we have persisted content
       // (text media, metadata snapshot, or backlog path). This ensures terminals work even when
       // loading sessions from mobile before store is hydrated.
-      (liveEntry || persistedTerminalContent || metadataTerminalSnapshot || hasTerminalBacklogPath) &&
+      (liveEntry ||
+        persistedTerminalContent ||
+        metadataTerminalSnapshot ||
+        hasTerminalBacklogPath) &&
       // Treat anything except an explicit error as "live" so snapshot replays don't disable the stream
       (!liveEntry || liveEntry.status !== 'error')
   );
@@ -381,12 +382,9 @@ export function SessionLiveStreamPreview({
   } = useTerminalStream({
     sessionId,
     streamId,
-    title: displayCard.title,
     terminalSessionId,
     metadata: terminalMetadata,
-    initialContent: persistedTerminalContent,
     enabled: Boolean(isLiveTerminalAvailable),
-    skipStoreUpdate,
   });
   const resolvedTerminalPreview = normalizeTerminalText(
     terminalPreviewContent || persistedTerminalContent
@@ -1492,11 +1490,11 @@ export function SessionLiveStreamPreview({
                   return renderAssetPlaceholder(streamStatusMessage ?? undefined);
                 }
 
-                  return renderMediaShell(
-                    <div className="flex h-full w-full items-center justify-center px-4 py-8 text-center text-sm text-slate-400">
-                      Live preview unavailable.
-                    </div>
-                  );
+                return renderMediaShell(
+                  <div className="flex h-full w-full items-center justify-center px-4 py-8 text-center text-sm text-slate-400">
+                    Live preview unavailable.
+                  </div>
+                );
               })()}
               {expandOverlay}
             </div>

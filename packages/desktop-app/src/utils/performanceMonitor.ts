@@ -74,7 +74,7 @@ interface MemorySnapshot {
 
 const memorySnapshots: MemorySnapshot[] = [];
 
-export function useRenderCount(componentName: string) {
+function useRenderCount(componentName: string) {
   if (!isEnabled) return;
 
   const count = renderCounts.get(componentName) || 0;
@@ -90,7 +90,7 @@ export function useRenderCount(componentName: string) {
   });
 }
 
-export function useRenderTime(componentName: string) {
+function useRenderTime(componentName: string) {
   if (!isEnabled) return;
 
   const startTime = useRef(performance.now());
@@ -126,7 +126,7 @@ export function usePerformanceMonitor(componentName: string) {
 /**
  * Track state updates for a component
  */
-export function useStateUpdateMonitor(componentName: string, stateName: string) {
+function useStateUpdateMonitor(componentName: string, stateName: string) {
   if (!isEnabled) return;
 
   const key = `${componentName}.${stateName}`;
@@ -151,7 +151,7 @@ export function useStateUpdateMonitor(componentName: string, stateName: string) 
 /**
  * Take a memory snapshot (if performance.memory is available)
  */
-export function takeMemorySnapshot() {
+function takeMemorySnapshot() {
   if (!isEnabled) return;
 
   const memory = (performance as any).memory;
@@ -210,7 +210,7 @@ export function resetPerformanceStats() {
 /**
  * Get memory statistics
  */
-export function getMemoryStats() {
+function getMemoryStats() {
   if (memorySnapshots.length === 0) return null;
 
   const latest = memorySnapshots[memorySnapshots.length - 1];
@@ -234,7 +234,7 @@ export function getMemoryStats() {
 /**
  * Export all performance data for analysis
  */
-export function exportPerformanceData() {
+function exportPerformanceData() {
   return {
     timestamp: Date.now(),
     renderStats: getPerformanceStats(),

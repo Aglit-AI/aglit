@@ -21,7 +21,6 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import type { RemoteAccessMapping } from '../services/remote/remote-access-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
-import { SessionOrchestratorService } from '../services/session/session-orchestrator-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';
 import { AgentSyncService } from '../services/default/agent-sync-service';
@@ -122,7 +121,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const warmSessionManager = container.resolve(WarmSessionManager);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
-  const sessionOrchestratorService = container.resolve(SessionOrchestratorService);
   const agentSyncService = container.resolve(AgentSyncService);
   const defaultSyncUpload = multer({
     storage: multer.memoryStorage(),
@@ -141,7 +139,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   };
 
   // Get all agent statuses in batch (lightweight endpoint for performance)
-  const getAllAgentStatusesHandler = async (req: any, res: any) => {
+  const getAllAgentStatusesHandler = async (_req: any, res: any) => {
     try {
       const agents = await agentManagementService.getAllAgents(true); // Include hidden agents like root-agent
 
@@ -213,7 +211,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   };
 
   // Get all agents handler
-  const getAllAgentsHandler = async (req: any, res: any) => {
+  const getAllAgentsHandler = async (_req: any, res: any) => {
     try {
       const agents = await agentManagementService.getAllAgents(true); // Include hidden agents like root-agent
       if (process.env.AGLIT_AGENT_DEBUG === '1') {
@@ -862,7 +860,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const configureGeminiHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
-      const { autoRestart = false, version } = req.body;
+      const { version } = req.body;
 
       const agent = await agentManagementService.getAgent(agentId);
       if (!agent) {
@@ -1469,18 +1467,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       res.status(500).json({ error: 'Failed to get agent evaluations' });
     }
   };
-
-  const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g; // eslint-disable-line no-control-regex
-
-  const stripAnsi = (value: string): string => value.replace(ansiRegex, '');
-
-  const STATUS_LINE_REGEX = /^\s*\[[^\]]*\]\s*(tokens used:|thinking)/i;
-
-  const removeStatusLines = (value: string): string =>
-    value
-      .split(/\r?\n/)
-      .filter(line => !STATUS_LINE_REGEX.test(line.trim()))
-      .join('\n');
 
   // Execute one-shot command handler with streaming
   const initializeSessionHandler = async (req: Request, res: Response) => {

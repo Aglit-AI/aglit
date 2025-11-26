@@ -1,4 +1,3 @@
-import { inject, injectable } from 'tsyringe';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteDefinition } from '../utils/route-registry';
@@ -15,25 +14,25 @@ export function createToolProvidersRouter(
 ) {
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'tool-providers'
+    prefix: 'tool-providers',
   });
 
   const { toolsProviderService } = deps;
 
   // List all registered MCP providers
-  const listProvidersHandler = async (req: any, res: any) => {
+  const listProvidersHandler = async (_req: any, res: any) => {
     try {
       const providers = await toolsProviderService.listProviders();
       res.json({
         success: true,
         providers,
-        total: providers.length
+        total: providers.length,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error listing providers:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to list providers'
+        error: error instanceof Error ? error.message : 'Failed to list providers',
       });
     }
   };
@@ -47,19 +46,19 @@ export function createToolProvidersRouter(
       if (!provider) {
         return res.status(404).json({
           success: false,
-          error: `Provider ${providerId} not found`
+          error: `Provider ${providerId} not found`,
         });
       }
 
       res.json({
         success: true,
-        provider
+        provider,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error getting provider:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to get provider'
+        error: error instanceof Error ? error.message : 'Failed to get provider',
       });
     }
   };
@@ -67,18 +66,12 @@ export function createToolProvidersRouter(
   // Add a new MCP server provider with automatic auth detection
   const addProviderHandler = async (req: any, res: any) => {
     try {
-      const {
-        name,
-        url,
-        description,
-        connectionType,
-        cliConfig
-      } = req.body;
+      const { name, url, description, connectionType, cliConfig } = req.body;
 
       if (!name) {
         return res.status(400).json({
           success: false,
-          error: 'Name is required'
+          error: 'Name is required',
         });
       }
 
@@ -87,17 +80,25 @@ export function createToolProvidersRouter(
       if (normalizedType === 'http' && !url) {
         return res.status(400).json({
           success: false,
-          error: 'URL is required for HTTP MCP servers'
+          error: 'URL is required for HTTP MCP servers',
         });
       }
 
-      let normalizedCliConfig: { provider?: 'codex' | 'claude'; command?: string; args?: string[]; env?: Record<string, string>; projectPath?: string } | undefined;
+      let normalizedCliConfig:
+        | {
+            provider?: 'codex' | 'claude';
+            command?: string;
+            args?: string[];
+            env?: Record<string, string>;
+            projectPath?: string;
+          }
+        | undefined;
       if (normalizedType === 'stdio') {
         const command = cliConfig?.command || req.body.command;
         if (!command || typeof command !== 'string' || !command.trim()) {
           return res.status(400).json({
             success: false,
-            error: 'CLI command is required for STDIO MCP servers'
+            error: 'CLI command is required for STDIO MCP servers',
           });
         }
 
@@ -115,7 +116,11 @@ export function createToolProvidersRouter(
             } catch (_) {
               // fall through to whitespace split
             }
-            return input.trim().split(/\s+/).map(part => part.trim()).filter(Boolean);
+            return input
+              .trim()
+              .split(/\s+/)
+              .map(part => part.trim())
+              .filter(Boolean);
           }
           return undefined;
         };
@@ -133,13 +138,16 @@ export function createToolProvidersRouter(
           }
           if (typeof input === 'string' && input.trim()) {
             const env: Record<string, string> = {};
-            input.trim().split(/\r?\n/).forEach(line => {
-              const clean = line.trim();
-              if (!clean) return;
-              const [key, ...rest] = clean.split('=');
-              if (!key) return;
-              env[key.trim()] = rest.length ? rest.join('=').trim() : '';
-            });
+            input
+              .trim()
+              .split(/\r?\n/)
+              .forEach(line => {
+                const clean = line.trim();
+                if (!clean) return;
+                const [key, ...rest] = clean.split('=');
+                if (!key) return;
+                env[key.trim()] = rest.length ? rest.join('=').trim() : '';
+              });
             return Object.keys(env).length ? env : undefined;
           }
           return undefined;
@@ -150,10 +158,13 @@ export function createToolProvidersRouter(
           command: command.trim(),
           args: parseArgs(cliConfig?.args ?? req.body.args),
           env: parseEnv(cliConfig?.env ?? req.body.env),
-          projectPath: cliConfig?.projectPath || req.body.projectPath
+          projectPath: cliConfig?.projectPath || req.body.projectPath,
         };
 
-        if (normalizedCliConfig.projectPath && typeof normalizedCliConfig.projectPath === 'string') {
+        if (
+          normalizedCliConfig.projectPath &&
+          typeof normalizedCliConfig.projectPath === 'string'
+        ) {
           normalizedCliConfig.projectPath = normalizedCliConfig.projectPath.trim() || undefined;
         }
       }
@@ -163,19 +174,19 @@ export function createToolProvidersRouter(
         url,
         description,
         connectionType: normalizedType,
-        cliConfig: normalizedCliConfig
+        cliConfig: normalizedCliConfig,
       });
 
       res.status(201).json({
         success: true,
         provider: newProvider,
-        message: `Provider ${name} added successfully`
+        message: `Provider ${name} added successfully`,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error adding provider:', error);
       res.status(400).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to add provider'
+        error: error instanceof Error ? error.message : 'Failed to add provider',
       });
     }
   };
@@ -188,13 +199,13 @@ export function createToolProvidersRouter(
 
       res.json({
         success: true,
-        message: `Provider ${providerId} removed successfully`
+        message: `Provider ${providerId} removed successfully`,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error removing provider:', error);
       res.status(404).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to remove provider'
+        error: error instanceof Error ? error.message : 'Failed to remove provider',
       });
     }
   };
@@ -209,13 +220,13 @@ export function createToolProvidersRouter(
         success: true,
         authUrl: oauthResult.authUrl,
         state: oauthResult.state,
-        message: `OAuth initiated for provider ${providerId}`
+        message: `OAuth initiated for provider ${providerId}`,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error initiating OAuth:', error);
       res.status(400).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to initiate OAuth'
+        error: error instanceof Error ? error.message : 'Failed to initiate OAuth',
       });
     }
   };
@@ -228,7 +239,7 @@ export function createToolProvidersRouter(
       if (!code || !state) {
         return res.status(400).json({
           success: false,
-          error: 'Authorization code and state are required'
+          error: 'Authorization code and state are required',
         });
       }
 
@@ -237,13 +248,13 @@ export function createToolProvidersRouter(
       res.json({
         success: result.success,
         providerId: result.providerId,
-        message: `OAuth completed for provider ${result.providerId}`
+        message: `OAuth completed for provider ${result.providerId}`,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error completing OAuth:', error);
       res.status(400).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to complete OAuth'
+        error: error instanceof Error ? error.message : 'Failed to complete OAuth',
       });
     }
   };
@@ -256,7 +267,7 @@ export function createToolProvidersRouter(
       console.log('🔐 [ToolProvidersRouter] OAuth callback received:', {
         hasCode: !!code,
         hasState: !!state,
-        hasError: !!error
+        hasError: !!error,
       });
 
       // Check for authorization errors
@@ -310,14 +321,14 @@ export function createToolProvidersRouter(
       const successHtml = generateSuccessPage({
         title: 'MCP Server Connected',
         heading: 'MCP Server Connected!',
-        message: 'Successfully authenticated with the MCP server. You can now use tools from this server in your application.',
+        message:
+          'Successfully authenticated with the MCP server. You can now use tools from this server in your application.',
         closeMessage: 'You can close this window and return to the app.',
-        icon: 'shield'
+        icon: 'shield',
       });
 
       res.setHeader('Content-Type', 'text/html');
       res.send(successHtml);
-
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] OAuth callback error:', error);
       res.status(500).send(`
@@ -342,50 +353,50 @@ export function createToolProvidersRouter(
       res.json({
         success: true,
         providerId,
-        connectionStatus: result
+        connectionStatus: result,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error checking provider status:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to check provider status'
+        error: error instanceof Error ? error.message : 'Failed to check provider status',
       });
     }
   };
 
   // Get provider status summary
-  const getProvidersSummaryHandler = async (req: any, res: any) => {
+  const getProvidersSummaryHandler = async (_req: any, res: any) => {
     try {
       const summary = await toolsProviderService.getProviderStatus();
 
       res.json({
         success: true,
-        summary
+        summary,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error getting providers summary:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to get providers summary'
+        error: error instanceof Error ? error.message : 'Failed to get providers summary',
       });
     }
   };
 
   // Get all tools from connected providers
-  const getProviderToolsHandler = async (req: any, res: any) => {
+  const getProviderToolsHandler = async (_req: any, res: any) => {
     try {
       const tools = await toolsProviderService.getAllProviderTools();
 
       res.json({
         success: true,
         tools,
-        total: tools.length
+        total: tools.length,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error getting provider tools:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to get provider tools'
+        error: error instanceof Error ? error.message : 'Failed to get provider tools',
       });
     }
   };
@@ -399,74 +410,73 @@ export function createToolProvidersRouter(
       res.json({
         success: true,
         provider: updatedProvider,
-        message: `Provider ${providerId} reconnected successfully`
+        message: `Provider ${providerId} reconnected successfully`,
       });
     } catch (error) {
       console.error('❌ [ToolProvidersRouter] Error reconnecting provider:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to reconnect provider'
+        error: error instanceof Error ? error.message : 'Failed to reconnect provider',
       });
     }
   };
-
 
   const routes: RouteDefinition[] = [
     {
       path: '/',
       method: 'GET',
-      handler: listProvidersHandler
+      handler: listProvidersHandler,
     },
     {
       path: '/:providerId',
       method: 'GET',
-      handler: getProviderHandler
+      handler: getProviderHandler,
     },
     {
       path: '/',
       method: 'POST',
-      handler: addProviderHandler
+      handler: addProviderHandler,
     },
     {
       path: '/:providerId',
       method: 'DELETE',
-      handler: removeProviderHandler
+      handler: removeProviderHandler,
     },
     {
       path: '/:providerId/oauth',
       method: 'POST',
-      handler: initiateOAuthHandler
+      handler: initiateOAuthHandler,
     },
     {
       path: '/oauth/complete',
       method: 'POST',
-      handler: completeOAuthHandler
+      handler: completeOAuthHandler,
     },
     {
       path: '/oauth/callback',
       method: 'GET',
-      handler: oauthCallbackHandler
+      handler: oauthCallbackHandler,
     },
     {
       path: '/:providerId/status',
       method: 'GET',
-      handler: getProviderStatusHandler
+      handler: getProviderStatusHandler,
     },
     {
       path: '/status/summary',
       method: 'GET',
-      handler: getProvidersSummaryHandler
+      handler: getProvidersSummaryHandler,
     },
     {
       path: '/tools',
       method: 'GET',
-      handler: getProviderToolsHandler
+      handler: getProviderToolsHandler,
     },
     {
       path: '/:providerId/reconnect',
       method: 'POST',
-      handler: reconnectProviderHandler
-    }
+      handler: reconnectProviderHandler,
+    },
   ];
 
   baseRouter.registerRoutes(routes);

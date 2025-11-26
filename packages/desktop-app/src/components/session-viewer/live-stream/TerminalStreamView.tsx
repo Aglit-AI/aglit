@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -75,7 +75,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   streamId,
 }: TerminalStreamViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const terminalRef = useRef<Terminal | null>(null);
+  const [terminal, setTerminal] = useState<Terminal | null>(null);
+  const terminalRef = useRef<Terminal | null>(null); // Keep ref for non-render usage
   const fitAddonRef = useRef<FitAddon | null>(null);
   const previousContentRef = useRef<string>('');
   const writeQueueRef = useRef<string[]>([]);
@@ -102,7 +103,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   }, [resolvedStreamId, autoScroll]);
 
   useEffect(() => {
-    const terminal = terminalRef.current;
     if (!terminal) {
       return;
     }
@@ -117,7 +117,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     try {
       // To prevent intermittent timeout errors, we process data synchronously.
       if (memoizedContent.length < oldContent.length || !memoizedContent.startsWith(oldContent)) {
-        terminal.write('\x1bc'); // Full reset
+        terminal.reset(); // Full reset
         terminal.write(memoizedContent);
       } else {
         const diff = memoizedContent.slice(oldContent.length);
@@ -135,7 +135,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       setTimeout(() => {
         try {
           // Retry with full reset to ensure clean state
-          terminal.write('\x1bc');
+          terminal.reset();
           terminal.write(memoizedContent);
           previousContentRef.current = memoizedContent;
         } catch (retryError) {
@@ -177,7 +177,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         }
       }
     }, 0);
-  }, [memoizedContent, resolvedStreamId]);
+  }, [memoizedContent, resolvedStreamId, terminal]);
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
@@ -264,6 +264,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
 
     terminalRef.current = terminal;
+    setTerminal(terminal);
     fitAddonRef.current = fitAddon;
 
     // Call fit again after a brief delay to ensure proper sizing

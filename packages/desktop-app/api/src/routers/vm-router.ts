@@ -1,4 +1,3 @@
-import { Router } from 'express';
 import { container } from 'tsyringe';
 import { VMService } from '../services/vm-service.js';
 import { VMProfileService } from '../services/vm-profile-service.js';
@@ -842,7 +841,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
     {
       path: '/bundled-app/check',
       method: 'GET',
-      handler: async (req, res) => {
+      handler: async (_req, res) => {
         try {
           const bundledApp = await vmService.findLatestBundledApp();
           res.json({
@@ -966,7 +965,7 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
     {
       path: '/',
       method: 'GET',
-      handler: async (req, res) => {
+      handler: async (_req, res) => {
         try {
           const profiles = await vmProfileService.listProfiles();
           res.json({ success: true, data: profiles });
@@ -1047,7 +1046,7 @@ export function createVMProfileRouter(deps?: VMRouterDependencies, config?: Base
     {
       path: '/templates',
       method: 'GET',
-      handler: async (req, res) => {
+      handler: async (_req, res) => {
         try {
           const templates = await vmProfileService.getDefaultProfiles();
           res.json({ success: true, data: templates });
@@ -1111,7 +1110,7 @@ export function createVMInstallationRouter(config?: BaseRouterConfig) {
     {
       path: '/status',
       method: 'GET',
-      handler: async (req, res) => {
+      handler: async (_req, res) => {
         try {
           const status = await VirtualBoxInstaller.checkInstallationStatus();
           res.json({ success: true, data: status });
@@ -1123,7 +1122,7 @@ export function createVMInstallationRouter(config?: BaseRouterConfig) {
     {
       path: '/install',
       method: 'POST',
-      handler: async (req, res) => {
+      handler: async (_req, res) => {
         try {
           // Check if already installed
           const status = await VirtualBoxInstaller.checkInstallationStatus();

@@ -102,7 +102,7 @@ const logTerminalEventSummary = (sessionId: string, eventCount: number, event: a
  * SessionEvent represents any event from a running session
  * (messages, tool executions, stream events, etc.)
  */
-export type SessionEvent = Record<string, unknown>;
+type SessionEvent = Record<string, unknown>;
 
 /**
  * SessionEventsStore holds all events for a specific session

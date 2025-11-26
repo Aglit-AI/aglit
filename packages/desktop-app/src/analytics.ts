@@ -169,5 +169,5 @@ class AnalyticsService {
 }
 
 // Export singleton instance
-export const analyticsService = new AnalyticsService();
+const analyticsService = new AnalyticsService();
 export default analyticsService;

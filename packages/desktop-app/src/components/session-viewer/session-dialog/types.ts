@@ -14,7 +14,7 @@ export type StreamPreferences = {
   terminal: boolean;
 };
 
-export type SessionDialogApiConfig = {
+type SessionDialogApiConfig = {
   /**
    * Build the REST path for creating a new session.
    * Return a truthy string to override the default `/agents/:agentId/sessions/init` endpoint.

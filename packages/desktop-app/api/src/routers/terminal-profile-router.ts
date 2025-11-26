@@ -1,14 +1,9 @@
 import { Request, Response } from 'express';
-import { container } from 'tsyringe';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import {
-  TerminalProfileService,
-  TerminalSecuritySettings,
-} from '../services/profile/terminal-profile-service';
+import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { ContainerRuntime } from '../services/core/container-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { FileStorageManager } from '../services/core/file-storage-manager';
 import { StreamSnapshotService } from '../services/live-stream/stream-snapshot-service';
 
 export interface TerminalProfileRouterDependencies {
@@ -27,7 +22,7 @@ export function createTerminalProfileRouter(
   });
 
   // List all terminal profiles
-  const listProfilesHandler = async (req: Request, res: Response) => {
+  const listProfilesHandler = async (_req: Request, res: Response) => {
     try {
       const profiles = await deps.terminalProfileService.listProfiles();
       res.json({ profiles });
@@ -460,7 +455,6 @@ export function createTerminalProfileRouter(
       try {
         // Determine security mode based on execution mode
         const isContainerMode = selectedExecutionMode === 'container';
-        const securityModeLabel = isContainerMode ? 'Container' : 'Unrestricted';
         const runtimeLabel = session.containerSession?.runtime || selectedRuntime;
 
         // If there's a launch command, execute it through the terminal service

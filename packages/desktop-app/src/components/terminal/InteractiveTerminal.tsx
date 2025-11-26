@@ -114,10 +114,8 @@ export function InteractiveTerminal({
     sessionId,
     streamId,
     terminalSessionId: terminalId,
-    title,
     metadata: resolvedMetadata ?? undefined,
     enabled: !isStandalone && Boolean(session),
-    skipStoreUpdate: inline,
     agentId: session?.agentId ?? explicitAgentId ?? undefined,
   });
 

@@ -50,7 +50,6 @@ export class PdfConversionService {
 
     // Check if output already exists (cached)
     if (fs.existsSync(outputPath)) {
-      const stats = fs.statSync(outputPath);
       return {
         pageNumber,
         imagePath: outputPath,

@@ -13,11 +13,9 @@ export interface RemoteAccessMcpRouterConfig {
 
 class MCPRouterManager {
   private mcpRouters = new Map<string, Router>();
-  private remoteAccessService?: RemoteAccessService;
 
   constructor() {
     try {
-      this.remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
     } catch {
       // Remote access not initialized - acceptable in limited environments
     }

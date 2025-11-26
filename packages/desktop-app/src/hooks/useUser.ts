@@ -31,7 +31,7 @@ const normalizeToolObject = (tool: any): MCPTool => {
 // User Tools Hook
 // ============================================================================
 
-export function useGetUserTools() {
+function useGetUserTools() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -303,35 +303,35 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
 // ============================================================================
 
 // Helper functions - all tabs are accessible but content differs by tier
-export const canAccessPersonalAgents = (subscription: UserSubscriptionData): boolean => {
+const canAccessPersonalAgents = (subscription: UserSubscriptionData): boolean => {
   return true; // All users can access personal agents tab (shows upgrade content for free users)
 };
 
-export const canAccessTeamAgents = (subscription: UserSubscriptionData): boolean => {
+const canAccessTeamAgents = (subscription: UserSubscriptionData): boolean => {
   return true; // All users can access team agents tab (shows upgrade content for non-business users)
 };
 
-export const canAccessOrgAgents = (subscription: UserSubscriptionData): boolean => {
+const canAccessOrgAgents = (subscription: UserSubscriptionData): boolean => {
   return true; // All users can access org agents tab (shows upgrade content for non-enterprise users)
 };
 
 // Check if user has full access (not just promotional access)
-export const hasFullPersonalAccess = (subscription: UserSubscriptionData): boolean => {
+const hasFullPersonalAccess = (subscription: UserSubscriptionData): boolean => {
   const tier = planToTier(subscription.plan);
   return tier === 'pro' || tier === 'business' || tier === 'enterprise';
 };
 
-export const hasFullTeamAccess = (subscription: UserSubscriptionData): boolean => {
+const hasFullTeamAccess = (subscription: UserSubscriptionData): boolean => {
   const tier = planToTier(subscription.plan);
   return tier === 'business' || tier === 'enterprise';
 };
 
-export const hasFullOrgAccess = (subscription: UserSubscriptionData): boolean => {
+const hasFullOrgAccess = (subscription: UserSubscriptionData): boolean => {
   const tier = planToTier(subscription.plan);
   return tier === 'enterprise';
 };
 
-export const getUpgradeMessage = (
+const getUpgradeMessage = (
   currentTier: UserTier,
   targetFeature: 'personal' | 'team' | 'organization'
 ): string => {
@@ -345,8 +345,6 @@ export const getUpgradeMessage = (
 };
 
 // Export helper functions for working with Plan enum
-export { planToUserTier, userTierToPlan };
-
 // ============================================================================
 // Subscription Sync Hook
 // ============================================================================

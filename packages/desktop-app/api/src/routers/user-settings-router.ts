@@ -5,7 +5,7 @@
  */
 
 import { Provider } from '@aglit-ai/types';
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { container } from 'tsyringe';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';

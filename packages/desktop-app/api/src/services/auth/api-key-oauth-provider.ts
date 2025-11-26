@@ -570,7 +570,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
    * Returns the code challenge for authorization code validation
    */
   async challengeForAuthorizationCode(
-    client: OAuthClientInformationFull,
+    _client: OAuthClientInformationFull,
     authorizationCode: string
   ): Promise<string> {
     const authData = this.authCodes.get(authorizationCode);
@@ -760,7 +760,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
     client: OAuthClientInformationFull,
     refreshToken: string,
     scopes?: string[],
-    resource?: URL
+    _resource?: URL
   ): Promise<OAuthTokens> {
     const tokenData = this.refreshTokens.get(refreshToken);
     if (!tokenData) {

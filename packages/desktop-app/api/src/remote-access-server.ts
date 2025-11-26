@@ -30,7 +30,6 @@ import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
-import { TerminalService } from './services/core/terminal-service.js';
 import { SessionsService } from './services/sessions-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
@@ -144,7 +143,7 @@ export interface RemoteAccessServerConfig {
 /**
  * Create and configure the remote access Express server
  */
-export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) {
+export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {}) {
   const app = express();
 
   // Basic middleware
@@ -179,7 +178,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // Get services from DI container
   const remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-  const terminalService = container.resolve<TerminalService>(TerminalService);
   const agentManagementSvc = container.resolve<AgentManagementService>('AgentManagementService');
 
   const getRemoteUserEmail = (req: any): string | null => {
@@ -288,7 +286,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
     let apiKey = req.headers['x-api-key'] as string | undefined;
     let sessionIdFromCookie: string | null = null;
-    const remoteUserEmail = getRemoteUserEmail(req);
 
     if (!apiKey) {
       const cookieSessionId = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
@@ -365,14 +362,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   };
 
-  const respondRemoteChatUnavailable = (res: Response) => {
-    res.setHeader('Retry-After', '5');
-    res.status(503).json({
-      error: 'remote_chat_initializing',
-      message: 'Remote chat gateway is restarting. Please retry in a few seconds.',
-    });
-  };
-
   const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
     createRemoteAccessPublicChatRouters();
   const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
@@ -391,7 +380,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         : `/api/agents/${agentId}`;
 
       const originalQueryIndex = req.originalUrl.indexOf('?');
-      const querySuffix = originalQueryIndex !== -1 ? req.originalUrl.slice(originalQueryIndex) : '';
+      const querySuffix =
+        originalQueryIndex !== -1 ? req.originalUrl.slice(originalQueryIndex) : '';
       const targetUrl = `${MAIN_SERVER_URL}${targetPath}${querySuffix}`;
 
       const headers: Record<string, string> = {
@@ -1757,7 +1747,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   });
 
   // Health check endpoint
-  app.get('/health', (req, res) => {
+  app.get('/health', (_req, res) => {
     res.json({
       status: 'ok',
       server: 'remote-access',
@@ -1768,7 +1758,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // Redirect root to public agents page
   app.get('/', (req: any, res: any) => {
     // Check if this is a subdomain request (for MCP/chat)
-    const host = req.get('host') || '';
     const subdomain = req.resolvedAgent?.agentId;
 
     // If subdomain exists, this is for MCP/chat, let it fall through
@@ -1787,7 +1776,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // Public pages - proxy to Vite dev server in dev mode, serve static in production
   if (isDev) {
     // In development, proxy to Vite dev server for HMR
-    app.get('/public-agents', async (req, res) => {
+    app.get('/public-agents', async (_req, res) => {
       try {
         const viteUrl = `http://localhost:${VITE_DEV_PORT}/public-agents`;
         console.log(`🔄 [RemoteAccess] Proxying to Vite dev server: ${viteUrl}`);
@@ -1805,7 +1794,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       }
     });
 
-    app.get('/public-chats', async (req, res) => {
+    app.get('/public-chats', async (_req, res) => {
       try {
         const viteUrl = `http://localhost:${VITE_DEV_PORT}/public-chats`;
         console.log(`🔄 [RemoteAccess] Proxying to Vite dev server: ${viteUrl}`);
@@ -1824,7 +1813,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     });
   } else {
     // In production, serve from dist
-    app.get('/public-agents', (req, res) => {
+    app.get('/public-agents', (_req, res) => {
       const indexPath = path.join(distDir, 'index.html');
       if (fs.existsSync(indexPath)) {
         res.sendFile(indexPath);
@@ -1833,7 +1822,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       }
     });
 
-    app.get('/public-chats', (req, res) => {
+    app.get('/public-chats', (_req, res) => {
       const indexPath = path.join(distDir, 'index.html');
       if (fs.existsSync(indexPath)) {
         res.sendFile(indexPath);

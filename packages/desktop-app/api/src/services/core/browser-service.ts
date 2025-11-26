@@ -1,7 +1,5 @@
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { exec, execFile } from 'child_process';
 import { randomUUID } from 'crypto';
-import { screen } from 'electron';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
@@ -16,7 +14,6 @@ import type {
   Page,
   Video,
 } from 'playwright';
-import sharp from 'sharp';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import { PathManager } from '../../utils/path-manager';
@@ -26,7 +23,6 @@ import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { sanitizeStreamId } from '../live-stream/stream-snapshot-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
 import { deriveBrowserStreamId } from '../provider/utils/tool-event-service';
-import { DesktopService } from './desktop-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 
@@ -398,7 +394,6 @@ export class BrowserService {
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject('DesktopService') private desktopService: DesktopService,
     @inject(LiveStreamControllerService)
     private readonly liveStreamControllerService: LiveStreamControllerService
   ) {
@@ -959,17 +954,6 @@ export class BrowserService {
     return this.getPlaywrightModule();
   }
 
-  /**
-   * Get the Playwright browsers path (bundled or fallback to cache)
-   */
-  /**
-   * Ensure Playwright browsers are installed
-   * This checks bundled browsers first, then falls back to user cache
-   */
-  private async ensurePlaywrightBrowsersInstalled(): Promise<void> {
-    return;
-  }
-
   private findChromeExecutable(): string | null {
     const platform = process.platform;
     if (platform === 'darwin') {
@@ -1471,16 +1455,6 @@ export class BrowserService {
     }
   }
 
-  private registerExistingDebuggingPort(internalSessionId: string, port: number): void {
-    if (!BrowserService.activeDebuggingPorts.has(port)) {
-      BrowserService.activeDebuggingPorts.add(port);
-    }
-    this.sessionPorts.set(internalSessionId, port);
-    if (BrowserService.nextAvailablePort <= port) {
-      BrowserService.nextAvailablePort = port + 1;
-    }
-  }
-
   /**
    * Get session folder path using StorageManager
    */
@@ -1631,8 +1605,7 @@ export class BrowserService {
       allowedOrigins: optionsAllowedOrigins,
       electronMainPath,
       startInFocus = false,
-      forkProfile: forkProfileOption,
-      displayNumber, // Which display/screen to open the window on
+      forkProfile: forkProfileOption, // Which display/screen to open the window on
     } = options;
 
     let forkProfile = typeof forkProfileOption === 'boolean' ? forkProfileOption : undefined;
@@ -1980,137 +1953,6 @@ export class BrowserService {
   }
 
   /**
-   * Create a new macOS Space and return its index
-   */
-  private async createNewSpace(): Promise<number | null> {
-    if (process.platform !== 'darwin') {
-      return null;
-    }
-
-    try {
-      // Use Mission Control to create a new Space
-      await execFileAsync('osascript', [
-        '-e',
-        'tell application "System Events" to tell process "Dock"',
-        '-e',
-        'set frontmost to true',
-        '-e',
-        'keystroke "F3" using {control down}',
-        '-e',
-        'delay 0.5',
-        '-e',
-        'click button 1 of group 1 of group 1', // Click "Add Desktop" button
-        '-e',
-        'delay 0.5',
-        '-e',
-        'keystroke "F3" using {control down}', // Exit Mission Control
-        '-e',
-        'end tell',
-      ]);
-
-      console.log('✅ [BrowserService] Created new macOS Space');
-
-      // Get the count of Spaces to determine the new Space number
-      const { stdout } = await execFileAsync('osascript', [
-        '-e',
-        'tell application "System Events" to tell process "Dock"',
-        '-e',
-        'return count of list 1 of group 1 of group 1',
-        '-e',
-        'end tell',
-      ]);
-
-      const spaceCount = parseInt(stdout.trim(), 10);
-      return isNaN(spaceCount) ? null : spaceCount;
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to create new Space: ${error}`);
-      return null;
-    }
-  }
-
-  /**
-   * Get window position arguments for a specific display
-   */
-  private getDisplayWindowPosition(displayNumber?: number): string[] {
-    if (displayNumber === undefined || displayNumber === 0) {
-      // Use primary display with maximized window
-      return ['--start-maximized'];
-    }
-
-    try {
-      const displays = screen.getAllDisplays();
-
-      if (displayNumber >= displays.length) {
-        console.warn(
-          `⚠️ [BrowserService] Display ${displayNumber} not found, using primary display`
-        );
-        return ['--start-maximized'];
-      }
-
-      const targetDisplay = displays[displayNumber];
-      const { x, y, width, height } = targetDisplay.bounds;
-
-      // Position window on the target display
-      return [`--window-position=${x},${y}`, `--window-size=${width},${height}`];
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to get display bounds: ${error}`);
-      return ['--start-maximized'];
-    }
-  }
-
-  /**
-   * Move Chrome window to a specific macOS Space
-   */
-  private async moveWindowToSpace(spaceNumber: number): Promise<void> {
-    if (process.platform !== 'darwin') {
-      return;
-    }
-
-    try {
-      // Wait a moment for the window to appear
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      // Use Accessibility API to move the window
-      await execFileAsync('osascript', [
-        '-e',
-        'tell application "System Events"',
-        '-e',
-        `set theWindows to windows of application process "Google Chrome"`,
-        '-e',
-        'if (count of theWindows) > 0 then',
-        '-e',
-        'set theWindow to item 1 of theWindows',
-        '-e',
-        `set value of attribute "AXFullScreen" of theWindow to false`,
-        '-e',
-        'end if',
-        '-e',
-        'end tell',
-        '-e',
-        'tell application "System Events" to tell process "Dock"',
-        '-e',
-        'keystroke "F3" using {control down}',
-        '-e',
-        'delay 0.5',
-        '-e',
-        'end tell',
-        '-e',
-        `delay 0.2`,
-        '-e',
-        'tell application "System Events"',
-        '-e',
-        'keystroke "F3" using {control down}',
-        '-e',
-        'end tell',
-      ]);
-
-      console.log(`✅ [BrowserService] Moved window to Space ${spaceNumber}`);
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to move window to Space: ${error}`);
-    }
-  }
-
-  /**
    * Determine which application currently has focus (macOS only)
    */
   private async getFrontmostProcessName(): Promise<string | null> {
@@ -2130,85 +1972,6 @@ export class BrowserService {
       console.warn(`⚠️ [BrowserService] Unable to determine frontmost process: ${error}`);
       return null;
     }
-  }
-
-  /**
-   * Launch Chrome in the background on macOS and attach via CDP
-   */
-  private async launchMacBackgroundChrome(params: {
-    chromePath: string;
-    sessionProfilePath: string;
-    debuggingPort: number;
-    timeoutMs: number;
-    commonArgs: string[];
-    previousFrontmostProcess: string | null;
-    chromiumLauncher: (typeof import('playwright'))['chromium'];
-    displayNumber?: number;
-  }): Promise<{ browser: Browser; context: BrowserContext; page: Page }> {
-    const {
-      chromePath,
-      sessionProfilePath,
-      debuggingPort,
-      timeoutMs,
-      commonArgs,
-      previousFrontmostProcess,
-      chromiumLauncher,
-      displayNumber,
-    } = params;
-
-    if (process.platform !== 'darwin') {
-      throw new Error('launchMacBackgroundChrome can only be used on macOS');
-    }
-
-    const chromeAppPath = path.dirname(path.dirname(path.dirname(chromePath)));
-    const displayArgs = this.getDisplayWindowPosition(displayNumber);
-
-    if (displayNumber !== undefined && displayNumber > 0) {
-      console.log(`🖥️ [BrowserService] Opening browser on display ${displayNumber}`);
-    }
-
-    const chromeArgs = [
-      `--remote-debugging-port=${debuggingPort}`,
-      `--user-data-dir=${sessionProfilePath}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      ...displayArgs, // Use display-specific positioning
-      ...commonArgs,
-    ];
-
-    try {
-      // Use -n flag to create a new Chrome instance for this session
-      // Each session gets its own isolated Chrome process with unique profile and debugging port
-      await execFileAsync('open', ['-g', '-j', '-n', '-a', chromeAppPath, '--args', ...chromeArgs]);
-      console.log(`🌙 [BrowserService] Launched Chrome via open -g on port ${debuggingPort}`);
-    } catch (error) {
-      console.error(`❌ [BrowserService] Failed to launch Chrome in background: ${error}`);
-      throw error;
-    }
-
-    // Focus restoration removed - let user manage window focus manually
-
-    const waitTimeout = Math.max(timeoutMs, 45000);
-    const wsEndpoint = await this.waitForChromeReady(debuggingPort, waitTimeout);
-    const browser = await chromiumLauncher.connectOverCDP(wsEndpoint);
-
-    let context = browser.contexts()[0];
-    if (!context) {
-      context = await browser.newContext();
-    }
-
-    let page = context.pages()[0];
-    if (!page) {
-      page = await context.newPage();
-    }
-
-    // Viewport size automatically matches window size when viewport: null is set
-
-    context.setDefaultTimeout(timeoutMs);
-    context.setDefaultNavigationTimeout(timeoutMs);
-    page.setDefaultTimeout(timeoutMs);
-
-    return { browser, context, page };
   }
 
   private async launchElectronSession(params: {
@@ -3245,7 +3008,6 @@ app.on('window-all-closed', () => {
 
       // List what we extracted to debug
       try {
-        const extractedFiles = await fs.promises.readdir(tempExtractDir);
       } catch (error) {
         console.warn(`⚠️ [BrowserService] Could not list extracted files:`, error);
       }
@@ -3270,7 +3032,6 @@ app.on('window-all-closed', () => {
   ): Promise<void> {
     try {
       // First, let's see what files we have in the extracted directory
-      const allFiles = await fs.promises.readdir(sourceDir);
 
       // Look for trace.json or other common Playwright trace files
       const traceJsonPath = path.join(sourceDir, 'trace.json');

@@ -6,7 +6,7 @@
 import { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 
-export interface AuthSession {
+interface AuthSession {
   sessionId: string;
   userId: string;
   email: string;
@@ -22,7 +22,7 @@ interface SessionTokenRecord {
   expiresAt?: string;
 }
 
-export interface GoogleUserInfo {
+interface GoogleUserInfo {
   id: string;
   email: string;
   verified_email: boolean;

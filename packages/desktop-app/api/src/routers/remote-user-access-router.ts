@@ -28,9 +28,8 @@ import {
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
-import { getAppBaseUrl, getRemoteInfraConfig } from '../config/remote-config';
+import { getRemoteInfraConfig } from '../config/remote-config';
 
-const APP_BASE_URL = getAppBaseUrl();
 const USER_CHAT_ENABLED = getRemoteInfraConfig().features.userChatEnabled;
 
 /**
@@ -51,13 +50,7 @@ export function createRemoteUserAccessRouter(
   deps: RemoteUserAccessRouterDependencies,
   config?: BaseRouterConfig
 ) {
-  const {
-    agentManagementService,
-    sessionsService,
-    userService,
-    storageManager,
-    remoteAccessService,
-  } = deps;
+  const { agentManagementService, sessionsService, userService, storageManager } = deps;
 
   const baseRouter = new BaseRouter({
     ...config,

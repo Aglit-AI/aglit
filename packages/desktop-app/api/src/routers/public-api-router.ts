@@ -20,17 +20,12 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
-import { strictPlanGate } from '../middleware/plan-gate-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
-import { getAppBaseUrl } from '../config/remote-config';
-import { ROOT_AGENT_ID } from '../services/agent/system/root-agent';
-
-const APP_BASE_URL = getAppBaseUrl();
 
 /**
  * Dependencies for public API router
@@ -50,13 +45,7 @@ export function createPublicApiRouter(
   deps: PublicApiRouterDependencies,
   config?: BaseRouterConfig
 ) {
-  const {
-    agentManagementService,
-    sessionsService,
-    userService,
-    storageManager,
-    remoteAccessService,
-  } = deps;
+  const { agentManagementService, sessionsService, storageManager, remoteAccessService } = deps;
 
   const baseRouter = new BaseRouter({
     ...config,
@@ -70,7 +59,6 @@ export function createPublicApiRouter(
 
   // Create middleware chain: rate limit → auth → plan gate → CSRF
   const authMiddleware = oauthAuth(storageManager, false);
-  const planGateMiddleware = strictPlanGate(userService);
   const rateLimitMiddleware = standardRateLimit;
 
   // Helper function to get current authenticated user email from Google OAuth
@@ -132,36 +120,36 @@ export function createPublicApiRouter(
         const mappingsByAgentId = new Map(allMappings.map(m => [m.agentId, m]));
 
         enhancedAgents = agents.map(agent => {
-            const agentRecord = agent as any;
-            const remoteMapping = mappingsByAgentId.get(agent.id);
-            const agentRemotePublicChatUrl =
-              typeof agentRecord.remotePublicChatUrl === 'string'
-                ? agentRecord.remotePublicChatUrl
-                : null;
-            const agentRemotePublicChatDomain =
-              typeof agentRecord.remotePublicChatDomain === 'string'
-                ? agentRecord.remotePublicChatDomain
-                : undefined;
-            const remotePublicChatEnabled =
-              agentRecord.remotePublicChatEnabled === true ||
-              (remoteMapping?.publicChatEnabled ?? false) ||
-              Boolean(remoteMapping?.publicChatUrl) ||
-              Boolean(agentRemotePublicChatUrl);
-            const remotePublicChatUrl =
-              remoteMapping?.publicChatUrl ?? agentRemotePublicChatUrl ?? null;
-            const remoteAccessEnabled =
-              remoteMapping?.enabled === true ||
-              remotePublicChatEnabled ||
-              Boolean(remoteMapping?.domain);
+          const agentRecord = agent as any;
+          const remoteMapping = mappingsByAgentId.get(agent.id);
+          const agentRemotePublicChatUrl =
+            typeof agentRecord.remotePublicChatUrl === 'string'
+              ? agentRecord.remotePublicChatUrl
+              : null;
+          const agentRemotePublicChatDomain =
+            typeof agentRecord.remotePublicChatDomain === 'string'
+              ? agentRecord.remotePublicChatDomain
+              : undefined;
+          const remotePublicChatEnabled =
+            agentRecord.remotePublicChatEnabled === true ||
+            (remoteMapping?.publicChatEnabled ?? false) ||
+            Boolean(remoteMapping?.publicChatUrl) ||
+            Boolean(agentRemotePublicChatUrl);
+          const remotePublicChatUrl =
+            remoteMapping?.publicChatUrl ?? agentRemotePublicChatUrl ?? null;
+          const remoteAccessEnabled =
+            remoteMapping?.enabled === true ||
+            remotePublicChatEnabled ||
+            Boolean(remoteMapping?.domain);
 
-            return {
-              ...agent,
-              remoteAccessEnabled,
-              remotePublicChatDomain: remoteMapping?.domain ?? agentRemotePublicChatDomain,
-              remotePublicChatUrl,
-              remotePublicChatEnabled,
-            };
-          });
+          return {
+            ...agent,
+            remoteAccessEnabled,
+            remotePublicChatDomain: remoteMapping?.domain ?? agentRemotePublicChatDomain,
+            remotePublicChatUrl,
+            remotePublicChatEnabled,
+          };
+        });
       }
 
       // Filter out sensitive data for public API

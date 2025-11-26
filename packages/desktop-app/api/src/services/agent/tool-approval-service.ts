@@ -21,7 +21,6 @@ const STORAGE_NAMESPACE = 'tool-approvals';
 @singleton()
 export class ToolApprovalService {
   private pendingApprovals = new Map<string, PendingApprovalEntry>();
-  private loaded = false;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     this.loadFromStorage();
@@ -40,14 +39,12 @@ export class ToolApprovalService {
           await this.storageManager.delete(STORAGE_NAMESPACE, key);
         }
       }
-      this.loaded = true;
       console.log('✅ [ToolApprovalService] Initialized with clean approval state');
     } catch (error) {
       console.error(
         '❌ [ToolApprovalService] Failed to clear stale approvals from storage:',
         error
       );
-      this.loaded = true; // Mark as loaded even on error to prevent blocking
     }
   }
 

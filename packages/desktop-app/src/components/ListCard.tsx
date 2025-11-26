@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 
-export interface ListCardProps {
+interface ListCardProps {
   id: string;
   title: string;
   description?: string;

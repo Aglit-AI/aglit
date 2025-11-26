@@ -1,22 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import api from '../../../hooks/api';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import { buildSessionAssetUrl } from '../../../utils/sessionAssetUtils';
-import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
+import { getApiUrl } from '../../../config/api';
 
+/** Internal status for SSE connection state */
+type InternalStreamStatus = 'connecting' | 'live' | 'replay' | 'ended' | 'error';
+
+/** External status for API compatibility */
 type TerminalStreamStatus = 'running' | 'ended' | 'error';
 
-export interface UseTerminalStreamParams {
+interface UseTerminalStreamParams {
   sessionId: string;
   streamId: string;
-  title?: string | null;
   terminalSessionId?: string | null;
   metadata?: Record<string, unknown> | null;
-  initialContent?: string;
   enabled?: boolean;
   agentId?: string | null;
-  skipStoreUpdate?: boolean;
 }
 
 interface UseTerminalStreamResult {
@@ -35,34 +34,6 @@ type PendingUserInputBuffer = {
   buffer: string;
   timerId: number | null;
 };
-
-const historyDecoder: TextDecoder | null =
-  typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
-
-const decodeBase64TerminalHistory = (value: string): string | null => {
-  if (typeof value !== 'string' || value.length === 0) {
-    return null;
-  }
-  try {
-    if (typeof window !== 'undefined' && typeof window.atob === 'function' && historyDecoder) {
-      const binary = window.atob(value);
-      const bytes = new Uint8Array(binary.length);
-      for (let index = 0; index < binary.length; index += 1) {
-        bytes[index] = binary.charCodeAt(index);
-      }
-      return historyDecoder.decode(bytes);
-    }
-    const globalBuffer = typeof globalThis !== 'undefined' ? (globalThis as any).Buffer : undefined;
-    if (globalBuffer && typeof globalBuffer.from === 'function') {
-      return globalBuffer.from(value, 'base64').toString('utf8');
-    }
-  } catch (error) {
-    console.warn('[TerminalStream] Failed to decode base64 terminal history chunk:', error);
-  }
-  return null;
-};
-
-export const __decodeBase64TerminalHistoryForTests = decodeBase64TerminalHistory;
 
 const getGlobalAgentId = (): string | null => {
   if (typeof window === 'undefined') {
@@ -173,78 +144,32 @@ const buildUserInputMessage = (
   };
 };
 
+/**
+ * Simplified terminal stream hook that connects directly to PTY via SSE.
+ *
+ * Single source of truth:
+ * - If PTY is alive: streams live output
+ * - If PTY is dead: replays persisted history
+ *
+ * No store accumulation, no deduplication heuristics, no race conditions.
+ */
 export function useTerminalStream({
   sessionId,
   streamId,
-  title: _title,
   terminalSessionId,
   metadata,
-  initialContent,
   enabled = true,
   agentId,
-  skipStoreUpdate = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   const apiClient = api;
 
-  const liveStreamEntry = useSessionStreamingStore(
-    useCallback(
-      state => {
-        if (!sessionId) {
-          return null;
-        }
-        const sessionStreams = state.liveStreams?.[sessionId];
-        if (!sessionStreams) {
-          return null;
-        }
-        return sessionStreams?.[streamId] ?? null;
-      },
-      [sessionId, streamId]
-    )
-  );
-
-  const chunkSnapshot = useSessionStreamingStore(
-    useCallback(
-      state => {
-        if (!sessionId) {
-          return null;
-        }
-        const sessionChunks = state.terminalChunks[sessionId];
-        if (!sessionChunks) {
-          return null;
-        }
-        return sessionChunks[streamId] ?? null;
-      },
-      [sessionId, streamId]
-    )
-  );
-
+  // Resolve terminal ID from various sources
   const metadataRecord = useMemo(() => {
     if (metadata && typeof metadata === 'object') {
       return metadata;
     }
-    const media = liveStreamEntry?.media;
-    if (media && typeof media === 'object' && 'metadata' in media && media.metadata) {
-      return media.metadata as Record<string, unknown>;
-    }
     return null;
-  }, [metadata, liveStreamEntry]);
-
-  const activeSessionAgentId = useSessionStreamingStore(
-    useCallback(
-      state => {
-        if (!sessionId) {
-          return null;
-        }
-        const activeSession = state.activeSessions?.[sessionId];
-        const agentIdValue = activeSession?.agentId;
-        if (typeof agentIdValue === 'string' && agentIdValue.trim().length > 0) {
-          return agentIdValue.trim();
-        }
-        return null;
-      },
-      [sessionId]
-    )
-  );
+  }, [metadata]);
 
   const resolvedTerminalSessionId = useMemo(
     () =>
@@ -259,9 +184,8 @@ export function useTerminalStream({
 
   const globalAgentId = useMemo(() => getGlobalAgentId(), []);
   const resolvedAgentId = useMemo(
-    () =>
-      extractAgentId(metadataRecord) ?? agentId ?? activeSessionAgentId ?? globalAgentId ?? null,
-    [metadataRecord, agentId, activeSessionAgentId, globalAgentId]
+    () => extractAgentId(metadataRecord) ?? agentId ?? globalAgentId ?? null,
+    [metadataRecord, agentId, globalAgentId]
   );
 
   const privacyMode: 'standard' | 'private' = useMemo(() => {
@@ -276,298 +200,94 @@ export function useTerminalStream({
     return 'standard';
   }, [metadataRecord]);
 
-  const commandHistorySequenceRef = useRef<number | undefined>(undefined);
+  // State - initialized empty, SSE stream is the only source of truth
+  const [content, setContent] = useState<string>('');
+  const [status, setStatus] = useState<InternalStreamStatus>('connecting');
+  const [lastChunk, setLastChunk] = useState<string | null>(null);
+  const [lastChunkRevision, setLastChunkRevision] = useState(0);
 
-  const backlogAssetPath = useMemo(() => {
-    if (metadataRecord && typeof metadataRecord === 'object') {
-      const direct = (metadataRecord as Record<string, unknown>).terminalBacklogPath;
-      if (typeof direct === 'string' && direct.trim().length > 0) {
-        return direct.trim();
-      }
+  // Refs for SSE connection management
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const contentRef = useRef<string>('');
+  const isFirstMessageRef = useRef<boolean>(true);
+
+  // Connect to terminal SSE stream
+  useEffect(() => {
+    if (!enabled || !resolvedTerminalSessionId) {
+      return;
     }
-    if (liveStreamEntry?.media && typeof liveStreamEntry.media === 'object') {
-      const mediaMetadata = (liveStreamEntry.media as { metadata?: Record<string, unknown> })
-        .metadata;
-      if (mediaMetadata && typeof mediaMetadata.terminalBacklogPath === 'string') {
-        const pathValue = mediaMetadata.terminalBacklogPath.trim();
-        if (pathValue.length > 0) {
-          return pathValue;
+
+    // Reset state for new connection
+    isFirstMessageRef.current = true;
+    setStatus('connecting');
+
+    // Build SSE URL
+    const baseUrl = getApiUrl(
+      `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`
+    );
+    const url = sessionId ? `${baseUrl}?sessionId=${encodeURIComponent(sessionId)}` : baseUrl;
+
+    console.log('[useTerminalStream] Connecting to SSE:', url);
+
+    const eventSource = new EventSource(url, { withCredentials: true });
+    eventSourceRef.current = eventSource;
+
+    eventSource.onmessage = event => {
+      try {
+        const data = JSON.parse(event.data);
+
+        if (data.type === 'status') {
+          // Initial status message
+          setStatus(data.status === 'live' ? 'live' : 'replay');
+          console.log('[useTerminalStream] Status:', data.status);
+        } else if (data.type === 'output') {
+          // Terminal output
+          const chunk = data.content ?? '';
+          if (chunk.length > 0) {
+            if (isFirstMessageRef.current) {
+              // First output message is the full backlog - replace content
+              contentRef.current = chunk;
+              setContent(chunk);
+              isFirstMessageRef.current = false;
+            } else {
+              // Subsequent messages are incremental chunks - append
+              contentRef.current += chunk;
+              setContent(contentRef.current);
+            }
+            setLastChunk(chunk);
+            setLastChunkRevision(prev => prev + 1);
+          }
+        } else if (data.type === 'ended') {
+          // Stream ended
+          setStatus('ended');
+          console.log('[useTerminalStream] Stream ended:', data.reason);
         }
+      } catch (error) {
+        console.warn('[useTerminalStream] Failed to parse SSE message:', error);
       }
-    }
-    return null;
-  }, [metadataRecord, liveStreamEntry]);
+    };
 
-  const shouldPrefetchBacklogAsset = Boolean(backlogAssetPath);
+    eventSource.onerror = error => {
+      console.warn('[useTerminalStream] SSE error:', error);
+      setStatus('error');
+      eventSource.close();
+    };
 
-  const backlogSequenceHint = useMemo(() => {
-    const candidates: Array<number | undefined> = [];
-    if (metadataRecord && typeof metadataRecord.terminalSequence === 'number') {
-      candidates.push(metadataRecord.terminalSequence as number);
-    }
-    if (liveStreamEntry?.media && typeof liveStreamEntry.media === 'object') {
-      const mediaMetadata = (liveStreamEntry.media as { metadata?: Record<string, unknown> })
-        .metadata;
-      if (mediaMetadata && typeof mediaMetadata.terminalSequence === 'number') {
-        candidates.push(mediaMetadata.terminalSequence as number);
-      }
-    }
-    const fallbackSequence = commandHistorySequenceRef.current;
-    if (typeof fallbackSequence === 'number') {
-      candidates.push(fallbackSequence);
-    }
-    const numericCandidates = candidates.filter(
-      value => typeof value === 'number' && Number.isFinite(value)
-    ) as number[];
-    return numericCandidates.length > 0 ? Math.max(...numericCandidates) : undefined;
-  }, [metadataRecord, liveStreamEntry]);
+    return () => {
+      console.log('[useTerminalStream] Closing SSE connection');
+      eventSource.close();
+      eventSourceRef.current = null;
+    };
+  }, [enabled, resolvedTerminalSessionId, sessionId]);
 
-  // On mount, prefer store content over initialContent if available
-  // This ensures fullscreen mode and page switches show existing terminal content immediately
-  const storeContent = useMemo(() => {
-    if (liveStreamEntry?.media?.kind === 'text' && typeof liveStreamEntry.media.text === 'string') {
-      return liveStreamEntry.media.text;
-    }
-    return null;
-  }, [liveStreamEntry]);
-
-  const initialSeed = storeContent ?? initialContent ?? '';
-  // Determine if we have content at mount time (from store or prop)
-  const hasInitialContent = initialSeed.length > 0;
-
-  const [content, setContent] = useState<string>(() => {
-    // Lazy initializer to prefer store content on mount
-    if (storeContent && storeContent.length > 0) {
-      return storeContent;
-    }
-    return initialContent ?? '';
-  });
-  const contentRef = useRef(content);
+  // Update content ref when content changes
   useEffect(() => {
     contentRef.current = content;
   }, [content]);
-  const [status, setStatus] = useState<TerminalStreamStatus>('running');
-  const [lastChunk, setLastChunk] = useState<string | null>(null);
-  const [lastChunkRevision, setLastChunkRevision] = useState(0);
-  const lastSequenceRef = useRef<number>(0);
-  // If we have content at mount, mark as hydrated to prevent overwriting
-  const historyHydratedRef = useRef(hasInitialContent);
-  const hasRealtimeUpdatesRef = useRef(hasInitialContent && Boolean(storeContent));
-  const latestInitialContentRef = useRef(initialSeed);
-  const lastAppliedContentRef = useRef(initialSeed);
 
-  const applyContentUpdate = useCallback((nextValue: string, options?: { force?: boolean }) => {
-    if (!options?.force && contentRef.current === nextValue) {
-      return;
-    }
-    lastAppliedContentRef.current = nextValue;
-    latestInitialContentRef.current = nextValue;
-    setContent(nextValue);
-  }, []);
-
-  useEffect(() => {
-    const nextSeed = initialContent ?? '';
-    latestInitialContentRef.current = nextSeed;
-    if (hasRealtimeUpdatesRef.current || historyHydratedRef.current) {
-      return;
-    }
-    if (lastAppliedContentRef.current === nextSeed) {
-      return;
-    }
-    lastAppliedContentRef.current = nextSeed;
-    applyContentUpdate(nextSeed, { force: true });
-  }, [initialContent, applyContentUpdate]);
-
-  const resetStreamState = useCallback(() => {
-    const seedContent = latestInitialContentRef.current;
-    hasRealtimeUpdatesRef.current = false;
-    historyHydratedRef.current = false;
-    lastSequenceRef.current = 0;
-    applyContentUpdate(seedContent, { force: true });
-    setStatus('running');
-    setLastChunk(null);
-    setLastChunkRevision(0);
-  }, [applyContentUpdate]);
-
-  // Only reset when sessionId or streamId actually changes to a different value
-  // Use refs to track previous values and avoid resetting on remount with same IDs
-  const prevSessionIdRef = useRef<string | null>(null);
-  const prevStreamIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const sessionChanged =
-      prevSessionIdRef.current !== null && prevSessionIdRef.current !== sessionId;
-    const streamChanged = prevStreamIdRef.current !== null && prevStreamIdRef.current !== streamId;
-
-    // Only reset if we're switching to a DIFFERENT session/stream, not on initial mount
-    // or remount with the same IDs (e.g., fullscreen mode, page switch)
-    if (sessionChanged || streamChanged) {
-      resetStreamState();
-    }
-
-    prevSessionIdRef.current = sessionId;
-    prevStreamIdRef.current = streamId;
-  }, [sessionId, streamId, resetStreamState]);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    if (historyHydratedRef.current || hasRealtimeUpdatesRef.current) {
-      return;
-    }
-
-    if (!backlogAssetPath) {
-      return;
-    }
-
-    let cancelled = false;
-    const fetchBacklogFromAsset = async () => {
-      try {
-        const candidate = buildSessionAssetUrl(backlogAssetPath) ?? backlogAssetPath;
-        const normalized = candidate ? ensureRemoteAgentContext(candidate) : candidate;
-        // If path already has API routing prefix or is a session-assets path, use it directly
-        // buildSessionAssetUrl returns paths like /session-assets/, /api/session-assets/,
-        // or /remote-access/user/api/session-assets/ which should not have getApiUrl() applied
-        const isCompletePath =
-          normalized.startsWith('/session-assets/') ||
-          normalized.startsWith('/api/') ||
-          normalized.startsWith('/remote-access/');
-        const assetUrl = /^https?:\/\//i.test(normalized)
-          ? normalized
-          : isCompletePath
-            ? normalized
-            : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`);
-        const response = await fetch(assetUrl, {
-          credentials: 'include',
-        });
-        if (!response.ok) {
-          throw new Error(`Asset request failed: ${response.status}`);
-        }
-        const buffer = await response.arrayBuffer();
-        const decoder = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true });
-        const text = decoder.decode(buffer);
-        if (cancelled) {
-          return;
-        }
-        historyHydratedRef.current = true;
-        hasRealtimeUpdatesRef.current = false;
-        applyContentUpdate(text, { force: true });
-        if (typeof backlogSequenceHint === 'number' && Number.isFinite(backlogSequenceHint)) {
-          lastSequenceRef.current = backlogSequenceHint;
-        }
-      } catch (error) {
-        if (!cancelled) {
-          console.warn('[TerminalStream] Failed to load backlog asset:', error);
-        }
-      }
-    };
-
-    void fetchBacklogFromAsset();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled, backlogAssetPath, backlogSequenceHint, sessionId, streamId]);
-
-  useEffect(() => {
-    if (!enabled || !sessionId || !streamId) {
-      return;
-    }
-
-    if (liveStreamEntry) {
-      const nextStatus: TerminalStreamStatus =
-        liveStreamEntry.status === 'error'
-          ? 'error'
-          : liveStreamEntry.status === 'ended'
-            ? 'ended'
-            : 'running';
-      setStatus(prev => (prev === nextStatus ? prev : nextStatus));
-
-      // For live sessions, read accumulated text from the store
-      if (
-        liveStreamEntry.media?.kind === 'text' &&
-        typeof liveStreamEntry.media.text === 'string'
-      ) {
-        const accumulatedText = liveStreamEntry.media.text;
-        // Update if the text has changed OR if we haven't hydrated yet and there's content
-        // This ensures terminal state shows immediately when loading a session from mobile
-        if (
-          accumulatedText &&
-          (accumulatedText !== lastAppliedContentRef.current ||
-            (!hasRealtimeUpdatesRef.current &&
-              !historyHydratedRef.current &&
-              accumulatedText.length > 0))
-        ) {
-          applyContentUpdate(accumulatedText, { force: true });
-          hasRealtimeUpdatesRef.current = true;
-          historyHydratedRef.current = true;
-        }
-      } else {
-        // liveStreamEntry exists but media.text is empty/undefined - fall back to initialContent
-        // This happens during active sessions when the stream entry exists but content is not yet populated
-        const fallbackContent = latestInitialContentRef.current;
-        if (
-          fallbackContent &&
-          fallbackContent.length > 0 &&
-          !hasRealtimeUpdatesRef.current &&
-          !historyHydratedRef.current &&
-          fallbackContent !== lastAppliedContentRef.current
-        ) {
-          applyContentUpdate(fallbackContent, { force: true });
-        }
-      }
-    } else {
-      // No live stream entry in store - use initialContent if available and not already applied
-      const fallbackContent = latestInitialContentRef.current;
-      if (
-        fallbackContent &&
-        fallbackContent.length > 0 &&
-        !hasRealtimeUpdatesRef.current &&
-        !historyHydratedRef.current
-      ) {
-        applyContentUpdate(fallbackContent, { force: true });
-      }
-    }
-  }, [enabled, liveStreamEntry, sessionId, streamId, applyContentUpdate]);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    const nextChunk = chunkSnapshot?.chunk ?? null;
-    if (!nextChunk || nextChunk.length === 0) {
-      return;
-    }
-    const nextSequence = chunkSnapshot?.sequence;
-    if (typeof nextSequence === 'number' && nextSequence <= lastSequenceRef.current) {
-      return;
-    }
-    if (typeof nextSequence === 'number') {
-      lastSequenceRef.current = nextSequence;
-    } else {
-      lastSequenceRef.current += 1;
-    }
-
-    hasRealtimeUpdatesRef.current = true;
-    historyHydratedRef.current = true;
-    setLastChunk(nextChunk);
-    setLastChunkRevision(chunkSnapshot?.revision ?? Date.now());
-
-    if (!skipStoreUpdate) {
-      const clearChunks = useSessionStreamingStore.getState().clearTerminalChunks;
-      clearChunks(sessionId, streamId);
-    }
-  }, [
-    chunkSnapshot?.chunk,
-    chunkSnapshot?.revision,
-    chunkSnapshot?.sequence,
-    enabled,
-    sessionId,
-    streamId,
-  ]);
-
+  // User input handling
   const pendingUserInputRef = useRef<PendingUserInputBuffer>({ buffer: '', timerId: null });
+
   useEffect(
     () => () => {
       const pending = pendingUserInputRef.current;
@@ -652,83 +372,6 @@ export function useTerminalStream({
     [postUserInputMessage, privacyMode]
   );
 
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    if (!sessionId || !resolvedTerminalSessionId || !resolvedAgentId) {
-      return;
-    }
-
-    // Skip history fetch if we already have content from the live stream store
-    // This prevents overwriting the store content with potentially stale history
-    if (hasRealtimeUpdatesRef.current || historyHydratedRef.current) {
-      return;
-    }
-
-    let cancelled = false;
-
-    void apiClient
-      .call({
-        method: 'GET',
-        path: '/session-live-streams/:agentId/:sessionId/terminals/:terminalId/history',
-        params: {
-          agentId: resolvedAgentId,
-          sessionId,
-          terminalId: resolvedTerminalSessionId,
-        },
-      })
-      .then(response => {
-        if (cancelled) {
-          return;
-        }
-        const record = (
-          response as {
-            data?: {
-              content?: string;
-              sequence?: number;
-              rawContent?: string;
-              rawContentEncoding?: string;
-            };
-          }
-        )?.data;
-        if (
-          record &&
-          (typeof record.content === 'string' ||
-            (record.rawContentEncoding === 'base64' && typeof record.rawContent === 'string'))
-        ) {
-          historyHydratedRef.current = true;
-          let hydratedContent = typeof record.content === 'string' ? record.content : '';
-          if (record.rawContentEncoding === 'base64' && typeof record.rawContent === 'string') {
-            hydratedContent = decodeBase64TerminalHistory(record.rawContent) ?? hydratedContent;
-          }
-          applyContentUpdate(hydratedContent, { force: true });
-          if (typeof record.sequence === 'number' && Number.isFinite(record.sequence)) {
-            lastSequenceRef.current = record.sequence;
-            commandHistorySequenceRef.current = record.sequence;
-          }
-        } else {
-          historyHydratedRef.current = true;
-        }
-      })
-      .catch(error => {
-        if (!cancelled) {
-          console.warn('[TerminalStream] Failed to hydrate terminal history:', error);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    apiClient,
-    enabled,
-    resolvedAgentId,
-    resolvedTerminalSessionId,
-    sessionId,
-    applyContentUpdate,
-  ]);
-
   const sendInput = useCallback(
     (data: string) => {
       if (!data || !resolvedTerminalSessionId) {
@@ -788,19 +431,29 @@ export function useTerminalStream({
     ]
   );
 
-  const resize = useCallback(
-    (dimensions: { cols: number; rows: number }) => {
-      if (!resolvedTerminalSessionId) {
-        return;
-      }
-      // Terminal resizing now handled automatically via consolidated stream service.
-    },
-    [resolvedTerminalSessionId]
-  );
+  const resize = useCallback((_dimensions: { cols: number; rows: number }) => {
+    // Terminal resizing handled automatically via consolidated stream service
+  }, []);
+
+  // Map new status to old status type for compatibility
+  const compatStatus: 'running' | 'ended' | 'error' = useMemo(() => {
+    switch (status) {
+      case 'connecting':
+      case 'live':
+        return 'running';
+      case 'replay':
+      case 'ended':
+        return 'ended';
+      case 'error':
+        return 'error';
+      default:
+        return 'running';
+    }
+  }, [status]);
 
   return {
     content,
-    status,
+    status: compatStatus,
     lastChunk,
     lastChunkRevision,
     sendInput,

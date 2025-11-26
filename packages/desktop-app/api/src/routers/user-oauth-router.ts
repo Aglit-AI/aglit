@@ -6,7 +6,11 @@ import { SuccessTemplates } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { OAuthStorageHelper, UnifiedOAuthStorage, UserOAuthSession } from '../services/core/oauth-storage-schema';
+import {
+  OAuthStorageHelper,
+  UnifiedOAuthStorage,
+  UserOAuthSession,
+} from '../services/core/oauth-storage-schema';
 import { GoogleAuthProvider } from '../services/tool/first-party-providers/google/google-auth';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { getManagementApiBaseUrl } from '../config/remote-config';
@@ -104,43 +108,6 @@ export class UserOAuthRouter {
       );
     } catch (error) {
       console.error('❌ [UserOAuth] Failed to persist unified storage:', error);
-    }
-  }
-
-  /**
-   * Clean up expired user sessions (conservative approach)
-   */
-  private async cleanupExpiredSessions() {
-    if (!this.unifiedStorage) return;
-
-    const now = new Date();
-    const originalCount = this.unifiedStorage.metadata.activeSessionCount;
-
-    // Log current sessions before cleanup for debugging
-    console.log('🧹 [UserOAuth] Starting session cleanup check:', {
-      totalSessions: originalCount,
-      currentTime: now.toISOString(),
-      sessions: Object.entries(this.unifiedStorage.userSessions).map(([id, session]) => ({
-        sessionId: id.substring(0, 5) + '...',
-        userEmail: session.user.email,
-        isActive: session.session.isActive,
-        expiresAt: session.session.expiresAt,
-        hoursUntilExpiry: Math.round(
-          (new Date(session.session.expiresAt).getTime() - now.getTime()) / (1000 * 60 * 60)
-        ),
-      })),
-    });
-
-    this.unifiedStorage = OAuthStorageHelper.cleanupExpiredSessions(this.unifiedStorage);
-    const newCount = this.unifiedStorage.metadata.activeSessionCount;
-
-    if (originalCount !== newCount) {
-      console.log(
-        `🧹 [UserOAuth] Cleaned up ${originalCount - newCount} expired sessions (${newCount} remaining)`
-      );
-      await this.persistUnifiedStorage();
-    } else {
-      console.log('🧹 [UserOAuth] No expired sessions found during cleanup');
     }
   }
 

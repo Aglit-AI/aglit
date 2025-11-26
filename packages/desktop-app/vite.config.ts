@@ -145,6 +145,11 @@ export default defineConfig(async ({ mode }) => {
           changeOrigin: true,
           secure: false,
         },
+        '/terminal': {
+          target: `http://localhost:${serverPort}`,
+          changeOrigin: true,
+          secure: false,
+        },
       },
     },
     build: {

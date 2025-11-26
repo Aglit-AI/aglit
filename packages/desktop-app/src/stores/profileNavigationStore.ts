@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 type ProfileNavigationType = 'browser' | 'container';
 
-export interface ProfileNavigationRequest {
+interface ProfileNavigationRequest {
   type: ProfileNavigationType;
   profileId: string;
   createdAt: number;

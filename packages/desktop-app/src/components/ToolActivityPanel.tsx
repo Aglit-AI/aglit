@@ -163,7 +163,7 @@ const truncate = (value: string | null | undefined, max = 140): string | null =>
   return `${value.slice(0, max)}…`;
 };
 
-export function normalizeExecutionToScreen(
+function normalizeExecutionToScreen(
   execution: ToolExecutionRecord,
   options: {
     status: ScreenStatus;
@@ -193,7 +193,7 @@ export function normalizeExecutionToScreen(
   };
 }
 
-export function ToolActivityPanel({
+function ToolActivityPanel({
   screens,
   activeScreenId,
   onSelectScreen,

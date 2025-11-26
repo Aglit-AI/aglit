@@ -64,7 +64,7 @@ export interface ActionConfig {
 }
 
 // List sidebar props
-export interface SearchListSection<T extends BaseListItem> {
+interface SearchListSection<T extends BaseListItem> {
   id: string;
   label: string;
   description?: string;
@@ -148,7 +148,7 @@ export interface SearchListLayoutProps {
 }
 
 // Default list item renderer props
-export interface DefaultListItemProps<T extends BaseListItem> {
+interface DefaultListItemProps<T extends BaseListItem> {
   item: T;
   isSelected: boolean;
   onClick: () => void;

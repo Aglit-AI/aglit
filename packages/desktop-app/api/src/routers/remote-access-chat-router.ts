@@ -27,10 +27,10 @@ export interface RemoteAccessRouterDependencies {
   // Future remote access dependencies can be added here
 }
 
-export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependencies, config?: BaseRouterConfig) {
+export function createRemoteAccessChatRouter(config?: BaseRouterConfig) {
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'remote-access'
+    prefix: 'remote-access',
   });
 
   // Configure agent for remote access (unified endpoint) - moved from system router
@@ -45,7 +45,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       if (!agentId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required'
+          error: 'agentId is required',
         });
       }
 
@@ -54,11 +54,13 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       if (!normalizedType || !['mcp', 'public-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
-          error: 'type is required and must be "mcp" or "public-chat"'
+          error: 'type is required and must be "mcp" or "public-chat"',
         });
       }
 
-      console.log(`🔐 [RemoteAccess] Configure agent remote access requested for: ${agentId} (type: ${normalizedType})`);
+      console.log(
+        `🔐 [RemoteAccess] Configure agent remote access requested for: ${agentId} (type: ${normalizedType})`
+      );
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
@@ -85,14 +87,19 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         subdomain: remoteAccessConfig.subdomainHash,
         publicKey: appPublicKey,
         domain: remoteAccessConfig.domain,
-        message: `Agent ${normalizedType} published successfully. Tunnel health monitoring active.`
+        message: `Agent ${normalizedType} published successfully. Tunnel health monitoring active.`,
       });
-
     } catch (error) {
       console.error('❌ [RemoteAccess] Configure agent remote failed:', error);
       console.error('❌ [RemoteAccess] Error type:', error?.constructor?.name);
-      console.error('❌ [RemoteAccess] Error message:', error instanceof Error ? error.message : String(error));
-      console.error('❌ [RemoteAccess] Error stack:', error instanceof Error ? error.stack : 'No stack trace');
+      console.error(
+        '❌ [RemoteAccess] Error message:',
+        error instanceof Error ? error.message : String(error)
+      );
+      console.error(
+        '❌ [RemoteAccess] Error stack:',
+        error instanceof Error ? error.stack : 'No stack trace'
+      );
 
       // Provide specific error handling for different failure types
       if (error instanceof RateLimitError) {
@@ -101,7 +108,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
           error: 'rate_limit',
           message: error.message,
           retryAfter: error.retryAfter,
-          userMessage: 'Too many requests. Please wait before trying again.'
+          userMessage: 'Too many requests. Please wait before trying again.',
         });
       } else if (error instanceof RegistrationError) {
         res.status(error.isTemporary ? 503 : 400).json({
@@ -111,7 +118,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
           isTemporary: error.isTemporary,
           userMessage: error.isTemporary
             ? 'Service temporarily unavailable. Please try again later.'
-            : 'Registration failed. Please check your configuration.'
+            : 'Registration failed. Please check your configuration.',
         });
       } else if (error instanceof TunnelError) {
         res.status(500).json({
@@ -119,7 +126,8 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
           error: 'tunnel_failed',
           message: error.message,
           agentId: error.agentId,
-          userMessage: 'Tunnel setup failed. The agent may still be published but not accessible externally.'
+          userMessage:
+            'Tunnel setup failed. The agent may still be published but not accessible externally.',
         });
       } else {
         const errorMessage = error instanceof Error ? error.message : String(error);
@@ -127,7 +135,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
           success: false,
           error: 'unknown',
           message: errorMessage,
-          userMessage: `An unexpected error occurred: ${errorMessage}`
+          userMessage: `An unexpected error occurred: ${errorMessage}`,
         });
       }
     }
@@ -136,7 +144,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
   baseRouter.registerRoute({
     path: '/configure',
     method: 'POST',
-    handler: configureAgentRemoteHandler
+    handler: configureAgentRemoteHandler,
   });
 
   // Unpublish agent and clean up tunnel - moved from system router
@@ -151,20 +159,22 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       if (!agentId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required'
+          error: 'agentId is required',
         });
       }
 
-      const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
+      const normalizedType = type === 'chat' ? 'public-chat' : (type ?? 'public-chat');
 
       if (!['mcp', 'public-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
-          error: 'type must be "mcp" or "public-chat"'
+          error: 'type must be "mcp" or "public-chat"',
         });
       }
 
-      console.log(`🔒 [RemoteAccess] Unpublish agent requested for: ${agentId} (type: ${normalizedType})`);
+      console.log(
+        `🔒 [RemoteAccess] Unpublish agent requested for: ${agentId} (type: ${normalizedType})`
+      );
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
@@ -182,11 +192,14 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       const subdomainHash = remoteAccessMapping?.subdomainHash;
 
       await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
-      console.log(`✅ [RemoteAccess] Agent ${agentId} remote MCP access disabled and mapping preserved`);
+      console.log(
+        `✅ [RemoteAccess] Agent ${agentId} remote MCP access disabled and mapping preserved`
+      );
 
       if (subdomainHash) {
         try {
-          const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
+          const managementServiceUrl =
+            process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
           const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
 
           console.log(`🔄 [RemoteAccess] Attempting to revoke subdomain hash: ${subdomainHash}`);
@@ -194,23 +207,27 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
           const response = await fetch(revokeUrl, {
             method: 'POST',
             headers: {
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              subdomainHash: subdomainHash
-            })
+              subdomainHash: subdomainHash,
+            }),
           });
 
           if (response.ok) {
             const responseData = await response.json();
-            console.log(`✅ [RemoteAccess] Subdomain ${subdomainHash} successfully revoked from Cloudflare`);
+            console.log(
+              `✅ [RemoteAccess] Subdomain ${subdomainHash} successfully revoked from Cloudflare`
+            );
             console.log(`📊 [RemoteAccess] Revocation response:`, responseData);
 
             // Domain fields already cleared by disableRemoteAccess() call above
             console.log(`🧹 [RemoteAccess] Subdomain successfully revoked and mapping updated`);
           } else {
             const errorText = await response.text();
-            console.error(`❌ [RemoteAccess] Subdomain revocation failed: ${response.status} ${response.statusText}`);
+            console.error(
+              `❌ [RemoteAccess] Subdomain revocation failed: ${response.status} ${response.statusText}`
+            );
             console.error(`❌ [RemoteAccess] Error details: ${errorText}`);
 
             // Don't fail the entire unpublish process, but log the issue
@@ -224,7 +241,9 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         // Step 5: Local subdomain mapping preserved for republish
         try {
           // Mapping is disabled but preserved by remoteAccessService.disableRemoteAccess() call above
-          console.log(`✅ [RemoteAccess] Local subdomain mapping preserved for republish: ${agentId}`);
+          console.log(
+            `✅ [RemoteAccess] Local subdomain mapping preserved for republish: ${agentId}`
+          );
         } catch (mappingError) {
           console.warn(`⚠️ [RemoteAccess] Mapping cleanup failed:`, mappingError);
         }
@@ -235,14 +254,13 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       res.json({
         success: true,
         agentId: agentId,
-        message: 'Remote MCP access disabled successfully. Tunnels cleaned up.'
+        message: 'Remote MCP access disabled successfully. Tunnels cleaned up.',
       });
-
     } catch (error) {
       console.error('❌ [RemoteAccess] Unpublish agent failed:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to unpublish agent'
+        error: error instanceof Error ? error.message : 'Failed to unpublish agent',
       });
     }
   };
@@ -250,7 +268,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
   baseRouter.registerRoute({
     path: '/unpublish',
     method: 'POST',
-    handler: unpublishAgentHandler
+    handler: unpublishAgentHandler,
   });
 
   // Rate limiting for cloudflare URL requests (prevent spam)
@@ -265,7 +283,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       if (!agentId) {
         return res.status(400).json({
           success: false,
-          error: 'agentId is required'
+          error: 'agentId is required',
         });
       }
 
@@ -281,7 +299,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         return res.json({
           success: true,
           mapping: mapping || null,
-          status: 'cached'
+          status: 'cached',
         });
       }
 
@@ -294,7 +312,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       if (!mapping) {
         return res.status(404).json({
           success: false,
-          error: 'Agent not found or not published'
+          error: 'Agent not found or not published',
         });
       }
 
@@ -304,16 +322,13 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         tunnelUrl: mapping.tunnelUrl || null,
         isActive: mapping.isActive || false,
         tunnelStatus: mapping.tunnelStatus || null,
-        message: mapping.tunnelUrl
-          ? 'Temporary URL available'
-          : 'Temporary URL not ready yet'
+        message: mapping.tunnelUrl ? 'Temporary URL available' : 'Temporary URL not ready yet',
       });
-
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to get temporary cloudflare URL:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to get temporary cloudflare URL'
+        error: error instanceof Error ? error.message : 'Failed to get temporary cloudflare URL',
       });
     }
   };
@@ -321,7 +336,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
   baseRouter.registerRoute({
     path: '/agent/:agentId/temp-url',
     method: 'GET',
-    handler: getTempCloudflareUrlHandler
+    handler: getTempCloudflareUrlHandler,
   });
 
   // Remote chat interface route
@@ -335,7 +350,9 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
     try {
       // Get agent ID from subdomain resolution (same as MCP endpoint)
       const { getResolvedAgentId } = await import('../middleware/subdomain-resolver-middleware.js');
-      console.log(`🔍 [ChatPage] Resolved agent from middleware: ${(req as any).resolvedAgent?.agentId || 'none'}`);
+      console.log(
+        `🔍 [ChatPage] Resolved agent from middleware: ${(req as any).resolvedAgent?.agentId || 'none'}`
+      );
 
       let agentId: string;
       try {
@@ -355,10 +372,16 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
 
       // Debug: List all available agents
       const allAgents = await agentManagementService.getAllAgents(true);
-      console.log(`🔍 [ChatPage] Available agents (${allAgents.length}):`, allAgents.map(a => a.id).join(', '));
+      console.log(
+        `🔍 [ChatPage] Available agents (${allAgents.length}):`,
+        allAgents.map(a => a.id).join(', ')
+      );
 
       const agent = await agentManagementService.getAgent(agentId);
-      console.log(`🔍 [ChatPage] Agent lookup result:`, agent ? `Found: ${agent.name}` : 'NOT FOUND');
+      console.log(
+        `🔍 [ChatPage] Agent lookup result:`,
+        agent ? `Found: ${agent.name}` : 'NOT FOUND'
+      );
       console.log(`🔍 [ChatPage] Agent remotePublicChatEnabled:`, agent?.remotePublicChatEnabled);
 
       if (!agent) {
@@ -467,7 +490,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         if (!isValid) {
           return res.status(401).json({
             error: 'Unauthorized',
-            message: 'Invalid API key'
+            message: 'Invalid API key',
           });
         }
         // Valid API key - continue to serve app
@@ -499,7 +522,10 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       });
     } catch (error) {
       console.error('❌ [ChatPage] Error serving chat page:', error);
-      console.error('❌ [ChatPage] Error details:', error instanceof Error ? error.message : String(error));
+      console.error(
+        '❌ [ChatPage] Error details:',
+        error instanceof Error ? error.message : String(error)
+      );
       console.error('❌ [ChatPage] Stack:', error instanceof Error ? error.stack : 'No stack');
       res.status(500).send(`
         <!DOCTYPE html>
@@ -549,6 +575,6 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
 
   return {
     router: baseRouter.getRouter(),
-    chatHandler: getChatPageHandler
+    chatHandler: getChatPageHandler,
   };
 }

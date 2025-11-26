@@ -71,8 +71,6 @@ const GLOBAL_TOOL_TIMEOUT_SECONDS = parseDefaultToolTimeout(
   process.env.AGLIT_DEFAULT_TOOL_TIMEOUT_SECONDS ?? null
 );
 
-const liveStreamStateCache: Map<string, Record<string, any>> = new Map();
-
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
     super(message);
@@ -839,9 +837,7 @@ export class AgentManagementService {
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
       };
-      return this.applyReasonRequirementToSystemPrompt(
-        await this.hydrateRootAgentTools(agent)
-      );
+      return this.applyReasonRequirementToSystemPrompt(await this.hydrateRootAgentTools(agent));
     }
     return null;
   }
@@ -1862,7 +1858,10 @@ export class AgentManagementService {
       normalizedToolReason = this.extractToolReason(args);
 
       const reasonRequirement = this.resolveToolReasonRequirement(agentConfig, tool, toolName);
-      if (reasonRequirement.required && (!normalizedToolReason || normalizedToolReason.length === 0)) {
+      if (
+        reasonRequirement.required &&
+        (!normalizedToolReason || normalizedToolReason.length === 0)
+      ) {
         const hint =
           reasonRequirement.hint && reasonRequirement.hint.toLowerCase() !== 'required'
             ? ` (${reasonRequirement.hint})`
@@ -2403,8 +2402,6 @@ export class AgentManagementService {
         await this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result);
         verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
 
-        const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
-
         // Result should already be in MCP format
         const mcpResult: CallToolResult = result;
 
@@ -2680,8 +2677,7 @@ export class AgentManagementService {
     const contexts: Record<string, AgentToolContext | undefined> =
       agentConfig.toolIdToAgentSpecificToolContext || {};
 
-    const override =
-      contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
+    const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
     const defaultOverride = contexts.__default__;
 
     if (override?.x_aglit_ai_requires_approval === true) {
@@ -2715,8 +2711,7 @@ export class AgentManagementService {
     const contexts: Record<string, AgentToolContext | undefined> =
       agentConfig.toolIdToAgentSpecificToolContext || {};
 
-    const override =
-      contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
+    const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
     const defaultOverride = contexts.__default__;
 
     const coerce = (value: unknown): { required: boolean; hint?: string } => {
@@ -2761,7 +2756,10 @@ export class AgentManagementService {
     const instruction =
       'When calling any tool, include `x_aglit_ai_tool_reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
 
-    if (typeof agent.systemPrompt === 'string' && agent.systemPrompt.includes('x_aglit_ai_tool_reason')) {
+    if (
+      typeof agent.systemPrompt === 'string' &&
+      agent.systemPrompt.includes('x_aglit_ai_tool_reason')
+    ) {
       return agent;
     }
 

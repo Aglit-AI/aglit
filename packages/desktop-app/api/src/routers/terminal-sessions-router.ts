@@ -133,7 +133,7 @@ export function createTerminalSessionsRouter(
   };
 
   // List all terminal sessions
-  const listSessionsHandler = async (req: Request, res: Response) => {
+  const listSessionsHandler = async (_req: Request, res: Response) => {
     try {
       const sessions = deps.terminalService.listSessions();
 
@@ -248,6 +248,101 @@ export function createTerminalSessionsRouter(
     }
   };
 
+  // SSE stream for terminal output - single source of truth
+  // If PTY is alive: sends backlog + streams live chunks
+  // If PTY is dead: sends persisted history as single chunk then closes
+  const streamOutputHandler = async (req: Request, res: Response) => {
+    const { terminalId } = req.params;
+    const conversationSessionId =
+      typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
+
+    if (!terminalId) {
+      res.status(400).json({ error: 'terminalId is required' });
+      return;
+    }
+
+    // Check if this is a live session
+    const session = deps.terminalService.getSession(terminalId);
+    const isLive = session?.isActive === true;
+
+    // Set up SSE headers
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    // Send initial status
+    res.write(
+      `data: ${JSON.stringify({
+        type: 'status',
+        status: isLive ? 'live' : 'replay',
+        terminalId,
+      })}\n\n`
+    );
+
+    let unsubscribe: (() => void) | null = null;
+    let closed = false;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (unsubscribe) {
+        unsubscribe();
+        unsubscribe = null;
+      }
+    };
+
+    req.on('close', cleanup);
+    req.on('error', cleanup);
+
+    // Subscribe to terminal output
+    // This handles both live (PTY alive) and replay (PTY dead) cases
+    unsubscribe = deps.terminalService.addStreamSubscriber(
+      terminalId,
+      conversationSessionId,
+      payload => {
+        if (closed || res.writableEnded) {
+          cleanup();
+          return;
+        }
+
+        try {
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'output',
+              content: payload.chunk,
+              sequence: payload.sequence,
+            })}\n\n`
+          );
+        } catch (error) {
+          console.warn('[TerminalSessionsRouter] Failed to write SSE chunk:', error);
+          cleanup();
+        }
+      },
+      { replayBacklog: true }
+    );
+
+    // For dead sessions, close after sending the replay
+    if (!isLive) {
+      // Give time for the async history load to complete
+      setTimeout(() => {
+        if (!closed && !res.writableEnded) {
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'ended',
+              reason: 'session_inactive',
+            })}\n\n`
+          );
+          res.end();
+          cleanup();
+        }
+      }, 500);
+    }
+  };
+
   // Open a visible terminal window for the given session (native terminal or container attach)
   const openWindowHandler = async (req: Request, res: Response) => {
     const { sessionId } = req.params;
@@ -332,6 +427,11 @@ export function createTerminalSessionsRouter(
       path: '/:sessionId/open-window',
       method: 'POST',
       handler: openWindowHandler,
+    },
+    {
+      path: '/:terminalId/stream',
+      method: 'GET',
+      handler: streamOutputHandler,
     },
   ]);
 
