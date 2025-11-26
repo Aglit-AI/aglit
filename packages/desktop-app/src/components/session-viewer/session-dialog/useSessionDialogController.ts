@@ -4463,6 +4463,8 @@ export function useSessionDialogController({
 
       // Handle stop event
       if (event.type === 'session_stop' || event.type === 'stopped') {
+        // Always log session_stop for debugging
+        console.log('🛑 [SessionDialogController] Session stopped - setting loading=false');
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog('🛑 [SessionDialogController] Session stopped');
         }

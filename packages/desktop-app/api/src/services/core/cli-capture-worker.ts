@@ -1,7 +1,6 @@
-import { ChildProcess, fork } from 'child_process';
+import { fork } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
-import path from 'path';
 import { PathManager } from '../../utils/path-manager';
 
 interface CliCaptureRequest {

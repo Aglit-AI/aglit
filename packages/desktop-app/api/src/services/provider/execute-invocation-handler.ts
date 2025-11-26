@@ -599,9 +599,28 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       const registryStreamId = streamId || actualSessionId;
 
       const safeWrite = (event: Record<string, unknown>) => {
+        const eventType = event?.type;
+
+        // Debug logging for session_stop events
+        if (eventType === 'session_stop') {
+          console.log(
+            `📝 [ProviderInvocationRouter] Writing session_stop event for streamId: ${registryStreamId}`
+          );
+          console.log(`📝 [ProviderInvocationRouter] res.writableEnded: ${res.writableEnded}`);
+        }
+
         try {
           if (!res.writableEnded) {
             res.write(`data: ${JSON.stringify(event)}\n\n`);
+            if (eventType === 'session_stop') {
+              console.log(
+                `✅ [ProviderInvocationRouter] Wrote session_stop to primary SSE response`
+              );
+            }
+          } else if (eventType === 'session_stop') {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Could not write session_stop - res already ended`
+            );
           }
         } catch (writeError) {
           console.warn('⚠️ [ProviderInvocationRouter] Failed to write SSE event:', writeError);

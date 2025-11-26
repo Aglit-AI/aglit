@@ -670,7 +670,22 @@ export function removeSubscriber(
  */
 export function broadcastToSubscribers(streamId: string, event: Record<string, unknown>): boolean {
   const entry = activeProviderInvocations.get(streamId);
+  const eventType = event?.type;
+
+  // Debug logging for session_stop events
+  if (eventType === 'session_stop') {
+    console.log(`📢 [ProviderInvocationRegistry] Broadcasting session_stop to stream: ${streamId}`);
+    console.log(
+      `📢 [ProviderInvocationRegistry] Entry exists: ${!!entry}, Subscribers: ${entry?.subscribers?.size ?? 0}`
+    );
+  }
+
   if (!entry?.subscribers || entry.subscribers.size === 0) {
+    if (eventType === 'session_stop') {
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] No subscribers for session_stop on stream: ${streamId}`
+      );
+    }
     return false;
   }
 
@@ -679,6 +694,11 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
     try {
       subscriber(event);
       emitted = true;
+      if (eventType === 'session_stop') {
+        console.log(
+          `✅ [ProviderInvocationRegistry] Delivered session_stop to subscriber on stream: ${streamId}`
+        );
+      }
     } catch (error) {
       console.warn('⚠️ [ProviderInvocationRegistry] Failed to broadcast to subscriber:', error);
     }

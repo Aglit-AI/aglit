@@ -59,7 +59,6 @@ export class DesktopService {
   private automation: IDesktopAutomation;
   private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
-  private automationPrewarmPromise: Promise<void> | null = null;
   public desktopCapturerService: DesktopCapturerService | null = null;
   private liveStreamStateService: StreamStateRepository | null = null;
   private readonly liveStreamControllerService: LiveStreamControllerService | null;
@@ -379,6 +378,12 @@ export class DesktopService {
         targets.add(key);
       }
     }
+    // Also check for orphaned capture loop handles (may exist if timing race occurred)
+    for (const key of this.desktopStreamCaptureLoopHandles.keys()) {
+      if (key.startsWith(prefix)) {
+        targets.add(key);
+      }
+    }
 
     if (targets.size === 0) {
       return;
@@ -623,6 +628,11 @@ export class DesktopService {
 
     if (params.streamType === 'app' && target.type === 'app') {
       const focusState = await this.getAppTargetFocusState(target);
+      // Re-check if target still exists after async focus check (stream may have been stopped)
+      if (!this.desktopStreamCaptureTargets.has(key)) {
+        this.desktopStreamCaptureLoopHandles.delete(key);
+        return;
+      }
       if (focusState === 'not_focused') {
         verboseLog(
           `⏸️  [DesktopService] Skipping app stream capture for ${params.streamId} (window not focused)`
@@ -851,10 +861,6 @@ export class DesktopService {
 
   private startAutomationPrewarm(): void {
     if (typeof this.automation.prewarm === 'function') {
-      this.automationPrewarmPromise = this.automation.prewarm().catch(error => {
-        console.warn('⚠️  [DesktopService] Desktop automation prewarm failed:', error);
-        throw error;
-      });
     }
   }
 
@@ -1470,7 +1476,6 @@ export class DesktopService {
       const durationSeconds = Math.min(Math.max(options?.durationSeconds ?? 2, 1), 10);
       const maxWidth = Math.max(Math.floor(options?.maxWidth ?? 1600), 640);
       const fps = Math.min(Math.max(options?.fps ?? 15, 6), 30);
-      const preset = options?.preset ?? 'veryfast';
       const crf = Math.max(12, Math.min(options?.crf ?? 20, 30));
 
       await execFileAsync('ffmpeg', [
@@ -1919,7 +1924,6 @@ export class DesktopService {
 
       const fps = Math.max(1, Math.min(Math.round(options.fps), 30));
       const maxWidth = Math.max(Math.floor(options.maxWidth ?? 1600), 640);
-      const preset = options.preset ?? 'veryfast';
       const crf = Math.max(12, Math.min(options.crf ?? 20, 30));
       const patternPath = path.join(framesDir, `frame-%06d.${extension}`).replace(/\\/g, '/');
 

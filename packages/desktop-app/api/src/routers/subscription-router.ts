@@ -270,7 +270,7 @@ export function createSubscriptionRouter(
   };
 
   // Upgrade existing subscription
-  const upgradeSubscriptionHandler = async (req: Request, res: Response) => {
+  const upgradeSubscriptionHandler = async (_req: Request, res: Response) => {
     try {
       // Get current user from auth
       const currentUser = await getCurrentUser();
@@ -354,7 +354,7 @@ export function createSubscriptionRouter(
   };
 
   // Cancel subscription
-  const cancelSubscriptionHandler = async (req: Request, res: Response) => {
+  const cancelSubscriptionHandler = async (_req: Request, res: Response) => {
     try {
       // Get current user from auth
       const currentUser = await getCurrentUser();
@@ -438,7 +438,7 @@ export function createSubscriptionRouter(
   };
 
   // Get subscription status
-  const getStatusHandler = async (req: Request, res: Response) => {
+  const getStatusHandler = async (_req: Request, res: Response) => {
     try {
       console.log('🔄 [SubscriptionRouter] Getting subscription status...');
 
@@ -508,7 +508,7 @@ export function createSubscriptionRouter(
   };
 
   // Get subscription receipts
-  const getReceiptsHandler = async (req: Request, res: Response) => {
+  const getReceiptsHandler = async (_req: Request, res: Response) => {
     try {
       // Get current user from auth
       const currentUser = await getCurrentUser();

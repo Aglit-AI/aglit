@@ -9,7 +9,6 @@ import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
-import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
@@ -234,24 +233,6 @@ export class TerminalService {
     'aglit',
   ];
 
-  private static readonly SYSTEM_READONLY_PATHS: string[] = [
-    '/bin',
-    '/sbin',
-    '/usr',
-    '/System',
-    '/Library',
-    '/Applications',
-    '/private/var',
-    '/private/etc',
-  ];
-
-  private static readonly SYSTEM_DEVICE_PATHS: string[] = [
-    '/dev/null',
-    '/dev/urandom',
-    '/dev/random',
-    '/dev/dtracehelper',
-  ];
-
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
   private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
   private static readonly STREAM_FLUSH_INTERVAL_MS = 50; // Batch chunks for 50ms before flushing
@@ -261,19 +242,6 @@ export class TerminalService {
   private rawStreamBuffers = new Map<string, string>();
   private rawStreamSubscribers = new Map<string, Set<(chunk: string) => void>>();
   private nodePtyPrewarmStarted = false;
-
-  private async resolveAgentName(agentId: string): Promise<string> {
-    try {
-      const agentManagementService =
-        container.resolve<AgentManagementService>('AgentManagementService');
-      const agent = await agentManagementService.getAgent(agentId);
-      return agent?.name || agentId;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(`⚠️ [TerminalService] Unable to resolve agent name for ${agentId}: ${message}`);
-      return agentId;
-    }
-  }
 
   private getSessionStorageBase(
     agentId: string | undefined,
@@ -633,19 +601,6 @@ export class TerminalService {
         `Working directory ${session.workingDirectory} is not within allowed directories.`
       );
     }
-  }
-
-  private async fileExists(target: string): Promise<boolean> {
-    try {
-      await fs.access(target);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private escapeForSandbox(pathValue: string): string {
-    return pathValue.replace(/"/g, '\\"');
   }
 
   private async ensureSandboxProfile(session: TerminalSession): Promise<string | null> {
