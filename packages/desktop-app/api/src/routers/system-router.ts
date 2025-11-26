@@ -37,7 +37,6 @@ import {
 } from '../services/vm/vm-remote-execution-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
-import { UserOAuthRouter } from './user-oauth-router';
 
 export interface SystemRouterDependencies {
   storageManager: FileStorageManager;
@@ -287,71 +286,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   };
 
   // Helper function to get current authenticated user from Google OAuth
-  const getCurrentUser = async (): Promise<CurrentUserResult | null> => {
-    if (!deps?.storageManager) {
-      console.warn('⚠️ [SystemRouter] No storageManager available for OAuth');
-      return null;
-    }
-
-    try {
-      // Get access token from unified storage
-      const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(deps.storageManager);
-
-      if (!accessToken) {
-        return null;
-      }
-
-      // Test the token validity by calling Google's tokeninfo endpoint
-      const tokenInfoResponse = await fetch(
-        `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`
-      );
-
-      if (!tokenInfoResponse.ok) {
-        // Try to refresh the token
-        const refreshedToken = await UserOAuthRouter.refreshAccessToken(deps.storageManager);
-
-        if (!refreshedToken) {
-          return null;
-        }
-
-        // Use the refreshed token
-        const refreshedTokenInfo = await fetch(
-          `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`
-        );
-        if (!refreshedTokenInfo.ok) {
-          console.log('❌ [SystemRouter] Refreshed token is also invalid');
-          return null;
-        }
-
-        const refreshedUserInfo: GoogleTokenInfo = await refreshedTokenInfo.json();
-        return {
-          user: {
-            id: `google_${refreshedUserInfo.user_id}`,
-            email: refreshedUserInfo.email,
-            firstName: '',
-            lastName: '',
-          },
-          accessToken: refreshedToken,
-        };
-      }
-
-      // Token is valid, get user info
-      const tokenInfo: GoogleTokenInfo = await tokenInfoResponse.json();
-
-      return {
-        user: {
-          id: `google_${tokenInfo.user_id}`,
-          email: tokenInfo.email,
-          firstName: '',
-          lastName: '',
-        },
-        accessToken,
-      };
-    } catch (error) {
-      console.error('❌ [SystemRouter] Failed to get current user:', error);
-      return null;
-    }
-  };
 
   const readFileForKeywords = (filePath: string, keywords: string[]): boolean => {
     try {
@@ -717,7 +651,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   // Health check endpoint for system router - converted to BaseRouter
-  const healthHandler = async (req: Request, res: Response) => {
+  const healthHandler = async (_req: Request, res: Response) => {
     res.json({
       success: true,
       message: 'System router is healthy',
@@ -731,7 +665,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: healthHandler,
   });
 
-  const getCliAuthStatusHandler = async (req: Request, res: Response) => {
+  const getCliAuthStatusHandler = async (_req: Request, res: Response) => {
     try {
       const snapshot = getCachedCliStatuses();
 
@@ -761,7 +695,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: getCliAuthStatusHandler,
   });
 
-  const setupClaudeCliHandler = async (req: Request, res: Response) => {
+  const setupClaudeCliHandler = async (_req: Request, res: Response) => {
     try {
       console.log(`🖥️ [System] Opening terminal for Claude CLI setup`);
 
@@ -800,7 +734,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: setupClaudeCliHandler,
   });
 
-  const setupCodexCliHandler = async (req: Request, res: Response) => {
+  const setupCodexCliHandler = async (_req: Request, res: Response) => {
     try {
       console.log(`🖥️ [System] Opening terminal for Codex CLI setup`);
 
@@ -1406,7 +1340,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/vm-execution/verify-terminal',
     method: 'POST',
     vmProxy: false,
-    handler: async (req, res) => {
+    handler: async (_req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
         const config = await remoteService.getConfig();
@@ -1452,7 +1386,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   // User settings endpoints
-  const getUserSettingsHandler = async (req: Request, res: Response) => {
+  const getUserSettingsHandler = async (_req: Request, res: Response) => {
     try {
       const userInformationService = container.resolve(UserInformationService);
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -1702,7 +1636,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     }
   };
 
-  const hasCompletedSetupHandler = async (req: Request, res: Response) => {
+  const hasCompletedSetupHandler = async (_req: Request, res: Response) => {
     try {
       const systemSettingsService = container.resolve(SystemSettingsService);
       const settings = await systemSettingsService.getSettings();
@@ -1762,7 +1696,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   // Settings endpoints (for local desktop access without OAuth)
-  const getSettingsHandler = async (req: Request, res: Response) => {
+  const getSettingsHandler = async (_req: Request, res: Response) => {
     try {
       const systemSettingsService = container.resolve(SystemSettingsService);
       const userInformationService = container.resolve(UserInformationService);
@@ -2239,7 +2173,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   // Global cleanup endpoint (currently a no-op; cleanup disabled to preserve reusable streams)
-  const cleanupHandler = async (req: Request, res: Response) => {
+  const cleanupHandler = async (_req: Request, res: Response) => {
     try {
       console.log('🧹 [System] Cleanup endpoint invoked (noop to preserve reusable streams)');
 
@@ -2279,7 +2213,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   };
 
   // Enable remote MCP access (SECURITY SENSITIVE) - converted to BaseRouter
-  const enableRemoteMcpHandler = async (req: Request, res: Response) => {
+  const enableRemoteMcpHandler = async (_req: Request, res: Response) => {
     try {
       console.log('🔐 [System] Remote MCP enable requested');
 
@@ -2316,7 +2250,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   // Disable remote MCP access (SECURITY CRITICAL) - converted to BaseRouter
-  const disableRemoteMcpHandler = async (req: Request, res: Response) => {
+  const disableRemoteMcpHandler = async (_req: Request, res: Response) => {
     try {
       console.log('🛑 [System] Remote MCP disable requested');
 
@@ -2353,7 +2287,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   // Emergency kill remote MCP (NUCLEAR OPTION) - converted to BaseRouter
-  const emergencyKillRemoteMcpHandler = async (req: Request, res: Response) => {
+  const emergencyKillRemoteMcpHandler = async (_req: Request, res: Response) => {
     try {
       console.log('🚨 [System] EMERGENCY: Remote MCP kill requested');
 
@@ -2395,7 +2329,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   // Get remote MCP status - converted to BaseRouter
-  const remoteMcpStatusHandler = async (req: Request, res: Response) => {
+  const remoteMcpStatusHandler = async (_req: Request, res: Response) => {
     try {
       const status = remoteMCPControlCallbacks.status
         ? remoteMCPControlCallbacks.status()
@@ -2427,11 +2361,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // Configure agent for remote access (unified endpoint) - converted to BaseRouter
   const configureAgentRemoteHandler = async (req: Request, res: Response) => {
     try {
-      const {
-        agentId,
-        userId = 'default-user',
-        accessToken,
-      } = req.body as {
+      const { agentId, accessToken } = req.body as {
         agentId: string;
         userId?: string;
         accessToken?: string;
@@ -2526,11 +2456,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // Unpublish agent and clean up tunnel - converted to BaseRouter
   const unpublishAgentHandler = async (req: Request, res: Response) => {
     try {
-      const {
-        agentId,
-        userId = 'default-user',
-        accessToken,
-      } = req.body as {
+      const { agentId, accessToken } = req.body as {
         agentId: string;
         userId?: string;
         accessToken?: string;
@@ -2630,7 +2556,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   // Convert /installation-info to BaseRouter
-  const installationInfoHandler = async (req: Request, res: Response) => {
+  const installationInfoHandler = async (_req: Request, res: Response) => {
     try {
       const installationInfo: {
         appInstallationPath?: string | null;
@@ -3242,9 +3168,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
         let totalRemoved = 0;
 
-        for (const [projectKey, projectConfig] of Object.entries(config.projects) as Array<
-          [string, any]
-        >) {
+        for (const [, projectConfig] of Object.entries(config.projects) as Array<[string, any]>) {
           if (!projectConfig || typeof projectConfig !== 'object') {
             continue;
           }
@@ -3327,7 +3251,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         >) {
           const env = serverConfig?.env || {};
           const args = Array.isArray(serverConfig?.args) ? serverConfig.args : [];
-          const command = serverConfig?.command || '';
 
           const matchesStandalone = args.some(
             (arg: string) =>

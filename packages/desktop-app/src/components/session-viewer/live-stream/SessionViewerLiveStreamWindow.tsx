@@ -18,7 +18,10 @@ import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamMedia } from '../../../services/live-stream/presentation';
 import { useAgentStore } from '../../../stores/agentStore';
 import { usePageStore } from '../../../stores/pageStore';
-import { type LiveStreamEntry, useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import {
+  type LiveStreamEntry,
+  useSessionStreamingStore,
+} from '../../../stores/sessionStreamingStore';
 import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
@@ -364,8 +367,9 @@ function SessionViewerLiveStreamWindowComponent({
     push(mediaMetadata);
     push(liveMediaMetadata);
     if (stream.recording?.current) {
-      const rawMetadata = (stream.recording.current as { metadata?: Record<string, unknown> | null })
-        .metadata;
+      const rawMetadata = (
+        stream.recording.current as { metadata?: Record<string, unknown> | null }
+      ).metadata;
       if (rawMetadata && typeof rawMetadata === 'object') {
         push(rawMetadata);
       }
@@ -3695,7 +3699,7 @@ function SessionViewerLiveStreamWindowComponent({
             <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm font-semibold text-slate-200">
               {liveModeAvailable
                 ? 'Stream preview is not available.'
-                : liveModeDisabledReason ?? 'Stream preview is not available.'}
+                : (liveModeDisabledReason ?? 'Stream preview is not available.')}
             </div>
           )}
 
@@ -4251,11 +4255,9 @@ const InteractiveTerminalStream = memo(function InteractiveTerminalStream({
   const { content, lastChunk, lastChunkRevision, sendInput, resize } = useTerminalStream({
     sessionId,
     streamId,
-    title,
     terminalSessionId,
     metadata: metadata ?? null,
     agentId,
-    initialContent: initialContent ?? '',
   });
 
   const interactive = Boolean(isLive);

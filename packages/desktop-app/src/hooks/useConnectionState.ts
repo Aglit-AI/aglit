@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { sessionEventsManager } from './internal/sessionEventsManager';
 import { sseSubscriptionManager, type SSEConnectionState } from './internal/sseSubscriptionManager';
 
-export type ConnectionState = SSEConnectionState;
+type ConnectionState = SSEConnectionState;
 
 /**
  * Hook to track the connection state of the active sessions SSE stream.
@@ -31,9 +31,7 @@ export function useActiveSessionsConnectionState(): {
  * Hook to track the connection state of a specific session's event stream.
  * Returns the current connection state for that session.
  */
-export function useSessionConnectionState(
-  sessionId: string | null | undefined
-): ConnectionState | null {
+function useSessionConnectionState(sessionId: string | null | undefined): ConnectionState | null {
   const [connectionState, setConnectionState] = useState<ConnectionState | null>(() =>
     sessionId ? sessionEventsManager.getConnectionState(sessionId) : null
   );
@@ -62,7 +60,7 @@ export function useSessionConnectionState(
  * Combined hook that returns the overall connection health.
  * Considers both active sessions stream and the specific session's stream (if provided).
  */
-export function useConnectionHealth(sessionId?: string | null): {
+function useConnectionHealth(sessionId?: string | null): {
   isConnected: boolean;
   isReconnecting: boolean;
   connectionState: ConnectionState;

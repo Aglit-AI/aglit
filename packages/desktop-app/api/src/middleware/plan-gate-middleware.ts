@@ -39,7 +39,7 @@ export interface PlanGateConfig {
  * @returns Express middleware function
  */
 export function createPlanGateMiddleware(config: PlanGateConfig) {
-  const { userService, requirePaidPlan = true, requireRemoteAccess = true } = config;
+  const { userService, requireRemoteAccess = true } = config;
 
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {

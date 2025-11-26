@@ -194,7 +194,7 @@ async function resolveAgentFromSubdomain(
 /**
  * Add privacy headers for subdomain routes - only allow tracking on aglit.ai
  */
-function addPrivacyHeaders(req: Request, res: Response, host: string) {
+function addPrivacyHeaders(_req: Request, res: Response, host: string) {
   const hostWithoutPort = host.split(':')[0];
   const lowerHost = hostWithoutPort.toLowerCase();
 

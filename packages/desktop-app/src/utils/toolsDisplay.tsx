@@ -25,7 +25,7 @@ export function getFriendlyName(toolName: string): string {
   return n.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
 }
 
-export function getToolIcon(
+function getToolIcon(
   toolName: string
 ): React.ComponentType<{ className?: string; size?: string | number }> {
   const n = (toolName || '').toLowerCase();
@@ -41,7 +41,7 @@ export function getToolIcon(
   return Wrench;
 }
 
-export function getCompanyName(providerId: string): string {
+function getCompanyName(providerId: string): string {
   const id = (providerId || '').toLowerCase();
   if (!id) return 'Other';
   const map: Record<string, string> = {
@@ -60,7 +60,7 @@ export function getCompanyName(providerId: string): string {
   return providerId ? providerId.replace(/\b\w/g, char => char.toUpperCase()) : 'Other';
 }
 
-export function getCompanyIcon(
+function getCompanyIcon(
   providerId: string
 ): React.ComponentType<{ className?: string; size?: string | number }> {
   const id = (providerId || '').toLowerCase();

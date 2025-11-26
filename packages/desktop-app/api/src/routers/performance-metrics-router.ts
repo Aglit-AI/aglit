@@ -16,13 +16,14 @@ export function createPerformanceMetricsRouter(
     prefix: 'performance',
   });
 
-  const performanceMetrics = deps?.performanceMetrics || container.resolve(PerformanceMetricsService);
+  const performanceMetrics =
+    deps?.performanceMetrics || container.resolve(PerformanceMetricsService);
 
   /**
    * GET /performance/stats
    * Get all performance statistics
    */
-  const getAllStatsHandler = async (req: Request, res: Response) => {
+  const getAllStatsHandler = async (_req: Request, res: Response) => {
     try {
       const stats = performanceMetrics.getAllStats();
       res.json(stats);
@@ -52,7 +53,7 @@ export function createPerformanceMetricsRouter(
    * GET /performance/memory
    * Get memory usage statistics
    */
-  const getMemoryStatsHandler = async (req: Request, res: Response) => {
+  const getMemoryStatsHandler = async (_req: Request, res: Response) => {
     try {
       const memoryStats = performanceMetrics.getMemoryStats();
       res.json(memoryStats || {});
@@ -93,7 +94,7 @@ export function createPerformanceMetricsRouter(
    * GET /performance/export
    * Export all metrics for analysis
    */
-  const exportMetricsHandler = async (req: Request, res: Response) => {
+  const exportMetricsHandler = async (_req: Request, res: Response) => {
     try {
       const exported = performanceMetrics.exportMetrics();
       res.json(exported);
@@ -106,7 +107,7 @@ export function createPerformanceMetricsRouter(
    * POST /performance/clear
    * Clear all metrics
    */
-  const clearMetricsHandler = async (req: Request, res: Response) => {
+  const clearMetricsHandler = async (_req: Request, res: Response) => {
     try {
       performanceMetrics.clear();
       res.json({ success: true });

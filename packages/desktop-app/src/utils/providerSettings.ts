@@ -3,7 +3,7 @@ import { normalizeProviderInput } from '@aglit-ai/types';
 
 import { Provider } from '@aglit-ai/types';
 
-export interface ProviderSettings {
+interface ProviderSettings {
   provider: Provider;
   model: string | null;
 }

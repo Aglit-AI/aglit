@@ -697,7 +697,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
 }
 
 // Export just the upgrade button without dialog for use in other components
-export function UpgradeButton({
+function UpgradeButton({
   currentTier,
   className = '',
   size = 'md',

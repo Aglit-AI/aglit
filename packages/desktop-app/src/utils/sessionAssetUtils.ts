@@ -1,6 +1,6 @@
 import { API_CONFIG, ensureRemoteAgentContext, getApiUrl } from '../config/api';
 
-export const SESSION_ASSET_SCHEME = 'aglit-session://';
+const SESSION_ASSET_SCHEME = 'aglit-session://';
 const SHARED_ASSET_PREFIX = '~/.aglit-ai/';
 
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);

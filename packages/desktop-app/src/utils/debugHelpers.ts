@@ -16,7 +16,7 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export const debugHelpers = {
+const debugHelpers = {
   /**
    * Log performance stats for all monitored components
    */

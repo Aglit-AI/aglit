@@ -28,7 +28,7 @@ interface UpdateNotificationProps {
   duration?: number;
 }
 
-export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
+const UpdateNotification: React.FC<UpdateNotificationProps> = ({
   type,
   updateInfo,
   progress,

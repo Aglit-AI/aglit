@@ -2276,5 +2276,3 @@ export function applyRemoteChatRoutes(
 }
 
 applyRemoteChatRoutes(app, { standalone: true });
-
-export default app;

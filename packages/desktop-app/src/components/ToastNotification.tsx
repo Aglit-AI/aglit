@@ -10,7 +10,7 @@ interface ToastNotificationProps {
   onClose: () => void;
 }
 
-export const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onClose }) => {
+const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onClose }) => {
   const [isVisible, setIsVisible] = useState(true);
 
   useEffect(() => {

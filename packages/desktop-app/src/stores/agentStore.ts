@@ -13,7 +13,7 @@ import { ensureAgentName } from '../utils/agentName';
 import { normalizeExamplePhraseList } from '../utils/examplePhraseUtils';
 
 // Default contexts for each tool
-export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
+const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
   // Google Workspace tools
   google_calendar_list: 'Schedule meetings and manage calendar events',
   google_drive_list: 'Organize and locate important documents',
@@ -23,7 +23,7 @@ export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
 };
 
 // Helper function to get tool context with fallback to default
-export const getToolContext = (
+const getToolContext = (
   toolName: ToolName,
   agentContexts?: Partial<Record<ToolName, AgentToolContext>>
 ): string => {
@@ -34,9 +34,9 @@ export const getToolContext = (
   );
 };
 
-export type AgentScope = 'local' | 'personal' | 'team' | 'organization';
+type AgentScope = 'local' | 'personal' | 'team' | 'organization';
 
-export interface ApiKey {
+interface ApiKey {
   id: string;
   name: string;
   key: string;

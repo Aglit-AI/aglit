@@ -74,8 +74,7 @@ const cleanupArchivedLogs = (
       return;
     }
 
-    const looksLikeTimestamped =
-      fileName.startsWith(timestampedPrefix) && fileName.endsWith(ext);
+    const looksLikeTimestamped = fileName.startsWith(timestampedPrefix) && fileName.endsWith(ext);
     const looksLikeLegacy = fileName.startsWith(legacyPrefix);
     if (!looksLikeTimestamped && !looksLikeLegacy) {
       return;
@@ -116,10 +115,7 @@ const rotateLogWithRetention = (
   try {
     fs.renameSync(currentPath, archivePath);
   } catch {
-    const fallbackCrop = Math.min(
-      Math.round(options.maxSizeBytes / 4) || 0,
-      256 * 1024
-    );
+    const fallbackCrop = Math.min(Math.round(options.maxSizeBytes / 4) || 0, 256 * 1024);
     try {
       file?.crop?.(Math.max(fallbackCrop, 64 * 1024));
     } catch {
@@ -260,7 +256,11 @@ try {
     const targetFile = log.transports.file.getFile();
     const resolvedPath = targetFile?.path;
     if (resolvedPath) {
-      cleanupArchivedLogs(path.dirname(resolvedPath), path.basename(resolvedPath), logRetentionWindowMs);
+      cleanupArchivedLogs(
+        path.dirname(resolvedPath),
+        path.basename(resolvedPath),
+        logRetentionWindowMs
+      );
     }
     log.info(`electron-log initialized. Writing to ${resolvedPath ?? 'unknown file'}`);
   } catch (resolveError) {
@@ -2665,6 +2665,7 @@ async function initializeServices() {
       // Domain router removed - functionality consolidated into RemoteAccessService
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
       // OAuth Server router removed - OAuth discovery handled by MCP router
+      validateAndMountRouter('/terminal/sessions', terminalSessionsRouter, 'Terminal Sessions');
 
       // Cleanup endpoint for finalizing sessions on MCP server shutdown
       expressApp.post('/cleanup', async (req: any, res: any) => {

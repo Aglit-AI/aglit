@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 
-export type RecordingState = 'idle' | 'recording' | 'processing' | 'error';
+type RecordingState = 'idle' | 'recording' | 'processing' | 'error';
 
-export interface UseAudioRecorderResult {
+interface UseAudioRecorderResult {
   recordingState: RecordingState;
   startRecording: () => Promise<void>;
   stopRecording: () => Promise<Blob | null>;

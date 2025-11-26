@@ -9,7 +9,7 @@ interface ErrorToastProps {
   duration?: number;
 }
 
-export const ErrorToast: React.FC<ErrorToastProps> = ({
+const ErrorToast: React.FC<ErrorToastProps> = ({
   message,
   onClose,
   autoClose = true,

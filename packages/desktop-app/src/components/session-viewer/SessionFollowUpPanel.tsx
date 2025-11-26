@@ -80,7 +80,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
   const hasAttachment = Boolean(attachedInput);
 
   const textareaBaseClasses =
-    'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors';
+    'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-sm text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto';
   const textareaSizeClasses =
     layout === 'inline'
       ? 'min-h-[6rem] sm:min-h-[7rem] px-3 sm:px-4 pt-3 pb-14'
@@ -223,7 +223,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
           />
 
           {/* Invisible blocker to prevent textarea from capturing clicks in button area */}
-          <div className="pointer-events-auto absolute bottom-0 left-0 h-16 w-40 z-40" />
+          <div className="pointer-events-auto absolute bottom-0 left-0 h-16 z-40" />
 
           <div className="pointer-events-none absolute bottom-4 left-3 z-50 flex items-center gap-2">
             <button

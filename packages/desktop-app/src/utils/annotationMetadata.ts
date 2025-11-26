@@ -1,10 +1,10 @@
-export interface BoundingBoxCorner {
+interface BoundingBoxCorner {
   x: number;
   y: number;
   [key: string]: unknown;
 }
 
-export interface NormalizedBoundingBoxRecord {
+interface NormalizedBoundingBoxRecord {
   topLeft?: BoundingBoxCorner;
   topRight?: BoundingBoxCorner;
   bottomRight?: BoundingBoxCorner;
@@ -24,7 +24,7 @@ export interface AnnotationMetadataRecord {
   [key: string]: unknown;
 }
 
-export interface NormalizedAnnotationBox {
+interface NormalizedAnnotationBox {
   minX: number;
   minY: number;
   width: number;
@@ -42,7 +42,7 @@ const isBoundingBoxCorner = (value: unknown): value is BoundingBoxCorner => {
   return typeof candidate.x === 'number' && typeof candidate.y === 'number';
 };
 
-export const isNormalizedBoundingBox = (value: unknown): value is NormalizedBoundingBoxRecord => {
+const isNormalizedBoundingBox = (value: unknown): value is NormalizedBoundingBoxRecord => {
   if (!isRecord(value)) {
     return false;
   }

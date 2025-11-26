@@ -153,7 +153,7 @@ function isManagedTunnelHost(hostname: string): boolean {
  * - Reuses sessions when possible
  * - Never returns "Server not initialized" (we mark transports as initialized)
  */
-export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = {}) {
+export async function createRemoteAccessMCPHttpRouter(_config: MCPRouterConfig = {}) {
   console.log('🚀 [MCP Router] Creating MCP router with OAuth 2.1 authentication using MCP SDK');
 
   // Resolve services from DI container
@@ -169,8 +169,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
   const router = Router({ mergeParams: true });
 
   // Helper function to set CORS headers on responses
-  const setCORSHeaders = (res: any, req?: any) => {
-    const origin = req?.headers.origin;
+  const setCORSHeaders = (res: any) => {
     res.set({
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers':
@@ -227,7 +226,6 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
 
   // Add request/response logging middleware
   router.use((req: any, res: any, next: any) => {
-    const startTime = Date.now();
     const requestId = Math.random().toString(36).substr(2, 9);
 
     req.requestId = requestId;
@@ -243,8 +241,6 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
     };
 
     res.json = function (data: any) {
-      const duration = Date.now() - startTime;
-
       if (statusCode >= 400 && data && data.error) {
         console.error(
           `❌ [MCP] ${req.method} ${req.path} - ${statusCode}: ${data.error.message || data.error}`
@@ -255,8 +251,6 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
     };
 
     res.send = function (data: any) {
-      const duration = Date.now() - startTime;
-
       if (statusCode >= 400) {
         console.error(`❌ [MCP] ${req.method} ${req.path} - ${statusCode}`);
       }
@@ -407,7 +401,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
   // Health check endpoint (no auth required)
   router.get('/health', (req: any, res: any) => {
     const agentId = req.agentId || 'unknown';
-    setCORSHeaders(res, req);
+    setCORSHeaders(res);
     res.json({
       status: 'healthy',
       timestamp: new Date().toISOString(),
@@ -463,7 +457,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
   // OAuth Authorization Server metadata endpoint
   router.get('/.well-known/oauth-authorization-server', async (req: any, res: any) => {
     try {
-      setCORSHeaders(res, req);
+      setCORSHeaders(res);
 
       const agentId = req.agentId || (await getResolvedAgentId(req));
       if (!agentId) {
@@ -504,7 +498,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
       res.json(authServerMetadata);
     } catch (error) {
       console.error('OAuth AS error:', error);
-      setCORSHeaders(res, req);
+      setCORSHeaders(res);
       res.status(500).json({
         error: 'server_error',
         message: 'Failed to generate authorization server metadata',
@@ -598,7 +592,6 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
           ? crypto.createHash('sha256').update(`${agentId}:${normalizedSubject}`).digest('hex')
           : null;
 
-      const clientSessionId = normalizedSubject ?? normalizedHeaderSessionId;
       const sessionKey = hashedSubjectId ?? normalizedHeaderSessionId ?? null;
 
       console.log(
@@ -977,7 +970,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         console.log(`🚀 [MCP Session] Request ID: ${mcpRequest.id}, Method: ${mcpRequest.method}`);
 
         // Ensure CORS headers are set before delegating to transport
-        setCORSHeaders(res, req);
+        setCORSHeaders(res);
 
         console.log(`🔧 [MCP Session] Delegating to transport.handleRequest()...`);
 
@@ -1054,7 +1047,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
         console.log(`✅ [MCP Session] transport.handleRequest() completed`);
       } catch (error: any) {
         console.error(`❌ [MCP Server] Error handling ${mcpRequest.method} request:`, error);
-        setCORSHeaders(res, req);
+        setCORSHeaders(res);
         if (!res.headersSent) {
           res.status(500).json({
             jsonrpc: '2.0',
@@ -1069,7 +1062,7 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
       }
     } catch (error) {
       console.error('MCP protocol error:', error);
-      setCORSHeaders(res, req);
+      setCORSHeaders(res);
       if (!res.headersSent) {
         res.status(500).json({
           jsonrpc: '2.0',

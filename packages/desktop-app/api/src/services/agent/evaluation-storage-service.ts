@@ -128,7 +128,7 @@ export class EvaluationStorageService {
       let found = false;
 
       // Search through all evaluation entries
-      for (const [key, evaluationList] of this.evaluationCache.entries()) {
+      for (const [, evaluationList] of this.evaluationCache.entries()) {
         const evaluationIndex = evaluationList.findIndex(f => f.id === evaluationId);
         if (evaluationIndex !== -1) {
           const evaluation = evaluationList[evaluationIndex];
@@ -177,7 +177,6 @@ export class EvaluationStorageService {
    * Get most recent unaddressed evaluation
    */
   async getLatestUnaddressedEvaluation(
-    targetType: 'agent' | 'tool',
     targetId: string,
     limit: number = 1
   ): Promise<AgentToolEvaluation[]> {

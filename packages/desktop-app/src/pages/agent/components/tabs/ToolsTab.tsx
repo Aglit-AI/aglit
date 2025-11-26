@@ -73,7 +73,7 @@ export function ToolsTab({
 
   const settingsMenu = (
     <Popover className="relative">
-      {({ open }) => (
+      {({ open }: { open: boolean }) => (
         <>
           <Popover.Button
             type="button"

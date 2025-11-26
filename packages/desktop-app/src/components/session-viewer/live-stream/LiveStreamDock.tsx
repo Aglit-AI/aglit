@@ -3,7 +3,7 @@ import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef } f
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
 
-export type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
+type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
 type CompactVariant = 'regular' | 'short';
 
 interface LiveStreamDockProps {

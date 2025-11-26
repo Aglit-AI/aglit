@@ -30,7 +30,7 @@ export type StreamMedia =
       format?: 'plain' | 'ansi' | 'markdown';
     };
 
-export interface ParsedFrameMedia {
+interface ParsedFrameMedia {
   kind: 'image' | 'video';
   path: string;
   mimeType: string;
@@ -38,7 +38,7 @@ export interface ParsedFrameMedia {
   updatedAt: number;
 }
 
-export interface PersistedStreamSnapshotPayload {
+interface PersistedStreamSnapshotPayload {
   kind: 'image' | 'video' | 'text';
   path?: string | null;
   mimeType?: string | null;
@@ -52,7 +52,7 @@ export interface PersistedStreamSnapshotPayload {
   interaction?: StreamInteractionDefinition | null;
 }
 
-export interface FileStreamHistoryEntry {
+interface FileStreamHistoryEntry {
   id: string;
   summary: string;
   operation?: string | null;

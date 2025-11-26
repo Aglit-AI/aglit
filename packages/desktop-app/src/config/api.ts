@@ -106,7 +106,7 @@ const normalizeAgentId = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-export const getRemoteAgentId = (): string | null => {
+const getRemoteAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
@@ -127,9 +127,7 @@ const ensureRemoteAgentQuery = (value: string): string => {
 
   const appendParam = (pathname: string, search: string, hash: string): string => {
     const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
-    const hasAgentParam = Array.from(params.keys()).some(
-      key => key.toLowerCase() === 'agentid'
-    );
+    const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
     if (hasAgentParam) {
       return `${pathname}${search ? `?${params.toString()}` : ''}${hash}`;
     }
@@ -162,7 +160,11 @@ const ensureRemoteAgentQuery = (value: string): string => {
 
   const [pathPart, hashPart = ''] = value.split('#', 2);
   const [pathname, queryString = ''] = pathPart.split('?', 2);
-  const updated = appendParam(pathname, queryString ? `?${queryString}` : '', hashPart ? `#${hashPart}` : '');
+  const updated = appendParam(
+    pathname,
+    queryString ? `?${queryString}` : '',
+    hashPart ? `#${hashPart}` : ''
+  );
   return hashPart ? `${updated}` : updated;
 };
 
@@ -266,9 +268,7 @@ export const getApiUrl = (path: string = '') => {
         !normalizedPath.startsWith(remoteBase.prefixPath) &&
         !normalizedPath.startsWith('/remote-access/')
       ) {
-        const prefixedPath = ensureRemoteAgentQuery(
-          `${remoteBase.prefixPath}${normalizedPath}`
-        );
+        const prefixedPath = ensureRemoteAgentQuery(`${remoteBase.prefixPath}${normalizedPath}`);
         return joinBaseWithPath(getApiBaseUrlInternal(), prefixedPath);
       }
     }

@@ -2792,7 +2792,7 @@ export type AttachmentPayload = SessionMessageAttachment & {
   localUri?: string | null;
 };
 
-export type SessionDialogController = {
+type SessionDialogController = {
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
   loading: boolean;
@@ -3628,14 +3628,9 @@ export function useSessionDialogController({
           });
         }
 
-        if (!response?.success) {
-          console.warn(`⚠️ [SessionDialog] Response unsuccessful for ${targetSessionId}`);
-          return;
-        }
-
-        const events = Array.isArray(response.events) ? [...response.events] : [];
+        const events = Array.isArray(response?.events) ? [...response.events] : [];
         let snapshotValues =
-          response.snapshots && typeof response.snapshots === 'object'
+          response?.snapshots && typeof response.snapshots === 'object'
             ? Object.values(response.snapshots as Record<string, SessionLiveStreamSnapshot>)
             : [];
 
@@ -3775,19 +3770,21 @@ export function useSessionDialogController({
           appliedSnapshotState = true;
         }
 
-        events
-          .sort((a, b) => {
-            const aTime = typeof a.timestamp === 'number' ? a.timestamp : 0;
-            const bTime = typeof b.timestamp === 'number' ? b.timestamp : 0;
-            return aTime - bTime;
-          })
-          .forEach(event => {
-            if (!event || typeof event.streamId !== 'string' || !event.streamId.trim()) {
-              return;
-            }
-            storeState.ingestLiveStreamEvent(targetSessionId, event);
-            appliedSnapshotState = true;
-          });
+        if (events.length > 0) {
+          events
+            .sort((a, b) => {
+              const aTime = typeof a.timestamp === 'number' ? a.timestamp : 0;
+              const bTime = typeof b.timestamp === 'number' ? b.timestamp : 0;
+              return aTime - bTime;
+            })
+            .forEach(event => {
+              if (!event || typeof event.streamId !== 'string' || !event.streamId.trim()) {
+                return;
+              }
+              storeState.ingestLiveStreamEvent(targetSessionId, event);
+              appliedSnapshotState = true;
+            });
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes('404')) {

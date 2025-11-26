@@ -26,22 +26,19 @@ interface MCPServerProcess {
 export class ChatGPTDesktopAgentManager {
   private mcpServers: Map<string, MCPServerProcess> = new Map();
   private basePort = 8081;
-  private projectRoot: string;
 
-  constructor(private agentService: AgentManagementService) {
-    this.projectRoot = process.cwd();
-  }
+  constructor(private agentService: AgentManagementService) {}
 
   private async ensureMCPServersInitialized() {
     if (this.mcpServers.size === 0) {
       const agents = await this.agentService.getAllAgents();
 
-      agents.forEach((agent, index) => {
+      agents.forEach(agent => {
         const serverInfo: MCPServerProcess = {
           agentId: agent.id,
           port: this.basePort, // All agents use the same backend port
           process: null,
-          name: agent.name || agent.id
+          name: agent.name || agent.id,
         };
 
         this.mcpServers.set(agent.id, serverInfo);
@@ -58,9 +55,11 @@ export class ChatGPTDesktopAgentManager {
     switch (currentPlatform) {
       case 'darwin': // macOS
         return path.join(os.homedir(), 'Library/Application Support/ChatGPT/mcp.json');
-      case 'win32': // Windows
+      case 'win32': {
+        // Windows
         const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming');
         return path.join(appData, 'ChatGPT/mcp.json');
+      }
       case 'linux': // Linux (if supported in future)
         return path.join(os.homedir(), '.config/ChatGPT/mcp.json');
       default:
@@ -77,23 +76,24 @@ export class ChatGPTDesktopAgentManager {
     console.log('🔄 [ChatGPT Manager] Attempting to restart ChatGPT Desktop...');
 
     // Try methods based on platform
-    const methods = currentPlatform === 'darwin'
-      ? [
-          { name: 'process' as const, method: this.tryProcessRestartMacOS.bind(this) },
-          { name: 'shell' as const, method: this.tryShellRestartMacOS.bind(this) }
-        ]
-      : currentPlatform === 'win32'
-      ? [
-          { name: 'process' as const, method: this.tryProcessRestartWindows.bind(this) },
-          { name: 'shell' as const, method: this.tryShellRestartWindows.bind(this) }
-        ]
-      : [];
+    const methods =
+      currentPlatform === 'darwin'
+        ? [
+            { name: 'process' as const, method: this.tryProcessRestartMacOS.bind(this) },
+            { name: 'shell' as const, method: this.tryShellRestartMacOS.bind(this) },
+          ]
+        : currentPlatform === 'win32'
+          ? [
+              { name: 'process' as const, method: this.tryProcessRestartWindows.bind(this) },
+              { name: 'shell' as const, method: this.tryShellRestartWindows.bind(this) },
+            ]
+          : [];
 
     if (methods.length === 0) {
       return {
         success: false,
         message: 'ChatGPT Desktop auto-restart is only supported on macOS and Windows',
-        error: 'Unsupported platform'
+        error: 'Unsupported platform',
       };
     }
 
@@ -102,11 +102,13 @@ export class ChatGPTDesktopAgentManager {
         console.log(`🔄 [ChatGPT Manager] Trying ${name} method...`);
         const success = await method();
         if (success) {
-          console.log(`✅ [ChatGPT Manager] Successfully restarted ChatGPT Desktop using ${name} method`);
+          console.log(
+            `✅ [ChatGPT Manager] Successfully restarted ChatGPT Desktop using ${name} method`
+          );
           return {
             success: true,
             method: name,
-            message: `ChatGPT Desktop restarted successfully using ${name} method`
+            message: `ChatGPT Desktop restarted successfully using ${name} method`,
           };
         }
       } catch (error) {
@@ -119,7 +121,7 @@ export class ChatGPTDesktopAgentManager {
     return {
       success: false,
       message: 'Failed to restart ChatGPT Desktop automatically. Please restart manually.',
-      error: 'All restart methods failed'
+      error: 'All restart methods failed',
     };
   }
 
@@ -134,10 +136,12 @@ export class ChatGPTDesktopAgentManager {
       if (stdout.trim()) {
         // Extract PIDs
         const lines = stdout.trim().split('\n');
-        const pids = lines.map(line => {
-          const parts = line.trim().split(/\s+/);
-          return parts[1]; // PID is second column
-        }).filter(pid => pid && !isNaN(parseInt(pid)));
+        const pids = lines
+          .map(line => {
+            const parts = line.trim().split(/\s+/);
+            return parts[1]; // PID is second column
+          })
+          .filter(pid => pid && !isNaN(parseInt(pid)));
 
         if (pids.length > 0) {
           console.log(`🔄 [ChatGPT Manager] Found ChatGPT processes: ${pids.join(', ')}`);
@@ -175,7 +179,6 @@ export class ChatGPTDesktopAgentManager {
       await this.sleep(3000);
       const { stdout: checkResult } = await execAsync(`ps aux | grep -i "ChatGPT" | grep -v grep`);
       return checkResult.trim().length > 0;
-
     } catch (error) {
       console.error('macOS process restart failed:', error);
       return false;
@@ -202,7 +205,6 @@ export class ChatGPTDesktopAgentManager {
       await this.sleep(3000);
       const { stdout } = await execAsync(`ps aux | grep -i "ChatGPT" | grep -v grep`);
       return stdout.trim().length > 0;
-
     } catch (error) {
       console.error('macOS shell restart failed:', error);
       return false;
@@ -236,9 +238,10 @@ export class ChatGPTDesktopAgentManager {
 
       // Wait and verify it started
       await this.sleep(3000);
-      const { stdout: checkResult } = await execAsync(`tasklist /FI "IMAGENAME eq ChatGPT.exe" /FO CSV`);
+      const { stdout: checkResult } = await execAsync(
+        `tasklist /FI "IMAGENAME eq ChatGPT.exe" /FO CSV`
+      );
       return checkResult.includes('ChatGPT.exe');
-
     } catch (error) {
       console.error('Windows process restart failed:', error);
       return false;
@@ -265,7 +268,6 @@ export class ChatGPTDesktopAgentManager {
       await this.sleep(3000);
       const { stdout } = await execAsync(`tasklist /FI "IMAGENAME eq ChatGPT.exe" /FO CSV`);
       return stdout.includes('ChatGPT.exe');
-
     } catch (error) {
       console.error('Windows shell restart failed:', error);
       return false;
@@ -308,12 +310,15 @@ export class ChatGPTDesktopAgentManager {
     await this.ensureMCPServersInitialized();
 
     const config = {
-      mcpServers: {} as any
+      mcpServers: {} as any,
     };
 
     console.log('🔧 [ChatGPT Manager] Generating config:', {
       mcpServersCount: this.mcpServers.size,
-      serverEntries: Array.from(this.mcpServers.entries()).map(([id, info]) => ({ id, name: info.name }))
+      serverEntries: Array.from(this.mcpServers.entries()).map(([id, info]) => ({
+        id,
+        name: info.name,
+      })),
     });
 
     for (const [agentId, serverInfo] of this.mcpServers) {
@@ -322,12 +327,8 @@ export class ChatGPTDesktopAgentManager {
 
       const serverConfig = {
         command: PathManager.getNodeExecutablePath(),
-        args: [
-          PathManager.getMCPStandalonePath(),
-          "--agent-id",
-          agentId
-        ],
-        env: PathManager.createEnvironmentWithPath()
+        args: [PathManager.getMCPStandalonePath(), '--agent-id', agentId],
+        env: PathManager.createEnvironmentWithPath(),
       };
 
       config.mcpServers[cleanName] = serverConfig;
@@ -355,7 +356,6 @@ export class ChatGPTDesktopAgentManager {
 
       console.log('✅ ChatGPT Desktop configuration written to:', configPath);
       return configPath;
-
     } catch (error) {
       console.error('Failed to write ChatGPT Desktop config:', error);
       throw error;
@@ -365,14 +365,16 @@ export class ChatGPTDesktopAgentManager {
   /**
    * Get MCP server status information
    */
-  async getMCPServerStatus(): Promise<Array<{agentId: string, name: string, port: number, running: boolean}>> {
+  async getMCPServerStatus(): Promise<
+    Array<{ agentId: string; name: string; port: number; running: boolean }>
+  > {
     await this.ensureMCPServersInitialized();
 
     return Array.from(this.mcpServers.entries()).map(([agentId, info]) => ({
       agentId,
       name: info.name,
       port: info.port,
-      running: !!info.process
+      running: !!info.process,
     }));
   }
 }

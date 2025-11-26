@@ -16,7 +16,7 @@ import remarkMath from 'remark-math';
 import { Dialog } from './Dialog';
 import { cn } from './layouts/typography';
 
-export interface MarkdownRendererProps {
+interface MarkdownRendererProps {
   content: string;
   className?: string;
   components?: Components;

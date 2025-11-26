@@ -4,7 +4,7 @@ import { normalizeProviderInput } from '@aglit-ai/types';
 
 export type SetupStepKey = 'provider' | 'dependencies' | 'complete';
 
-export interface ProviderCliStatus {
+interface ProviderCliStatus {
   claudeCodeLoggedIn: boolean;
   codexLoggedIn: boolean;
   geminiCodeLoggedIn: boolean;

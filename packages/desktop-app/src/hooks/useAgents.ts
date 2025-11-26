@@ -12,7 +12,7 @@ import api from './api';
 import { ensureAgentName } from '../utils/agentName';
 
 // Query keys for caching
-export const agentKeys = {
+const agentKeys = {
   all: ['agents'] as const,
   lists: () => [...agentKeys.all, 'list'] as const,
   list: (filters: string) => [...agentKeys.lists(), { filters }] as const,
@@ -199,7 +199,7 @@ export function useUpdateAgentTools() {
 }
 
 // Hook to execute a tool on a specific agent
-export function useExecuteAgentTool() {
+function useExecuteAgentTool() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -239,7 +239,7 @@ export function useExecuteAgentTool() {
 }
 
 // Hook to get agent tools list
-export function useGetAgentTools() {
+function useGetAgentTools() {
   const [agentTools, setAgentTools] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -273,7 +273,7 @@ export function useGetAgentTools() {
 }
 
 // Hook to get agent contexts
-export function useGetAgentContexts() {
+function useGetAgentContexts() {
   const [agentContexts, setAgentContexts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

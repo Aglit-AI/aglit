@@ -62,7 +62,7 @@ import { CustomToolType, ToolFormErrors, ToolFormState, ToolListItem, ToolMetaIn
 type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
-export type ToolsPageCategory = 'all' | 'browser' | 'shell' | 'app' | 'mcps';
+type ToolsPageCategory = 'all' | 'browser' | 'shell' | 'app' | 'mcps';
 
 const TOOL_SECTION_ORDER = ['Browser', 'Shell', 'App', 'MCPs'] as const;
 type ToolSidebarCategory = (typeof TOOL_SECTION_ORDER)[number];

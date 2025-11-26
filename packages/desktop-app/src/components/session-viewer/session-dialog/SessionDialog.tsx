@@ -1602,7 +1602,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       return messagePlaceholder;
     }
     if (currentExamplePhrase) {
-      return `Try asking "${currentExamplePhrase.trim()}"`;
+      return `${currentExamplePhrase.trim()}`;
     }
     return 'Ask a follow-up question…';
   }, [currentExamplePhrase, messagePlaceholder]);
@@ -2897,13 +2897,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     if (messageReason) {
       return messageReason;
     }
-    const candidateKeys = [
-      'x_aglit_ai_tool_reason',
-      'toolReason',
-      'reason',
-      'description',
-      'note',
-    ];
+    const candidateKeys = ['x_aglit_ai_tool_reason', 'toolReason', 'reason', 'description', 'note'];
     const args = pendingToolApproval.tool?.arguments;
     if (args && typeof args === 'object' && !Array.isArray(args)) {
       for (const key of candidateKeys) {
@@ -2946,9 +2940,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           ) : null}
           <div className="rounded-lg border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100">
             <p className="text-[11px] uppercase tracking-wide text-amber-200/90">Reason</p>
-            <p className="text-sm text-amber-50">
-              {approvalReason ?? 'No reason was provided.'}
-            </p>
+            <p className="text-sm text-amber-50">{approvalReason ?? 'No reason was provided.'}</p>
           </div>
           {pendingToolApproval.tool?.arguments ? (
             <details className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-200">
@@ -3107,6 +3099,3 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     </>
   );
 });
-
-export default SessionDialog;
-export type { SessionDialogProps } from './types';

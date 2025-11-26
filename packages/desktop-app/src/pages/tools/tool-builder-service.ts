@@ -60,7 +60,7 @@ const defaultFormState = (
   terminalProfileId: '',
 });
 
-export interface DraftToolBundle {
+interface DraftToolBundle {
   tool: ToolListItem;
   form: ToolFormState;
   meta: ToolMetaInfo;
@@ -366,7 +366,7 @@ const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolM
   return { form, meta };
 };
 
-export interface ValidationResult {
+interface ValidationResult {
   errors: ToolFormErrors;
   inputSchema?: any;
   outputSchema?: any;

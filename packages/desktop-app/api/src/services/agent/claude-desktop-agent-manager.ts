@@ -24,14 +24,10 @@ interface MCPServerProcess {
 }
 
 export class ClaudeDesktopAgentManager {
-  private readonly CLAUDE_APP_PATH = '/Applications/Claude.app';
-  private readonly CLAUDE_BUNDLE_ID = 'com.anthropic.Claude';
   private mcpServers: Map<string, MCPServerProcess> = new Map();
   private basePort = 8081;
-  private projectRoot: string;
 
   constructor(private agentService: AgentManagementService) {
-    this.projectRoot = process.cwd();
     // Note: initializeMCPServers is async and called on-demand in other methods
   }
 
@@ -44,7 +40,7 @@ export class ClaudeDesktopAgentManager {
       agents.map(a => ({ id: a.id, name: a.name }))
     );
 
-    agents.forEach((agent, index) => {
+    agents.forEach(agent => {
       const serverInfo: MCPServerProcess = {
         agentId: agent.id,
         port: this.basePort, // All agents use the same backend port

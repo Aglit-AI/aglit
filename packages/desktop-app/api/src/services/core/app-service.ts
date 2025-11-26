@@ -8,7 +8,6 @@ import {
   DisplayInfo,
   RunningApplicationInfo,
 } from '../tool/first-party-providers/desktop/types';
-import { ToolExecutionContext } from '../tool/tool-provider-types';
 
 /**
  * AppService - Thin wrapper around DesktopService for app-specific operations

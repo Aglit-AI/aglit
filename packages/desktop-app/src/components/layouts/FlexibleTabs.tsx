@@ -1,6 +1,6 @@
 import React from 'react';
 
-export interface Tab {
+interface Tab {
   id: string;
   name: string;
   icon?: React.ReactNode;

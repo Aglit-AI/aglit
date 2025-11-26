@@ -1,6 +1,6 @@
 import { getApiUrl, getRemoteUserAuthHeaders } from '../config/api';
 
-export interface ProviderInvocationStreamOptions {
+interface ProviderInvocationStreamOptions {
   agentId: string;
   body: {
     provider: string;

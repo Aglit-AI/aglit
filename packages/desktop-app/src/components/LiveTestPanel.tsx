@@ -14,7 +14,7 @@ import {
   RecentConversationsPanel,
 } from './RecentConversationsPanel';
 
-export interface AgentHighlight {
+interface AgentHighlight {
   kind: 'agent';
   changeType: 'created' | 'updated';
   agent: AgentConfig;
@@ -22,7 +22,7 @@ export interface AgentHighlight {
   sessionCreated?: boolean;
 }
 
-export interface ToolHighlight {
+interface ToolHighlight {
   kind: 'tool';
   changeType: 'created' | 'updated';
   tool: MCPTool & { updatedAt?: string | null; version?: number | null };
@@ -159,7 +159,7 @@ const toConversationSummary = (id: string, params: SummaryOverrides): Conversati
   };
 };
 
-export const LiveTestPanel = memo(function LiveTestPanel({
+const LiveTestPanel = memo(function LiveTestPanel({
   highlights,
   isLoading,
   onTestTool,

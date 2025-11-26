@@ -84,10 +84,7 @@ const shouldAutoRedirectOn401 = (): boolean => {
  * Custom fetch wrapper that intercepts 401 responses and redirects to login
  * Use this instead of raw fetch() for all authenticated API calls
  */
-export async function fetchWithAuth(
-  input: RequestInfo | URL,
-  init?: RequestInit
-): Promise<Response> {
+async function fetchWithAuth(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const response = await fetch(input, init);
 
   // If we get a 401 Unauthorized, redirect to login

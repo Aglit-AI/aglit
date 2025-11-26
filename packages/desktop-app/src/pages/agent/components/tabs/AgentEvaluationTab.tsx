@@ -1600,13 +1600,19 @@ export function AgentEvaluation({
                     ticks={[0, 25, 50, 75, 100]}
                     interval={0}
                     allowDecimals={false}
-                    tickFormatter={value => `${value}%`}
+                    tickFormatter={(value: number) => `${value}%`}
                     width={30}
                   />
                   <Tooltip
-                    content={({ active, payload }) => {
+                    content={({
+                      active,
+                      payload,
+                    }: {
+                      active?: boolean;
+                      payload?: Array<{ payload: Record<string, string | number> }>;
+                    }) => {
                       if (active && payload && payload.length) {
-                        const data = payload[0].payload;
+                        const data = payload[0].payload as Record<string, string | number>;
                         const activeVersion = uniqueVersions.find(
                           version => data[`score_${version.replace(/\./g, '_')}`] !== undefined
                         );

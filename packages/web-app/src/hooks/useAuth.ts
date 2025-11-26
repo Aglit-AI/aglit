@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { API_BASE_URL } from '../config';
 import { clearAglitCookies } from '../utils/fetchWithAuth';
 
-export interface User {
+interface User {
   id: string;
   email: string;
   firstName: string;
@@ -11,7 +11,7 @@ export interface User {
   plan?: string;
 }
 
-export interface UseAuthResult {
+interface UseAuthResult {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;

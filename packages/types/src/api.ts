@@ -7,13 +7,7 @@ import {
 } from './tool-types';
 
 // Re-export MCP types from the official SDK first
-export type {
-  CallToolRequest,
-  CallToolResult,
-  Tool,
-  TextContent,
-  JSONRPCError,
-} from '@modelcontextprotocol/sdk/types.js';
+export type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
 // Base response interface
 export interface ApiResponse<T = unknown> {
@@ -54,7 +48,7 @@ export interface AudienceTextContent extends MCPTextContent {
 }
 
 // Custom content type for opening URLs (e.g., OAuth flows)
-export interface OpenUrlContent {
+interface OpenUrlContent {
   type: 'open_url';
   url: string;
   title?: string;

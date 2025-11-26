@@ -212,7 +212,7 @@ const formatRecordingLabels = (
   };
 };
 
-export type { NormalizedStreamKind, RecordingMetadataInfo, RecordingCandidateBase };
+export type { RecordingCandidateBase };
 
 export {
   toNonEmptyString,

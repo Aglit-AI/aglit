@@ -1,9 +1,9 @@
 import { AgentExamplePhrase } from '@aglit-ai/types';
 
 export type ExamplePhraseWithTags = AgentExamplePhrase & { tags?: string[] };
-export type MaybeExamplePhrase = ExamplePhraseWithTags | string | null | undefined;
+type MaybeExamplePhrase = ExamplePhraseWithTags | string | null | undefined;
 
-export const normalizeExamplePhraseTags = (value: unknown): string[] | undefined => {
+const normalizeExamplePhraseTags = (value: unknown): string[] | undefined => {
   if (!Array.isArray(value)) {
     return undefined;
   }

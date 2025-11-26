@@ -24,7 +24,7 @@ export function createBrowserProfileRouter(
   });
 
   // List all browser profiles
-  const listProfilesHandler = async (req: Request, res: Response) => {
+  const listProfilesHandler = async (_req: Request, res: Response) => {
     try {
       const profiles = await deps.browserProfileService.listProfiles();
       res.json({ profiles });

@@ -1,6 +1,6 @@
 import type { RootAgentContextDefinition, RootAgentContextId } from '@aglit-ai/types';
 
-export type RootAgentContextPayload = {
+type RootAgentContextPayload = {
   sessionContext: string | null;
   examplePhraseTagFilter: string | string[] | null;
   defaultInitialMessage: string | null;

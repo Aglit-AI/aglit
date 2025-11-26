@@ -116,7 +116,6 @@ const DEFAULT_BIN_CANDIDATES = [
   path.join(os.homedir(), '.aglit-ai', 'bin'),
   path.join(os.homedir(), '.local', 'bin'),
 ];
-const USER_BIN_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
 
 const buildExecutableCandidates = (binaryName: string, extras: string[] = []): string[] => {
   const candidates = new Set<string>();
@@ -1215,22 +1214,17 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       };
 
       let command: string;
-      let providerLabel: string;
 
       if (providerId === 'anthropic' || providerId === 'claude') {
-        providerLabel = 'Claude Code';
         const cliPath = PathManager.getClaudeCliPath();
         command = wrapWithNode(cliPath);
       } else if (providerId === 'openai' || providerId === 'codex') {
-        providerLabel = 'Codex';
         const cliPath = PathManager.getCodexCliPath();
         command = wrapWithNode(cliPath);
       } else if (providerId === 'google' || providerId === 'gemini') {
-        providerLabel = 'Gemini';
         const cliPath = PathManager.getGeminiCliPath();
         command = wrapWithNode(cliPath);
       } else if (providerId === 'qwen') {
-        providerLabel = 'Qwen';
         const cliPath = PathManager.getQwenCliPath();
         command = wrapWithNode(cliPath);
       } else {

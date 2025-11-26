@@ -1,6 +1,6 @@
 import type { RootAgentContextDefinition, RootAgentContextId } from '@aglit-ai/types';
 
-export type RootAgentContextPayload = {
+type RootAgentContextPayload = {
   sessionContext: string | null;
   examplePhraseTagFilter: string | string[] | null;
   defaultInitialMessage: string | null;
@@ -130,7 +130,7 @@ type BuilderAgentDefinition = {
   title: string;
 };
 
-export const BUILDER_AGENT_CONTEXTS: Record<string, BuilderAgentDefinition> = {
+const BUILDER_AGENT_CONTEXTS: Record<string, BuilderAgentDefinition> = {
   'agent-builder': {
     contextId: ROOT_AGENT_CONTEXT_IDS.agentBuilder,
     title: 'Agent Builder',

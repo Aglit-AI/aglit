@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
-import * as os from 'os';
 import { PathManager } from '../utils/path-manager';
 
 const execAsync = promisify(exec);
@@ -27,7 +26,6 @@ export function createGeminiRouter(): Router {
       console.log(`🚀 [Gemini Router] Starting Gemini CLI with MCP server for agent: ${agentId}`);
 
       // Path to the MCP standalone server
-      const mcpServerPath = PathManager.getMCPStandalonePath();
 
       // Check if Gemini CLI is available, and generate installation commands if not
       let setupRequired = false;
@@ -548,7 +546,7 @@ export function createGeminiRouter(): Router {
   /**
    * Health check for Gemini router
    */
-  router.get('/health', (req, res) => {
+  router.get('/health', (_req, res) => {
     res.json({
       success: true,
       service: 'gemini-router',

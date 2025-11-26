@@ -3,11 +3,6 @@ import { RemoteClientSession } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
-import {
-  PUBLIC_CHAT_SESSION_COOKIE,
-  PUBLIC_CHAT_SESSION_TTL_MS,
-  RemoteAccessService,
-} from '../services/remote/remote-access-service.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
@@ -41,13 +36,6 @@ interface CachedAgentConfig {
 
 const agentConfigCache = new Map<string, CachedAgentConfig>();
 const CACHE_TTL_MS = 30 * 1000; // 30 seconds
-
-const PUBLIC_CHAT_COOKIE_OPTIONS = {
-  httpOnly: true,
-  secure: true,
-  sameSite: 'strict' as const,
-  path: '/',
-};
 
 interface TokenVerificationCacheEntry {
   email: string;
@@ -231,7 +219,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
     const startTime = Date.now();
     const originalUrl = (req as any).originalUrl || req.url || req.path || '';
-    console.log(`🔎 [RemoteAccessSec] [${requestId}] Begin ${mode} security for ${req.method} ${originalUrl}`);
+    console.log(
+      `🔎 [RemoteAccessSec] [${requestId}] Begin ${mode} security for ${req.method} ${originalUrl}`
+    );
 
     const requiredType: 'mcp' | 'public-chat' | 'user-chat' =
       mode === 'mcp-oauth' ? 'mcp' : mode === 'remote-chat' ? 'public-chat' : 'user-chat';
@@ -425,9 +415,13 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       // Step 4: API key authentication (if required)
-      const apiKey = normalizeHeaderValue(req.headers?.['x-api-key'] as string | string[] | undefined);
+      const apiKey = normalizeHeaderValue(
+        req.headers?.['x-api-key'] as string | string[] | undefined
+      );
 
-      const authHeader = normalizeHeaderValue(req.headers?.authorization as string | string[] | undefined);
+      const authHeader = normalizeHeaderValue(
+        req.headers?.authorization as string | string[] | undefined
+      );
       const hasBearerToken =
         typeof authHeader === 'string' && authHeader.toLowerCase().startsWith(BEARER_PREFIX);
       const hasAllowedBearerToken = hasBearerToken && allowBearerToken;

@@ -38,7 +38,7 @@ export class CloudflareSecurityMiddleware {
       trustedSubdomains: [],
       debugMode: false,
       validateSubdomainAccess: true,
-      ...options
+      ...options,
     };
   }
 
@@ -56,7 +56,7 @@ export class CloudflareSecurityMiddleware {
           subdomain: validation.subdomain,
           isValid: validation.isValid,
           errors: validation.errors,
-          warnings: validation.warnings
+          warnings: validation.warnings,
         });
       }
 
@@ -68,7 +68,7 @@ export class CloudflareSecurityMiddleware {
           success: false,
           error: 'Access denied',
           details: this.options.debugMode ? validation.errors : undefined,
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
         });
       }
 
@@ -89,7 +89,7 @@ export class CloudflareSecurityMiddleware {
       isValid: false,
       origin: 'unknown',
       errors: [],
-      warnings: []
+      warnings: [],
     };
 
     // Extract subdomain from request
@@ -136,7 +136,9 @@ export class CloudflareSecurityMiddleware {
     }
 
     if (this.options.enforceCloudflareOrigin) {
-      result.errors.push('Direct access not allowed - requests must come through Cloudflare tunnel');
+      result.errors.push(
+        'Direct access not allowed - requests must come through Cloudflare tunnel'
+      );
       return result;
     }
 
@@ -156,7 +158,10 @@ export class CloudflareSecurityMiddleware {
   /**
    * Validate Cloudflare headers for consistency and authenticity
    */
-  private validateCloudflareHeaders(headers: CloudflareHeaders): { isValid: boolean; errors: string[] } {
+  private validateCloudflareHeaders(headers: CloudflareHeaders): {
+    isValid: boolean;
+    errors: string[];
+  } {
     const errors: string[] = [];
 
     // Validate CF-Ray format (should be hex-datacenter)
@@ -186,7 +191,7 @@ export class CloudflareSecurityMiddleware {
 
     return {
       isValid: errors.length === 0,
-      errors
+      errors,
     };
   }
 
@@ -212,7 +217,10 @@ export class CloudflareSecurityMiddleware {
   /**
    * Validate subdomain-specific access permissions
    */
-  private validateSubdomainAccess(subdomain: string, req: Request): { isValid: boolean; errors: string[]; warnings: string[] } {
+  private validateSubdomainAccess(
+    subdomain: string,
+    req: Request
+  ): { isValid: boolean; errors: string[]; warnings: string[] } {
     const errors: string[] = [];
     const warnings: string[] = [];
 
@@ -232,7 +240,6 @@ export class CloudflareSecurityMiddleware {
 
     // Check path matches subdomain expectation
     const path = req.path;
-    const expectedAgentPath = `/${subdomain}/mcp`;
 
     if (!path.startsWith(`/${subdomain}/`) && !path.startsWith('/oauth/')) {
       warnings.push(`Path '${path}' doesn't match subdomain '${subdomain}' pattern`);
@@ -258,7 +265,8 @@ export class CloudflareSecurityMiddleware {
    */
   private isValidIP(ip: string): boolean {
     // IPv4 regex
-    const ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
+    const ipv4Regex =
+      /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
 
     // IPv6 regex (simplified)
     const ipv6Regex = /^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$|^::1$|^::$/;
@@ -305,7 +313,7 @@ export class CloudflareSecurityMiddleware {
       enforceCloudflareOrigin: this.options.enforceCloudflareOrigin,
       allowDirectAccess: this.options.allowDirectAccess,
       trustedSubdomains: [...this.options.trustedSubdomains],
-      validationEnabled: this.options.validateSubdomainAccess
+      validationEnabled: this.options.validateSubdomainAccess,
     };
   }
 }
@@ -326,7 +334,7 @@ export function createDevelopmentSecurityMiddleware() {
     allowDirectAccess: true,
     enforceCloudflareOrigin: false,
     debugMode: true,
-    validateSubdomainAccess: false
+    validateSubdomainAccess: false,
   });
 }
 
@@ -339,6 +347,6 @@ export function createProductionSecurityMiddleware(trustedSubdomains: string[] =
     allowDirectAccess: false,
     trustedSubdomains,
     debugMode: false,
-    validateSubdomainAccess: true
+    validateSubdomainAccess: true,
   });
 }

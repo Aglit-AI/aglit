@@ -21,7 +21,7 @@ export interface Step {
   clickable?: boolean;
 }
 
-export type StepStatus = 'completed' | 'current' | 'upcoming' | 'error';
+type StepStatus = 'completed' | 'current' | 'upcoming' | 'error';
 
 interface StepperProps {
   /** Array of step configurations */
