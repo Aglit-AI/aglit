@@ -11,8 +11,8 @@ import { AgentManagementService } from '../../../../agent/agent-management-servi
 import { TerminalService } from '../../../../core/terminal-service';
 import {
   ProviderInvocationHandle,
-  SessionOrchestratorService,
-} from '../../../../session/session-orchestrator-service';
+  ChatOrchestratorService,
+} from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
@@ -325,9 +325,9 @@ export class ImageAnalysisTool {
     return this.agentService;
   }
 
-  private getSessionOrchestratorService(): SessionOrchestratorService {
+  private getChatOrchestratorService(): ChatOrchestratorService {
     if (!this.orchestratorService) {
-      this.orchestratorService = container.resolve(SessionOrchestratorService);
+      this.orchestratorService = container.resolve(ChatOrchestratorService);
     }
     return this.orchestratorService;
   }
@@ -400,7 +400,7 @@ export class ImageAnalysisTool {
     agentConfig: AgentConfig;
     imageAttachment?: { path: string; mimeType?: string };
   }): Promise<string> {
-    const orchestrator = this.getSessionOrchestratorService();
+    const orchestrator = this.getChatOrchestratorService();
     const handle = await orchestrator.startInvocation({
       provider: options.provider,
       agentId: options.agentId,
@@ -566,7 +566,7 @@ export class ImageAnalysisTool {
   }
 
   private agentService?: AgentManagementService;
-  private orchestratorService?: SessionOrchestratorService;
+  private orchestratorService?: ChatOrchestratorService;
 
   private prepareImageAttachmentFile(sourcePath: string, sessionPath: string): string {
     try {

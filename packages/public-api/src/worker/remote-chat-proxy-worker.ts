@@ -3,7 +3,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { REMOTE_ACCESS_ERRORS } from '@aglit-ai/types';
+import { REMOTE_ACCESS_ERRORS, REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 
@@ -98,13 +98,13 @@ const filterSafeCookies = (cookieHeader: string | null | undefined): string | nu
 type ChatScope = 'public' | 'user';
 
 const CHAT_SCOPE_PREFIXES: Record<ChatScope, string> = {
-  public: '/remote-access/public',
-  user: '/remote-access/user',
+  public: REMOTE_ACCESS_ROUTES.public.apiPrefix.replace(/\/api$/, ''),
+  user: REMOTE_ACCESS_ROUTES.user.apiPrefix.replace(/\/api$/, ''),
 };
 
 const CHAT_SCOPE_API_PREFIXES: Record<ChatScope, string> = {
-  public: '/remote-access/public/api',
-  user: '/remote-access/user/api',
+  public: REMOTE_ACCESS_ROUTES.public.apiPrefix,
+  user: REMOTE_ACCESS_ROUTES.user.apiPrefix,
 };
 
 const DEFAULT_CHAT_SCOPE: ChatScope = 'public';
@@ -343,8 +343,8 @@ const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
   'http://127.0.0.1:6173',
 ]);
 
-const SESSION_SYNC_PUBLIC_PATH = '/remote-access/public/api/session/sync';
-const SESSION_SYNC_USER_PATH = '/remote-access/user/api/session/sync';
+const SESSION_SYNC_PUBLIC_PATH = REMOTE_ACCESS_ROUTES.public.sessionSync;
+const SESSION_SYNC_USER_PATH = REMOTE_ACCESS_ROUTES.user.sessionSync;
 const SESSION_SYNC_LEGACY_PATH = '/session/sync';
 const SESSION_SYNC_PATHS = [SESSION_SYNC_PUBLIC_PATH, SESSION_SYNC_USER_PATH];
 
@@ -1434,6 +1434,11 @@ const createProxiedRequest = (
   const headers = new Headers(original.headers);
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
+  const remoteSessionCookie =
+    parseCookieValue(originalCookieHeader, 'aglit_remote_session') ??
+    parseCookieValue(originalCookieHeader, 'aglit_remote_session_token');
+  const remoteSessionHeader =
+    headers.get('x-aglit-remote-session') ?? headers.get('X-Aglit-Remote-Session');
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
@@ -1455,9 +1460,16 @@ const createProxiedRequest = (
   if (user.accessToken) {
     headers.set('x-aglit-user-token', user.accessToken);
     headers.set('Authorization', `Bearer ${user.accessToken}`);
+    headers.set('X-Aglit-Authorization', `Bearer ${user.accessToken}`);
   }
   if (safeCookies) {
     headers.set('Cookie', safeCookies);
+  }
+  // Forward remote session token for user-authenticated remote chat (required for SSE/streams)
+  if (remoteSessionHeader) {
+    headers.set('x-aglit-remote-session', remoteSessionHeader);
+  } else if (remoteSessionCookie) {
+    headers.set('x-aglit-remote-session', remoteSessionCookie);
   }
   if (wantsEventStream) {
     headers.set('accept', 'text/event-stream');

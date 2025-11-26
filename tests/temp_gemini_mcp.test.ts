@@ -40,9 +40,9 @@ describe('Agent Router - Gemini Configuration', () => {
       {}
     ); // Mock EvaluationStorageService if needed
     container.registerInstance(
-      'SessionOrchestratorService',
+      'ChatOrchestratorService',
       {}
-    ); // Mock SessionOrchestratorService if needed
+    ); // Mock ChatOrchestratorService if needed
 
     const router = createAgentRouter(
       {

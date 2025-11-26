@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
-import type { ProviderIdentifier } from '../provider-invocation-service';
+import type { ProviderIdentifier } from '../provider-process-manager-service';
 import type {
   AdapterInvocationContext,
   CommandSpec,

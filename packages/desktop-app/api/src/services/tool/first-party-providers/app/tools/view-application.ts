@@ -3,7 +3,7 @@ import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
-import { deriveDesktopStreamId } from '../../../../provider/utils/tool-event-service';
+import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
@@ -184,6 +184,7 @@ export class AppViewTool extends BaseDesktopTool {
         isFrontmost: boolean;
         bounds: { x: number; y: number; width: number; height: number };
         screenshot: WindowScreenshotCapture;
+        accessibilityTree?: Record<string, unknown> | null;
       }> = [];
       const failures: Array<{ windowId: number; title: string; reason: string }> = [];
 
@@ -238,12 +239,38 @@ export class AppViewTool extends BaseDesktopTool {
             `[Perf] Screenshot capture took ${screenshotTime.toFixed(2)}ms for window ${window.id}`
           );
 
+          let accessibilityTree: Record<string, unknown> | null = null;
+          try {
+            const treeResult = await this.desktopService.getAccessibilityTree({
+              bundleId,
+              windowId: screenshot.windowId,
+              maxDepth: 3,
+              includeAttributes: true,
+            });
+            if (treeResult?.success) {
+              accessibilityTree = treeResult.tree
+                ? (JSON.parse(JSON.stringify(treeResult.tree)) as Record<string, unknown>)
+                : null;
+            } else if (treeResult?.error || treeResult?.message) {
+              console.warn(
+                `⚠️ [AppView] Accessibility tree unavailable for window ${window.id}:`,
+                treeResult?.error || treeResult?.message
+              );
+            }
+          } catch (accError) {
+            console.warn(
+              `⚠️ [AppView] Failed to retrieve accessibility tree for window ${window.id}:`,
+              accError
+            );
+          }
+
           captures.push({
             windowId: screenshot.windowId,
             title: screenshot.windowTitle,
             isFrontmost: screenshot.isFrontmost,
             bounds: screenshot.bounds,
             screenshot,
+            accessibilityTree,
           });
 
           if (context?.agentId && context?.sessionId && Number.isFinite(screenshot.windowId)) {
@@ -317,6 +344,9 @@ export class AppViewTool extends BaseDesktopTool {
           `Bounds → x:${bounds.x}, y:${bounds.y}, width:${bounds.width}, height:${bounds.height}`
         );
         summaryLines.push(`Screenshot → \`${screenshotRef}\``);
+        if (capture.accessibilityTree) {
+          summaryLines.push(`Accessibility tree captured (depth ≤3).`);
+        }
         if (visionIndexPath) {
           summaryLines.push(`Elements JSON → \`${visionIndexPath}\``);
         }
@@ -349,6 +379,7 @@ export class AppViewTool extends BaseDesktopTool {
         title: capture.title,
         isFrontmost: capture.isFrontmost,
         bounds: capture.bounds,
+        accessibilityTree: capture.accessibilityTree ?? null,
         screenshot: {
           filename: capture.screenshot.filename,
           format: capture.screenshot.format,

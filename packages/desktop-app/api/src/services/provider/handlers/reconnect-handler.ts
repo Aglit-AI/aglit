@@ -1,10 +1,11 @@
 import { Request, Response } from 'express';
 
 import {
-    addSubscriber,
-    getActiveProviderInvocations,
-    removeSubscriber,
-} from '../provider-invocation-service';
+  addSubscriber,
+  getActiveProviderInvocations,
+  removeSubscriber,
+} from '../provider-process-manager-service';
+import type { ActiveSessionSnapshot } from '../../chat/chat-orchestrator-service';
 
 interface ReconnectHandlerParams {
   req: Request;
@@ -27,7 +28,7 @@ export const handleReconnection = async ({
 
   const registeredInvocations = getActiveProviderInvocations();
   const existingSession = registeredInvocations.find(
-    inv => inv.sessionId === sessionId || inv.streamId === sessionId
+    (inv: ActiveSessionSnapshot) => inv.sessionId === sessionId || inv.streamId === sessionId
   );
 
   if (!existingSession) {

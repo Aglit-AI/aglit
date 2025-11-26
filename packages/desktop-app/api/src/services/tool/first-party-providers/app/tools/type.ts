@@ -252,7 +252,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         if (context?.agentId && context?.sessionId && bundleId && windowId !== undefined) {
           try {
             const { deriveDesktopStreamId } = await import(
-              '../../../../provider/utils/tool-event-service'
+              '../../../../provider/support/tool-event-service'
             );
             const streamId = deriveDesktopStreamId(context.sessionId, {
               bundleId,
@@ -340,7 +340,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       if (context?.agentId && context?.sessionId && bundleId) {
         try {
           const { deriveDesktopStreamId } = await import(
-            '../../../../provider/utils/tool-event-service'
+            '../../../../provider/support/tool-event-service'
           );
           const streamControllerService = container.resolve(LiveStreamControllerService);
 

@@ -150,7 +150,7 @@ Examples:
   __debug.findSlowestComponents()
 
   // Watch a specific component
-  __debug.watchComponent('SessionDialog', 5000)
+  __debug.watchComponent('ChatDialog', 5000)
 
   // View raw performance data
   __performanceMonitor.getStats()

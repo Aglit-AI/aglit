@@ -1,40 +1,40 @@
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
-  AgentExamplePhrase,
-  RootAgentContextId,
-  SessionConversation,
-  Provider as SessionProvider,
+    AgentExamplePhrase,
+    RootAgentContextId,
+    SessionConversation,
+    Provider as SessionProvider,
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types/src/defaults/builder-copy';
 import {
-  BookOpen,
-  Code,
-  Copy,
-  FileText,
-  History,
-  Play,
-  Plus,
-  Shield,
-  SlidersHorizontal,
-  Trash2,
+    BookOpen,
+    Code,
+    Copy,
+    FileText,
+    History,
+    Play,
+    Plus,
+    Shield,
+    SlidersHorizontal,
+    Trash2,
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { GradientButton } from '../../components/GradientButton';
+import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
-  ActionConfig,
-  BaseListItem,
-  DetailView,
-  FilterPill,
-  FooterAction,
-  SearchList,
-  SearchListLayout,
-  TabConfig,
+    ActionConfig,
+    BaseListItem,
+    DetailView,
+    FilterPill,
+    FooterAction,
+    SearchList,
+    SearchListLayout,
+    TabConfig,
 } from '../../components/layouts';
-import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -49,8 +49,8 @@ import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/roo
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
 import {
-  ToolDocumentationDialog,
-  ToolDocumentationSection,
+    ToolDocumentationDialog,
+    ToolDocumentationSection,
 } from './components/ToolDocumentationDialog';
 import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
@@ -1155,7 +1155,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [documentationSection, setDocumentationSection] = useState<ToolDocumentationSection | null>(
     null
   );
-  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
@@ -1336,9 +1336,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     [isBrowserCategory, isShellCategory, isAppCategory, isMcpCategory]
   );
 
-  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
+  // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
   const handleEnhanceSessionClose = useCallback(() => {
-    setShowEnhanceSessionDialog(false);
+    setShowEnhanceChatDialog(false);
     setEnhanceSessionInitialSession(null);
     setEnhanceSessionAutoLaunch(false);
     setEnhanceSessionContext(null);
@@ -1462,7 +1462,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setEnhanceSessionInitialSession(pendingNavigation.session);
     setEnhanceSessionInitialMessage(contextPayload.defaultInitialMessage ?? '');
     setEnhanceSessionAutoLaunch(false);
-    setShowEnhanceSessionDialog(true);
+    setShowEnhanceChatDialog(true);
     consumeNavigation();
   }, [builderContextId, consumeNavigation, pendingNavigation, toolSessionContext]);
 
@@ -2705,7 +2705,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         setEnhanceSessionModel(model);
         setEnhanceSessionInitialSession(null);
         setEnhanceSessionAutoLaunch(shouldAutoLaunch);
-        setShowEnhanceSessionDialog(true);
+        setShowEnhanceChatDialog(true);
       } catch (error) {
         console.error('Failed to start builder session:', error);
         setEnhanceSessionInitialMessage(
@@ -2715,7 +2715,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         setEnhanceSessionModel(preferredModelRef.current);
         setEnhanceSessionInitialSession(null);
         setEnhanceSessionAutoLaunch(shouldAutoLaunch);
-        setShowEnhanceSessionDialog(true);
+        setShowEnhanceChatDialog(true);
         toast.error('Unable to start builder session. Please try again.');
       }
     },
@@ -3251,9 +3251,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         sectionId={documentationSection ?? undefined}
       />
 
-      {showEnhanceSessionDialog && (
-        <SessionDialog
-          isOpen={showEnhanceSessionDialog}
+      {showEnhanceChatDialog && (
+        <ChatDialog
+          isOpen={showEnhanceChatDialog}
           onClose={handleEnhanceSessionClose}
           agentId={ROOT_AGENT_ID}
           provider={enhanceSessionProvider}

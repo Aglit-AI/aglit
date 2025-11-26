@@ -22,7 +22,7 @@ import { LiveStreamControllerService } from '../live-stream/live-stream-controll
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { sanitizeStreamId } from '../live-stream/stream-snapshot-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
-import { deriveBrowserStreamId } from '../provider/utils/tool-event-service';
+import { deriveBrowserStreamId } from '../provider/support/tool-event-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 

@@ -18,8 +18,6 @@ import {
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_CONTAINER_PROFILE_DEFINITIONS,
   type AgentConfig,
-  type ManagedBrowserProfileDefinition,
-  type ManagedContainerProfileDefinition,
 } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../agent/agent-management-service';

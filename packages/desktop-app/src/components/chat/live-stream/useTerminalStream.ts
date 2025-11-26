@@ -225,7 +225,9 @@ export function useTerminalStream({
     const baseUrl = getApiUrl(
       `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`
     );
-    const url = sessionId ? `${baseUrl}?sessionId=${encodeURIComponent(sessionId)}` : baseUrl;
+    // Use & if URL already has query params, otherwise use ?
+    const separator = baseUrl.includes('?') ? '&' : '?';
+    const url = sessionId ? `${baseUrl}${separator}sessionId=${encodeURIComponent(sessionId)}` : baseUrl;
 
     console.log('[useTerminalStream] Connecting to SSE:', url);
 

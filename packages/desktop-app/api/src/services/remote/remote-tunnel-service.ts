@@ -18,20 +18,13 @@ export class RemoteTunnelService {
   private proxyEntryPath: string | null = null;
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
-    this.publicPort = parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+    this.publicPort = parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
 
-    const fallbackBackendPort = Number.parseInt(
-      process.env.REMOTE_ACCESS_BACKEND_PORT || process.env.REMOTE_ACCESS_TARGET_PORT || '',
-      10
-    );
-    const computedBackendPort = Number.isFinite(fallbackBackendPort)
-      ? fallbackBackendPort
-      : this.publicPort + 2000;
-    this.backendPort = computedBackendPort;
+    const configuredBackend = Number.parseInt(process.env.REMOTE_ACCESS_BACKEND_PORT || '', 10);
+    this.backendPort = Number.isFinite(configuredBackend) ? configuredBackend : this.publicPort + 2000;
 
     process.env.REMOTE_ACCESS_BACKEND_PORT = String(this.backendPort);
     process.env.REMOTE_ACCESS_TARGET_PORT = String(this.backendPort);
-
     process.env.REMOTE_ACCESS_GATEWAY_PORT = String(this.publicPort);
 
     const pidDir = this.storageManager.getFullFilePath(['remote-access'], {

@@ -6,7 +6,6 @@ import { promises as fs, existsSync, readdirSync, statSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
-import { promisify } from 'util';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -30,7 +29,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
-const execAsync = promisify(exec);
 
 type PtyProcess = {
   write: (data: string) => void;
@@ -206,32 +204,6 @@ export class TerminalService {
   private static readonly MAX_EVENT_HISTORY = 4000;
   private static readonly MAX_RAW_PTY_BACKLOG_CHARS = 200000;
 
-  // Default safe commands for LLM sandboxing
-  private static readonly DEFAULT_SAFE_COMMANDS = [
-    'ls',
-    'cat',
-    'grep',
-    'find',
-    'mkdir',
-    'cp',
-    'mv',
-    'echo',
-    'pwd',
-    'head',
-    'tail',
-    'wc',
-    'sort',
-    'uniq',
-    'touch',
-    'file',
-    'du',
-    'df',
-    'node',
-    'npm',
-    'claude',
-    'codex',
-    'aglit',
-  ];
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
   private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
@@ -603,11 +575,8 @@ export class TerminalService {
     }
   }
 
-  private async ensureSandboxProfile(session: TerminalSession): Promise<string | null> {
-    return null;
-  }
 
-  private async wrapCommandInSandbox(command: string, session: TerminalSession): Promise<string> {
+  private async wrapCommandInSandbox(command: string, _session: TerminalSession): Promise<string> {
     if (process.platform !== 'darwin') {
       return command;
     }
@@ -644,59 +613,6 @@ export class TerminalService {
     return `terminal-session-${randomUUID()}`;
   }
 
-  /**
-   * Create session-isolated sandbox directory with whitelisted commands
-   */
-  private async createSessionSandbox(
-    sessionId: string,
-    allowedCommands?: string[]
-  ): Promise<string> {
-    const sandboxDir = this.storageManager.getFullFilePath(['tmp', `llm-sandbox-${sessionId}`], {
-      ensureDirectory: true,
-    });
-
-    try {
-      // Directory already created by getFullFilePath with ensureDirectory: true
-
-      // Use provided commands or default safe commands
-      const commands = allowedCommands?.includes('*')
-        ? TerminalService.DEFAULT_SAFE_COMMANDS
-        : allowedCommands || TerminalService.DEFAULT_SAFE_COMMANDS;
-
-      // Always include bash itself so rbash can work properly
-      const allCommands = [...commands, 'bash'];
-
-      console.log(
-        `🛡️ [TerminalService] Creating sandbox for session ${sessionId} with commands: ${commands.join(', ')}`
-      );
-
-      // Create symlinks for each allowed command
-      for (const cmd of allCommands) {
-        try {
-          // Find the actual command path
-          const result = await execAsync(`which ${cmd}`);
-          const cmdPath = result.stdout.trim();
-
-          if (cmdPath) {
-            const symlinkPath = path.join(sandboxDir, cmd);
-            await fs.symlink(cmdPath, symlinkPath);
-            console.log(`✅ [TerminalService] Symlinked ${cmd} -> ${cmdPath}`);
-          }
-        } catch (error) {
-          console.warn(`⚠️ [TerminalService] Command '${cmd}' not found, skipping symlink`);
-        }
-      }
-
-      // Store sandbox path for cleanup
-      this.sessionSandboxes.set(sessionId, sandboxDir);
-
-      console.log(`🔒 [TerminalService] Session sandbox created at: ${sandboxDir}`);
-      return sandboxDir;
-    } catch (error) {
-      console.error(`❌ [TerminalService] Failed to create session sandbox: ${error}`);
-      throw new Error(`Failed to create session sandbox: ${error}`);
-    }
-  }
 
   /**
    * Clean up session sandbox directory
@@ -741,7 +657,7 @@ export class TerminalService {
         let profileVersion: number | undefined;
         if (options.profileId) {
           try {
-            const { DEFAULT_TERMINAL_PROFILE_IDS } = require('@aglit-ai/types');
+            require('@aglit-ai/types');
             const {
               MANAGED_TERMINAL_PROFILE_DEFINITIONS,
             } = require('../profile/defaults/terminal-profile-defaults');
@@ -773,7 +689,6 @@ export class TerminalService {
 
       const containerRuntime = session.containerSession.runtime || runtimePreference || 'podman';
       session.containerSession.runtime = containerRuntime;
-      const timeoutMs = 20000; // Universal 20-second timeout
 
       console.log(`🔐 [TerminalService] Executing containerized command: ${command}`);
       console.log(`🔐 [TerminalService] Container: ${session.containerSession.containerId}`);
@@ -814,81 +729,6 @@ export class TerminalService {
     }
   }
 
-  /**
-   * Execute command using rbash with session-isolated sandbox (compatibility fallback)
-   */
-  private async executeWithRbash(
-    command: string,
-    sessionId: string,
-    options: TerminalSecurityOptions
-  ): Promise<TerminalExecutionResult> {
-    const startTime = Date.now();
-    const activeEntry: CommandHistoryEntry | null = null;
-
-    try {
-      // Get or create session sandbox
-      let sandboxDir = this.sessionSandboxes.get(sessionId);
-      if (!sandboxDir) {
-        sandboxDir = await this.createSessionSandbox(sessionId, options.allowedCommands);
-      }
-
-      const { workingDirectory = process.cwd() } = options;
-
-      const timeoutMs = 20000; // Universal 20-second timeout
-
-      // Build environment with restricted PATH
-      const env = {
-        PATH: sandboxDir, // Only our whitelisted commands
-        HOME: workingDirectory, // Set HOME to working directory
-        PWD: workingDirectory,
-        // Don't inherit other environment variables that could be exploited
-      };
-
-      console.log(`🔐 [TerminalService] Executing sandboxed command: ${command}`);
-      console.log(`🔐 [TerminalService] Sandbox PATH: ${sandboxDir}`);
-      console.log(`🔐 [TerminalService] Working directory: ${workingDirectory}`);
-
-      // Execute with regular bash and restricted PATH environment
-      // Security comes from PATH restriction (only whitelisted commands) rather than rbash
-      let shellBinary = path.join(sandboxDir, 'bash');
-      try {
-        await fs.access(shellBinary);
-      } catch {
-        shellBinary = '/bin/bash';
-      }
-
-      const sanitizedCommand = command.replace(/"/g, '\\"');
-
-      const result = await this.executeRaw(`${shellBinary} -c "${sanitizedCommand}"`, timeoutMs, {
-        cwd: workingDirectory,
-        env,
-      });
-
-      const duration = Date.now() - startTime;
-      console.log(`✅ [TerminalService] Sandboxed command completed in ${duration}ms`);
-
-      return {
-        ...result,
-        sessionId,
-        command,
-        workingDirectory,
-        duration,
-      };
-    } catch (error) {
-      const duration = Date.now() - startTime;
-      console.error(`❌ [TerminalService] rbash execution failed: ${error}`);
-
-      return {
-        sessionId,
-        command,
-        output: '',
-        error: error instanceof Error ? error.message : String(error),
-        exitCode: 1,
-        duration,
-        workingDirectory: options.workingDirectory || process.cwd(),
-      };
-    }
-  }
 
   /**
    * Get default shell for the platform
@@ -1249,7 +1089,7 @@ export class TerminalService {
           let profileVersion: number | undefined;
           if (options.profileId) {
             try {
-              const { DEFAULT_TERMINAL_PROFILE_IDS } = require('@aglit-ai/types');
+              require('@aglit-ai/types');
               const {
                 MANAGED_TERMINAL_PROFILE_DEFINITIONS,
               } = require('../profile/defaults/terminal-profile-defaults');
@@ -1730,46 +1570,6 @@ export class TerminalService {
     });
   }
 
-  /**
-   * Execute raw command (used internally)
-   */
-  private async executeRaw(
-    command: string,
-    timeoutMs: number,
-    execOptions: any = {}
-  ): Promise<TerminalExecutionResult> {
-    return new Promise(resolve => {
-      const startTime = Date.now();
-
-      exec(
-        command,
-        {
-          timeout: timeoutMs,
-          maxBuffer: 1024 * 1024, // 1MB buffer
-          ...execOptions,
-        },
-        (error, stdout, stderr) => {
-          const duration = Date.now() - startTime;
-
-          if (error) {
-            resolve({
-              output: String(stdout || ''),
-              error: String(stderr || error.message),
-              exitCode: error.code || 1,
-              duration,
-            });
-          } else {
-            resolve({
-              output: String(stdout || ''),
-              error: stderr ? String(stderr) : undefined,
-              exitCode: 0,
-              duration,
-            });
-          }
-        }
-      );
-    });
-  }
 
   private async executeWithStreaming(
     command: string,
@@ -1820,7 +1620,6 @@ export class TerminalService {
 
       const handleError = (error: Error) => {
         cleanup();
-        const duration = Date.now() - startTime;
         const message = error.message || 'Terminal command failed to start.';
         this.emitVirtualTerminalChunk(session, `\n${message}\n`);
         reject(new Error(`Failed to start terminal command: ${message}`));
@@ -2074,7 +1873,6 @@ export class TerminalService {
         );
       }
 
-      const namespace = `agents/${session.agentId}/sessions/${session.sessionId}/terminals/${session.terminalId}/terminal`;
       const baseKey = this.getSessionStorageBase(
         session.agentId,
         session.sessionId,
@@ -2911,47 +2709,6 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
-  /**
-   * Wait for output from a headless process
-   */
-  private async waitForProcessOutput(session: TerminalSession, timeoutMs: number): Promise<string> {
-    return new Promise(resolve => {
-      let output = '';
-      let resolved = false;
-
-      // Set up timeout
-      const timeout = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          resolve(output);
-        }
-      }, timeoutMs);
-
-      // Listen for output
-      if (session.process && session.process.stdout) {
-        const dataHandler = (data: any) => {
-          output += data.toString();
-        };
-
-        session.process.stdout.on('data', dataHandler);
-
-        // Clean up after timeout
-        setTimeout(() => {
-          if (session.process && session.process.stdout) {
-            session.process.stdout.removeListener('data', dataHandler);
-          }
-          if (!resolved) {
-            resolved = true;
-            clearTimeout(timeout);
-            resolve(output);
-          }
-        }, timeoutMs);
-      } else {
-        clearTimeout(timeout);
-        resolve('');
-      }
-    });
-  }
 
   /**
    * Add input/output to terminal buffer and save to files
@@ -3324,35 +3081,6 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
-  /**
-   * Clear backlog from memory when not being viewed (lazy loading architecture).
-   * Flushes to disk first, then clears from memory to reduce memory usage for background terminals.
-   */
-  private async clearUnwatchedBacklogs(): Promise<void> {
-    for (const session of this.sessions.values()) {
-      const hasSubscribers = session.streamSubscribers && session.streamSubscribers.size > 0;
-
-      // Only clear if not being watched and has significant backlog
-      if (!hasSubscribers && session.ptyBacklog && session.ptyBacklog.length > 10000) {
-        try {
-          // Flush to disk first
-          await this.flushSessionBacklog(session);
-
-          // Clear from memory
-          session.ptyBacklog = '';
-
-          console.log(
-            `🧹 [TerminalService] Cleared unwatched backlog for terminal ${session.terminalId} (session ${session.sessionId})`
-          );
-        } catch (error) {
-          console.warn(
-            `⚠️ [TerminalService] Failed to clear unwatched backlog for ${session.terminalId}:`,
-            error
-          );
-        }
-      }
-    }
-  }
 
   private async restoreCommandHistory(session: TerminalSession): Promise<void> {
     if (session.privacyMode === 'private') {

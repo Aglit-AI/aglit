@@ -5,7 +5,8 @@ import { container, inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
-import { ScreenVisionService, ScreenVisionPayload } from '../../../../vision/screen-vision-service';
+import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
+import { deriveBrowserStreamId } from '../../../../provider/support/tool-event-service';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
   webp: 'image/webp',
@@ -14,61 +15,142 @@ const FORMAT_MIME_TYPE: Record<string, string> = {
   jpeg: 'image/jpeg',
 };
 
-interface ScreenVisionAttachment {
-  indexPath: string;
-  sessionAssetUri?: string;
-  payload: ScreenVisionPayload;
-}
-
 @singleton()
 export class BrowserViewTool extends BaseBrowserTool {
-  private screenVisionService?: ScreenVisionService;
-
   constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
-  private getVisionService(): ScreenVisionService | null {
-    if (this.screenVisionService) {
-      return this.screenVisionService;
-    }
-    try {
-      this.screenVisionService = container.resolve(ScreenVisionService);
-      return this.screenVisionService;
-    } catch (error) {
-      console.warn('⚠️ [BrowserView] ScreenVisionService unavailable:', error);
+  private async tryReuseLiveStreamFrame(params: {
+    agentId?: string;
+    sessionId: string;
+    browserId: string;
+    reason: string;
+    currentUrl: string;
+    title: string;
+  }): Promise<BrowserToolRunResult | null> {
+    if (!params.agentId) {
       return null;
     }
-  }
 
-  private async generateVisionIndex(params: {
-    screenshotPath: string;
-    artifactPath: string;
-    metadata?: Record<string, unknown>;
-  }): Promise<ScreenVisionAttachment | null> {
-    const service = this.getVisionService();
-    if (!service || !params.screenshotPath || !params.artifactPath) {
-      return null;
-    }
     try {
-      const result = await service.analyzeScreenshot({
-        imagePath: params.screenshotPath,
-        outputDir: params.artifactPath,
-        metadata: params.metadata,
+      const streamRepository = container.resolve<StreamStateRepository>(StreamStateRepository);
+      const desiredStreamId = deriveBrowserStreamId(params.sessionId, {
+        browserId: params.browserId,
       });
-      if (!result) {
+      const state = streamRepository.loadState(params.agentId, params.sessionId);
+
+      let resolvedStreamId = desiredStreamId;
+      let entry = state?.[desiredStreamId];
+
+      if (!entry) {
+        const fallback = Object.entries(state ?? {}).find(
+          ([, value]) => (value as any)?.streamType === 'browser'
+        );
+        if (!fallback) {
+          return null;
+        }
+        resolvedStreamId = fallback[0];
+        entry = fallback[1] as any;
+      }
+
+      const media = entry?.media as Record<string, any> | undefined;
+      if (!media || media.kind !== 'image') {
         return null;
       }
+
+      const metadata =
+        media.metadata && typeof media.metadata === 'object'
+          ? (media.metadata as Record<string, unknown>)
+          : (entry.media?.metadata as Record<string, unknown> | undefined) ?? {};
+
+      const localPath =
+        (metadata?.previewFrameLocalPath as string | undefined)?.trim?.() ||
+        (metadata?.localPath as string | undefined)?.trim?.();
+
+      const sessionAssetUri =
+        (metadata?.previewFramePath as string | undefined)?.trim?.() ||
+        (metadata?.sessionAssetUri as string | undefined)?.trim?.() ||
+        (typeof media.path === 'string' ? media.path : undefined);
+
+      const resourceUri = sessionAssetUri ?? localPath;
+      if (!resourceUri) {
+        return null;
+      }
+
+      if (localPath) {
+        try {
+          await fs.access(localPath);
+        } catch {
+          // If the local frame disappeared, fall back to the slower path
+          return null;
+        }
+      }
+
+      const summaryLines = [
+        `📸 Browser stream frame reused`,
+        `URL: ${params.currentUrl}`,
+        `Title: ${params.title}`,
+        `Browser ID: ${params.browserId}`,
+        `Session: ${params.sessionId}`,
+        `Stream ID: ${resolvedStreamId}`,
+        resourceUri ? `File: ${resourceUri}` : 'File: (not available)',
+        '',
+        'Skipped new screenshot/vision analysis by reusing the latest live stream frame.',
+      ];
+
+      const content: CallToolResult['content'] = [
+        {
+          type: 'resource_link',
+          name: params.title ? `Browser screenshot – ${params.title}` : 'Browser screenshot',
+          uri: resourceUri,
+          description: 'Latest browser stream frame.',
+          _meta: {
+            'x-type-subtype': 'image',
+            sessionAssetUri: sessionAssetUri ?? resourceUri,
+            browserId: params.browserId,
+            sessionId: params.sessionId,
+            screenshotPath: localPath ?? sessionAssetUri ?? resourceUri,
+            mimeType: media.mimeType ?? 'image/jpeg',
+            url: params.currentUrl,
+            title: params.title,
+            streamId: resolvedStreamId,
+            reusedFromLiveStream: true,
+          },
+        },
+        {
+          type: 'text',
+          text: summaryLines.join('\n'),
+        },
+      ];
+
+      const result: CallToolResult = {
+        content,
+        isError: false,
+        _meta: {
+          action: 'view_browser',
+          visualTarget: 'browser',
+          reason: params.reason,
+          browserId: params.browserId,
+          sessionId: params.sessionId,
+          url: params.currentUrl,
+          title: params.title,
+          screenshotPath: localPath ?? sessionAssetUri ?? resourceUri,
+          sessionAssetUri: sessionAssetUri ?? resourceUri,
+          streamId: resolvedStreamId,
+          reusedFromLiveStream: true,
+          skipAutoAnnotation: true,
+        },
+      };
+
       return {
-        indexPath: result.indexPath,
-        sessionAssetUri: this.browserService.toSessionAssetUri(result.indexPath),
-        payload: result.payload,
+        result,
+        sessionId: params.sessionId,
+        captureUrl: params.currentUrl,
+        skipAutomaticCapture: true,
       };
     } catch (error) {
-      console.warn(
-        `⚠️ [BrowserView] Failed to generate vision index for ${params.screenshotPath}:`,
-        error
-      );
+      console.warn('⚠️ [BrowserView] Failed to reuse live stream frame:', error);
       return null;
     }
   }
@@ -82,11 +164,11 @@ export class BrowserViewTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Capture browser screenshot with visual element detection. Returns structured UI data (index.json) without AI analysis. Use this for fast snapshots when you need page captures and element coordinates but not LLM interpretation.';
+    return 'Capture a fast browser screenshot (reuses live stream frame when available). Use this for quick visual verification without running vision analysis.';
   }
 
   get shortDescription(): string {
-    return 'Browser screenshot with element detection';
+    return 'Browser screenshot (fast)';
   }
 
   get categories(): string[] {
@@ -131,6 +213,7 @@ export class BrowserViewTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
+    const reason: string = extractReasonFromArgs(args, 'Browser screenshot requested');
 
     try {
       const agentId = this.resolveAgentId(args, context);
@@ -154,6 +237,21 @@ export class BrowserViewTool extends BaseBrowserTool {
       }
 
       sessionId = session.sessionId;
+
+      // Try to reuse the latest live stream frame to avoid expensive screenshot/vision work
+      let title = await session.page.title();
+      let currentUrl = session.page.url();
+      const reused = await this.tryReuseLiveStreamFrame({
+        agentId,
+        sessionId,
+        browserId,
+        reason,
+        currentUrl,
+        title,
+      });
+      if (reused) {
+        return reused;
+      }
 
       // Try to get the latest live stream frame first (much faster than capturing a new screenshot)
       let screenshotPath = await this.browserService.getLatestLiveStreamFrame(sessionId);
@@ -187,23 +285,10 @@ export class BrowserViewTool extends BaseBrowserTool {
       }
 
       // Get current page info
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
+      title = await session.page.title();
+      currentUrl = session.page.url();
 
       console.log(`✅ [BrowserView] Screenshot captured successfully`);
-
-      // Generate vision index
-      const artifactPath = path.dirname(screenshotPath);
-      const vision = await this.generateVisionIndex({
-        screenshotPath,
-        artifactPath,
-        metadata: {
-          browserId,
-          sessionId,
-          url: currentUrl,
-          title,
-        },
-      });
 
       let fileSizeLabel = 'unknown size';
       try {
@@ -228,32 +313,12 @@ export class BrowserViewTool extends BaseBrowserTool {
         `Size: ${fileSizeLabel}`,
         resourceUri ? `File: ${resourceUri}` : 'File: (not available)',
       ];
-      if (vision?.indexPath) {
-        summaryLines.push(`Elements JSON: ${vision.indexPath}`);
-      }
       summaryLines.push(
         '',
         'Screenshots are resized/compressed for context (target ≤50KB). Use the session asset path for full fidelity.'
       );
       const summary = summaryLines.join('\n');
 
-      const screenshotMeta = {
-        browserId,
-        sessionId,
-        screenshotPath,
-        sessionAssetUri,
-        url: currentUrl,
-        title,
-        mimeType,
-        vision: vision
-          ? {
-              indexPath: vision.indexPath,
-              sessionAssetUri: vision.sessionAssetUri,
-              status: vision.payload.analysisSummary.status,
-              elementCount: vision.payload.elements.length,
-            }
-          : null,
-      };
       const content: CallToolResult['content'] = [];
 
       if (resourceUri) {
@@ -275,34 +340,10 @@ export class BrowserViewTool extends BaseBrowserTool {
         });
       }
 
-      // Add vision index.json resource_link if available
-      if (vision?.indexPath && vision?.sessionAssetUri) {
-        content.push({
-          type: 'resource_link',
-          name: 'Vision index (index.json)',
-          uri: vision.sessionAssetUri,
-          description:
-            'Structured UI elements plus OCR text extracted from this browser screenshot.',
-          _meta: {
-            browserId,
-            sessionId,
-            url: currentUrl,
-            title,
-            screenshotPath,
-            sessionAssetUri: vision.sessionAssetUri,
-            visionIndexPath: vision.indexPath,
-            visionSummary: vision.payload.analysisSummary,
-            visionElementCount: vision.payload.elements.length,
-          },
-        });
-      }
-
       content.push({
         type: 'text',
         text: summary,
       });
-
-      const reason: string = extractReasonFromArgs(args, 'Browser screenshot requested');
 
       const result: CallToolResult = {
         content,
@@ -317,14 +358,6 @@ export class BrowserViewTool extends BaseBrowserTool {
           title,
           screenshotPath,
           sessionAssetUri,
-          vision: vision
-            ? {
-                indexPath: vision.indexPath,
-                sessionAssetUri: vision.sessionAssetUri,
-                status: vision.payload.analysisSummary.status,
-                elementCount: vision.payload.elements.length,
-              }
-            : null,
         },
       };
 

@@ -1,4 +1,4 @@
-import type { ProviderIdentifier } from '../provider-invocation-service';
+import type { ProviderIdentifier } from '../provider-process-manager-service';
 
 export interface SanitizedArgs {
   cliArgs: string[];

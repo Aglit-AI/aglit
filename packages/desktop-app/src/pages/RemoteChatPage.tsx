@@ -1,18 +1,18 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { AgentConfig, Provider, SessionConversation } from '@aglit-ai/types';
+import { AgentConfig, Provider, REMOTE_ACCESS_ROUTES, SessionConversation } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
-import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
+import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import {
-  clearRemoteSessionToken,
-  getPublicChatApiKey,
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  setRemoteSessionToken,
+    clearRemoteSessionToken,
+    getPublicChatApiKey,
+    getRemoteSessionClientId,
+    getRemoteSessionToken,
+    getRemoteUserAuthHeaders,
+    setRemoteSessionToken,
 } from '../config/api';
 import api from '../hooks/api';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
@@ -327,7 +327,7 @@ const normalizeAgentForRemoteChat = (agent: AgentConfig | null | undefined): Age
 
 /**
  * RemoteChatPage - A full-screen, mobile-friendly chat interface for remote agents
- * This reuses the SessionDialog component but renders it in a standalone page context
+ * This reuses the ChatDialog component but renders it in a standalone page context
  */
 export function RemoteChatPage() {
   const [agent, setAgent] = useState<AgentConfig | null>(null);
@@ -509,26 +509,36 @@ export function RemoteChatPage() {
   }, []);
 
   const remoteChatBasePath = useMemo(() => {
+    const isPublicChat =
+      typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+    const defaultBase = isPublicChat
+      ? REMOTE_ACCESS_ROUTES.public.apiPrefix.replace(/\/api$/, '')
+      : REMOTE_ACCESS_ROUTES.user.apiPrefix.replace(/\/api$/, '');
     if (typeof window === 'undefined') {
-      return '/remote-access/public';
+      return defaultBase;
     }
     const injected = (window as any).__REMOTE_CHAT_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
-    return '/remote-access/public';
+    return defaultBase;
   }, []);
 
   const remoteChatApiBasePath = useMemo(() => {
+    const isPublicChat =
+      typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+    const defaultApiBase = isPublicChat
+      ? REMOTE_ACCESS_ROUTES.public.apiPrefix
+      : REMOTE_ACCESS_ROUTES.user.apiPrefix;
     if (typeof window === 'undefined') {
-      return '/remote-access/public/api';
+      return defaultApiBase;
     }
     const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
-    return `${remoteChatBasePath}/api`;
-  }, [remoteChatBasePath]);
+    return defaultApiBase;
+  }, []);
 
   const remoteChatAuthPath = useMemo(
     () => `${remoteChatApiBasePath}/sessions/auth`,
@@ -1121,7 +1131,6 @@ export function RemoteChatPage() {
     }
 
     const trimmed = activeSessionId.trim();
-    setForkSessionId(prev => (prev && prev.trim().length > 0 ? prev : trimmed));
     setSessionIdParam(prev => (prev && prev.trim().length > 0 ? prev : trimmed));
   }, [persistedSnapshotConfig?.activeSessionId]);
 
@@ -1129,16 +1138,11 @@ export function RemoteChatPage() {
     if (!sessionIdParam) {
       return;
     }
-    if (hasExplicitForkParamRef.current) {
-      return;
+    // Only treat the session as a fork source when an explicit fork parameter is present.
+    // Otherwise, preserve the existing session so follow-up messages stay in the same session.
+    if (!hasExplicitForkParamRef.current) {
+      setForkSessionId(null);
     }
-    setForkSessionId(prev => {
-      const prevTrimmed = typeof prev === 'string' ? prev.trim() : '';
-      if (prevTrimmed === sessionIdParam) {
-        return prev;
-      }
-      return sessionIdParam;
-    });
   }, [sessionIdParam]);
 
   useEffect(() => {
@@ -1320,7 +1324,7 @@ export function RemoteChatPage() {
     loadAgent();
   }, [isAuthenticated, agent, hasInjectedAgent]);
 
-  // Get live streams for the current session (simple pattern like SessionDialog)
+  // Get live streams for the current session (simple pattern like ChatDialog)
   // Subscribe directly to the store for the specific session
   const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStreamEntry> | null>(() => {
     if (!sessionIdParam) {
@@ -1503,7 +1507,7 @@ export function RemoteChatPage() {
 
       {hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
-          <SessionDialog
+          <ChatDialog
             isOpen={true}
             onClose={() => {
               // Remote chat is a dedicated page; closing is a no-op.

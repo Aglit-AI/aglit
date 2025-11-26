@@ -1,7 +1,7 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type { SessionScreenCard } from '../../ToolActivityPanel';
-import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
+import { ChatLiveStreamPreview } from './ChatLiveStreamPreview';
 
 type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
 type CompactVariant = 'regular' | 'short';
@@ -89,7 +89,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
                   key={card.id}
                   className={'flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]'}
                 >
-                  <SessionLiveStreamPreview
+                  <ChatLiveStreamPreview
                     sessionId={card.sessionId!}
                     streamId={streamId}
                     initialCard={card}
@@ -160,7 +160,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
             {validStreams.map(card => {
               const streamId = card.streamId!;
               return (
-                <SessionLiveStreamPreview
+                <ChatLiveStreamPreview
                   key={streamId}
                   sessionId={card.sessionId!}
                   streamId={streamId}

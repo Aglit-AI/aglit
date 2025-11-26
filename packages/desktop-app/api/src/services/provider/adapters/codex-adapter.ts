@@ -3,8 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
 
-import type { ProviderIdentifier } from '../provider-invocation-service';
-import { stripAnsi } from '../utils/ansi-service';
+import type { ProviderIdentifier } from '../provider-process-manager-service';
+import { stripAnsi } from '../support/ansi-service';
 import type {
   AdapterInvocationContext,
   CommandSpec,

@@ -254,10 +254,6 @@ export class StreamStateRepository {
     }
   >();
 
-  // Track frame numbers for continuous browser frame persistence
-  private readonly browserFrameCounters = new Map<string, number>();
-  private readonly lastFramePersistTime = new Map<string, number>();
-  private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Throttle to max 2 frames per second
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
     // Start periodic flush timer
@@ -568,7 +564,6 @@ export class StreamStateRepository {
     try {
       // Read current state from cache (falls back to disk if not cached)
       const state = this.loadState(agent, session);
-      const candidateExisting = state[streamId];
       const incomingStreamType = update.streamType;
 
       const normalizedStreamId = this.normalizeStreamIdentifier(streamId, incomingStreamType);

@@ -3,7 +3,7 @@ import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
-import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-service';
+import { deriveBrowserStreamId } from '../../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 

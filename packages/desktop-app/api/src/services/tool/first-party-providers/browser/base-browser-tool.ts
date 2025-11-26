@@ -4,7 +4,7 @@ import { container } from 'tsyringe';
 import type { BrowserToolMetadata } from '../../../core/browser-service';
 import { BrowserService } from '../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { deriveBrowserStreamId } from '../../../provider/utils/tool-event-service';
+import { deriveBrowserStreamId } from '../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 

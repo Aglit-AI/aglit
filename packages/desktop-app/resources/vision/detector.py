@@ -299,8 +299,8 @@ def build_payload(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="YOLO + OCR detector for screenshots.")
-    parser.add_argument("--image", required=True, help="Path to screenshot image.")
-    parser.add_argument("--output", required=True, help="Directory to write index.json.")
+    parser.add_argument("--image", help="Path to screenshot image.")
+    parser.add_argument("--output", help="Directory to write index.json.")
     parser.add_argument("--metadata", help="Path to JSON metadata file.")
     parser.add_argument("--model", help="YOLO model path (default: yolov8n.pt).")
     parser.add_argument(
@@ -314,35 +314,84 @@ def main() -> None:
         default=os.environ.get("AGLIT_VISION_OCR_LANG", "en"),
         help="OCR language code.",
     )
+    parser.add_argument(
+        "--server",
+        action="store_true",
+        help="Run as a persistent server (one JSON request per line on stdin, responses on stdout).",
+    )
     args = parser.parse_args()
 
-    image_path = Path(args.image).expanduser().resolve()
-    output_dir = Path(args.output).expanduser().resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+    def process_request(req: Dict[str, Any], detector: Any, ocr_reader: Any) -> Dict[str, Any]:
+        image = req.get("image")
+        output = req.get("output")
+        metadata = req.get("metadata") or {}
+        confidence = float(req.get("confidence", args.confidence))
+        ocr_lang = req.get("ocr_lang") or args.ocr_lang
 
-    metadata: Dict[str, Any] = {}
-    if args.metadata:
-        metadata_path = Path(args.metadata)
-        if metadata_path.exists():
-            metadata = json.loads(metadata_path.read_text(encoding="utf-8") or "{}")
+        if not image or not output:
+          raise ValueError("Both 'image' and 'output' are required")
 
+        image_path = Path(str(image)).expanduser().resolve()
+        output_dir = Path(str(output)).expanduser().resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        # Use already-loaded models to avoid cold starts; only reload if explicitly requested
+        detector_ref = detector if req.get("model") is None else load_detector(str(req.get("model")))
+        ocr_reader_ref = ocr_reader if req.get("ocr_lang") is None else load_ocr(str(req.get("ocr_lang")))
+
+        detections = run_detector(detector_ref, str(image_path), confidence) if detector_ref else []
+        ocr_entries = run_ocr(ocr_reader_ref, str(image_path)) if ocr_reader_ref else []
+        payload = build_payload(
+            image_path,
+            metadata,
+            detections,
+            ocr_entries,
+            fallback=nonlocal_detector is None and nonlocal_ocr_reader is None,
+        )
+
+        index_path = output_dir / "index.json"
+        index_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return {
+            "indexPath": str(index_path),
+            "status": "ok",
+            "elementCount": len(payload.get("elements", [])),
+        }
+
+    # Load models once up front
     model_path = args.model or os.environ.get("AGLIT_VISION_MODEL", str(DEFAULT_MODEL_PATH))
     detector = load_detector(model_path)
     ocr_reader = load_ocr(args.ocr_lang)
 
-    detections = run_detector(detector, str(image_path), args.confidence) if detector else []
-    ocr_entries = run_ocr(ocr_reader, str(image_path)) if ocr_reader else []
-    payload = build_payload(
-        image_path,
-        metadata,
-        detections,
-        ocr_entries,
-        fallback=detector is None and ocr_reader is None,
-    )
+    if args.server:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            req: Dict[str, Any] = {}
+            try:
+                req = json.loads(line)
+                result = process_request(req, detector, ocr_reader)
+                print(json.dumps({"id": req.get("id"), **result}), flush=True)
+            except Exception as exc:  # pragma: no cover
+                print(json.dumps({"id": req.get("id") if isinstance(req, dict) else None, "status": "error", "error": str(exc)}), flush=True)
+    else:
+        if not args.image or not args.output:
+            print("❌ --image and --output are required unless --server is used", file=sys.stderr)
+            sys.exit(1)
 
-    index_path = output_dir / "index.json"
-    index_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    print(f"✅ Vision index written to {index_path}")
+        result = process_request(
+            {
+                "image": args.image,
+                "output": args.output,
+                "metadata": json.loads(Path(args.metadata).read_text(encoding="utf-8") or "{}") if args.metadata else {},
+                "model": args.model,
+                "confidence": args.confidence,
+                "ocr_lang": args.ocr_lang,
+            },
+            detector,
+            ocr_reader,
+        )
+        print(f"✅ Vision index written to {result['indexPath']}")
 
 
 if __name__ == "__main__":

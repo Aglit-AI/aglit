@@ -14,7 +14,7 @@ import { BrowserService } from '../../packages/desktop-app/api/src/services/core
 import { FileStorageManager } from '../../packages/desktop-app/api/src/services/core/file-storage-manager';
 import { SessionManager } from '../../packages/desktop-app/api/src/services/core/session-manager';
 import { BrowserProfileService } from '../../packages/desktop-app/api/src/services/profile/browser-profile-service';
-import { SessionsService } from '../../packages/desktop-app/api/src/services/sessions-service';
+import { ChatHistoryService } from '../../packages/desktop-app/api/src/services/chat/chat-history-service';
 import { DesktopService } from '../../packages/desktop-app/api/src/services/core/desktop-service';
 import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 import {
@@ -390,7 +390,7 @@ describe('Browser live stream stop-and-replay flow', () => {
     expect(context).toMatchObject({ agentId, sessionId });
 
     const storageManager = container.resolve(FileStorageManager);
-    const sessionsService = new SessionsService(storageManager as any);
+    const sessionsService = new ChatHistoryService(storageManager as any);
     const userMessageContent = '🖱️ Clicked in browser at (120, 240)';
     const messageTimestamp = new Date();
 

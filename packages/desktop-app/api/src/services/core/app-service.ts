@@ -2,7 +2,7 @@ import { inject, singleton, delay } from 'tsyringe';
 import { CallToolResult } from '@aglit-ai/types';
 import { DesktopService } from './desktop-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
-import { deriveDesktopStreamId } from '../provider/utils/tool-event-service';
+import { deriveDesktopStreamId } from '../provider/support/tool-event-service';
 import {
   ClickActionType,
   DisplayInfo,

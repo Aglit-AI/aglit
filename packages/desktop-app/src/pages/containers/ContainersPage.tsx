@@ -1,41 +1,41 @@
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
-  AgentExamplePhrase,
-  SessionConversation,
-  Provider as SessionProvider,
+    AgentExamplePhrase,
+    SessionConversation,
+    Provider as SessionProvider,
 } from '@aglit-ai/types';
 import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
 import {
-  BookOpen,
-  Container as ContainerIcon,
-  Copy,
-  History,
-  Info,
-  RotateCcw,
-  Settings,
-  Shield,
-  Sparkles,
-  Trash2,
+    BookOpen,
+    Container as ContainerIcon,
+    Copy,
+    History,
+    Info,
+    RotateCcw,
+    Settings,
+    Shield,
+    Sparkles,
+    Trash2,
 } from 'lucide-react';
 
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
+import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
-  ActionConfig,
-  BaseListItem,
-  DetailView,
-  FilterPill,
-  type FooterAction,
-  SearchList,
-  SearchListLayout,
-  TabConfig,
+    ActionConfig,
+    BaseListItem,
+    DetailView,
+    FilterPill,
+    type FooterAction,
+    SearchList,
+    SearchListLayout,
+    TabConfig,
 } from '../../components/layouts';
-import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { type TerminalSessionDescriptor } from '../../components/terminal/InteractiveTerminal';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -311,7 +311,7 @@ export function ContainersPage() {
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
   const { runInVm, activeVm } = useVmExecutionTarget();
-  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
@@ -1544,7 +1544,7 @@ export function ContainersPage() {
       setEnhanceSessionInitialSession(null);
       setEnhanceSessionInitialMessage(starterMessage || defaultMessage);
       setEnhanceSessionAutoLaunch(autoLaunch);
-      setShowEnhanceSessionDialog(true);
+      setShowEnhanceChatDialog(true);
     },
     [
       applyContainerContext,
@@ -1557,7 +1557,7 @@ export function ContainersPage() {
   );
 
   const handleEnhanceSessionClose = useCallback(() => {
-    setShowEnhanceSessionDialog(false);
+    setShowEnhanceChatDialog(false);
     setEnhanceSessionInitialMessage('');
     setEnhanceSessionAutoLaunch(false);
     setEnhanceSessionInitialSession(null);
@@ -2096,9 +2096,9 @@ export function ContainersPage() {
           </Dialog>
         )}
 
-        {showEnhanceSessionDialog && selectedProfile && (
-          <SessionDialog
-            isOpen={showEnhanceSessionDialog}
+        {showEnhanceChatDialog && selectedProfile && (
+          <ChatDialog
+            isOpen={showEnhanceChatDialog}
             onClose={handleEnhanceSessionClose}
             agentId={ROOT_AGENT_ID}
             provider={enhanceSessionProvider}

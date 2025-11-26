@@ -5,7 +5,7 @@ import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
 import type { SessionScreenCard } from '../../../../components/ToolActivityPanel';
-import { SessionLiveStreamPreview } from '../../../../components/session-viewer/live-stream/SessionLiveStreamPreview';
+import { ChatLiveStreamPreview } from '../../../../components/chat/live-stream/ChatLiveStreamPreview';
 import api from '../../../../hooks/api';
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 
@@ -547,7 +547,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                           </div>
                           {streamCard ? (
                             <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
-                              <SessionLiveStreamPreview
+                              <ChatLiveStreamPreview
                                 sessionId={streamCard.sessionId ?? session.id}
                                 streamId={streamCard.streamId ?? streamCard.id}
                                 initialCard={streamCard}

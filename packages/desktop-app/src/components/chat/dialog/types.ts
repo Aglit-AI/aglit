@@ -14,7 +14,7 @@ export type StreamPreferences = {
   terminal: boolean;
 };
 
-type SessionDialogApiConfig = {
+type ChatDialogApiConfig = {
   /**
    * Build the REST path for creating a new session.
    * Return a truthy string to override the default `/agents/:agentId/sessions/init` endpoint.
@@ -46,7 +46,7 @@ type SessionDialogApiConfig = {
   buildCancelSessionPath?: (sessionId: string, agentId: string) => string | null | undefined;
 };
 
-export type SessionDialogProps = {
+export type ChatDialogProps = {
   isOpen: boolean;
   onClose: () => void;
   agentId: string;
@@ -74,7 +74,7 @@ export type SessionDialogProps = {
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';
   onBack?: (() => void) | null;
-  sessionApiConfig?: SessionDialogApiConfig;
+  sessionApiConfig?: ChatDialogApiConfig;
   forkSessionId?: string | null;
   showInlineLiveStreamDock?: boolean;
   sessionContext?: string | null;
@@ -84,7 +84,7 @@ export type SessionDialogProps = {
   onSessionIdChange?: (sessionId: string | null) => void;
 };
 
-export type SessionAgentSummary = {
+export type ChatAgentSummary = {
   id: string;
   name?: string;
   shortDescription?: string;

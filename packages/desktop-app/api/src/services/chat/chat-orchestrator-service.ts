@@ -4,14 +4,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import {
-  ActiveSessionSnapshot,
-  AgentConfig,
-  Provider,
-  TerminalSecuritySettings,
-} from '@aglit-ai/types';
+import { AgentConfig, Provider, TerminalSecuritySettings, ActiveSessionSnapshot } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
-import { appendSessionContext, readSessionConfig } from '../sessions-service';
+import { appendSessionContext, readSessionConfig } from './chat-history-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { BrowserService } from '../core/browser-service';
@@ -34,9 +29,10 @@ import { CodexAdapter } from '../provider/adapters/codex-adapter';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
-import { ProviderInvocationService } from '../provider/provider-invocation-service';
+import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
 
 export type ProviderIdentifier = Provider;
+export type { ActiveSessionSnapshot };
 
 export interface ProviderInvocationRequest {
   provider: ProviderIdentifier;
@@ -109,7 +105,7 @@ const showSessionNotification = (title: string, body: string, silent = true) => 
       const electron = require('electron') as typeof import('electron');
       cachedNotificationCtor = electron.Notification;
     } catch (error) {
-      console.warn('⚠️ [SessionOrchestratorService] Native notifications unavailable:', error);
+      console.warn('⚠️ [ChatOrchestratorService] Native notifications unavailable:', error);
       cachedNotificationCtor = false;
       return;
     }
@@ -130,7 +126,7 @@ const showSessionNotification = (title: string, body: string, silent = true) => 
     });
     notification.show();
   } catch (error) {
-    console.warn('⚠️ [SessionOrchestratorService] Failed to display notification:', error);
+    console.warn('⚠️ [ChatOrchestratorService] Failed to display notification:', error);
   }
 };
 
@@ -201,12 +197,12 @@ export function setActiveSessionsChangeCallback(
 ): () => void {
   activeSessionsChangeListeners.add(callback);
   console.log(
-    `🔔 [SessionOrchestratorService] Registered active sessions listener (total: ${activeSessionsChangeListeners.size})`
+    `🔔 [ChatOrchestratorService] Registered active sessions listener (total: ${activeSessionsChangeListeners.size})`
   );
   return () => {
     activeSessionsChangeListeners.delete(callback);
     console.log(
-      `🔔 [SessionOrchestratorService] Removed active sessions listener (total: ${activeSessionsChangeListeners.size})`
+      `🔔 [ChatOrchestratorService] Removed active sessions listener (total: ${activeSessionsChangeListeners.size})`
     );
   };
 }
@@ -214,19 +210,19 @@ export function setActiveSessionsChangeCallback(
 export function notifyActiveSessionsChanged(
   reason: ActiveSessionsChangeReason = 'session-refresh'
 ): void {
-  console.log('🔔 [SessionOrchestratorService] notifyActiveSessionsChanged called', { reason });
+  console.log('🔔 [ChatOrchestratorService] notifyActiveSessionsChanged called', { reason });
   if (activeSessionsChangeListeners.size === 0) {
-    console.warn('⚠️ [SessionOrchestratorService] No callback registered!');
+    console.warn('⚠️ [ChatOrchestratorService] No callback registered!');
     return;
   }
   console.log(
-    `🔔 [SessionOrchestratorService] Broadcasting to ${activeSessionsChangeListeners.size} subscriber(s)`
+    `🔔 [ChatOrchestratorService] Broadcasting to ${activeSessionsChangeListeners.size} subscriber(s)`
   );
   for (const listener of activeSessionsChangeListeners) {
     try {
       listener(reason);
     } catch (error) {
-      console.warn('⚠️ [SessionOrchestratorService] Active sessions callback failed:', error);
+      console.warn('⚠️ [ChatOrchestratorService] Active sessions callback failed:', error);
     }
   }
 }
@@ -374,48 +370,6 @@ export const removePersistedInvocationsForSession = (sessionId: string): number 
   return removed;
 };
 
-const hydrateActiveInvocationsFromDisk = () => {
-  const records = readPersistedInvocationRecords();
-  if (records.length === 0) {
-    return;
-  }
-
-  records.forEach(record => {
-    if (!record.streamId || activeProviderInvocations.has(record.streamId)) {
-      return;
-    }
-    if (!isProcessAlive(record.pid)) {
-      removePersistedInvocationRecord(record.streamId);
-      return;
-    }
-
-    const killFn = (signal?: NodeJS.Signals) => {
-      if (!record.pid) {
-        return;
-      }
-      try {
-        process.kill(record.pid, signal);
-      } catch (error) {
-        console.warn(
-          `⚠️ [ProviderInvocationRegistry] Failed to kill hydrated process ${record.pid}:`,
-          error
-        );
-      }
-    };
-
-    activeProviderInvocations.set(record.streamId, {
-      agentId: record.agentId,
-      startTime: record.startTime ?? Date.now(),
-      sessionId: record.sessionId,
-      process: record.pid ? { kill: killFn } : undefined,
-      terminate: killFn,
-      pid: record.pid,
-    });
-    console.log(
-      `♻️ [ProviderInvocationRegistry] Hydrated active invocation ${record.streamId} (agent=${record.agentId}, pid=${record.pid ?? 'unknown'})`
-    );
-  });
-};
 
 // Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
 // 1. Sessions appear "active" in UI but stdout/stderr are not reconnected
@@ -867,7 +821,7 @@ export async function waitForSessionCompletion(
 }
 
 @singleton()
-export class SessionOrchestratorService {
+export class ChatOrchestratorService {
   private readonly codexAdapter: CodexAdapter;
   private readonly claudeAdapter: ClaudeAdapter;
   private readonly geminiAdapter: GeminiAdapter;
@@ -883,8 +837,8 @@ export class SessionOrchestratorService {
     private readonly terminalProfileService: TerminalProfileService,
     @inject('AgentMemoryService')
     private readonly memoryService: AgentMemoryService,
-    @inject('ProviderInvocationService')
-    private readonly providerInvocationService: ProviderInvocationService
+    @inject(ProviderProcessManagerService)
+    private readonly providerProcessManager: ProviderProcessManagerService
   ) {
     this.codexAdapter = new CodexAdapter();
     this.claudeAdapter = new ClaudeAdapter();
@@ -928,7 +882,7 @@ export class SessionOrchestratorService {
       return adapter.handleStreamEvent(event, context) ?? null;
     } catch (error) {
       console.warn(
-        `⚠️ [SessionOrchestratorService] handleStreamEvent error for provider ${provider}:`,
+        `⚠️ [ChatOrchestratorService] handleStreamEvent error for provider ${provider}:`,
         error
       );
       return null;
@@ -936,20 +890,18 @@ export class SessionOrchestratorService {
   }
 
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
-    const { agentId, sessionId, sessionPath, workingDirectory, prompt, additionalEnv } = request;
+    const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
 
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
 
     const agentProvider = agentConfig?.provider as ProviderIdentifier | undefined;
-    const effectiveProvider = request.provider || agentProvider || 'gemini';
 
     if (agentProvider && agentProvider !== request.provider) {
       console.log(
-        `🔄 [SessionOrchestratorService] Agent ${agentId} configured to use provider: ${agentProvider}, but using requested provider: ${request.provider} (CLI/API takes precedence)`
+        `🔄 [ChatOrchestratorService] Agent ${agentId} configured to use provider: ${agentProvider}, but using requested provider: ${request.provider} (CLI/API takes precedence)`
       );
     }
 
-    const provider = effectiveProvider;
     const cwd = workingDirectory ? path.resolve(workingDirectory) : path.resolve(sessionPath);
 
     if (!fsExistsSync(sessionPath)) {
@@ -994,7 +946,7 @@ export class SessionOrchestratorService {
         : null;
 
     console.log(
-      `🚀 [SessionOrchestratorService] Starting provider invocation for ${sessionId} using ${provider} (host execution)`
+      `🚀 [ChatOrchestratorService] Starting provider invocation for ${sessionId} using ${provider} (host execution)`
     );
 
     const hostHomeDir = os.homedir();
@@ -1021,7 +973,7 @@ export class SessionOrchestratorService {
         memories = await this.memoryService.listMemories(agentConfig.id);
       } catch (error) {
         console.warn(
-          `⚠️ [SessionOrchestratorService] Failed to load memories for agent ${agentConfig.id}:`,
+          `⚠️ [ChatOrchestratorService] Failed to load memories for agent ${agentConfig.id}:`,
           error
         );
       }
@@ -1032,7 +984,7 @@ export class SessionOrchestratorService {
       const containsSelfAutomation = rawSystemPrompt?.includes('aglit-self') ?? false;
       const versionLabel = agentConfig.version ? `v${agentConfig.version}` : 'v?';
       console.log(
-        `📋 [SessionOrchestratorService] Built system prompt for agent ${agentConfig.id} (${versionLabel}) — self-automation hint: ${containsSelfAutomation ? 'present' : 'absent'}`
+        `📋 [ChatOrchestratorService] Built system prompt for agent ${agentConfig.id} (${versionLabel}) — self-automation hint: ${containsSelfAutomation ? 'present' : 'absent'}`
       );
     }
 
@@ -1178,13 +1130,13 @@ export class SessionOrchestratorService {
         hostEnv.CLAUDE_CONFIG_DIR = claudeConfigDir;
       }
       console.log(
-        `[SessionOrchestratorService] Claude will use config directory: ${claudeConfigDir}`
+        `[ChatOrchestratorService] Claude will use config directory: ${claudeConfigDir}`
       );
 
       try {
         fs.mkdirSync(claudeConfigDir, { recursive: true, mode: 0o700 });
       } catch (error) {
-        console.warn('⚠️ [SessionOrchestratorService] Failed to ensure Claude config dir:', error);
+        console.warn('⚠️ [ChatOrchestratorService] Failed to ensure Claude config dir:', error);
       }
 
       const projectConfigPath = path.join(
@@ -1283,7 +1235,7 @@ export class SessionOrchestratorService {
           'utf8'
         );
       } catch (error) {
-        console.warn('⚠️ [SessionOrchestratorService] Failed to write spawn debug info:', error);
+        console.warn('⚠️ [ChatOrchestratorService] Failed to write spawn debug info:', error);
       }
     }
 
@@ -1297,7 +1249,7 @@ export class SessionOrchestratorService {
 
     if (stdinContent) {
       const attachmentPrompt = sanitized.imageAttachment?.prompt ?? effectivePrompt ?? undefined;
-      console.log('[SessionOrchestrator] Built stdin content for image attachment:', {
+      console.log('[ChatOrchestrator] Built stdin content for image attachment:', {
         length: stdinContent.length,
         promptLength: attachmentPrompt ? attachmentPrompt.length : 0,
       });
@@ -1310,7 +1262,7 @@ export class SessionOrchestratorService {
     const promptLength = effectivePrompt ? effectivePrompt.length : 0;
     const promptSummary = promptLength > 0 ? `[suppressed:${promptLength} chars]` : null;
 
-    console.log('[SessionOrchestrator] Spawning provider invocation:', {
+    console.log('[ChatOrchestrator] Spawning provider invocation:', {
       provider,
       command: commandExecutable,
       argsCount: commandArgs.length,
@@ -1326,7 +1278,7 @@ export class SessionOrchestratorService {
       normalizedProvider.includes('gemini') || normalizedProvider.includes('google');
     const closeStdinImmediately = keepStdinOpenForProvider ? false : !sanitized.isInteractive;
 
-    const handle = this.providerInvocationService.spawnInvocation({
+    const handle = this.providerProcessManager.spawnInvocation({
       provider,
       command: commandExecutable,
       args: commandArgs,
@@ -1340,7 +1292,7 @@ export class SessionOrchestratorService {
           await cleanupCallback();
         }
       },
-      terminateFn: async signal => {
+      terminateFn: async (signal?: NodeJS.Signals) => {
         for (const terminateCallback of terminateCallbacks) {
           await terminateCallback(signal);
         }
@@ -1356,15 +1308,15 @@ export class SessionOrchestratorService {
             : interactiveSystemPrefill;
         const versionLabel = agentConfig?.version ? `v${agentConfig.version}` : 'v?';
         console.log(
-          `📝 [SessionOrchestratorService] Prefilling system prompt for session ${sessionId} (agent ${agentId} ${versionLabel}, ${interactiveSystemPrefill.length} chars)`
+          `📝 [ChatOrchestratorService] Prefilling system prompt for session ${sessionId} (agent ${agentId} ${versionLabel}, ${interactiveSystemPrefill.length} chars)`
         );
         if (process.env.AGLIT_DEBUG_CLI === '1') {
-          console.log(`[SessionOrchestratorService] System prompt preview: ${preview}`);
+          console.log(`[ChatOrchestratorService] System prompt preview: ${preview}`);
         }
         handle.write?.(payload);
       } catch (error) {
         console.warn(
-          '⚠️ [SessionOrchestratorService] Failed to prefill system prompt for interactive session:',
+          '⚠️ [ChatOrchestratorService] Failed to prefill system prompt for interactive session:',
           error
         );
       }
@@ -1414,7 +1366,7 @@ export class SessionOrchestratorService {
         fs.copyFileSync(source, target);
       } catch (error) {
         console.warn(
-          `⚠️ [SessionOrchestratorService] Failed to copy Codex credential ${relativePath}:`,
+          `⚠️ [ChatOrchestratorService] Failed to copy Codex credential ${relativePath}:`,
           error
         );
       }
@@ -1450,8 +1402,6 @@ export class SessionOrchestratorService {
     const args = [...baseArgs];
     const enforceMcpOnly = true;
 
-    const hasFlag = (candidates: string[]): boolean =>
-      args.some(arg => candidates.some(flag => arg === flag || arg.startsWith(`${flag}=`)));
 
     if (provider === 'codex') {
       const ensureConfigOverride = (key: string, value: string) => {
@@ -1498,18 +1448,6 @@ export class SessionOrchestratorService {
     return args;
   }
 
-  private spawnInvocation(options: {
-    provider: ProviderIdentifier;
-    command: string;
-    args: string[];
-    env: NodeJS.ProcessEnv;
-    cwd: string;
-    displayCommand: string;
-    cleanupFn: () => Promise<void>;
-    terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
-  }): ProviderInvocationHandle {
-    return this.providerInvocationService.spawnInvocation(options);
-  }
 
   private resolveOptionalService<T>(
     token: string,
@@ -1535,7 +1473,7 @@ export class SessionOrchestratorService {
       liveStreamController = container.resolve(LiveStreamControllerService);
     } catch (error) {
       console.warn(
-        '⚠️ [SessionOrchestratorService] Unable to resolve LiveStreamControllerService:',
+        '⚠️ [ChatOrchestratorService] Unable to resolve LiveStreamControllerService:',
         error
       );
       return;
@@ -1547,7 +1485,7 @@ export class SessionOrchestratorService {
 
     if (!storageManager) {
       console.warn(
-        '⚠️ [SessionOrchestratorService] StorageManager unavailable; skipping stream finalization'
+        '⚠️ [ChatOrchestratorService] StorageManager unavailable; skipping stream finalization'
       );
       return;
     }
@@ -1562,7 +1500,7 @@ export class SessionOrchestratorService {
         await desktopService.stopAllStreamsForSession(agentId, sessionId);
       } catch (error) {
         console.warn(
-          `⚠️ [SessionOrchestratorService] Failed to stop desktop streams for session ${sessionId}:`,
+          `⚠️ [ChatOrchestratorService] Failed to stop desktop streams for session ${sessionId}:`,
           error
         );
       }
@@ -1589,7 +1527,7 @@ export class SessionOrchestratorService {
       });
     } catch (error) {
       console.warn(
-        `⚠️ [SessionOrchestratorService] Failed to finalize live streams for session ${sessionId}:`,
+        `⚠️ [ChatOrchestratorService] Failed to finalize live streams for session ${sessionId}:`,
         error
       );
     }
@@ -1599,7 +1537,7 @@ export class SessionOrchestratorService {
     try {
       return await this.agentManagementService.getAgent(agentId);
     } catch (error) {
-      console.warn('⚠️ [SessionOrchestratorService] Failed to fetch agent config:', error);
+      console.warn('⚠️ [ChatOrchestratorService] Failed to fetch agent config:', error);
       return null;
     }
   }
@@ -1621,7 +1559,7 @@ export class SessionOrchestratorService {
       const payload = JSON.stringify(entry);
       fs.appendFileSync(logPath, `${payload}\n`, 'utf8');
     } catch (error) {
-      console.warn('⚠️ [SessionOrchestratorService] Failed to write prompt debug entry:', error);
+      console.warn('⚠️ [ChatOrchestratorService] Failed to write prompt debug entry:', error);
     }
   }
 
@@ -1720,7 +1658,7 @@ export class SessionOrchestratorService {
         }
       } catch (error) {
         console.warn(
-          `⚠️ [SessionOrchestratorService] Failed to load terminal profile ${terminalProfileId}:`,
+          `⚠️ [ChatOrchestratorService] Failed to load terminal profile ${terminalProfileId}:`,
           error
         );
       }
@@ -1848,7 +1786,7 @@ export class SessionOrchestratorService {
           return resolved;
         } catch (resolveError) {
           console.warn(
-            '⚠️ [SessionOrchestratorService] MCP standalone missing before provider invocation:',
+            '⚠️ [ChatOrchestratorService] MCP standalone missing before provider invocation:',
             resolveError instanceof Error ? resolveError.message : resolveError
           );
         }
@@ -1860,7 +1798,7 @@ export class SessionOrchestratorService {
       })()
         .catch(error => {
           console.error(
-            '❌ [SessionOrchestratorService] Failed to ensure MCP standalone path:',
+            '❌ [ChatOrchestratorService] Failed to ensure MCP standalone path:',
             error
           );
           throw error;
@@ -1879,7 +1817,7 @@ export class SessionOrchestratorService {
       installerPath = PathManager.getMCPServerInstallerPath();
     } catch (error) {
       console.error(
-        '❌ [SessionOrchestratorService] Failed to resolve MCP server installer path:',
+        '❌ [ChatOrchestratorService] Failed to resolve MCP server installer path:',
         error
       );
       throw error instanceof Error ? error : new Error(String(error));
@@ -1892,7 +1830,7 @@ export class SessionOrchestratorService {
       const installerModule = require(installerPath);
       ensureFn = installerModule?.ensureMCPServer as EnsureFn | undefined;
     } catch (error) {
-      console.error('❌ [SessionOrchestratorService] Failed to load MCP server installer:', error);
+      console.error('❌ [ChatOrchestratorService] Failed to load MCP server installer:', error);
       throw error instanceof Error ? error : new Error(String(error));
     }
 
@@ -1903,11 +1841,11 @@ export class SessionOrchestratorService {
     }
 
     const success = await ensureFn({
-      logPrefix: '[SessionOrchestrator:MCP]',
+      logPrefix: '[ChatOrchestrator:MCP]',
     });
 
     if (!success) {
-      throw new Error('[SessionOrchestratorService] MCP server installer reported failure');
+      throw new Error('[ChatOrchestratorService] MCP server installer reported failure');
     }
   }
 }

@@ -4,8 +4,8 @@ import { PathManager } from '../../packages/desktop-app/api/src/utils/path-manag
 import type { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
 import type { AgentMemoryService } from '../../packages/desktop-app/api/src/services/agent/agent-memory-service';
 import type { TerminalProfileService } from '../../packages/desktop-app/api/src/services/profile/terminal-profile-service';
-import { ProviderInvocationService } from '../../packages/desktop-app/api/src/services/provider/provider-invocation-service';
-import { SessionOrchestratorService } from '../../packages/desktop-app/api/src/services/session/session-orchestrator-service';
+import { ProviderProcessManagerService } from '../../packages/desktop-app/api/src/services/provider/provider-process-manager-service';
+import { ChatOrchestratorService } from '../../packages/desktop-app/api/src/services/chat/chat-orchestrator-service';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -56,8 +56,8 @@ describe('Codex provider security configuration', () => {
       recordInvocation: jest.fn(),
     } as unknown as AgentMemoryService;
 
-    const providerRunner = new ProviderInvocationService();
-    const providerService = new SessionOrchestratorService(
+    const providerRunner = new ProviderProcessManagerService();
+    const providerService = new ChatOrchestratorService(
       agentManagementServiceStub,
       terminalProfileServiceStub,
       agentMemoryServiceStub,

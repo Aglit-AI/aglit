@@ -14,11 +14,11 @@ import {
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
-import { DefaultAgentService } from './agent/default-agent-service';
-import { FileStorageManager } from './core/file-storage-manager';
-import { PerformanceMetricsService } from './core/performance-metrics-service';
-import { WarmSessionManager } from './core/warm-session-manager';
-import { LiveStreamControllerService } from './live-stream/live-stream-controller-service';
+import { DefaultAgentService } from '../agent/default-agent-service';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { PerformanceMetricsService } from '../core/performance-metrics-service';
+import { WarmSessionManager } from '../core/warm-session-manager';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -96,7 +96,7 @@ interface FileStreamHistoryEntry {
  * conversation history from tool execution logs and conversation.jsonl files.
  */
 @singleton()
-export class SessionsService {
+export class ChatHistoryService {
   private lastScanTime: Date | null = null;
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
@@ -114,7 +114,7 @@ export class SessionsService {
   async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
     return (
       this.performanceMetrics?.time(
-        'SessionsService.getRecentConversations',
+        'ChatHistoryService.getRecentConversations',
         async () => this._getRecentConversationsImpl(query),
         { agentId: query.agentId, limit: query.limit }
       ) ?? this._getRecentConversationsImpl(query)
@@ -353,7 +353,6 @@ export class SessionsService {
       agentId,
       sessionPath,
       createdAt,
-      hasConversationLog,
       hasToolUseData,
       hasTerminalData,
     } = metadata;
@@ -865,7 +864,7 @@ ${toolsList}
     try {
       content = fs.readFileSync(eventsPath, 'utf-8');
     } catch (error) {
-      console.warn('⚠️  [SessionsService] Failed to read live stream events:', error);
+      console.warn('⚠️  [ChatHistoryService] Failed to read live stream events:', error);
       return;
     }
 
@@ -1427,7 +1426,7 @@ ${toolsList}
 
   /**
    * Log a user interaction to the session's tool executions.
-   * Writes a ConversationLogEntry with role="tool" so SessionsService
+   * Writes a ConversationLogEntry with role="tool" so ChatHistoryService
    * can reconstruct it in toolExecutions.
    */
   async logUserAction(
@@ -1471,7 +1470,7 @@ ${toolsList}
     await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
 
     verboseLog(
-      `✅ [SessionsService] Logged user action: ${action.action} for session ${sessionId}`
+      `✅ [ChatHistoryService] Logged user action: ${action.action} for session ${sessionId}`
     );
   }
 
@@ -1514,7 +1513,7 @@ ${toolsList}
     await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
 
     verboseLog(
-      `✅ [SessionsService] Logged user message for session ${sessionId}: ${message.content.substring(
+      `✅ [ChatHistoryService] Logged user message for session ${sessionId}: ${message.content.substring(
         0,
         50
       )}...`

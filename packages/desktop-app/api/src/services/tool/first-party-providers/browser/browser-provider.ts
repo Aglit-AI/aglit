@@ -7,7 +7,7 @@ import {
   ToolExecutionOptions,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
-import { updateSessionProfiles } from '../../../sessions-service';
+import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { BrowserService } from '../../../core/browser-service';

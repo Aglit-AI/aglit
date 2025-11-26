@@ -12,7 +12,7 @@ interface ProviderOption {
 
 type RecordingState = 'idle' | 'recording' | 'processing' | 'error';
 
-interface SessionFollowUpPanelProps {
+interface ChatFollowUpPanelProps {
   providerOptions: ProviderOption[];
   currentProvider?: Provider;
   onProviderChange?: (provider: Provider) => void;
@@ -46,7 +46,7 @@ interface SessionFollowUpPanelProps {
   queuedPendingCount?: number;
 }
 
-export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
+export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   providerOptions,
   currentProvider,
   onProviderChange,
@@ -75,7 +75,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
   queueing = false,
   queuedMessages,
   queuedPendingCount = 0,
-}: SessionFollowUpPanelProps) {
+}: ChatFollowUpPanelProps) {
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const hasAttachment = Boolean(attachedInput);
 

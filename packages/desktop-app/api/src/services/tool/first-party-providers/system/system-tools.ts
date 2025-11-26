@@ -17,9 +17,9 @@ import { EvaluationStorageService } from '../../../agent/evaluation-storage-serv
 import { SessionManager } from '../../../core/session-manager';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import {
-    SessionOrchestratorService,
-    emitEventToSession,
-} from '../../../session/session-orchestrator-service';
+  ChatOrchestratorService,
+  emitEventToSession,
+} from '../../../chat/chat-orchestrator-service';
 import {
     ProviderTool,
     ToolExecutionContext,
@@ -70,7 +70,7 @@ export class SystemToolsProvider {
     @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService,
     @inject('AgentMemoryService') private memoryService: AgentMemoryService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject(SessionOrchestratorService) private sessionOrchestrator: SessionOrchestratorService,
+    @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService
   ) {
     this.speakTool = new SpeakTool();

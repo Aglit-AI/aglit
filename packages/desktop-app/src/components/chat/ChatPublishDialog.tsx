@@ -8,13 +8,13 @@ import { PublishModal } from '../../pages/agent/components/shared/PublishModal';
 
 // Tabs removed - now only showing Remote Chat configuration directly without tabs
 
-interface SessionPublishDialogProps {
+interface ChatPublishDialogProps {
   isOpen: boolean;
   agent: AgentConfig | null;
   onClose: () => void;
 }
 
-export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishDialogProps) {
+export function ChatPublishDialog({ isOpen, agent, onClose }: ChatPublishDialogProps) {
   const {
     subscriptionTier,
     isPublished,
