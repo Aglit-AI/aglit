@@ -5,7 +5,7 @@ import { CallToolResult, AgentConfig, Provider } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
-import { SessionOrchestratorService } from '../../../../session/session-orchestrator-service';
+import { ChatOrchestratorService } from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { inferMimeTypeFromPath } from '../../file/file-tool-service';
@@ -26,7 +26,7 @@ export class CreateChatTool extends ChatInvocationTool {
   constructor(
     agentService: AgentManagementService,
     sessionManager: SessionManager,
-    sessionOrchestrator: SessionOrchestratorService
+    sessionOrchestrator: ChatOrchestratorService
   ) {
     super(agentService, sessionManager, sessionOrchestrator);
   }

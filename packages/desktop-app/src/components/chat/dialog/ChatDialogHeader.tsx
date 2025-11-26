@@ -3,10 +3,10 @@ import { memo } from 'react';
 import { BookOpen, Bot, Download } from 'lucide-react';
 
 import { GradientButton } from '../../GradientButton';
-import type { SessionAgentSummary } from './types';
+import type { ChatAgentSummary } from './types';
 
-type SessionDialogHeaderProps = {
-  agent: SessionAgentSummary | null;
+type ChatDialogHeaderProps = {
+  agent: ChatAgentSummary | null;
   agentId: string;
   allowSessionActions: boolean;
   publishLoading: boolean;
@@ -20,7 +20,7 @@ type SessionDialogHeaderProps = {
   onBack?: (() => void) | null;
 };
 
-export const SessionDialogHeader = memo(function SessionDialogHeader({
+export const ChatDialogHeader = memo(function ChatDialogHeader({
   agent,
   agentId,
   allowSessionActions,
@@ -33,7 +33,7 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
   metadataTooltip = null,
   variant = 'default',
   onBack,
-}: SessionDialogHeaderProps) {
+}: ChatDialogHeaderProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
   const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
@@ -56,7 +56,7 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
   return (
     <header
       className={`flex-none border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding} ${headerHeightClass}`.trim()}
-      data-session-dialog-header="true"
+      data-chat-dialog-header="true"
     >
       <div className="flex items-center justify-between gap-4">
         <div className={`flex items-center ${headerContentGap} min-w-0`}>

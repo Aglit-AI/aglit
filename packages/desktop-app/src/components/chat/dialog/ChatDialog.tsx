@@ -33,28 +33,28 @@ import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { CopyableCodeSnippet } from '../../CopyableCodeSnippet';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
-import { SessionFollowUpPanel } from '../SessionFollowUpPanel';
-import { SessionPublishDialog } from '../SessionPublishDialog';
-import { SessionViewerExportDialog } from '../SessionViewerExportDialog';
-import { type SessionTimelineItem, SessionViewerTimeline } from '../SessionViewerTimeline';
+import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
+import { ChatPublishDialog } from '../ChatPublishDialog';
+import { ChatExportDialog } from '../ChatExportDialog';
+import { type ChatTimelineItem, ChatTimeline } from '../ChatTimeline';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
-import { SessionViewerLiveStreamWindow } from '../live-stream/SessionViewerLiveStreamWindow';
-import { SessionDialogHeader } from './SessionDialogHeader';
-import type { SessionDialogProps } from './types';
-import type { AttachmentPayload } from './useSessionDialogController';
-import { useSessionDialogController } from './useSessionDialogController';
+import { ChatLiveStreamWindow } from '../live-stream/ChatLiveStreamWindow';
+import { ChatDialogHeader } from './ChatDialogHeader';
+import type { ChatDialogProps } from './types';
+import type { AttachmentPayload } from './useChatDialogController';
+import { useChatDialogController } from './useChatDialogController';
 
-const ENABLE_SESSION_DIALOG_DEBUG_LOGS = false;
-const ENABLE_SESSION_DIALOG_STREAM_DEBUG_LOGS = false;
+const ENABLE_CHAT_DIALOG_DEBUG_LOGS = false;
+const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
 
-const sessionDialogDebugLog = (...args: unknown[]): void => {
-  if (ENABLE_SESSION_DIALOG_DEBUG_LOGS) {
+const chatDialogDebugLog = (...args: unknown[]): void => {
+  if (ENABLE_CHAT_DIALOG_DEBUG_LOGS) {
     console.log(...args);
   }
 };
 
-const sessionDialogStreamLog = (...args: unknown[]): void => {
-  if (ENABLE_SESSION_DIALOG_STREAM_DEBUG_LOGS) {
+const chatDialogStreamLog = (...args: unknown[]): void => {
+  if (ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS) {
     console.log(...args);
   }
 };
@@ -296,12 +296,12 @@ const buildFileHistoryFromToolExecutions = (
   executions?: ToolExecutionRecord[] | null
 ): Record<string, FileStreamHistoryEntry[]> => {
   if (!executions || executions.length === 0) {
-    sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions: NO EXECUTIONS');
+    chatDialogDebugLog('[ChatDialog] buildFileHistoryFromToolExecutions: NO EXECUTIONS');
     return {};
   }
 
   const fileTools = executions.filter(e => e?.toolName?.includes('file'));
-  sessionDialogDebugLog('[SessionDialog] buildFileHistoryFromToolExecutions', {
+  chatDialogDebugLog('[ChatDialog] buildFileHistoryFromToolExecutions', {
     executionCount: executions.length,
     fileToolsCount: fileTools.length,
     fileToolNames: fileTools.map(e => e.toolName),
@@ -327,7 +327,7 @@ const buildFileHistoryFromToolExecutions = (
     // Debug logging for file tools before resolution
     if (execution.toolName?.includes('file')) {
       const fullToolData = (execution as any).fullToolData;
-      sessionDialogDebugLog('[SessionDialog] Processing file tool BEFORE resolution', {
+      chatDialogDebugLog('[ChatDialog] Processing file tool BEFORE resolution', {
         toolName: execution.toolName,
         executionId: execution.id,
         hasMeta: !!(execution as any)._meta,
@@ -343,7 +343,7 @@ const buildFileHistoryFromToolExecutions = (
     const resolved = resolveAssetEventFromExecution(execution);
     if (!resolved) {
       if (execution.toolName?.includes('file')) {
-        sessionDialogDebugLog('[SessionDialog] No assetEvent resolved for file tool', {
+        chatDialogDebugLog('[ChatDialog] No assetEvent resolved for file tool', {
           toolName: execution.toolName,
           hasMeta: !!(execution as any)._meta,
           hasMetadata: !!execution.metadata,
@@ -394,7 +394,7 @@ const buildFileHistoryFromToolExecutions = (
     const beforeSnapshotFromMetadata =
       typeof metadata?.beforeSnapshot === 'string' ? (metadata.beforeSnapshot as string) : null;
 
-    sessionDialogDebugLog('[SessionDialog] Creating file history entry', {
+    chatDialogDebugLog('[ChatDialog] Creating file history entry', {
       filePath,
       toolName: execution.toolName,
       hasDiffInMetadata: !!diffTextFromMetadata,
@@ -441,7 +441,7 @@ const buildFileHistoryFromToolExecutions = (
 
 const TRUNCATION_MARKER = '... [Output truncated';
 
-const collectToolExecutionsFromTimeline = (items: SessionTimelineItem[]): ToolExecutionRecord[] => {
+const collectToolExecutionsFromTimeline = (items: ChatTimelineItem[]): ToolExecutionRecord[] => {
   if (!items || items.length === 0) {
     return [];
   }
@@ -461,7 +461,7 @@ const collectToolExecutionsFromTimeline = (items: SessionTimelineItem[]): ToolEx
 };
 
 const buildFileHistoryFromTimeline = (
-  items: SessionTimelineItem[]
+  items: ChatTimelineItem[]
 ): Record<string, FileStreamHistoryEntry[]> => {
   const timelineExecutions = collectToolExecutionsFromTimeline(items);
   return buildFileHistoryFromToolExecutions(timelineExecutions);
@@ -519,7 +519,7 @@ const fetchStreamLayoutState = async (
     }
     return sanitizeStoredLayoutState(response.layout);
   } catch (error) {
-    console.warn('[SessionDialog] Failed to load stream layout state:', error);
+    console.warn('[ChatDialog] Failed to load stream layout state:', error);
     return null;
   }
 };
@@ -542,7 +542,7 @@ const persistStreamLayoutState = async (
       body: normalized,
     });
   } catch (error) {
-    console.warn('[SessionDialog] Failed to persist stream layout state:', error);
+    console.warn('[ChatDialog] Failed to persist stream layout state:', error);
   }
 };
 
@@ -771,9 +771,9 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB guardrail
 function buildTimelineItems(
   session: SessionConversation | null,
   hideToolEvents: boolean
-): SessionTimelineItem[] {
+): ChatTimelineItem[] {
   if (!session) return [];
-  const items: SessionTimelineItem[] = [];
+  const items: ChatTimelineItem[] = [];
 
   if (session.messages) {
     session.messages.forEach(message => {
@@ -816,8 +816,8 @@ function buildTimelineItems(
   items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
   // Associate tools with their preceding assistant message based on timestamp proximity
-  const timeline: SessionTimelineItem[] = [];
-  const syntheticToolPlaceholders: SessionTimelineItem[] = [];
+  const timeline: ChatTimelineItem[] = [];
+  const syntheticToolPlaceholders: ChatTimelineItem[] = [];
   const addedToolKeys = new Set<string>(); // Track which tools have been added to prevent duplicates
   const pendingTools: Array<{
     key: string;
@@ -827,7 +827,7 @@ function buildTimelineItems(
 
   const insertSyntheticAssistantMessage = (timestampMs: number): number => {
     const syntheticTimestamp = new Date(timestampMs);
-    const syntheticMessage: SessionTimelineItem = {
+    const syntheticMessage: ChatTimelineItem = {
       type: 'message',
       timestamp: syntheticTimestamp,
       data: {
@@ -864,7 +864,7 @@ function buildTimelineItems(
     return timeline.length - 1;
   };
 
-  const transferSyntheticToolsToMessage = (messageItem: SessionTimelineItem) => {
+  const transferSyntheticToolsToMessage = (messageItem: ChatTimelineItem) => {
     if (syntheticToolPlaceholders.length === 0) {
       return;
     }
@@ -920,7 +920,7 @@ function buildTimelineItems(
           addedToolKeys.add(idKey ?? derivedKey);
         });
       }
-      const messageEntry: SessionTimelineItem = {
+      const messageEntry: ChatTimelineItem = {
         ...item,
         data: {
           ...item.data,
@@ -1055,7 +1055,7 @@ function buildTimelineItems(
 }
 
 function getLatestAssistantMessage(
-  timeline: SessionTimelineItem[]
+  timeline: ChatTimelineItem[]
 ): SessionConversation['messages'][number] | null {
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const entry = timeline[index];
@@ -1106,7 +1106,7 @@ function createPlaceholderSession({
 
 const isStreamCardReady = (card: SessionScreenCard): boolean => {
   if (!card.streamId) {
-    sessionDialogStreamLog('[SessionDialog] stream card missing streamId', card);
+    chatDialogStreamLog('[ChatDialog] stream card missing streamId', card);
     return false;
   }
 
@@ -1114,8 +1114,8 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
   if (!media) {
     const ready = Boolean(card.thumbnailPath || card.recordingPath);
     if (!ready) {
-      sessionDialogStreamLog(
-        '[SessionDialog] stream card missing media, thumbnail, and recording',
+      chatDialogStreamLog(
+        '[ChatDialog] stream card missing media, thumbnail, and recording',
         card
       );
     }
@@ -1142,20 +1142,20 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
       hasTerminalBacklogPath &&
       (card.kind === 'terminal' || card.streamId.includes('terminal'))
     ) {
-      sessionDialogStreamLog('[SessionDialog] text media empty but backlog available', {
+      chatDialogStreamLog('[ChatDialog] text media empty but backlog available', {
         streamId: card.streamId,
       });
       return true;
     }
 
-    sessionDialogStreamLog('[SessionDialog] text media empty', { streamId: card.streamId });
+    chatDialogStreamLog('[ChatDialog] text media empty', { streamId: card.streamId });
     return false;
   }
 
   if (media.kind === 'image' || media.kind === 'video') {
     const ready = Boolean(media.src && media.src.trim().length > 0);
     if (!ready) {
-      sessionDialogStreamLog('[SessionDialog] media missing src', {
+      chatDialogStreamLog('[ChatDialog] media missing src', {
         streamId: card.streamId,
         kind: media.kind,
         metadata: media.metadata,
@@ -1167,9 +1167,9 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
   return true;
 };
 
-export const SessionDialog = memo(function SessionDialog(props: SessionDialogProps) {
+export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Debug re-renders
-  useWhyDidYouUpdate('SessionDialog', props);
+  useWhyDidYouUpdate('ChatDialog', props);
 
   const {
     allowSessionActions = true,
@@ -1217,7 +1217,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     queuedMessages,
     queuedPendingCount,
     queueing,
-  } = useSessionDialogController({ ...props, providerArgs });
+  } = useChatDialogController({ ...props, providerArgs });
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
@@ -1336,7 +1336,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   }, [currentSession?.id, onSessionIdChange]);
 
   // Performance monitoring
-  usePerformanceMonitor('SessionDialog');
+  usePerformanceMonitor('ChatDialog');
   const isDesktopLayout = layout === 'desktop';
   const inlineMode = isPublicLayout || Boolean(props.inlineModeOverride);
   const [exampleCarouselVariant, setExampleCarouselVariant] = useState<'default' | 'compact'>(
@@ -1351,7 +1351,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const derivedHistoryFromTools = useMemo(() => {
     const toolExecutions = currentSession?.toolExecutions ?? [];
-    sessionDialogDebugLog('[SessionDialog] derivedHistoryFromTools', {
+    chatDialogDebugLog('[ChatDialog] derivedHistoryFromTools', {
       hasCurrentSession: !!currentSession,
       currentSessionKeys: currentSession ? Object.keys(currentSession) : [],
       hasToolExecutions: !!currentSession?.toolExecutions,
@@ -1372,7 +1372,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     Object.entries(derivedHistoryFromTools).forEach(([path, entries]) => {
       merged[path] = mergeFileHistoryEntries(merged[path] ?? [], entries);
     });
-    sessionDialogDebugLog('[SessionDialog] derivedFileHistoryByPath', {
+    chatDialogDebugLog('[ChatDialog] derivedFileHistoryByPath', {
       fromTimeline: Object.keys(derivedHistoryFromTimeline).length,
       fromTools: Object.keys(derivedHistoryFromTools).length,
       merged: Object.keys(merged).length,
@@ -1436,7 +1436,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     };
 
     hydrate().catch(error => {
-      console.warn('[SessionDialog] Failed to hydrate stream layout state:', error);
+      console.warn('[ChatDialog] Failed to hydrate stream layout state:', error);
       if (!disposed) {
         setLayoutHydrated(true);
       }
@@ -1916,7 +1916,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           localUri: pendingAttachment.previewUrl ?? undefined,
         };
       } catch (error) {
-        console.error('❌ [SessionDialog] Failed to read attachment:', error);
+        console.error('❌ [ChatDialog] Failed to read attachment:', error);
         showError('Failed to prepare attachment. Please try attaching the file again.');
         return;
       }
@@ -2076,7 +2076,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   );
 
   const streamCards = useMemo(() => {
-    sessionDialogStreamLog('[SessionDialog] Building streamCards', {
+    chatDialogStreamLog('[ChatDialog] Building streamCards', {
       liveStreamsCount: liveStreams.length,
       liveStreamTypes: liveStreams.map(s => ({ id: s.streamId, streamType: s.streamType })),
     });
@@ -2084,7 +2084,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       .map(mapLiveStreamEntryToScreenCard)
       .filter((card): card is SessionScreenCard => Boolean(card))
       .map(card => {
-        sessionDialogStreamLog('[SessionDialog] Processing card', {
+        chatDialogStreamLog('[ChatDialog] Processing card', {
           streamId: card.streamId,
           kind: card.kind,
           isFileCard: card.kind === 'file',
@@ -2093,20 +2093,20 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           return card;
         }
         const filePath = getCardFilePath(card);
-        sessionDialogStreamLog('[SessionDialog] Processing file card', {
+        chatDialogStreamLog('[ChatDialog] Processing file card', {
           streamId: card.streamId,
           cardFilePath: filePath,
           hasCardFileHistory: !!card.fileHistory,
           cardFileHistoryLength: card.fileHistory?.length ?? 0,
         });
         if (!filePath) {
-          sessionDialogStreamLog('[SessionDialog] No file path for card', {
+          chatDialogStreamLog('[ChatDialog] No file path for card', {
             streamId: card.streamId,
           });
           return card;
         }
         const derivedHistory = findDerivedHistoryForPath(filePath);
-        sessionDialogStreamLog('[SessionDialog] Derived history for path', {
+        chatDialogStreamLog('[ChatDialog] Derived history for path', {
           filePath,
           derivedHistoryLength: derivedHistory?.length ?? 0,
           hasDiffs: derivedHistory?.filter(e => e.diffText).length ?? 0,
@@ -2115,7 +2115,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           return card;
         }
         const mergedHistory = mergeFileHistoryEntries(card.fileHistory ?? [], derivedHistory);
-        sessionDialogStreamLog('[SessionDialog] Merged history', {
+        chatDialogStreamLog('[ChatDialog] Merged history', {
           streamId: card.streamId,
           beforeLength: card.fileHistory?.length ?? 0,
           derivedLength: derivedHistory.length,
@@ -2130,7 +2130,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           fileHistory: mergedHistory,
         };
       });
-    sessionDialogStreamLog('[SessionDialog] streamCards after mapping', {
+    chatDialogStreamLog('[ChatDialog] streamCards after mapping', {
       sourceCount: liveStreams.length,
       cardCount: cards.length,
       streamIds: cards.map(card => card.streamId),
@@ -2157,7 +2157,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
     const match = orderedStreamCards.find(card => card.streamId === pendingStreamId);
     if (match) {
-      sessionDialogStreamLog('[SessionDialog] Setting activeStreamCard', {
+      chatDialogStreamLog('[ChatDialog] Setting activeStreamCard', {
         streamId: match.streamId,
         hasFileHistory: !!match.fileHistory,
         fileHistoryLength: match.fileHistory?.length ?? 0,
@@ -2179,7 +2179,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       }
       return !minimizedStreamIds.has(streamId);
     });
-    sessionDialogStreamLog('[SessionDialog] visibleStreamCards', {
+    chatDialogStreamLog('[ChatDialog] visibleStreamCards', {
       total: orderedStreamCards.length,
       visible: cards.length,
       minimizedIds: Array.from(minimizedStreamIds.values()),
@@ -2199,7 +2199,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const readyStreamCards = useMemo(() => {
     const cards = visibleStreamCards.filter(isStreamCardReady);
-    sessionDialogStreamLog('[SessionDialog] readyStreamCards', {
+    chatDialogStreamLog('[ChatDialog] readyStreamCards', {
       visible: visibleStreamCards.length,
       ready: cards.length,
     });
@@ -2233,7 +2233,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const dockStreamsAvailable = readyStreamCards.length > 0;
   if (!dockStreamsAvailable) {
-    sessionDialogStreamLog('[SessionDialog] Dock hidden – no ready streams', {
+    chatDialogStreamLog('[ChatDialog] Dock hidden – no ready streams', {
       readyCount: readyStreamCards.length,
       visibleCount: visibleStreamCards.length,
     });
@@ -2253,7 +2253,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       return;
     }
     sessionDebugLog(() => [
-      '[SessionDialog] Stream dock visibility changed:',
+      '[ChatDialog] Stream dock visibility changed:',
       {
         sessionId: activeSessionId,
         totalStreams: streamCards.length,
@@ -2313,7 +2313,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const handleOpenLiveStream = useCallback((card: SessionScreenCard) => {
     const streamId = card.streamId;
     if (!streamId) {
-      console.warn('[SessionDialog] Attempted to open stream without streamId', { card });
+      console.warn('[ChatDialog] Attempted to open stream without streamId', { card });
       return;
     }
     setActiveStreamCard(card);
@@ -2415,7 +2415,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       fileHistoryChanged;
 
     if (shouldUpdate) {
-      sessionDialogStreamLog('[SessionDialog] Updating activeStreamCard from useEffect', {
+      chatDialogStreamLog('[ChatDialog] Updating activeStreamCard from useEffect', {
         streamId: updatedCard.streamId,
         usedMergedHistory: !!cardWithMergedHistory,
         hasFileHistory: !!updatedCard.fileHistory,
@@ -2458,7 +2458,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     setCurrentView('agents');
     if (agent?.id) {
       window.dispatchEvent(
-        new CustomEvent('session-dialog:navigate-agent', { detail: { agentId: agent.id } })
+        new CustomEvent('chat-dialog:navigate-agent', { detail: { agentId: agent.id } })
       );
     }
   }, [agent?.id]); // setCurrentView is stable from Zustand and doesn't need to be in deps
@@ -2495,7 +2495,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const mainPanel = (
     <div className={mainPanelClasses}>
       {!hideHeader ? (
-        <SessionDialogHeader
+        <ChatDialogHeader
           agent={agent}
           agentId={agentId}
           allowSessionActions={allowSessionActions}
@@ -2552,7 +2552,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         >
           <div className="flex flex-1 min-h-0 flex-col gap-3">
             <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full overflow-y-auto">
-              <SessionViewerTimeline
+              <ChatTimeline
                 items={timelineItems}
                 session={sessionForTimeline}
                 latestAssistantMessage={latestAssistantMessage}
@@ -2646,7 +2646,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
             </div>
           </div>
         ) : null}
-        <SessionFollowUpPanel
+        <ChatFollowUpPanel
           providerOptions={[]}
           currentProvider={undefined}
           onProviderChange={undefined}
@@ -2693,7 +2693,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         return;
       }
       let anchorTop = contentEl.getBoundingClientRect().top;
-      const headerEl = contentEl.querySelector<HTMLElement>('[data-session-dialog-header="true"]');
+      const headerEl = contentEl.querySelector<HTMLElement>('[data-chat-dialog-header="true"]');
       if (headerEl) {
         anchorTop = headerEl.getBoundingClientRect().top;
       }
@@ -2740,7 +2740,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   }
 
   const publishDialog = (
-    <SessionPublishDialog
+    <ChatPublishDialog
       isOpen={publishDialogOpen}
       agent={publishAgentConfig}
       onClose={() => setPublishDialogOpen(false)}
@@ -2847,7 +2847,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   ) : null;
 
   const exportDialog = (
-    <SessionViewerExportDialog
+    <ChatExportDialog
       isOpen={exportDialogOpen}
       onClose={() => {
         setExportDialogOpen(false);
@@ -3006,7 +3006,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         {exportDialog}
         {approvalDialog}
         {activeStreamCard && !isToolDialogOpen ? (
-          <SessionViewerLiveStreamWindow
+          <ChatLiveStreamWindow
             stream={activeStreamCard}
             agentId={agentId}
             onDismiss={handleCloseLiveStream}
@@ -3080,7 +3080,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       {exportDialog}
       {approvalDialog}
       {activeStreamCard && !isToolDialogOpen ? (
-        <SessionViewerLiveStreamWindow
+        <ChatLiveStreamWindow
           stream={activeStreamCard}
           agentId={agentId}
           onDismiss={handleCloseLiveStream}

@@ -351,58 +351,66 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           });
         }
 
+        // Prefer bearer/OAuth token if present; otherwise require a valid remote session token
         const token = extractRemoteUserToken(req);
-        if (!token) {
+        const remoteSessionToken =
+          (req.headers?.['x-aglit-remote-session'] as string | undefined)?.trim() ||
+          ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
+
+        if (token) {
+          const verifyStart = Date.now();
+          console.log(
+            `🔐 [RemoteAccessSec] [${requestId}] Verifying remote user token for ${remoteUserEmail} on agent ${agentId}`
+          );
+          const verifiedUser = await verifyGoogleAccessToken(token);
+          console.log(
+            `🔐 [RemoteAccessSec] [${requestId}] Remote user token ${
+              verifiedUser ? 'verified' : 'invalid'
+            } in ${Date.now() - verifyStart}ms for agent ${agentId}`
+          );
+          if (!verifiedUser) {
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token for remote user request on agent: ${agentId}`
+            );
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Invalid or expired Google OAuth token',
+              code: 'REMOTE_USER_TOKEN_INVALID',
+            });
+          }
+
+          if (verifiedUser.email !== remoteUserEmail) {
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Token/email mismatch for remote user request. Token email: ${verifiedUser.email}, header email: ${remoteUserEmail}`
+            );
+            return res.status(403).json({
+              error: 'Forbidden',
+              message: 'Authenticated token does not match requested user',
+              code: 'REMOTE_USER_EMAIL_MISMATCH',
+            });
+          }
+
+          req.remoteUser = {
+            email: verifiedUser.email,
+            id: verifiedUser.id,
+          };
+
+          // Remove sensitive token header before downstream handlers
+          const mutableHeaders = req.headers as Record<string, unknown>;
+          delete mutableHeaders['x-aglit-user-token'];
+        } else if (remoteSessionToken) {
+          // Allow established remote session (issued by desktop) without Google verification
+          req.remoteUser = { email: remoteUserEmail };
+        } else {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Missing OAuth token for remote user request on agent: ${agentId}`
+            `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`
           );
           return res.status(401).json({
             error: 'Unauthorized',
-            message: 'Google OAuth token is required for remote user access',
-            code: 'REMOTE_USER_TOKEN_REQUIRED',
+            message: 'Remote user authentication is required for this endpoint',
+            code: 'REMOTE_USER_REQUIRED',
           });
         }
-
-        const verifyStart = Date.now();
-        console.log(
-          `🔐 [RemoteAccessSec] [${requestId}] Verifying remote user token for ${remoteUserEmail} on agent ${agentId}`
-        );
-        const verifiedUser = await verifyGoogleAccessToken(token);
-        console.log(
-          `🔐 [RemoteAccessSec] [${requestId}] Remote user token ${
-            verifiedUser ? 'verified' : 'invalid'
-          } in ${Date.now() - verifyStart}ms for agent ${agentId}`
-        );
-        if (!verifiedUser) {
-          console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token for remote user request on agent: ${agentId}`
-          );
-          return res.status(401).json({
-            error: 'Unauthorized',
-            message: 'Invalid or expired Google OAuth token',
-            code: 'REMOTE_USER_TOKEN_INVALID',
-          });
-        }
-
-        if (verifiedUser.email !== remoteUserEmail) {
-          console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Token/email mismatch for remote user request. Token email: ${verifiedUser.email}, header email: ${remoteUserEmail}`
-          );
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Authenticated token does not match requested user',
-            code: 'REMOTE_USER_EMAIL_MISMATCH',
-          });
-        }
-
-        req.remoteUser = {
-          email: verifiedUser.email,
-          id: verifiedUser.id,
-        };
-
-        // Remove sensitive token header before downstream handlers
-        const mutableHeaders = req.headers as Record<string, unknown>;
-        delete mutableHeaders['x-aglit-user-token'];
       } else if (requireRemoteUser) {
         console.warn(
           `🚫 [RemoteAccessSec] [${requestId}] Remote user authentication required but not provided for agent: ${agentId}`

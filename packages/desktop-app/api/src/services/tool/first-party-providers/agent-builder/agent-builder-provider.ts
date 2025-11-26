@@ -16,7 +16,7 @@ import { ToolsProviderService } from '../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 
 // Import individual tool classes
-import { SessionsService } from '../../../sessions-service';
+import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { ClearEvaluationTool } from './tools/clear-evaluation';
 import { CreateAgentTool } from './tools/create-agent';
 import { CreateAppToolTool } from './tools/create-app-tool';
@@ -70,14 +70,14 @@ export class AgentBuilderProvider {
   private agentManagementService?: any;
   private userToolsService?: LocalToolsProviderService;
   private evaluationService?: any;
-  private sessionsService?: SessionsService;
+  private sessionsService?: ChatHistoryService;
 
   constructor(
     @inject(delay(() => ToolsProviderService)) toolsProviderService?: ToolsProviderService,
     @inject('AgentManagementService') agentManagementService?: any,
     @inject(delay(() => LocalToolsProviderService)) userToolsService?: LocalToolsProviderService,
     @inject('EvaluationStorageService') evaluationService?: any,
-    @inject(delay(() => SessionsService)) sessionsService?: SessionsService
+    @inject(delay(() => ChatHistoryService)) sessionsService?: ChatHistoryService
   ) {
     this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
@@ -254,7 +254,7 @@ export class AgentBuilderProvider {
     agentManagementService?: any,
     userToolsService?: LocalToolsProviderService,
     evaluationService?: any,
-    sessionsService?: SessionsService
+    sessionsService?: ChatHistoryService
   ): void {
     this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;

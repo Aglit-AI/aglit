@@ -300,7 +300,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
           '../../../../live-stream/live-stream-controller-service'
         );
         const { deriveDesktopStreamId } = await import(
-          '../../../../provider/utils/tool-event-service'
+          '../../../../provider/support/tool-event-service'
         );
         const { container } = await import('tsyringe');
 

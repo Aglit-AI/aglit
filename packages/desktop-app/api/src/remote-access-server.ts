@@ -28,9 +28,10 @@ import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
+import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
-import { SessionsService } from './services/sessions-service.js';
+import { ChatHistoryService } from './services/chat/chat-history-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -38,28 +39,28 @@ import {
 import { RemoteTunnelService } from './services/remote/remote-tunnel-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
-let cachedSessionsService: SessionsService | null = null;
+let cachedChatHistoryService: ChatHistoryService | null = null;
 let sessionsServiceResolutionLogged = false;
 
-function setSessionsServiceInstance(instance: SessionsService | null): void {
-  cachedSessionsService = instance;
+function setChatHistoryServiceInstance(instance: ChatHistoryService | null): void {
+  cachedChatHistoryService = instance;
   sessionsServiceResolutionLogged = false;
 }
 
-function getSessionsServiceInstance(): SessionsService | null {
-  if (cachedSessionsService) {
-    return cachedSessionsService;
+function getChatHistoryServiceInstance(): ChatHistoryService | null {
+  if (cachedChatHistoryService) {
+    return cachedChatHistoryService;
   }
   try {
-    cachedSessionsService = container.resolve(SessionsService);
+    cachedChatHistoryService = container.resolve(ChatHistoryService);
     sessionsServiceResolutionLogged = false;
-    return cachedSessionsService;
+    return cachedChatHistoryService;
   } catch (error) {
     if (!sessionsServiceResolutionLogged) {
-      console.warn('⚠️ [RemoteAccess] SessionsService unavailable:', error);
+      console.warn('⚠️ [RemoteAccess] ChatHistoryService unavailable:', error);
       sessionsServiceResolutionLogged = true;
     }
-    cachedSessionsService = null;
+    cachedChatHistoryService = null;
     return null;
   }
 }
@@ -453,11 +454,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   app.all(
-    '/remote-access/user/api/agents/:agentId/chat-config',
-    ensureAnywhereAccessEnabled,
-    proxyAgentRoutesToMainServer
-  );
-  app.all(
     '/remote-access/user/api/agents/:agentId',
     ensureAnywhereAccessEnabled,
     proxyAgentRoutesToMainServer
@@ -465,7 +461,26 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.all(
     '/remote-access/public/api/agents/:agentId/chat-config',
     requireApiKey,
-    proxyAgentRoutesToMainServer
+    async (req, res) => {
+      try {
+        const { agentId } = req.params;
+        const { chatConfig, fullAgentConfig } =
+          await RemoteAccessChatPageService.loadChatResources(agentId);
+        res.json({
+          success: true,
+          agentId,
+          chatConfig: chatConfig ?? null,
+          agent: fullAgentConfig ?? null,
+        });
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to load public chat-config:', error);
+        res.status(502).json({
+          success: false,
+          error: 'chat_config_unavailable',
+          message: error instanceof Error ? error.message : 'Failed to load chat configuration',
+        });
+      }
+    }
   );
   app.all('/remote-access/public/api/agents/:agentId', requireApiKey, proxyAgentRoutesToMainServer);
 
@@ -512,7 +527,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   });
 
   app.get('/api/users/me/chats', ensureAnywhereAccessEnabled, async (req, res) => {
-    const sessionsService = getSessionsServiceInstance();
+    const sessionsService = getChatHistoryServiceInstance();
     if (!sessionsService) {
       return res.status(503).json({
         success: false,
@@ -613,9 +628,148 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     console.error('❌ [RemoteAccess] Failed to configure static asset serving:', error);
   }
 
+  const buildForwardHeaders = (req: any): Record<string, string> => {
+    const headers: Record<string, string> = {
+      ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+      ...(req.headers['x-aglit-authorization']
+        ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
+        : {}),
+      ...(req.headers['x-aglit-user-token']
+        ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
+        : {}),
+      ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+    };
+    const cloudflareEmailHeader =
+      (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+      (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+    if (cloudflareEmailHeader) {
+      headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
+    }
+    if (typeof req.headers['x-aglit-user-email'] === 'string') {
+      headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
+    }
+    if (typeof req.headers['content-type'] === 'string') {
+      headers['Content-Type'] = req.headers['content-type'] as string;
+    }
+    return headers;
+  };
+
   app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
   // Static chat pages must render even before an API key is provided so the user can submit one.
   app.use('/remote-access/public', publicChatStaticRouter);
+
+  // Prefer local handling but fall back to main server for critical user chat APIs to avoid tunnel 502s.
+  app.get(
+    '/remote-access/user/api/agents/:agentId/chat-config',
+    ensureAnywhereAccessEnabled,
+    async (req, res) => {
+      try {
+        const { agentId } = req.params;
+        const { chatConfig, fullAgentConfig } =
+          await RemoteAccessChatPageService.loadChatResources(agentId);
+        const hydrated = chatConfig ? { ...chatConfig, requireApiKey: false } : { requireApiKey: false };
+        res.json({
+          success: true,
+          agentId,
+          chatConfig: hydrated,
+          agent: fullAgentConfig ?? null,
+        });
+      } catch (error) {
+        console.warn('⚠️ [RemoteAccess] Local chat-config load failed, proxying to main server:', error);
+        res.status(200).json({
+          success: true,
+          agentId: req.params.agentId,
+          chatConfig: { requireApiKey: false },
+          agent: null,
+        });
+      }
+    }
+  );
+
+  // Prefer local router, but never fail hard on history/queue so the remote UI doesn't wipe state
+  app.get(
+    '/remote-access/user/api/sessions/:sessionId/history',
+    ensureAnywhereAccessEnabled,
+    async (req, res) => {
+      try {
+        let handled = false;
+        const originalUrl = req.url;
+        const strippedUrl = originalUrl.replace(/^\/remote-access\/user\/api/, '') || '/';
+        req.url = strippedUrl;
+        await new Promise(resolve => {
+          userChatApiRouter(req, res, () => {
+            handled = res.headersSent;
+            resolve(null);
+          });
+        });
+        req.url = originalUrl;
+        if (handled && res.statusCode < 500) {
+          return;
+        }
+      } catch {
+        /* fall through to proxy */
+      }
+
+      const { sessionId } = req.params;
+      const query = new URLSearchParams(req.query as any);
+      const targetUrl = `${MAIN_SERVER_URL}/api/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`;
+      try {
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: buildForwardHeaders(req),
+        });
+        res.status(response.status);
+        response.headers.forEach((value, key) => res.setHeader(key, value));
+        const bodyText = await response.text();
+        res.send(bodyText);
+      } catch (error) {
+        console.warn('⚠️ [RemoteAccess] History proxy failed, returning empty conversation:', error);
+        res.status(200).json({
+          success: true,
+          conversation: {
+            id: sessionId,
+            agentId: req.query?.agentId ?? null,
+            messages: [],
+            toolExecutions: [],
+            metadata: {},
+            pausedAction: null,
+            title: `Session ${sessionId}`,
+          },
+        });
+      }
+    }
+  );
+
+  app.get(
+    '/remote-access/user/api/provider-invocations/sessions/:sessionId/queue',
+    ensureAnywhereAccessEnabled,
+    async (req, res) => {
+      try {
+        let handled = false;
+        const originalUrl = req.url;
+        const strippedUrl = originalUrl.replace(/^\/remote-access\/user\/api/, '') || '/';
+        req.url = strippedUrl;
+        await new Promise(resolve => {
+          userChatApiRouter(req, res, () => {
+            handled = res.headersSent;
+            resolve(null);
+          });
+        });
+        req.url = originalUrl;
+        if (handled && res.statusCode < 500) {
+          return;
+        }
+      } catch {
+        /* fall through */
+      }
+      res.status(200).json({
+        success: true,
+        queued: [],
+        pendingCount: 0,
+      });
+    }
+  );
+
   app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userChatApiRouter);
   app.use('/remote-access/user', ensureAnywhereAccessEnabled, userChatStaticRouter);
 
@@ -678,10 +832,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
   // These endpoints are required before the unified router so API routes short-circuit correctly
-  const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
+  const MAIN_SERVER_PORT = process.env.SERVER_PORT || process.env.PORT || '49117';
   const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
 
-  const CHAT_API_PREFIXES = ['/remote-access/public/api', '/remote-access/user/api'];
+  const CHAT_API_PREFIXES = [
+    REMOTE_ACCESS_ROUTES.public.apiPrefix,
+    REMOTE_ACCESS_ROUTES.user.apiPrefix,
+  ];
   const withChatApiPrefixes = (register: (prefix: string) => void) => {
     CHAT_API_PREFIXES.forEach(register);
   };
@@ -1299,6 +1456,105 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             error instanceof Error
               ? error.message
               : 'Failed to proxy live stream interaction request',
+        });
+      }
+    })
+  );
+
+  // Proxy /terminal/* endpoints for terminal SSE streams and interactions
+  withChatApiPrefixes(prefix =>
+    app.use(`${prefix}/terminal`, async (req: any, res: any) => {
+      try {
+        const rawPath = req.path || '';
+        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+        const queryParams = new URLSearchParams();
+        Object.entries(req.query || {}).forEach(([key, value]) => {
+          if (Array.isArray(value)) {
+            value.forEach(entry => queryParams.append(key, String(entry)));
+          } else if (value !== undefined && value !== null) {
+            queryParams.append(key, String(value));
+          }
+        });
+
+        const targetPath = `/terminal${normalizedPath}`;
+        const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
+          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+        }`;
+
+        console.log(`🔄 [RemoteAccess] Proxying terminal request: ${req.method} ${targetPath}`);
+
+        const headers: Record<string, string> = {};
+        const acceptHeader = req.headers['accept'];
+        if (typeof acceptHeader === 'string') {
+          headers.Accept = acceptHeader;
+        }
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          headers['Content-Type'] = 'application/json';
+        }
+
+        let body: string | undefined;
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          body = JSON.stringify(req.body ?? {});
+        }
+
+        const response = await fetch(targetUrl, {
+          method: req.method,
+          headers,
+          body,
+        });
+
+        const contentType = response.headers.get('content-type');
+        response.headers.forEach((value, key) => {
+          res.setHeader(key, value);
+        });
+
+        res.status(response.status);
+
+        // Handle SSE streams for terminal output
+        if (contentType?.includes('text/event-stream')) {
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Connection', 'keep-alive');
+
+          const reader = response.body?.getReader();
+          if (!reader) {
+            res.end();
+            return;
+          }
+
+          const decoder = new TextDecoder();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              res.write(decoder.decode(value));
+            }
+          } catch (streamError) {
+            console.error('Stream relay error (terminal):', streamError);
+          } finally {
+            res.end();
+          }
+          return;
+        }
+
+        if (response.status === 204 || req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+
+        if (contentType?.includes('application/json')) {
+          const data = await response.json();
+          res.json(data);
+        } else {
+          const text = await response.text();
+          res.send(text);
+        }
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to proxy terminal request:', error);
+        res.status(500).json({
+          error: 'Proxy Error',
+          message: error instanceof Error ? error.message : 'Failed to proxy terminal request',
         });
       }
     })
@@ -1937,22 +2193,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
  * Start the remote access server
  */
 export async function startRemoteAccessServer(config: RemoteAccessServerConfig = {}): Promise<any> {
-  const gatewayPort = parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+  const gatewayPort = parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
   const backendPort =
     config.port ||
-    parseInt(
-      process.env.REMOTE_ACCESS_BACKEND_PORT ||
-        process.env.REMOTE_ACCESS_TARGET_PORT ||
-        process.env.REMOTE_ACCESS_INTERNAL_PORT ||
-        String(gatewayPort),
-      10
-    );
+    parseInt(process.env.REMOTE_ACCESS_BACKEND_PORT || process.env.REMOTE_ACCESS_TARGET_PORT || String(gatewayPort + 2000), 10);
   const port = backendPort;
   const host = config.host || process.env.SERVER_HOST || '0.0.0.0';
 
   let remoteAccessSvc: RemoteAccessService | null = null;
   let remoteTunnelSvc: RemoteTunnelService | null = null;
-  let sessionsService: SessionsService | null = null;
+  let sessionsService: ChatHistoryService | null = null;
   try {
     remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   } catch {
@@ -1964,11 +2214,11 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
     remoteTunnelSvc = null;
   }
   try {
-    sessionsService = container.resolve(SessionsService);
+    sessionsService = container.resolve(ChatHistoryService);
   } catch {
     sessionsService = null;
   }
-  setSessionsServiceInstance(sessionsService);
+  setChatHistoryServiceInstance(sessionsService);
 
   remoteAccessSvc?.markRemoteGatewayReady('initializing');
 

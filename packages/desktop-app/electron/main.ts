@@ -462,8 +462,8 @@ import {
   RemoteTunnelService,
   RouteRegistry,
   SessionManager,
-  SessionOrchestratorService,
-  SessionsService,
+  ChatOrchestratorService,
+  ChatHistoryService,
   setupCSRFMiddleware,
   startRemoteAccessServer,
   StorageManager,
@@ -483,7 +483,7 @@ import {
   WarmSessionManager,
 } from '../api/src';
 
-import { ProviderInvocationService } from '../api/src/services/provider/provider-invocation-service';
+import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 
 import type { PathManager as PathManagerType } from '../api/src/utils/path-manager';
 import type { PermissionManager as PermissionManagerType } from '../api/src/utils/permission-manager';
@@ -801,7 +801,7 @@ import {
   killProcessBySessionId,
   removePersistedInvocationsForSession,
   waitForSessionCompletion,
-} from '../api/src/services/session/session-orchestrator-service';
+} from '../api/src/services/chat/chat-orchestrator-service';
 
 const resolveEnvPreset = (): 'development' | 'production' => {
   if (process.env.NODE_ENV === 'production') {
@@ -1668,7 +1668,7 @@ async function initializeServices() {
       console.log('✅ Container backend and warm session managers registered');
 
       // Initialize and register SessionHistoryService (depends on StorageManager)
-      const sessionService = container.resolve<SessionsService>(SessionsService);
+      const sessionService = container.resolve<ChatHistoryService>(ChatHistoryService);
       container.registerInstance('SessionService', sessionService);
       console.log('✅ SessionService initialized and registered');
 
@@ -1864,11 +1864,13 @@ async function initializeServices() {
       agentManagementService.setToolsProviderService(toolsProviderService);
       console.log('✅ ToolsProviderService resolved and registered');
 
-      const providerInvocationService =
-        container.resolve<ProviderInvocationService>(ProviderInvocationService);
-      container.registerInstance('ProviderInvocationService', providerInvocationService);
-      container.registerInstance(ProviderInvocationService, providerInvocationService);
-      console.log('✅ Provider invocation service initialized and registered');
+      const providerProcessManager =
+        container.resolve<ProviderProcessManagerService>(ProviderProcessManagerService);
+      container.registerInstance('ProviderProcessManagerService', providerProcessManager);
+      // Backward compatibility token
+      container.registerInstance('ProviderInvocationService', providerProcessManager);
+      container.registerInstance(ProviderProcessManagerService, providerProcessManager);
+      console.log('✅ Provider process manager service initialized and registered');
 
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
@@ -2052,7 +2054,7 @@ async function initializeServices() {
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: file: http://localhost:* aglit-session:; media-src 'self' data: blob: http://localhost:* https: file: aglit-session:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: file: http://localhost:* aglit-session:; media-src 'self' data: blob: http://localhost:* https: file: aglit-session:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         if (DEBUG_LOGS) {
           console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
@@ -2122,7 +2124,7 @@ async function initializeServices() {
       console.log('✅ Agent router created');
 
       console.log('🔧 Creating provider invocation router...');
-      const sessionOrchestratorService = container.resolve(SessionOrchestratorService);
+      const sessionOrchestratorService = container.resolve(ChatOrchestratorService);
       const providerInvocationRouter = createProviderInvocationRouter(
         {
           agentManagementService,

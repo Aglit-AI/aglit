@@ -7,56 +7,56 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import React, { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  AgentAsset,
-  AgentConfig,
-  AgentExamplePhrase,
-  AgentSecurityConfig,
-  AgentToolContext,
-  Provider,
-  SessionConversation,
-  ToolName,
-  normalizeProviderInput,
+    AgentAsset,
+    AgentConfig,
+    AgentExamplePhrase,
+    AgentSecurityConfig,
+    AgentToolContext,
+    Provider,
+    SessionConversation,
+    ToolName,
+    normalizeProviderInput,
 } from '@aglit-ai/types';
 import {
-  BookOpen,
-  Bot,
-  Clock,
-  Copy,
-  DownloadCloud,
-  MessageSquare,
-  Plug,
-  Plus,
-  Settings,
-  Share2,
-  Shield,
-  Sparkles,
-  Trash2,
-  Wrench,
+    BookOpen,
+    Bot,
+    Clock,
+    Copy,
+    DownloadCloud,
+    MessageSquare,
+    Plug,
+    Plus,
+    Settings,
+    Share2,
+    Shield,
+    Sparkles,
+    Trash2,
+    Wrench,
 } from 'lucide-react';
 
+import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import {
-  ActionConfig,
-  BaseListItem,
-  DetailView,
-  FilterPill,
-  FooterAction,
-  SearchList,
-  SearchListLayout,
-  TabConfig,
+    ActionConfig,
+    BaseListItem,
+    DetailView,
+    FilterPill,
+    FooterAction,
+    SearchList,
+    SearchListLayout,
+    TabConfig,
 } from '../../components/layouts';
-import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
 import api from '../../hooks/api';
 import {
-  useAgents,
-  useCreateAgent,
-  useDeleteAgent,
-  useGetAgent,
-  useUpdateAgent,
-  useUpdateAgentTools,
+    useAgents,
+    useCreateAgent,
+    useDeleteAgent,
+    useGetAgent,
+    useUpdateAgent,
+    useUpdateAgentTools,
 } from '../../hooks/useAgents';
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { useToast } from '../../hooks/useToast';
@@ -69,9 +69,9 @@ import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import {
-  filterExamplePhrasesByTags,
-  normalizeExamplePhrase,
-  normalizeExamplePhraseList,
+    filterExamplePhrasesByTags,
+    normalizeExamplePhrase,
+    normalizeExamplePhraseList,
 } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
@@ -1261,7 +1261,7 @@ export function AgentsPage() {
   const hasLocalAgentPublish = current?.id ? Boolean(localPublishStates[current.id]) : false;
 
   // Enhance session state
-  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
   const [enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
@@ -1275,22 +1275,22 @@ export function AgentsPage() {
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
 
-  const [showLaunchSessionDialog, setShowLaunchSessionDialog] = useState(false);
+  const [showLaunchChatDialog, setShowLaunchChatDialog] = useState(false);
   const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
   const [launchProvider, setLaunchProvider] = useState<Provider>('claude');
   const [launchSessionModel, setLaunchSessionModel] = useState<string | null>(null);
   const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
   const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
-  const [launchSessionDialogKey, setLaunchSessionDialogKey] = useState(0);
+  const [launchChatDialogKey, setLaunchChatDialogKey] = useState(0);
   const [launchSessionProviderArgs, setLaunchSessionProviderArgs] = useState<string[]>([]);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
 
-  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
+  // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
   const handleEnhanceSessionClose = useCallback(() => {
     setEnhanceSessionAutoLaunch(false);
-    setShowEnhanceSessionDialog(false);
+    setShowEnhanceChatDialog(false);
     setEnhanceSessionInitialSession(null);
     setEnhanceSessionInitialMessage('');
     setEnhanceSessionContext(null);
@@ -1302,7 +1302,7 @@ export function AgentsPage() {
   }, []);
 
   const handleLaunchSessionClose = useCallback(() => {
-    setShowLaunchSessionDialog(false);
+    setShowLaunchChatDialog(false);
     setLaunchSessionAgentId(null);
     setLaunchSessionInitialMessage('');
     setLaunchSessionAutoLaunch(false);
@@ -1354,7 +1354,7 @@ export function AgentsPage() {
     setEnhanceSessionInitialSession(pendingNavigation.session);
     setEnhanceSessionInitialMessage(defaultMessage);
     setEnhanceSessionAutoLaunch(false);
-    setShowEnhanceSessionDialog(true);
+    setShowEnhanceChatDialog(true);
     if (pendingNavigation.agentId) {
       setCurrentAgent(pendingNavigation.agentId);
     }
@@ -2290,7 +2290,7 @@ export function AgentsPage() {
       setLaunchSessionAgentId(agentId);
       setLaunchSessionInitialMessage(starterMessage);
       setLaunchSessionAutoLaunch(shouldAutoLaunch);
-      setLaunchSessionDialogKey(prev => prev + 1);
+      setLaunchChatDialogKey(prev => prev + 1);
 
       try {
         const { provider: preferredProvider, model } = await fetchPreferredProvider();
@@ -2308,7 +2308,7 @@ export function AgentsPage() {
         setLaunchSessionModel(fallbackModel);
       }
 
-      setShowLaunchSessionDialog(true);
+      setShowLaunchChatDialog(true);
     },
     [agents, fetchPreferredProvider]
   );
@@ -2334,7 +2334,7 @@ export function AgentsPage() {
         setEnhanceSessionInitialMessage(defaultMessage);
         setEnhanceProvider(provider);
         setEnhanceSessionModel(model);
-        setShowEnhanceSessionDialog(true);
+        setShowEnhanceChatDialog(true);
       } catch (error) {
         console.error('Failed to prepare agent enhancement session:', error);
         setEnhanceProvider(preferredProviderRef.current);
@@ -2922,10 +2922,10 @@ export function AgentsPage() {
         </div>
       )}
 
-      {showLaunchSessionDialog && launchSessionAgentId && (
-        <SessionDialog
-          key={launchSessionDialogKey}
-          isOpen={showLaunchSessionDialog}
+      {showLaunchChatDialog && launchSessionAgentId && (
+        <ChatDialog
+          key={launchChatDialogKey}
+          isOpen={showLaunchChatDialog}
           onClose={handleLaunchSessionClose}
           agentId={launchSessionAgentId}
           provider={launchProvider}
@@ -2937,9 +2937,9 @@ export function AgentsPage() {
         />
       )}
 
-      {showEnhanceSessionDialog && (
-        <SessionDialog
-          isOpen={showEnhanceSessionDialog}
+      {showEnhanceChatDialog && (
+        <ChatDialog
+          isOpen={showEnhanceChatDialog}
           onClose={handleEnhanceSessionClose}
           agentId={ROOT_AGENT_ID}
           provider={enhanceProvider}

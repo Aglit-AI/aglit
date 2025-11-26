@@ -144,7 +144,7 @@ interface RecordingOption extends RecordingCandidate {
   turnIndex?: number | null;
 }
 
-export function SessionLiveStreamPreview({
+export function ChatLiveStreamPreview({
   sessionId,
   streamId,
   initialCard = null,

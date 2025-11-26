@@ -11,7 +11,7 @@ export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createProviderInvocationRouter } from './routers/provider-invocation-router';
 export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
-export { killProviderInvocation } from './services/provider/provider-invocation-service';
+export { killProviderInvocation } from './services/provider/provider-process-manager-service';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
 export { createRemoteChatServer, startRemoteChatServer } from './remote-chat-server';
@@ -73,8 +73,8 @@ export { BrowserCredentialService } from './services/profile/browser-credential-
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
-export { SessionOrchestratorService } from './services/session/session-orchestrator-service';
-export { SessionsService } from './services/sessions-service';
+export { ChatOrchestratorService } from './services/chat/chat-orchestrator-service';
+export { ChatHistoryService } from './services/chat/chat-history-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { SystemSettingsService } from './services/system-settings-service';
 export { TaskSchedulerService } from './services/task/task-scheduler-service';

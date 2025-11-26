@@ -20,11 +20,8 @@ import os from 'os';
 import path from 'path';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
-import {
-  emitEventToSession,
-  killProcessBySessionId,
-} from '../provider/provider-invocation-service';
-import { updateSessionProfiles } from '../sessions-service';
+import { emitEventToSession, killProcessBySessionId } from '../chat/chat-orchestrator-service';
+import { updateSessionProfiles } from '../chat/chat-history-service';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import {

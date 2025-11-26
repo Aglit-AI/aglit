@@ -21,10 +21,11 @@ import type {
   SessionQueuedMessage,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { SessionStreamType } from '../../../types/sessionStreamTypes';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
-import type { SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
+import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
 import api from '../../../hooks/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -87,7 +88,7 @@ const isTerminalLiveStreamEvent = (event: LiveStreamEvent | null | undefined): b
 
 const terminalControllerLog = (...args: unknown[]): void => {
   if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS) {
-    console.log('[SessionDialogController]', ...args);
+    console.log('[ChatDialogController]', ...args);
   }
 };
 
@@ -272,7 +273,7 @@ const sessionHasPendingRecordings = (streams?: SessionLiveStreamMap | null): boo
 
 const toAgentSummary = (
   input: Agent | AgentConfig | null | undefined
-): SessionAgentSummary | null => {
+): ChatAgentSummary | null => {
   if (!input) {
     return null;
   }
@@ -719,7 +720,7 @@ const buildConversationFromEvents = (
               : null;
 
           if (autoOpenUrl) {
-            console.log('🔗 [SessionDialogController] Auto-opening URL:', autoOpenUrl);
+            console.log('🔗 [ChatDialogController] Auto-opening URL:', autoOpenUrl);
             window.open(autoOpenUrl, '_blank');
           } else {
             // Also check content array for resource items with autoOpen flag
@@ -745,7 +746,7 @@ const buildConversationFromEvents = (
 
                 if (shouldAutoOpen) {
                   console.log(
-                    '🔗 [SessionDialogController] Auto-opening resource URL:',
+                    '🔗 [ChatDialogController] Auto-opening resource URL:',
                     item.resource.uri
                   );
                   window.open(item.resource.uri, '_blank');
@@ -755,7 +756,7 @@ const buildConversationFromEvents = (
           }
         } catch (autoOpenError) {
           console.error(
-            '❌ [SessionDialogController] Error handling auto-open URL:',
+            '❌ [ChatDialogController] Error handling auto-open URL:',
             autoOpenError
           );
         }
@@ -2435,7 +2436,7 @@ const appendToolStreamUpdate = ({
             resolvedTerminalStreamId,
           });
         } catch (error) {
-          console.warn('[SessionDialogController] Failed to clear placeholder stream', {
+          console.warn('[ChatDialogController] Failed to clear placeholder stream', {
             sessionId,
             placeholderStreamId,
             error,
@@ -2783,7 +2784,7 @@ const extractStreamSessionId = (payload: unknown, fallback?: string | null): str
   return null;
 };
 
-type ControllerConfig = Omit<SessionDialogProps, 'messagePlaceholder' | 'allowSessionActions'>;
+type ControllerConfig = Omit<ChatDialogProps, 'messagePlaceholder' | 'allowSessionActions'>;
 
 export type AttachmentPayload = SessionMessageAttachment & {
   mimeType: string;
@@ -2792,13 +2793,13 @@ export type AttachmentPayload = SessionMessageAttachment & {
   localUri?: string | null;
 };
 
-type SessionDialogController = {
+type ChatDialogController = {
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
   loading: boolean;
   sessionId: string | null;
   currentSession: SessionConversation | null;
-  agent: SessionAgentSummary | null;
+  agent: ChatAgentSummary | null;
   examplePhrases: string[];
   streamingOutput: string;
   errorBanner: string | null;
@@ -2826,7 +2827,7 @@ type SessionDialogController = {
   queueing: boolean;
 };
 
-export function useSessionDialogController({
+export function useChatDialogController({
   isOpen,
   onClose,
   agentId,
@@ -2843,7 +2844,7 @@ export function useSessionDialogController({
   forkSessionId = null,
   sessionContext = null,
   examplePhraseTagFilter = null,
-}: ControllerConfig): SessionDialogController {
+}: ControllerConfig): ChatDialogController {
   // For autoLaunch, don't prefill the input (user doesn't need to see it)
   // For manual launches, prefill by default
   const [message, setMessage] = useState(() => (autoLaunch ? '' : (initialMessage ?? '')));
@@ -2981,9 +2982,10 @@ export function useSessionDialogController({
       }
 
       try {
-        const path = `/provider-invocations/sessions/${encodeURIComponent(
-          activeSessionId
-        )}/queue?agentId=${encodeURIComponent(agentId)}`;
+        const path = `${REMOTE_ACCESS_ROUTES.user.sessionQueue.replace(
+          ':sessionId',
+          encodeURIComponent(activeSessionId)
+        )}?agentId=${encodeURIComponent(agentId)}`;
         const response = await api.call<{
           queued?: SessionQueuedMessage[];
           pendingCount?: number;
@@ -3004,7 +3006,7 @@ export function useSessionDialogController({
         setQueuedMessages(items);
         setQueuedPendingCount(pendingCount);
       } catch (error) {
-        console.warn('⚠️ [SessionDialog] Failed to refresh queued messages:', error);
+        console.warn('⚠️ [ChatDialog] Failed to refresh queued messages:', error);
       }
     },
     [agentId, api]
@@ -3250,7 +3252,7 @@ export function useSessionDialogController({
           : Date.now();
       const duration = end - start;
       if (duration > 50) {
-        console.debug('[SessionDialog] Conversation rebuild duration', {
+        console.debug('[ChatDialog] Conversation rebuild duration', {
           sessionId: targetSessionId,
           eventsCount: events.length,
           durationMs: Math.round(duration),
@@ -3280,7 +3282,7 @@ export function useSessionDialogController({
           .then(flush)
           .catch(error => {
             pendingRebuildSessionsRef.current.delete(targetSessionId);
-            console.warn('⚠️ [SessionDialog] Failed to queue conversation rebuild', error);
+            console.warn('⚠️ [ChatDialog] Failed to queue conversation rebuild', error);
           });
       }
     },
@@ -3362,7 +3364,7 @@ export function useSessionDialogController({
     //   (sourceLatency !== null && sourceLatency > 1200);
 
     // if (shouldWarn && clientReceivedAt - stats.lastWarningAt > 5000) {
-    //   console.warn('[SessionDialog] High event latency detected', {
+    //   console.warn('[ChatDialog] High event latency detected', {
     //     sessionId,
     //     eventType: event.type,
     //     serverLatencyMs: serverLatency ?? undefined,
@@ -3545,7 +3547,7 @@ export function useSessionDialogController({
       options: { force?: boolean } = {}
     ) => {
       if (!targetAgentId || !targetSessionId) {
-        console.warn(`⚠️ [SessionDialog] Missing agentId or sessionId for hydration`);
+        console.warn(`⚠️ [ChatDialog] Missing agentId or sessionId for hydration`);
         return;
       }
 
@@ -3556,7 +3558,7 @@ export function useSessionDialogController({
       if (!forceRefresh && hydrationState?.inflight) {
         if (ENABLE_SESSION_DEBUG_LOGS) {
           console.log(
-            `⏳ [SessionDialog] hydrateSessionLiveStreams skipped (in-flight) for ${targetSessionId}`
+            `⏳ [ChatDialog] hydrateSessionLiveStreams skipped (in-flight) for ${targetSessionId}`
           );
         }
         return;
@@ -3569,7 +3571,7 @@ export function useSessionDialogController({
       ) {
         if (ENABLE_SESSION_DEBUG_LOGS) {
           console.log(
-            `⏳ [SessionDialog] hydrateSessionLiveStreams throttled for ${targetSessionId}`
+            `⏳ [ChatDialog] hydrateSessionLiveStreams throttled for ${targetSessionId}`
           );
         }
         return;
@@ -3586,7 +3588,7 @@ export function useSessionDialogController({
         ) {
           if (ENABLE_SESSION_DEBUG_LOGS) {
             console.log(
-              `⏭️ [SessionDialog] Skipping stream hydration for ${targetSessionId} (no pending recordings)`
+              `⏭️ [ChatDialog] Skipping stream hydration for ${targetSessionId} (no pending recordings)`
             );
           }
           return;
@@ -3601,10 +3603,10 @@ export function useSessionDialogController({
 
       if (ENABLE_SESSION_DEBUG_LOGS) {
         console.log(
-          `🔄 [SessionDialog] hydrateSessionLiveStreams called for session ${targetSessionId}, force=${options.force}`
+          `🔄 [ChatDialog] hydrateSessionLiveStreams called for session ${targetSessionId}, force=${options.force}`
         );
         console.log(
-          `🔄 [SessionDialog] Fetching live streams for session ${targetSessionId} from backend`
+          `🔄 [ChatDialog] Fetching live streams for session ${targetSessionId} from backend`
         );
       }
 
@@ -3621,7 +3623,7 @@ export function useSessionDialogController({
         });
 
         if (ENABLE_SESSION_DEBUG_LOGS) {
-          console.log(`📥 [SessionDialog] Received response for ${targetSessionId}:`, {
+          console.log(`📥 [ChatDialog] Received response for ${targetSessionId}:`, {
             success: response?.success,
             eventsCount: Array.isArray(response.events) ? response.events.length : 0,
             snapshotsCount: response.snapshots ? Object.keys(response.snapshots).length : 0,
@@ -3636,7 +3638,7 @@ export function useSessionDialogController({
 
         if (ENABLE_SESSION_DEBUG_LOGS) {
           console.log(
-            `🔍 [SessionDialog] Processing ${snapshotValues.length} snapshot(s) for ${targetSessionId}`
+            `🔍 [ChatDialog] Processing ${snapshotValues.length} snapshot(s) for ${targetSessionId}`
           );
         }
 
@@ -3684,7 +3686,7 @@ export function useSessionDialogController({
                 snapshotEntries = Array.from(mergedMap.values());
                 if (ENABLE_SESSION_DEBUG_LOGS) {
                   console.log(
-                    `🔄 [SessionDialog] Merged ${fallbackEntries.length} snapshot(s) from state.json for ${targetSessionId}`
+                    `🔄 [ChatDialog] Merged ${fallbackEntries.length} snapshot(s) from state.json for ${targetSessionId}`
                   );
                 }
               }
@@ -3693,7 +3695,7 @@ export function useSessionDialogController({
         } catch (fallbackError) {
           if (ENABLE_SESSION_DEBUG_LOGS) {
             console.warn(
-              `[SessionDialog] Fallback snapshot merge failed for ${targetSessionId}:`,
+              `[ChatDialog] Fallback snapshot merge failed for ${targetSessionId}:`,
               fallbackError
             );
           }
@@ -3722,7 +3724,7 @@ export function useSessionDialogController({
                   .filter((entry): entry is LiveStreamEntry => Boolean(entry));
                 if (ENABLE_SESSION_DEBUG_LOGS) {
                   console.log(
-                    `🔄 [SessionDialog] Hydrated ${snapshotEntries.length} snapshot(s) from state.json fallback for ${targetSessionId}`
+                    `🔄 [ChatDialog] Hydrated ${snapshotEntries.length} snapshot(s) from state.json fallback for ${targetSessionId}`
                   );
                 }
               }
@@ -3730,7 +3732,7 @@ export function useSessionDialogController({
           } catch (fallbackError) {
             if (ENABLE_SESSION_DEBUG_LOGS) {
               console.warn(
-                `[SessionDialog] Fallback snapshot load failed for ${targetSessionId}:`,
+                `[ChatDialog] Fallback snapshot load failed for ${targetSessionId}:`,
                 fallbackError
               );
             }
@@ -3750,11 +3752,11 @@ export function useSessionDialogController({
 
         if (ENABLE_SESSION_DEBUG_LOGS) {
           console.log(
-            `✅ [SessionDialog] Converted to ${snapshotEntries.length} stream entries for ${targetSessionId}`
+            `✅ [ChatDialog] Converted to ${snapshotEntries.length} stream entries for ${targetSessionId}`
           );
           if (snapshotEntries.length > 0) {
             console.log(
-              `📋 [SessionDialog] Stream entries:`,
+              `📋 [ChatDialog] Stream entries:`,
               snapshotEntries.map(e => ({ id: e.streamId, type: e.streamType, status: e.status }))
             );
           }
@@ -3815,7 +3817,7 @@ export function useSessionDialogController({
       // Skip if request is already inflight to prevent duplicate concurrent requests
       if (hydrationInflightRef.current[targetSessionId]) {
         console.log(
-          `[SessionDialog] Skipping duplicate hydration request for session ${targetSessionId}`
+          `[ChatDialog] Skipping duplicate hydration request for session ${targetSessionId}`
         );
         return;
       }
@@ -4164,7 +4166,7 @@ export function useSessionDialogController({
     return fromStore ?? null;
   }, [agentConfigOverride, agents, agentId]);
 
-  const resolvedAgent = useMemo<SessionAgentSummary | null>(
+  const resolvedAgent = useMemo<ChatAgentSummary | null>(
     () => toAgentSummary(resolvedAgentConfig),
     [resolvedAgentConfig]
   );
@@ -4200,7 +4202,7 @@ export function useSessionDialogController({
 
   const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
     const normalized = normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
-    console.log('[SessionDialog] Normalized example phrases:', {
+    console.log('[ChatDialog] Normalized example phrases:', {
       agentId: resolvedAgent?.id,
       count: normalized.length,
       phrases: normalized,
@@ -4360,7 +4362,7 @@ export function useSessionDialogController({
         }
         approvalTimeoutRef.current = setTimeout(() => {
           console.warn(
-            '⚠️ [SessionDialogController] Approval timeout - no paused_action_resolved event received'
+            '⚠️ [ChatDialogController] Approval timeout - no paused_action_resolved event received'
           );
           setApprovingToolId(null);
           setPendingToolApproval(null);
@@ -4448,7 +4450,7 @@ export function useSessionDialogController({
         if (ENABLE_SESSION_DEBUG_LOGS) {
           if (ENABLE_SESSION_DEBUG_LOGS) {
             sessionDebugLog(
-              '✅ [SessionDialogController] Message stream ended - awaiting completion event'
+              '✅ [ChatDialogController] Message stream ended - awaiting completion event'
             );
           }
         }
@@ -4464,9 +4466,9 @@ export function useSessionDialogController({
       // Handle stop event
       if (event.type === 'session_stop' || event.type === 'stopped') {
         // Always log session_stop for debugging
-        console.log('🛑 [SessionDialogController] Session stopped - setting loading=false');
+        console.log('🛑 [ChatDialogController] Session stopped - setting loading=false');
         if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog('🛑 [SessionDialogController] Session stopped');
+          sessionDebugLog('🛑 [ChatDialogController] Session stopped');
         }
         setLoading(false);
         markSessionEnded(trackedSessionId);
@@ -4769,7 +4771,7 @@ export function useSessionDialogController({
       if (event.type === 'paused_action_created') {
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
-            '📥 [SessionDialogController] Received paused_action_created SSE event:',
+            '📥 [ChatDialogController] Received paused_action_created SSE event:',
             {
               event,
               sessionId: trackedSessionId,
@@ -4778,7 +4780,7 @@ export function useSessionDialogController({
         }
         if (!event.data || typeof event.data !== 'object') {
           console.warn(
-            '⚠️ [SessionDialogController] paused_action_created with invalid data:',
+            '⚠️ [ChatDialogController] paused_action_created with invalid data:',
             event
           );
           return;
@@ -4791,7 +4793,7 @@ export function useSessionDialogController({
         };
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
-            '✋ [SessionDialogController] Tool approval requested:',
+            '✋ [ChatDialogController] Tool approval requested:',
             {
               actionId: pausedAction.id,
               toolName: pausedAction.tool?.name,
@@ -4803,7 +4805,7 @@ export function useSessionDialogController({
         }
         setPendingToolApproval(pausedAction);
         if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog('✅ [SessionDialogController] Set pendingToolApproval state');
+          sessionDebugLog('✅ [ChatDialogController] Set pendingToolApproval state');
         }
         return;
       }
@@ -4811,7 +4813,7 @@ export function useSessionDialogController({
       if (event.type === 'paused_action_resolved') {
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
-            '📥 [SessionDialogController] Received paused_action_resolved SSE event:',
+            '📥 [ChatDialogController] Received paused_action_resolved SSE event:',
             {
               event,
               sessionId: trackedSessionId,
@@ -4839,7 +4841,7 @@ export function useSessionDialogController({
 
           if (ENABLE_SESSION_DEBUG_LOGS) {
             sessionDebugLog(() => [
-              '✅ [SessionDialogController] Updating tool execution approval status:',
+              '✅ [ChatDialogController] Updating tool execution approval status:',
               {
                 toolExecutionId,
                 resolvedStatus,
@@ -4853,7 +4855,7 @@ export function useSessionDialogController({
         setPendingToolApproval(null);
         setApprovingToolId(null);
         if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog('✅ [SessionDialogController] Cleared pendingToolApproval state');
+          sessionDebugLog('✅ [ChatDialogController] Cleared pendingToolApproval state');
         }
         return;
       }
@@ -4862,7 +4864,7 @@ export function useSessionDialogController({
         // Session has been paused for approval - keep it active but don't close connection
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
-            '⏸️ [SessionDialogController] Session paused for approval:',
+            '⏸️ [ChatDialogController] Session paused for approval:',
             {
               sessionId: trackedSessionId,
               pendingApprovals: event.pendingApprovals,
@@ -5178,7 +5180,7 @@ export function useSessionDialogController({
 
         if (isAbortError) {
           if (ENABLE_SESSION_DEBUG_LOGS) {
-            sessionDebugLog('ℹ️ [SessionDialogController] Stream cancelled by user');
+            sessionDebugLog('ℹ️ [ChatDialogController] Stream cancelled by user');
           }
           updateStreamingOutput(() => '');
           setErrorBanner(null);
@@ -5315,7 +5317,10 @@ export function useSessionDialogController({
 
     setQueueSubmitting(true);
     try {
-      const path = `/provider-invocations/sessions/${encodeURIComponent(activeSessionId)}/queue`;
+      const path = REMOTE_ACCESS_ROUTES.user.sessionQueue.replace(
+        ':sessionId',
+        encodeURIComponent(activeSessionId)
+      );
       await api.call({
         method: 'POST',
         path,
@@ -5328,7 +5333,7 @@ export function useSessionDialogController({
       info('Added to checklist');
       await refreshQueuedMessages(activeSessionId);
     } catch (error) {
-      console.error('❌ [SessionDialog] Failed to enqueue checklist message:', error);
+      console.error('❌ [ChatDialog] Failed to enqueue checklist message:', error);
       showError('Failed to queue message. Please try again.');
     } finally {
       setQueueSubmitting(false);
@@ -5667,7 +5672,7 @@ export function useSessionDialogController({
           await hydrateSessionLiveStreams(pollAgentId, targetSessionId);
         }
       } catch (error) {
-        console.warn('⚠️ [SessionDialogController] Replay polling hydrate failed:', error);
+        console.warn('⚠️ [ChatDialogController] Replay polling hydrate failed:', error);
       }
 
       if (cancelled) {
@@ -5720,7 +5725,7 @@ export function useSessionDialogController({
     sessionEventsManager
       .subscribeToSession(targetSessionId, targetAgentId)
       .catch(error =>
-        console.warn('[SessionDialogController] Failed to subscribe to session events', {
+        console.warn('[ChatDialogController] Failed to subscribe to session events', {
           targetSessionId,
           targetAgentId,
           error,

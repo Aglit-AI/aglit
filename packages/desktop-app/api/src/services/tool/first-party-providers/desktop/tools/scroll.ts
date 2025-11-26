@@ -128,7 +128,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
       if (context?.agentId && context?.sessionId) {
         try {
           const { deriveDesktopStreamId } = await import(
-            '../../../../provider/utils/tool-event-service'
+            '../../../../provider/support/tool-event-service'
           );
 
           // Determine which display to capture based on scroll location

@@ -14,7 +14,7 @@ import {
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
-import { updateSessionProfiles } from '../../../sessions-service';
+import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal-service';

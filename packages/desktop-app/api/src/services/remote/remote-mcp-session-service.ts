@@ -9,8 +9,8 @@ import {
   getProviderInvocationEntry,
   registerProviderInvocation,
   unregisterProviderInvocation,
-} from '../session/session-orchestrator-service';
-import { SessionsService } from '../sessions-service';
+} from '../chat/chat-orchestrator-service';
+import { ChatHistoryService } from '../chat/chat-history-service';
 
 interface SessionBootstrapOptions {
   agentId: string;
@@ -28,7 +28,7 @@ export class RemoteMcpSessionService {
   constructor(
     @inject(SessionManager) private readonly sessionManager: SessionManager,
     @inject('StorageManager') private readonly storageManager: FileStorageManager,
-    @inject(SessionsService) private readonly sessionsService: SessionsService,
+    @inject(ChatHistoryService) private readonly sessionsService: ChatHistoryService,
     @inject(LiveStreamControllerService)
     private readonly liveStreamController: LiveStreamControllerService
   ) {}

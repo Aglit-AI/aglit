@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { SessionsService } from '../../../../sessions-service';
+import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 interface ViewSessionArgs {
@@ -84,7 +84,7 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
         return this.createErrorResult('agentId and sessionId are required');
       }
 
-      const sessionsService = this.sessionsService ?? SessionsServiceSingleton.getInstance();
+      const sessionsService = this.sessionsService ?? ChatHistoryServiceSingleton.getInstance();
       const conversation = await sessionsService.getConversationById(sessionId, agentId);
 
       if (!conversation) {
@@ -131,16 +131,16 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
 }
 
 /**
- * Lazy singleton helper to access SessionsService when dependency injection is unavailable.
+ * Lazy singleton helper to access ChatHistoryService when dependency injection is unavailable.
  */
-class SessionsServiceSingleton {
-  private static instance: SessionsService | null = null;
+class ChatHistoryServiceSingleton {
+  private static instance: ChatHistoryService | null = null;
 
-  static getInstance(): SessionsService {
-    if (!SessionsServiceSingleton.instance) {
+  static getInstance(): ChatHistoryService {
+    if (!ChatHistoryServiceSingleton.instance) {
       const { container } = require('tsyringe');
-      SessionsServiceSingleton.instance = container.resolve(SessionsService);
+      ChatHistoryServiceSingleton.instance = container.resolve(ChatHistoryService);
     }
-    return SessionsServiceSingleton.instance!;
+    return ChatHistoryServiceSingleton.instance!;
   }
 }

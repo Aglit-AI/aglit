@@ -1,14 +1,14 @@
+import { CloudflareProvider } from '@cdktf/provider-cloudflare/lib/provider';
+import { WorkersRoute } from '@cdktf/provider-cloudflare/lib/workers-route';
+import {
+    WorkersScript,
+    WorkersScriptBindings,
+} from '@cdktf/provider-cloudflare/lib/workers-script';
+import { App, TerraformOutput, TerraformStack } from 'cdktf';
+import { Construct } from 'constructs';
 import * as fs from 'fs';
 import * as path from 'path';
 import { parse as parseToml } from 'toml';
-import { Construct } from 'constructs';
-import { App, TerraformOutput, TerraformStack } from 'cdktf';
-import { CloudflareProvider } from '@cdktf/provider-cloudflare/lib/provider';
-import {
-  WorkersScript,
-  WorkersScriptBindings,
-} from '@cdktf/provider-cloudflare/lib/workers-script';
-import { WorkersRoute } from '@cdktf/provider-cloudflare/lib/workers-route';
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -201,7 +201,7 @@ class PublicApiInfraStack extends TerraformStack {
 
     const domain =
       getConfigValue('DOMAIN', {
-        aliases: ['CLOUDFLARE_DOMAIN', 'DOMAIN_NAME', 'AGLIT_REMOTE_DOMAIN', 'AGLIT_DOMAIN'],
+        aliases: ['DOMAIN', 'DOMAIN_NAME', 'AGLIT_REMOTE_DOMAIN', 'AGLIT_DOMAIN'],
         sources: [wranglerVars],
         fallback: 'aglit.ai',
       }) ?? 'aglit.ai';

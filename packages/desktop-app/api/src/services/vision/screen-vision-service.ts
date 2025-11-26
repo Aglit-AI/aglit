@@ -2,7 +2,8 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import * as readline from 'readline';
 import { promisify } from 'util';
 
 import { singleton } from 'tsyringe';
@@ -61,6 +62,20 @@ const execFileAsync = promisify(execFile);
 @singleton()
 export class ScreenVisionService {
   private cache = new Map<string, ScreenVisionPayload>();
+  private worker:
+    | {
+        process: import('child_process').ChildProcessWithoutNullStreams;
+        reader: readline.Interface;
+        pending: Map<
+          string,
+          {
+            resolve: (value: ScreenVisionPayload) => void;
+            reject: (error: Error) => void;
+            timeout: NodeJS.Timeout;
+          }
+        >;
+      }
+    | null = null;
 
   async analyzeScreenshot(params: {
     imagePath: string;
@@ -105,6 +120,12 @@ export class ScreenVisionService {
     outputDir: string;
     metadata?: Record<string, unknown>;
   }): Promise<ScreenVisionPayload> {
+    // Prefer persistent worker to avoid cold-start latency
+    const workerPayload = await this.runWithPersistentWorker(params).catch(() => null);
+    if (workerPayload) {
+      return workerPayload;
+    }
+
     const scriptOverride = process.env.AGLIT_VISION_SCRIPT;
     let scriptPath: string;
     try {
@@ -245,5 +266,125 @@ export class ScreenVisionService {
       ...payload,
       metadata: undefined,
     };
+  }
+
+  private async ensureWorker(): Promise<NonNullable<typeof this.worker>> {
+    if (this.worker && !this.worker.process.killed) {
+      return this.worker;
+    }
+
+    const scriptOverride = process.env.AGLIT_VISION_SCRIPT;
+    const scriptPath = scriptOverride
+      ? path.resolve(scriptOverride)
+      : PathManager.getDesktopResourcesPath('vision', 'detector.py');
+
+    const venvPythonPath = path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'python-venvs',
+      'vision',
+      'bin',
+      'python'
+    );
+    const pythonExec = process.env.AGLIT_VISION_PYTHON ?? venvPythonPath;
+
+    const child = spawn(pythonExec, [scriptPath, '--server'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const rl = readline.createInterface({ input: child.stdout });
+    const pending = new Map<
+      string,
+      {
+        resolve: (value: ScreenVisionPayload) => void;
+        reject: (error: Error) => void;
+        timeout: NodeJS.Timeout;
+      }
+    >();
+
+    rl.on('line', line => {
+      try {
+        const parsed = JSON.parse(line);
+        const requestId = parsed.id as string | undefined;
+        if (!requestId || !pending.has(requestId)) {
+          return;
+        }
+        const entry = pending.get(requestId)!;
+        pending.delete(requestId);
+        clearTimeout(entry.timeout);
+        if (parsed.status === 'error') {
+          entry.reject(new Error(parsed.error || 'Vision worker error'));
+          return;
+        }
+        const indexPath = parsed.indexPath as string | undefined;
+        if (!indexPath) {
+          entry.reject(new Error('Vision worker response missing indexPath'));
+          return;
+        }
+        fs.readFile(indexPath, 'utf8', (err, data) => {
+          if (err) {
+            entry.reject(err);
+            return;
+          }
+          try {
+            const payload = JSON.parse(data) as ScreenVisionPayload;
+            entry.resolve(payload);
+          } catch (parseErr: any) {
+            entry.reject(parseErr);
+          }
+        });
+      } catch (error) {
+        // Ignore malformed lines
+      }
+    });
+
+    child.on('exit', () => {
+      for (const [, entry] of pending) {
+        clearTimeout(entry.timeout);
+        entry.reject(new Error('Vision worker exited'));
+      }
+      pending.clear();
+      this.worker = null;
+    });
+
+    this.worker = { process: child, reader: rl, pending };
+    return this.worker;
+  }
+
+  private async runWithPersistentWorker(params: {
+    imagePath: string;
+    outputDir: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<ScreenVisionPayload | null> {
+    try {
+      const worker = await this.ensureWorker();
+      const requestId = crypto.randomUUID();
+
+      const request = {
+        id: requestId,
+        image: params.imagePath,
+        output: params.outputDir,
+        metadata: params.metadata ?? {},
+        confidence: process.env.AGLIT_VISION_CONFIDENCE,
+        ocr_lang: process.env.AGLIT_VISION_OCR_LANG,
+        model: process.env.AGLIT_VISION_MODEL,
+      };
+
+      await fs.promises.mkdir(params.outputDir, { recursive: true });
+
+      const promise = new Promise<ScreenVisionPayload>((resolve, reject) => {
+        const timeoutMs = Number(process.env.AGLIT_VISION_TIMEOUT_MS ?? 120_000);
+        const timeout = setTimeout(() => {
+          worker.pending.delete(requestId);
+          reject(new Error('Vision worker timeout'));
+        }, timeoutMs);
+        worker.pending.set(requestId, { resolve, reject, timeout });
+      });
+
+      worker.process.stdin.write(`${JSON.stringify(request)}\n`);
+      return await promise;
+    } catch (error) {
+      return null;
+    }
   }
 }

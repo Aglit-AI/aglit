@@ -75,6 +75,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     const reason: string = extractReasonFromArgs(args, 'Desktop screenshot requested');
 
     const reusedFrames = await this.collectLiveStreamFrames(context);
+    const accessibilityTree = await this.fetchFrontmostAccessibilityTree().catch(() => null);
     if (reusedFrames.length > 0) {
       const lines: string[] = [];
       lines.push(
@@ -117,6 +118,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         timestamp: timestampIso,
         streamLabel,
         visualTarget: 'desktop',
+        accessibilityTree,
       };
 
       const displayIds = reusedFrames
@@ -153,6 +155,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         visualTarget: 'desktop',
         reason,
         displayIds,
+        accessibilityTree,
       };
       finalMeta.skipAutoAnnotation = true;
 
@@ -166,7 +169,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       if (context?.agentId && context?.sessionId && displayIds.length > 0) {
         try {
           const { deriveDesktopStreamId } = await import(
-            '../../../../provider/utils/tool-event-service'
+            '../../../../provider/support/tool-event-service'
           );
           const { LiveStreamControllerService } = await import(
             '../../../../live-stream/live-stream-controller-service'
@@ -307,6 +310,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       timestamp: timestampIso,
       streamLabel,
       visualTarget: 'desktop',
+      accessibilityTree,
       ...(primaryDisplayId !== undefined
         ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
         : {}),
@@ -336,6 +340,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       visualTarget: 'desktop',
       reason,
       displayIds,
+      accessibilityTree,
     };
     if (primaryDisplayId !== undefined) {
       finalMeta.displayId = primaryDisplayId;
@@ -353,7 +358,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     if (context?.agentId && context?.sessionId && displayIds.length > 0) {
       try {
         const { deriveDesktopStreamId } = await import(
-          '../../../../provider/utils/tool-event-service'
+          '../../../../provider/support/tool-event-service'
         );
         const { LiveStreamControllerService } = await import(
           '../../../../live-stream/live-stream-controller-service'
@@ -499,6 +504,43 @@ export class DesktopViewTool extends BaseDesktopTool {
     } catch (error) {
       console.warn('⚠️ [DesktopViewTool] Failed to reuse live stream frames:', error);
       return [];
+    }
+  }
+
+  private async fetchFrontmostAccessibilityTree(): Promise<Record<string, unknown> | null> {
+    try {
+      const windows = await this.desktopService.getWindows();
+      if (!Array.isArray(windows) || windows.length === 0) {
+        return null;
+      }
+      const frontmost = windows.find(win => win.isFrontmost) ?? windows[0];
+      if (!frontmost?.bundleId || !frontmost?.id) {
+        return null;
+      }
+      const windowId =
+        typeof frontmost.id === 'number'
+          ? frontmost.id
+          : typeof frontmost.numericId === 'number'
+            ? frontmost.numericId
+            : null;
+      if (windowId === null) {
+        return null;
+      }
+      const treeResult = await this.desktopService.getAccessibilityTree({
+        bundleId: frontmost.bundleId,
+        windowId,
+        maxDepth: 3,
+        includeAttributes: true,
+      });
+      if (treeResult?.success) {
+        return treeResult.tree
+          ? (JSON.parse(JSON.stringify(treeResult.tree)) as Record<string, unknown>)
+          : null;
+      }
+      return null;
+    } catch (error) {
+      console.warn('⚠️ [DesktopViewTool] Failed to fetch accessibility tree:', error);
+      return null;
     }
   }
 }

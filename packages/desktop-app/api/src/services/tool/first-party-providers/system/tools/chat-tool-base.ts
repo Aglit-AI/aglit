@@ -9,8 +9,8 @@ import { SessionManager } from '../../../../core/session-manager';
 import {
   ProviderIdentifier,
   ProviderInvocationHandle,
-  SessionOrchestratorService,
-} from '../../../../session/session-orchestrator-service';
+  ChatOrchestratorService,
+} from '../../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import {
   formatFileSize,
@@ -46,7 +46,7 @@ export abstract class ChatInvocationTool extends BaseTool {
   constructor(
     protected readonly agentService: AgentManagementService,
     protected readonly sessionManager: SessionManager,
-    protected readonly sessionOrchestrator: SessionOrchestratorService
+    protected readonly sessionOrchestrator: ChatOrchestratorService
   ) {
     super();
   }

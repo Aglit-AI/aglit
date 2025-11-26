@@ -1,7 +1,7 @@
 import analyticsService from '@/analytics';
 import { ToolTypeSelectionDialog } from '@/components/ToolTypeSelectionDialog';
-import { SessionDialog } from '@/components/session-viewer/session-dialog/SessionDialog';
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
+import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
@@ -16,10 +16,10 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
-  AgentExamplePhrase,
-  Provider,
-  RootAgentContextId,
-  SessionConversation,
+    AgentExamplePhrase,
+    Provider,
+    RootAgentContextId,
+    SessionConversation,
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY, HOME_PAGE_COPY } from '@aglit-ai/types';
 import { Bot, ChevronRight, Globe, Smartphone, Sparkles, Wrench } from 'lucide-react';
@@ -146,7 +146,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const openBuildToolDialog = useCallback(() => {
     setShowToolTypeDialog(true);
   }, []);
-  const [showSessionDialog, setShowSessionDialog] = useState(false);
+  const [showChatDialog, setShowChatDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [sessionProvider, setSessionProvider] = useState<Provider>('codex');
   const [sessionModel, setSessionModel] = useState<string | null>(null);
@@ -154,7 +154,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const preferredModelRef = useRef<string | null>(null);
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
-  const [sessionDialogKey, setSessionDialogKey] = useState(0);
+  const [chatDialogKey, setChatDialogKey] = useState(0);
   const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(
     null
   );
@@ -190,8 +190,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
-      setSessionDialogKey(prev => prev + 1);
-      setShowSessionDialog(true);
+      setChatDialogKey(prev => prev + 1);
+      setShowChatDialog(true);
       console.log('openBuildTaskDialog', { agentId: AGLIT_ASSISTANT_ID });
     } catch (error) {
       console.error('❌ [HomePage] Failed to open task builder:', error);
@@ -211,8 +211,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
-      setSessionDialogKey(prev => prev + 1);
-      setShowSessionDialog(true);
+      setChatDialogKey(prev => prev + 1);
+      setShowChatDialog(true);
       console.log('openBuildAgentDialog', { agentId: AGLIT_ASSISTANT_ID, sessionContext });
     } catch (error) {
       console.error('❌ [HomePage] Failed to open agent builder:', error);
@@ -250,16 +250,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialSession(null);
       setSessionInitialMessage('');
       setSessionAutoLaunch(false);
-      setSessionDialogKey(prev => prev + 1);
-      setShowSessionDialog(true);
+      setChatDialogKey(prev => prev + 1);
+      setShowChatDialog(true);
       console.log('handleToolBuilderSelection', { type, contextId });
     },
     [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider]
   );
 
-  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
+  // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
   const handleSessionClose = useCallback(() => {
-    setShowSessionDialog(false);
+    setShowChatDialog(false);
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
     setSessionInitialSession(null);
@@ -372,8 +372,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialSession(pendingNavigation.session);
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
-    setSessionDialogKey(prev => prev + 1);
-    setShowSessionDialog(true);
+    setChatDialogKey(prev => prev + 1);
+    setShowChatDialog(true);
     consumeNavigation();
   }, [applyRootAgentContext, consumeNavigation, pendingNavigation]);
 
@@ -414,8 +414,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
         setSessionAutoLaunch(shouldAutoLaunch);
-        setSessionDialogKey(prev => prev + 1); // Force remount with new key
-        setShowSessionDialog(true);
+        setChatDialogKey(prev => prev + 1); // Force remount with new key
+        setShowChatDialog(true);
       } catch (error) {
         console.error('❌ [HomePage] Failed to open session dialog:', error);
         // Fallback: use current provider ref if fetch fails
@@ -428,8 +428,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
         setSessionAutoLaunch(shouldAutoLaunch);
-        setSessionDialogKey(prev => prev + 1);
-        setShowSessionDialog(true);
+        setChatDialogKey(prev => prev + 1);
+        setShowChatDialog(true);
       }
     },
     [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider]
@@ -610,10 +610,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       />
 
       {/* Session Dialog */}
-      {showSessionDialog && Boolean(sessionAgentId) && (
-        <SessionDialog
-          key={sessionDialogKey}
-          isOpen={showSessionDialog && Boolean(sessionAgentId)}
+      {showChatDialog && Boolean(sessionAgentId) && (
+        <ChatDialog
+          key={chatDialogKey}
+          isOpen={showChatDialog && Boolean(sessionAgentId)}
           onClose={handleSessionClose}
           agentId={sessionAgentId}
           provider={sessionProvider}

@@ -1,5 +1,5 @@
-import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
-import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
+import { TerminalStreamView } from '@/components/chat/live-stream/TerminalStreamView';
+import { useTerminalStream } from '@/components/chat/live-stream/useTerminalStream';
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 

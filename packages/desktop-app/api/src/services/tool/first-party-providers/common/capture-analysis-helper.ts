@@ -8,9 +8,9 @@ import { container } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
   ProviderInvocationHandle,
-  SessionOrchestratorService,
+  ChatOrchestratorService,
   type ProviderIdentifier,
-} from '../../../session/session-orchestrator-service';
+} from '../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../utils/path-manager';
 import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
 
@@ -112,7 +112,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
   });
 
   const agentService = container.resolve('AgentManagementService') as AgentManagementService;
-  const orchestrator = container.resolve(SessionOrchestratorService);
+  const orchestrator = container.resolve(ChatOrchestratorService);
 
   const agentConfig = await agentService.getAgent(params.agentId);
   if (!agentConfig) {

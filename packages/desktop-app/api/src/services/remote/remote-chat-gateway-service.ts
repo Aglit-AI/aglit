@@ -25,12 +25,9 @@ export class RemoteChatGatewayService {
     const targetOverride = Number.parseInt(process.env.REMOTE_CHAT_GATEWAY_TARGET_PORT || '', 10);
     this.targetPort = Number.isFinite(targetOverride) ? targetOverride : defaultTarget;
 
-    const fallbackPublicPort = Number.parseInt(
-      process.env.REMOTE_CHAT_GATEWAY_PORT || process.env.REMOTE_CHAT_PROXY_PORT || '',
-      10
-    );
-    this.publicPort = Number.isFinite(fallbackPublicPort)
-      ? fallbackPublicPort
+    const configuredPublicPort = Number.parseInt(process.env.REMOTE_CHAT_GATEWAY_PORT || '', 10);
+    this.publicPort = Number.isFinite(configuredPublicPort)
+      ? configuredPublicPort
       : this.targetPort + FALLBACK_PORT_OFFSET;
 
     process.env.REMOTE_CHAT_GATEWAY_PORT = String(this.publicPort);

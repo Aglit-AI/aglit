@@ -18,7 +18,7 @@ import type {
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 
-const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || '49117', 10);
+const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
 const getSystemSettingsService = () =>
   container.resolve<SystemSettingsService>(SystemSettingsService);

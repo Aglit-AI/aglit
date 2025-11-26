@@ -2,7 +2,7 @@ import { Check, Copy, Download } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 
-interface SessionViewerExportDialogProps {
+interface ChatExportDialogProps {
   isOpen: boolean;
   onClose: () => void;
   exportJson: string | null;
@@ -12,7 +12,7 @@ interface SessionViewerExportDialogProps {
   sessionId?: string | null;
 }
 
-export function SessionViewerExportDialog({
+export function ChatExportDialog({
   isOpen,
   onClose,
   exportJson,
@@ -20,7 +20,7 @@ export function SessionViewerExportDialog({
   onDownload,
   onCopy,
   sessionId,
-}: SessionViewerExportDialogProps) {
+}: ChatExportDialogProps) {
   const displaySessionId = sessionId ?? 'Unavailable';
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title="Export Session" maxWidth="4xl">

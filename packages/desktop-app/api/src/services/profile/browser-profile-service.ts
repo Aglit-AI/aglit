@@ -98,12 +98,6 @@ export class BrowserProfileService {
     });
   }
 
-  private getProfileMetadataPath(profileId: string): string {
-    return this.storageManager.getFullFilePath(
-      ['browser-profiles', 'profiles', profileId, 'profile.json'],
-      { ensureParent: true }
-    );
-  }
 
   private async ensureInitialized(): Promise<void> {
     if (!this.initializationPromise) {
@@ -708,9 +702,6 @@ export class BrowserProfileService {
     if (existingById) {
       const existingSecurity = existingById.settings?.securitySettings || {};
       const metadata = existingById.settings?.metadata || {};
-      const definitionSessionOptions = definitionSettingsRest.sessionOptions as
-        | BrowserProfileSettings['sessionOptions']
-        | undefined;
       const needsUpdate =
         existingById.name !== definition.name ||
         existingById.description !== definition.description ||

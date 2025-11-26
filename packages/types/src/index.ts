@@ -72,6 +72,9 @@ export * from './user-types';
 // Subdomain types
 export * from './subdomain-types';
 
+// Remote access routes
+export * from './remote-access-routes';
+
 // Subscription types
 export * from './subscription-types';
 
@@ -112,3 +115,4 @@ export * from './live-stream-types';
 
 // Remote access error constants
 export * from './remote-access-errors';
+export * from './remote-access-routes';

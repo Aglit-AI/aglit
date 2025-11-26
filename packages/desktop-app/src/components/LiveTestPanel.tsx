@@ -1,17 +1,16 @@
-import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
-import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
+import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 
 import { memo, useCallback, useMemo } from 'react';
 
-import type { AgentConfig, ConversationSummary, RootAgentContextId } from '@aglit-ai/types';
+import type { AgentConfig, ConversationSummary } from '@aglit-ai/types';
 import { RefreshCcw, Sparkles, X } from 'lucide-react';
 
 import { DelegationRecord } from '../stores/delegationStore';
 import { MCPTool } from '../types/toolTypes';
 import {
-  CustomConversationTag,
-  RecentConversationContext,
-  RecentConversationsPanel,
+    CustomConversationTag,
+    RecentConversationContext,
+    RecentConversationsPanel,
 } from './RecentConversationsPanel';
 
 interface AgentHighlight {

@@ -14,7 +14,7 @@
 import { Request, Response } from 'express';
 import { SessionHistoryQuery } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { SessionsService } from '../services/sessions-service';
+import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
@@ -32,7 +32,7 @@ import {
  */
 export interface PublicApiRouterDependencies {
   agentManagementService: AgentManagementService;
-  sessionsService: SessionsService;
+  sessionsService: ChatHistoryService;
   userService: UserInformationService;
   storageManager: FileStorageManager;
   remoteAccessService?: RemoteAccessService;

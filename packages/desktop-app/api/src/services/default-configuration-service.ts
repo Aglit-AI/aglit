@@ -13,10 +13,7 @@ export class DefaultConfigurationService {
   }
 
   static initializeDefaults() {
-    const defaultAgents = this.getDefaults('agents');
 
-    const defaultBrowsers = this.getDefaults('browsers');
 
-    const defaultContainers = this.getDefaults('containers');
   }
 }

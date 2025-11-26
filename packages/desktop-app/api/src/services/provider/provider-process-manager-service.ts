@@ -10,7 +10,7 @@ import {
   killProcessBySessionId,
   ProviderIdentifier,
   ProviderInvocationHandle,
-} from '../session/session-orchestrator-service';
+} from '../chat/chat-orchestrator-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -35,11 +35,11 @@ interface SpawnInvocationOptions {
 }
 
 @singleton()
-export class ProviderInvocationService {
+export class ProviderProcessManagerService {
   private async retryWithDelay(attemptNumber: number): Promise<void> {
     const delay = attemptNumber * 500; // 500ms, 1000ms, 1500ms
     verboseLog(
-      `[ProviderInvocationService] Waiting ${delay}ms before retry attempt ${attemptNumber}...`
+      `[ProviderProcessManagerService] Waiting ${delay}ms before retry attempt ${attemptNumber}...`
     );
     return new Promise(resolve => setTimeout(resolve, delay));
   }
@@ -51,7 +51,7 @@ export class ProviderInvocationService {
 
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       console.log(
-        `[ProviderInvocationService] spawnInvocation -> provider=${provider}, command=${displayCommand}`
+        `[ProviderProcessManagerService] spawnInvocation -> provider=${provider}, command=${displayCommand}`
       );
     }
 
@@ -70,23 +70,23 @@ export class ProviderInvocationService {
     stdoutEmitter.on('newListener', event => {
       if (event === 'data' && !stdoutListenerAttached) {
         verboseLog(
-          `🎯 [ProviderInvocationService] stdout EventEmitter 'data' listener being attached for provider=${provider}`
+          `🎯 [ProviderProcessManagerService] stdout EventEmitter 'data' listener being attached for provider=${provider}`
         );
         stdoutListenerAttached = true;
         if (pendingStdoutChunks.length > 0) {
           const chunks = pendingStdoutChunks.splice(0);
           verboseLog(
-            `[ProviderInvocationService] Flushing ${chunks.length} buffered stdout chunks (${chunks.reduce((sum, c) => sum + c.length, 0)} total bytes) to new listener`
+            `[ProviderProcessManagerService] Flushing ${chunks.length} buffered stdout chunks (${chunks.reduce((sum, c) => sum + c.length, 0)} total bytes) to new listener`
           );
           setImmediate(() => {
             for (const chunk of chunks) {
               verboseLog(
-                `[ProviderInvocationService] Emitting buffered chunk (${chunk.length} bytes) to new listener`
+                `[ProviderProcessManagerService] Emitting buffered chunk (${chunk.length} bytes) to new listener`
               );
               stdoutEmitter.emit('data', chunk);
             }
             verboseLog(
-              `[ProviderInvocationService] Finished flushing ${chunks.length} buffered chunks`
+              `[ProviderProcessManagerService] Finished flushing ${chunks.length} buffered chunks`
             );
           });
         }
@@ -102,11 +102,11 @@ export class ProviderInvocationService {
       try {
         await cleanupFn();
       } catch (error) {
-        console.warn('⚠️ [ProviderInvocationService] Cleanup error:', error);
+        console.warn('⚠️ [ProviderProcessManagerService] Cleanup error:', error);
       }
     };
 
-    verboseLog(`🚀 [ProviderInvocationService] Spawning child process for provider=${provider}`);
+    verboseLog(`🚀 [ProviderProcessManagerService] Spawning child process for provider=${provider}`);
     verboseLog(`   Command: ${command}`);
     verboseLog(`   Args: ${args.join(' ')}`);
     verboseLog(`   CWD: ${cwd}`);
@@ -116,7 +116,7 @@ export class ProviderInvocationService {
     const preSpawnDelay = parseInt(process.env.AGLIT_MCP_PRE_SPAWN_DELAY_MS || '100', 10);
     if (preSpawnDelay > 0) {
       verboseLog(
-        `[ProviderInvocationService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`
+        `[ProviderProcessManagerService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`
       );
       const start = Date.now();
       while (Date.now() - start < preSpawnDelay) {
@@ -148,7 +148,7 @@ export class ProviderInvocationService {
       child = spawn(command, args, spawnOptions);
     } catch (spawnError: any) {
       console.error(
-        `❌ [ProviderInvocationService] FATAL: spawn() threw an error for provider=${provider}`,
+        `❌ [ProviderProcessManagerService] FATAL: spawn() threw an error for provider=${provider}`,
         spawnError
       );
       throw new Error(
@@ -159,13 +159,13 @@ export class ProviderInvocationService {
     const pid = child.pid ?? undefined;
     if (!pid) {
       console.error(
-        `❌ [ProviderInvocationService] FATAL: Child process spawned but has no PID for provider=${provider}. This usually means spawn failed silently.`
+        `❌ [ProviderProcessManagerService] FATAL: Child process spawned but has no PID for provider=${provider}. This usually means spawn failed silently.`
       );
       console.error(`   Command was: ${command}`);
       console.error(`   Args were: ${args.join(' ')}`);
     } else {
       verboseLog(
-        `✅ [ProviderInvocationService] Child process spawned successfully for provider=${provider}, pid=${pid}`
+        `✅ [ProviderProcessManagerService] Child process spawned successfully for provider=${provider}, pid=${pid}`
       );
     }
 
@@ -178,25 +178,25 @@ export class ProviderInvocationService {
       options.closeStdinImmediately || args.includes('--print') || hasStdinPayload;
     if (child.stdin && hasStdinPayload) {
       console.log(
-        `🖼️  [ProviderInvocationService] Writing stdin content (${options.stdinContent!.length} bytes) to provider=${provider}, pid=${pid}`
+        `🖼️  [ProviderProcessManagerService] Writing stdin content (${options.stdinContent!.length} bytes) to provider=${provider}, pid=${pid}`
       );
       console.log(
-        `[ProviderInvocationService] Stdin preview (first 500 chars):`,
+        `[ProviderProcessManagerService] Stdin preview (first 500 chars):`,
         options.stdinContent!.substring(0, 500)
       );
       try {
         child.stdin.write(options.stdinContent!);
         console.log(
-          `✅ [ProviderInvocationService] Stdin content written successfully to provider=${provider}`
+          `✅ [ProviderProcessManagerService] Stdin content written successfully to provider=${provider}`
         );
       } catch (error) {
-        console.error(`❌ [ProviderInvocationService] Failed to write stdin content:`, error);
+        console.error(`❌ [ProviderProcessManagerService] Failed to write stdin content:`, error);
       }
     }
 
     if (child.stdin && isNonInteractive) {
       console.log(
-        `🔒 [ProviderInvocationService] Closing stdin for non-interactive provider=${provider} (isNonInteractive=${isNonInteractive})`
+        `🔒 [ProviderProcessManagerService] Closing stdin for non-interactive provider=${provider} (isNonInteractive=${isNonInteractive})`
       );
       child.stdin.end();
     }
@@ -212,7 +212,7 @@ export class ProviderInvocationService {
             } catch (error) {
               if (process.env.AGLIT_DEBUG_CLI === '1') {
                 console.warn(
-                  '⚠️ [ProviderInvocationService] Failed to write stdio cursor reply:',
+                  '⚠️ [ProviderProcessManagerService] Failed to write stdio cursor reply:',
                   error
                 );
               }
@@ -223,7 +223,7 @@ export class ProviderInvocationService {
     if (child.stdout) {
       child.stdout.setEncoding('utf8');
       verboseLog(
-        `🎯 [ProviderInvocationService] Attached stdout listener for provider=${provider}`
+        `🎯 [ProviderProcessManagerService] Attached stdout listener for provider=${provider}`
       );
 
       child.stdout.on('data', (chunk: string | Buffer) => {
@@ -231,19 +231,19 @@ export class ProviderInvocationService {
         const payload = typeof chunk === 'string' ? chunk : chunk.toString();
         const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
         verboseLog(
-          `[ProviderInvocationService][child.stdout:${provider}] Received ${payload.length} bytes:`,
+          `[ProviderProcessManagerService][child.stdout:${provider}] Received ${payload.length} bytes:`,
           preview.replace(/\n/g, '\\n')
         );
 
         if (!stdoutListenerAttached) {
           pendingStdoutChunks.push(payload);
           verboseLog(
-            `[ProviderInvocationService] Buffered stdout chunk (${payload.length} bytes) before listener attachment (${pendingStdoutChunks.length} total buffered)`
+            `[ProviderProcessManagerService] Buffered stdout chunk (${payload.length} bytes) before listener attachment (${pendingStdoutChunks.length} total buffered)`
           );
           return;
         }
         verboseLog(
-          `[ProviderInvocationService] Emitting stdout chunk (${payload.length} bytes) to ${stdoutEmitter.listenerCount('data')} listener(s)`
+          `[ProviderProcessManagerService] Emitting stdout chunk (${payload.length} bytes) to ${stdoutEmitter.listenerCount('data')} listener(s)`
         );
         stdoutEmitter.emit('data', payload);
       });
@@ -254,28 +254,28 @@ export class ProviderInvocationService {
     if (child.stderr) {
       child.stderr.setEncoding('utf8');
       verboseLog(
-        `🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`
+        `🎯 [ProviderProcessManagerService] Attached stderr listener for provider=${provider}`
       );
 
       child.stderr.on('data', (chunk: string | Buffer) => {
         const payload = chunk.toString();
         const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
-        console.error(`[ProviderInvocationService][child.stderr:${provider}] ${preview}`);
+        console.error(`[ProviderProcessManagerService][child.stderr:${provider}] ${preview}`);
         verboseLog(
-          `[ProviderInvocationService][child.stderr:${provider}] Received ${payload.length} bytes:`,
+          `[ProviderProcessManagerService][child.stderr:${provider}] Received ${payload.length} bytes:`,
           preview.replace(/\n/g, '\\n')
         );
         stderrEmitter.emit('data', payload);
 
         if (MCP_CLIENT_TIMEOUT_REGEX.test(payload)) {
           console.warn(
-            `⚠️ [ProviderInvocationService] Detected MCP startup failure for provider=${provider}, pid=${pid}; terminating child process`
+            `⚠️ [ProviderProcessManagerService] Detected MCP startup failure for provider=${provider}, pid=${pid}; terminating child process`
           );
           try {
             child.kill('SIGTERM');
           } catch (killError) {
             console.warn(
-              `⚠️ [ProviderInvocationService] Failed to terminate child process ${pid} with SIGTERM:`,
+              `⚠️ [ProviderProcessManagerService] Failed to terminate child process ${pid} with SIGTERM:`,
               killError
             );
           }
@@ -289,7 +289,7 @@ export class ProviderInvocationService {
                 child.kill('SIGKILL');
               } catch (forceError) {
                 console.warn(
-                  `⚠️ [ProviderInvocationService] Failed to force kill child process ${pid}:`,
+                  `⚠️ [ProviderProcessManagerService] Failed to force kill child process ${pid}:`,
                   forceError
                 );
               }
@@ -312,7 +312,7 @@ export class ProviderInvocationService {
 
     child.on('error', (error: Error) => {
       console.error(
-        `❌ [ProviderInvocationService] Child process error for provider=${provider}, pid=${pid}:`,
+        `❌ [ProviderProcessManagerService] Child process error for provider=${provider}, pid=${pid}:`,
         error
       );
       stderrEmitter.emit('data', error.message);
@@ -326,10 +326,10 @@ export class ProviderInvocationService {
         pendingTerminationTimeout = null;
       }
       console.log(
-        `🛑 [ProviderInvocationService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
+        `🛑 [ProviderProcessManagerService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
       );
       verboseLog(
-        `🛑 [ProviderInvocationService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
+        `🛑 [ProviderProcessManagerService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
       );
       lastExitInfo = { code, signal };
       exitEmitter.emit('exit', code, signal);
@@ -345,7 +345,7 @@ export class ProviderInvocationService {
             process.kill(-child.pid, signal);
           } catch (groupError) {
             console.warn(
-              `⚠️ [ProviderInvocationService] Failed to kill process group ${child.pid}:`,
+              `⚠️ [ProviderProcessManagerService] Failed to kill process group ${child.pid}:`,
               groupError
             );
             child.kill(signal);
@@ -354,7 +354,7 @@ export class ProviderInvocationService {
           child.kill(signal);
         }
       } catch (error) {
-        console.warn('⚠️ [ProviderInvocationService] Failed to kill process:', error);
+        console.warn('⚠️ [ProviderProcessManagerService] Failed to kill process:', error);
       }
       void terminateFn(signal);
     };
@@ -368,7 +368,7 @@ export class ProviderInvocationService {
         try {
           child.stdin.write(chunk);
         } catch (error) {
-          console.warn('⚠️ [ProviderInvocationService] Failed to write to process stdin:', error);
+          console.warn('⚠️ [ProviderProcessManagerService] Failed to write to process stdin:', error);
         }
       };
     }
@@ -406,7 +406,7 @@ export class ProviderInvocationService {
         } catch (error) {
           if (process.env.AGLIT_DEBUG_CLI === '1') {
             console.warn(
-              `[ProviderInvocationService] Failed to respond to cursor probe (stdio):`,
+              `[ProviderProcessManagerService] Failed to respond to cursor probe (stdio):`,
               error
             );
           }
@@ -424,11 +424,11 @@ export {
   getActiveProviderInvocations,
   emitEventToSession, // Fixed: was emitEventToProcess, now using correct function
   killProcessBySessionId,
-} from '../session/session-orchestrator-service';
+} from '../chat/chat-orchestrator-service';
 
 export type {
   ProviderInvocationHandle,
   ProviderInvocationRequest,
   ProviderIdentifier,
-} from '../session/session-orchestrator-service';
-export { killProviderInvocation } from '../session/session-orchestrator-service';
+} from '../chat/chat-orchestrator-service';
+export { killProviderInvocation } from '../chat/chat-orchestrator-service';

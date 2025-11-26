@@ -114,7 +114,7 @@ interface RecordingOption extends RecordingCandidate {
   turnIndex?: number | null;
 }
 
-interface SessionViewerLiveStreamWindowProps {
+interface ChatLiveStreamWindowProps {
   stream: SessionScreenCard;
   agentId?: string;
   onDismiss: () => void;
@@ -139,14 +139,14 @@ const normalizeTerminalText = (value: string | null | undefined): string => {
   return stripped.trim().length > 0 ? stripped : '';
 };
 
-function SessionViewerLiveStreamWindowComponent({
+function ChatLiveStreamWindowComponent({
   stream: streamProp,
   agentId,
   onDismiss,
   onMinimize,
   onClose,
   formatRelativeTime,
-}: SessionViewerLiveStreamWindowProps) {
+}: ChatLiveStreamWindowProps) {
   const stream = streamProp;
 
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
@@ -161,7 +161,7 @@ function SessionViewerLiveStreamWindowComponent({
       ? stream.streamId.trim()
       : null) ?? (typeof stream.id === 'string' ? stream.id.trim() : '');
   if (!streamId) {
-    console.warn('[SessionViewerLiveStreamWindow] Missing streamId for stream', stream);
+    console.warn('[ChatLiveStreamWindow] Missing streamId for stream', stream);
     return null;
   }
 
@@ -268,7 +268,7 @@ function SessionViewerLiveStreamWindowComponent({
             });
           } catch (error) {
             console.warn(
-              '[SessionViewerLiveStreamWindow] Failed to reset browser high FPS for previous session',
+              '[ChatLiveStreamWindow] Failed to reset browser high FPS for previous session',
               error
             );
           }
@@ -288,7 +288,7 @@ function SessionViewerLiveStreamWindowComponent({
             });
           } catch (error) {
             console.warn(
-              '[SessionViewerLiveStreamWindow] Failed to reset desktop high FPS for previous session',
+              '[ChatLiveStreamWindow] Failed to reset desktop high FPS for previous session',
               error
             );
           }
@@ -418,7 +418,7 @@ function SessionViewerLiveStreamWindowComponent({
                   ? ('video' as const)
                   : (() => {
                       console.error(
-                        `[SessionViewerLiveStreamWindow] Unknown stream kind: ${stream.kind}`
+                        `[ChatLiveStreamWindow] Unknown stream kind: ${stream.kind}`
                       );
                       return 'file' as const; // Safe fallback for unknown types
                     })());
@@ -502,7 +502,7 @@ function SessionViewerLiveStreamWindowComponent({
       const snapshot = combinedMetadataRecord.terminalSnapshot.trim();
       if (snapshot.length > 0) {
         if (process.env.NODE_ENV !== 'production') {
-          console.debug('[SessionViewerLiveStreamWindow] Using metadata terminal snapshot', {
+          console.debug('[ChatLiveStreamWindow] Using metadata terminal snapshot', {
             streamId,
             length: snapshot.length,
           });
@@ -1883,7 +1883,7 @@ function SessionViewerLiveStreamWindowComponent({
       const agentId = activeSession?.agentId ?? mediaMetadata?.agentId;
 
       if (!agentId) {
-        console.warn('[SessionViewerLiveStreamWindow] Cannot log interaction: agentId not found');
+        console.warn('[ChatLiveStreamWindow] Cannot log interaction: agentId not found');
         return;
       }
 
@@ -1948,7 +1948,7 @@ function SessionViewerLiveStreamWindowComponent({
           },
         });
       } catch (error) {
-        console.warn('[SessionViewerLiveStreamWindow] Failed to log user interaction:', error);
+        console.warn('[ChatLiveStreamWindow] Failed to log user interaction:', error);
       }
     },
     [owningSessionId, activeSessions, mediaMetadata?.agentId]
@@ -2297,7 +2297,7 @@ function SessionViewerLiveStreamWindowComponent({
 
         if (!owningSessionId || !streamAgentId) {
           console.warn(
-            '[SessionViewerLiveStreamWindow] Missing sessionId or agentId for desktop scroll interaction'
+            '[ChatLiveStreamWindow] Missing sessionId or agentId for desktop scroll interaction'
           );
           return;
         }
@@ -3026,7 +3026,7 @@ function SessionViewerLiveStreamWindowComponent({
           highFpsStateRef.current.browser = shouldEnableBrowserHighFps;
         } catch (error) {
           console.warn(
-            '[SessionViewerLiveStreamWindow] Failed to adjust browser high FPS setting:',
+            '[ChatLiveStreamWindow] Failed to adjust browser high FPS setting:',
             error
           );
         }
@@ -3058,7 +3058,7 @@ function SessionViewerLiveStreamWindowComponent({
           activeDesktopWindowIdRef.current = shouldEnableDesktopHighFps ? targetWindowId : null;
         } catch (error) {
           console.warn(
-            '[SessionViewerLiveStreamWindow] Failed to adjust desktop high FPS setting:',
+            '[ChatLiveStreamWindow] Failed to adjust desktop high FPS setting:',
             error
           );
         }
@@ -3091,7 +3091,7 @@ function SessionViewerLiveStreamWindowComponent({
           })
           .catch(error => {
             console.warn(
-              '[SessionViewerLiveStreamWindow] Failed to reset browser high FPS on unmount:',
+              '[ChatLiveStreamWindow] Failed to reset browser high FPS on unmount:',
               error
             );
           });
@@ -3111,7 +3111,7 @@ function SessionViewerLiveStreamWindowComponent({
           })
           .catch(error => {
             console.warn(
-              '[SessionViewerLiveStreamWindow] Failed to reset desktop high FPS on unmount:',
+              '[ChatLiveStreamWindow] Failed to reset desktop high FPS on unmount:',
               error
             );
           });
@@ -3195,7 +3195,7 @@ function SessionViewerLiveStreamWindowComponent({
               type="button"
               onClick={async () => {
                 try {
-                  // Use agentId prop passed from parent SessionDialog
+                  // Use agentId prop passed from parent ChatDialog
                   if (!agentId) {
                     console.error('[Configure Credentials] No agentId prop!');
                     showError('No agent found for this session');
@@ -3928,8 +3928,8 @@ const getStreamSignature = (stream: SessionScreenCard) => {
 };
 
 const areLiveStreamWindowPropsEqual = (
-  prev: SessionViewerLiveStreamWindowProps,
-  next: SessionViewerLiveStreamWindowProps
+  prev: ChatLiveStreamWindowProps,
+  next: ChatLiveStreamWindowProps
 ) => {
   if (
     prev.onClose !== next.onClose ||
@@ -3953,11 +3953,11 @@ const areLiveStreamWindowPropsEqual = (
   );
 };
 
-export const SessionViewerLiveStreamWindow = memo(
-  SessionViewerLiveStreamWindowComponent,
+export const ChatLiveStreamWindow = memo(
+  ChatLiveStreamWindowComponent,
   areLiveStreamWindowPropsEqual
 );
-SessionViewerLiveStreamWindow.displayName = 'SessionViewerLiveStreamWindow';
+ChatLiveStreamWindow.displayName = 'ChatLiveStreamWindow';
 
 interface FileTextPreviewProps {
   text: string;

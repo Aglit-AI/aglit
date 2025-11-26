@@ -148,14 +148,14 @@ const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   return lines;
 };
 
-export interface SessionTimelineItem {
+export interface ChatTimelineItem {
   type: 'message' | 'tool' | 'tool-group' | 'user_actions';
   timestamp: Date;
   data: any;
 }
 
-interface SessionViewerTimelineProps {
-  items: SessionTimelineItem[];
+interface ChatTimelineProps {
+  items: ChatTimelineItem[];
   session: SessionConversation;
   latestAssistantMessage: SessionConversation['messages'][number] | null;
   collapsedMessages: Record<string, boolean>;
@@ -685,7 +685,7 @@ const MessageItem = memo(
     formatTimestamp,
     onToolBadgeClick,
   }: {
-    item: SessionTimelineItem;
+    item: ChatTimelineItem;
     index: number;
     session: SessionConversation;
     latestAssistantMessage: SessionConversation['messages'][number] | null;
@@ -960,7 +960,7 @@ const MessageItem = memo(
 
 MessageItem.displayName = 'MessageItem';
 
-export const SessionViewerTimeline = memo(function SessionViewerTimeline({
+export const ChatTimeline = memo(function ChatTimeline({
   items,
   session,
   latestAssistantMessage,
@@ -984,7 +984,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   onToolDialogToggle,
   exampleCarouselVariant = 'default',
   isDialogOpen,
-}: SessionViewerTimelineProps) {
+}: ChatTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
   const previousItemCountRef = useRef(items.length);
@@ -1615,7 +1615,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     // Debug logging for approval controls
     if (ENABLE_SESSION_DEBUG_LOGS) {
       sessionDebugLog(() => [
-        '👤 [SessionViewerTimeline] renderSingleTool - Approval check:',
+        '👤 [ChatTimeline] renderSingleTool - Approval check:',
         {
           executionId: execution.id,
           toolName: execution.toolName,
@@ -1942,7 +1942,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   };
 
   const renderTimelineItem = (
-    item: SessionTimelineItem,
+    item: ChatTimelineItem,
     index: number
   ): React.JSX.Element | null => {
     if (item.type === 'message') {
@@ -2331,7 +2331,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
     if (ENABLE_SESSION_DEBUG_LOGS) {
       sessionDebugLog(() => [
-        '👤 [SessionViewerTimeline] renderTimelineItem - Approval check:',
+        '👤 [ChatTimeline] renderTimelineItem - Approval check:',
         {
           executionId: execution.id,
           toolName: execution.toolName,
@@ -2391,7 +2391,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
     if (ENABLE_SESSION_DEBUG_LOGS) {
       sessionDebugLog(() => [
-        '🎯 [SessionViewerTimeline] renderTimelineItem - Approval UI state:',
+        '🎯 [ChatTimeline] renderTimelineItem - Approval UI state:',
         {
           executionId: execution.id,
           awaitingApproval,

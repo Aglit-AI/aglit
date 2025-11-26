@@ -14,7 +14,7 @@ interface QueueFile {
 const QUEUE_FILENAME = 'queued-messages.json';
 
 @singleton()
-export class SessionQueueService {
+export class ChatQueueService {
   private sessionManager: SessionManager;
 
   constructor(@inject('SessionManager') sessionManager: SessionManager) {
@@ -30,7 +30,7 @@ export class SessionQueueService {
     try {
       await fs.promises.mkdir(path.dirname(queuePath), { recursive: true });
     } catch (error) {
-      console.warn('⚠️ [SessionQueue] Failed to ensure queue directory:', error);
+      console.warn('⚠️ [ChatQueue] Failed to ensure queue directory:', error);
     }
 
     try {
@@ -49,7 +49,7 @@ export class SessionQueueService {
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.warn('⚠️ [SessionQueue] Failed to load queue file:', error);
+        console.warn('⚠️ [ChatQueue] Failed to load queue file:', error);
       }
       return { items: [] };
     }
@@ -107,7 +107,10 @@ export class SessionQueueService {
     };
   }
 
-  async claimNextPending(agentId: string, sessionId: string): Promise<SessionQueuedMessage | null> {
+  async claimNextPending(
+    agentId: string,
+    sessionId: string
+  ): Promise<SessionQueuedMessage | null> {
     const queuePath = this.getQueuePath(agentId, sessionId);
     const queue = await this.loadQueue(queuePath);
     const index = queue.items.findIndex(item => item.status === 'pending');

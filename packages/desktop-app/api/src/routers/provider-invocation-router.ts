@@ -15,10 +15,10 @@ import { TerminalService } from '../services/core/terminal-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
-import { createExecuteInvocationHandler } from '../services/provider/execute-invocation-handler';
+import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
 import {
-  SessionOrchestratorService,
+  ChatOrchestratorService,
   addSubscriber,
   emitEventToSession,
   getActiveProviderInvocations,
@@ -29,8 +29,8 @@ import {
   removeSubscriber,
   setActiveSessionsChangeCallback,
   type ActiveSessionsChangeReason,
-} from '../services/session/session-orchestrator-service';
-import { SessionQueueService } from '../services/session/session-queue-service';
+} from '../services/chat/chat-orchestrator-service';
+import { ChatQueueService } from '../services/chat/chat-queue-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -40,7 +40,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 
 export interface ProviderInvocationRouterDependencies {
   agentManagementService?: AgentManagementService;
-  sessionOrchestratorService?: SessionOrchestratorService;
+  sessionOrchestratorService?: ChatOrchestratorService;
   liveStreamStateService?: StreamStateRepository;
   liveStreamControllerService?: LiveStreamControllerService;
   storageManager?: FileStorageManager;
@@ -60,7 +60,7 @@ export function createProviderInvocationRouter(
   const agentManagementService =
     deps.agentManagementService || container.resolve(AgentManagementService);
   const sessionOrchestratorService =
-    deps.sessionOrchestratorService || container.resolve(SessionOrchestratorService);
+    deps.sessionOrchestratorService || container.resolve(ChatOrchestratorService);
   const liveStreamStateService =
     deps.liveStreamStateService || container.resolve(StreamStateRepository);
   const liveStreamControllerService =
@@ -154,11 +154,11 @@ export function createProviderInvocationRouter(
 
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
-  const sessionQueueService = container.resolve(SessionQueueService);
+  const sessionQueueService = container.resolve(ChatQueueService);
   const systemSettingsService = container.resolve(SystemSettingsService);
 
   const { handler: executeInvocationHandler, processQueuedMessages } =
-    createExecuteInvocationHandler({
+    createProviderRequestHandler({
       agentManagementService,
       sessionOrchestratorService,
       storageManager,

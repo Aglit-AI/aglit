@@ -4,12 +4,12 @@ import * as fs from 'fs';
 import multer from 'multer';
 import * as os from 'os';
 import * as path from 'path';
-import { SessionsService } from '../services/sessions-service';
+import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { isWhisperAvailable, transcribeAudio } from '../services/whisper-bridge';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionHistoryRouterDependencies {
-  sessionHistoryService: SessionsService;
+  sessionHistoryService: ChatHistoryService;
 }
 
 /**

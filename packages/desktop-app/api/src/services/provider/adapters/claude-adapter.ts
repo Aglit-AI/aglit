@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { URL } from 'url';
 
-import type { ProviderIdentifier } from '../provider-invocation-service';
+import type { ProviderIdentifier } from '../provider-process-manager-service';
 import type {
   AdapterInvocationContext,
   CommandSpec,
@@ -180,8 +180,6 @@ export class ClaudeAdapter implements ProviderAdapter {
     // Remove older assistant messages and tool outputs to save space
 
     const recentMessageCount = 10; // Keep last 10 messages fully intact
-    const userMessages = messages.filter(m => m.role === 'user');
-    const recentMessages = messages.slice(-recentMessageCount);
 
     // Always include: all user messages + recent messages
     const priorityMessages = new Set<number>();

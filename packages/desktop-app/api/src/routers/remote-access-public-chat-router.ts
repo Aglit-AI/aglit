@@ -7,7 +7,7 @@ import {
   RemoteAccessChatConfig,
   PUBLIC_CHAT_SESSION_COOKIE,
 } from '../services/remote/remote-access-service.js';
-import { SessionsService } from '../services/sessions-service.js';
+import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 import { getRemoteInfraConfig } from '../config/remote-config.js';
 
@@ -15,7 +15,7 @@ const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 
 const getApiKeyService = () => container.resolve<ApiKeyService>('ApiKeyService');
 const getRemoteAccessService = () => container.resolve<RemoteAccessService>('RemoteAccessService');
-const getSessionsService = () => container.resolve(SessionsService);
+const getChatHistoryService = () => container.resolve(ChatHistoryService);
 
 export interface RemoteAccessPublicChatRouters {
   staticRouter: Router;
@@ -284,7 +284,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
       console.log(`🛑 [PublicChat] Cancelling stream: ${streamId}`);
       const { killProviderInvocation } = await import(
-        '../services/provider/provider-invocation-service.js'
+        '../services/provider/provider-process-manager-service.js'
       );
       const killed = killProviderInvocation(streamId, 'SIGTERM');
       res.json({ success: killed });
@@ -302,7 +302,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
       console.log(`🛑 [PublicChat] Cancelling session: ${sessionId}`);
       const { killProcessBySessionId } = await import(
-        '../services/provider/provider-invocation-service.js'
+        '../services/provider/provider-process-manager-service.js'
       );
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');
       res.json({ success: killed });
@@ -352,7 +352,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           }
         }
 
-        const sessionsService = getSessionsService();
+        const sessionsService = getChatHistoryService();
         const conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
 
         if (!conversation) {

@@ -160,14 +160,14 @@ class MyService {
 }
 ```
 
-### Example: Instrumented SessionsService
+### Example: Instrumented ChatHistoryService
 
-See `packages/desktop-app/api/src/services/sessions-service.ts` for a complete example of service instrumentation.
+See `packages/desktop-app/api/src/services/chat/chat-history-service.ts` for a complete example of service instrumentation.
 
 ```typescript
 async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
   return this.performanceMetrics?.time(
-    'SessionsService.getRecentConversations',
+    'ChatHistoryService.getRecentConversations',
     async () => this._getRecentConversationsImpl(query),
     { agentId: query.agentId, limit: query.limit }
   ) ?? this._getRecentConversationsImpl(query);
@@ -179,7 +179,7 @@ async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHi
 The backend service automatically logs warnings for operations slower than 100ms:
 
 ```
-[Performance] Slow operation: SessionsService.getRecentConversations took 245.32ms
+[Performance] Slow operation: ChatHistoryService.getRecentConversations took 245.32ms
 ```
 
 ## Performance Metrics API
@@ -194,7 +194,7 @@ Returns all performance statistics for all instrumented methods.
 **Response:**
 ```json
 {
-  "SessionsService.getRecentConversations": {
+  "ChatHistoryService.getRecentConversations": {
     "count": 45,
     "totalDuration": 3456.78,
     "avgDuration": 76.82,
@@ -235,7 +235,7 @@ Returns operations exceeding the threshold (default: 100ms).
 ```json
 [
   {
-    "name": "SessionsService.getRecentConversations",
+    "name": "ChatHistoryService.getRecentConversations",
     "metric": {
       "duration": 245.32,
       "timestamp": 1699564823000,
@@ -446,4 +446,4 @@ The `performance.memory` API is only available in Chromium-based browsers with s
 - Backend Router: `packages/desktop-app/api/src/routers/performance-metrics-router.ts`
 - Frontend Monitoring: `packages/desktop-app/src/utils/performanceMonitor.ts`
 - Dashboard Component: `packages/desktop-app/src/components/PerformanceDashboard.tsx`
-- Example Instrumentation: `packages/desktop-app/api/src/services/sessions-service.ts`
+- Example Instrumentation: `packages/desktop-app/api/src/services/chat/chat-history-service.ts`

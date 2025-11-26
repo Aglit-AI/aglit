@@ -8,7 +8,7 @@ export interface TerminalStreamContext {
 }
 
 export const resolveTerminalStreamContext = (
-  sessionId: string,
+  _sessionId: string,
   payloadData: any
 ): TerminalStreamContext | null => {
   if (!payloadData) {

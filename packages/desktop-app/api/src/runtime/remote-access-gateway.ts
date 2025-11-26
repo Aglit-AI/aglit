@@ -2,15 +2,11 @@
 
 import http from 'http';
 
-const gatewayPort = parseInt(
-  process.env.REMOTE_TUNNEL_PUBLIC_PORT || process.env.REMOTE_ACCESS_PORT || '49118',
-  10
-);
+const gatewayPort = parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
 
-const desktopOrigin = process.env.REMOTE_ACCESS_DESKTOP_ORIGIN;
-const desktopPort = process.env.REMOTE_ACCESS_DESKTOP_PORT || process.env.SERVER_PORT || '49117';
-const fallbackOrigin = `http://localhost:${desktopPort}`;
-const targetOrigin = desktopOrigin || fallbackOrigin;
+const targetHost = process.env.REMOTE_TUNNEL_TARGET_HOST || 'localhost';
+const targetPort = process.env.REMOTE_ACCESS_TARGET_PORT || '51118';
+const targetOrigin = `http://${targetHost}:${targetPort}`;
 const targetUrl = new URL(targetOrigin);
 
 const hopByHopHeaders = new Set([

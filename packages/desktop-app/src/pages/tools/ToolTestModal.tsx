@@ -1,14 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
+import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
 import { Code, Eye, Earth as Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
 
 import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
+import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
+import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
 import { TabContent } from '../../components/layouts/TabContent';
-import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
-import { ROOT_AGENT_ID } from '../../components/session-viewer/session-dialog/types';
 import api from '../../hooks/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
@@ -532,7 +532,7 @@ ${JSON.stringify(tool, null, 2)}`;
 
   return (
     <div className="flex h-full min-h-0 w-full flex-1">
-      <SessionDialog
+      <ChatDialog
         key={toolIdentifier}
         isOpen={true}
         onClose={onClose}

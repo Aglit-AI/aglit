@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { SendFollowUpChatTool } from './send-follow-up-chat-tool';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
-import { SessionOrchestratorService } from '../../../../session/session-orchestrator-service';
+import { ChatOrchestratorService } from '../../../../chat/chat-orchestrator-service';
 import * as path from 'path';
 
 /**
@@ -12,7 +12,7 @@ describe('SendFollowUpChatTool', () => {
   let tool: SendFollowUpChatTool;
   let mockAgentService: jest.Mocked<AgentManagementService>;
   let mockSessionManager: jest.Mocked<SessionManager>;
-  let mockSessionOrchestrator: jest.Mocked<SessionOrchestratorService>;
+  let mockSessionOrchestrator: jest.Mocked<ChatOrchestratorService>;
 
   // Helper to create mock provider handle
   const createMockProviderHandle = (response = 'Mock provider response') => {

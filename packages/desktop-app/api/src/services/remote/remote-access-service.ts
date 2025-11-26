@@ -913,15 +913,8 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     // Initialize tunnel configuration
-    // Use REMOTE_ACCESS_PORT for tunnel (separate server for published agents)
-    const candidateGatewayPort =
-      typeof this.remoteTunnelService?.getGatewayPort === 'function'
-        ? this.remoteTunnelService.getGatewayPort()
-        : undefined;
-    const configuredGatewayPort =
-      typeof candidateGatewayPort === 'number' && Number.isFinite(candidateGatewayPort)
-        ? candidateGatewayPort
-        : parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+    // Use gateway port for tunnel (separate server for published agents)
+    const configuredGatewayPort = this.getGatewayPort();
 
     this.tunnelConfig = {
       localPort: configuredGatewayPort,
@@ -1001,6 +994,17 @@ export class RemoteAccessService extends EventEmitter {
 
   private tunnelProviderLabel(): string {
     return this.tunnelProvider?.displayName ?? 'Tunnel';
+  }
+
+  private getGatewayPort(): number {
+    const candidate =
+      typeof this.remoteTunnelService?.getGatewayPort === 'function'
+        ? this.remoteTunnelService.getGatewayPort()
+        : null;
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+      return candidate;
+    }
+    return parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
   }
 
   private extractTunnelUrlFromOutput(output: string, provider: TunnelProvider): string | null {
@@ -3163,7 +3167,7 @@ export class RemoteAccessService extends EventEmitter {
         timestamp,
         agentId, // Include agentId for subdomain hash calculation on worker side
         mcpServerInfo: {
-          localPort: parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10),
+          localPort: this.getGatewayPort(),
           tunnelUrl: tunnelUrl,
           tunnelStartedAt: new Date().toISOString(),
           tunnelStatus: 'active' as const,
@@ -4708,7 +4712,10 @@ export class RemoteAccessService extends EventEmitter {
       }
     }
 
-    verboseLog(`🔍 [Reachability] Checking tunnel health: ${healthUrl.toString()}`);
+    const hostOnlyUrl = new URL(normalizedUrl);
+    verboseLog(
+      `🔍 [Reachability] Checking tunnel health: ${healthUrl.toString()} and host ${hostOnlyUrl.origin}`
+    );
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 5000);
@@ -4722,8 +4729,30 @@ export class RemoteAccessService extends EventEmitter {
 
       if (!response.ok) {
         verboseLog(
-          `ℹ️ [Reachability] Health check returned ${response.status} for tunnel ${tunnelUrl}; assuming tunnel is reachable`
+          `❌ [Reachability] Health check returned ${response.status} for tunnel ${tunnelUrl}; treating as unreachable`
         );
+        return false;
+      }
+
+      // Extra guard: hit the host root to catch CF 1033/530 quickly
+      try {
+        const hostResponse = await fetch(hostOnlyUrl.toString(), {
+          method: 'HEAD',
+          signal: controller.signal,
+        });
+        if (!hostResponse.ok) {
+          verboseLog(
+            `❌ [Reachability] Host check returned ${hostResponse.status} for tunnel ${tunnelUrl}; treating as unreachable`
+          );
+          return false;
+        }
+      } catch (hostError: any) {
+        verboseLog(
+          `❌ [Reachability] Host check failed for ${tunnelUrl}: ${
+            hostError instanceof Error ? hostError.message : String(hostError)
+          }`
+        );
+        return false;
       }
 
       // Update lastHeartbeat on successful health check for future optimizations
@@ -4876,10 +4905,7 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Remote access worker mode disabled on this instance');
     }
 
-    const desiredPort = parseInt(
-      process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
-      10
-    );
+    const desiredPort = this.getGatewayPort();
     const currentEntry = this.userRemoteAccessTunnel;
 
     if (currentEntry?.process?.pid && currentEntry.info?.url) {
@@ -5195,10 +5221,7 @@ export class RemoteAccessService extends EventEmitter {
       let tunnelEntry = this.userRemoteAccessTunnel;
       let tunnelUrl = tunnelEntry?.info.url;
       let needsNewTunnel = false;
-      const desiredPort = parseInt(
-        process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
-        10
-      );
+      const desiredPort = this.getGatewayPort();
 
       if (!tunnelEntry) {
         const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
@@ -5632,10 +5655,7 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Remote access worker mode disabled on this instance');
     }
 
-    const remoteAccessPort = parseInt(
-      process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
-      10
-    );
+    const remoteAccessPort = this.getGatewayPort();
 
     this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
 
@@ -5720,6 +5740,7 @@ export class RemoteAccessService extends EventEmitter {
   private async registerUserRemoteAccessWithAPI(userId: string, tunnelUrl: string): Promise<void> {
     try {
       const managementServiceUrl = this.managementServiceUrl;
+      // Prefer REST-style path handled by public API worker
       const registrationUrl = `${managementServiceUrl}/users/me/remote-access`;
 
       // Ensure tunnel URL has https:// protocol

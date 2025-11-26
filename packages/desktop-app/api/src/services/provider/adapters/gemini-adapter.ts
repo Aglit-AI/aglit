@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { URL } from 'url';
 
-import type { ProviderIdentifier } from '../provider-invocation-service';
+import type { ProviderIdentifier } from '../provider-process-manager-service';
 import type {
   AdapterInvocationContext,
   CommandSpec,
@@ -15,6 +15,7 @@ import type {
   ProcessExitResult,
   ProviderAdapter,
   SanitizedArgs,
+  StderrChunkPayload,
   StdoutChunkPayload,
   StreamEventContext,
   StreamEventResult,
@@ -38,6 +39,11 @@ type SessionOverlayState = {
 };
 
 const RESERVED_CONFIG_ENTRIES = new Set(['settings.json', '.gemini.json']);
+
+type GeminiInvocationRuntime = {
+  stdoutBuffer: string;
+  stderrBuffer: string;
+};
 
 export class GeminiAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'gemini';
@@ -66,6 +72,24 @@ export class GeminiAdapter implements ProviderAdapter {
       this.streamSessions.set(sessionId, state);
     }
     return state;
+  }
+
+  private getRuntime(context: AdapterInvocationContext): GeminiInvocationRuntime {
+    const key = 'geminiRuntime';
+    let runtime = context.runtimeState[key] as GeminiInvocationRuntime | undefined;
+    if (!runtime) {
+      runtime = { stdoutBuffer: '', stderrBuffer: '' };
+      context.runtimeState[key] = runtime;
+    }
+    return runtime;
+  }
+
+  private appendToBuffer(buffer: string, chunk: string, maxLength: number = 8000): string {
+    const combined = buffer + chunk;
+    if (combined.length <= maxLength) {
+      return combined;
+    }
+    return combined.slice(combined.length - maxLength);
   }
 
   private normalizeToolId(rawId?: unknown): string {
@@ -540,8 +564,6 @@ export class GeminiAdapter implements ProviderAdapter {
     // Remove older assistant messages and tool outputs to save space
 
     const recentMessageCount = 10; // Keep last 10 messages fully intact
-    const userMessages = messages.filter(m => m.role === 'user');
-    const recentMessages = messages.slice(-recentMessageCount);
 
     // Always include: all user messages + recent messages
     const priorityMessages = new Set<number>();
@@ -727,14 +749,6 @@ export class GeminiAdapter implements ProviderAdapter {
 
     const cliArgs = [...sanitizedProviderArgs];
 
-    const ensureFlag = (flagNames: string[], value: string) => {
-      const has = cliArgs.some(arg =>
-        flagNames.some(flag => arg === flag || arg.startsWith(`${flag}=`))
-      );
-      if (!has) {
-        cliArgs.push(`${flagNames[0]}=${value}`);
-      }
-    };
 
     // Note: --allowed-tools is NOT a valid Gemini CLI flag, so we don't add it
     // Gemini CLI uses MCP servers for tool access, not allowed-tools flag
@@ -1229,7 +1243,7 @@ export class GeminiAdapter implements ProviderAdapter {
       return null;
     }
 
-    const { sessionId, safeWrite, logAssistantMessage, appendAssistantOutput } = context;
+    const { sessionId, appendAssistantOutput } = context;
 
     if (event.type === 'message_start') {
       const state = this.ensureStreamState(sessionId);
@@ -1252,7 +1266,6 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     if (event.type === 'error' && event.error) {
-      const state = this.ensureStreamState(sessionId);
       const message = typeof event.error === 'string' ? event.error : JSON.stringify(event.error);
 
       // Check if this is a "Prompt is too long" error
@@ -1378,8 +1391,14 @@ export class GeminiAdapter implements ProviderAdapter {
     this.streamSessions.delete(context.sessionId);
   }
 
-  handleStdoutChunk(_payload: StdoutChunkPayload, _context: AdapterInvocationContext): void {
-    // Gemini currently doesn't emit additional stdout information outside of JSON events.
+  handleStdoutChunk(payload: StdoutChunkPayload, context: AdapterInvocationContext): void {
+    const runtime = this.getRuntime(context);
+    runtime.stdoutBuffer = this.appendToBuffer(runtime.stdoutBuffer, payload.raw);
+  }
+
+  handleStderrChunk(payload: StderrChunkPayload, context: AdapterInvocationContext): void {
+    const runtime = this.getRuntime(context);
+    runtime.stderrBuffer = this.appendToBuffer(runtime.stderrBuffer, payload.raw);
   }
 
   handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
@@ -1450,6 +1469,60 @@ export class GeminiAdapter implements ProviderAdapter {
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     this.finalizeStreamState(context.sessionId, context, { clear: true });
+    const runtime = this.getRuntime(context);
+    const assistantOutput = context.getAssistantOutput()?.trim();
+    let assistantResponse: string | undefined;
+
+    if (!assistantOutput) {
+      const stderr = runtime.stderrBuffer.trim();
+      const stdout = runtime.stdoutBuffer.trim();
+      const combined = [stderr, stdout].filter(Boolean).join('\n').trim();
+      const limitHint = this.extractLimitHint(combined);
+      const detail = combined ? this.truncateForDisplay(combined) : null;
+
+      if (limitHint) {
+        assistantResponse =
+          `⚠️ Gemini could not return a response and may have hit usage limits. ` +
+          `Try switching to a different Gemini model or another provider.` +
+          (detail ? `\n\nDetails from Gemini:\n${detail}` : '');
+      } else if (combined) {
+        assistantResponse =
+          `⚠️ Gemini exited without returning a response. ` +
+          `You may need to switch models or retry in a moment.` +
+          `\n\nDetails from Gemini:\n${this.truncateForDisplay(combined)}`;
+      } else {
+        assistantResponse =
+          '⚠️ Gemini exited without returning a response. It may have reached usage limits. ' +
+          'Try switching models or retrying in a moment.';
+      }
+    }
+
     this.syncMirroredEntries(context.sessionId);
+    if (assistantResponse) {
+      return { assistantResponse };
+    }
+  }
+
+  private extractLimitHint(text: string | null): string | null {
+    if (!text) {
+      return null;
+    }
+    const lower = text.toLowerCase();
+    const indicators = [
+      'quota exceeded',
+      'rate limit',
+      'too many requests',
+      'exceeded your current quota',
+      'resource has been exhausted',
+      'billing has not been enabled',
+    ];
+    return indicators.some(indicator => lower.includes(indicator)) ? text : null;
+  }
+
+  private truncateForDisplay(value: string, maxLength: number = 800): string {
+    if (value.length <= maxLength) {
+      return value;
+    }
+    return `…${value.slice(value.length - maxLength)}`;
   }
 }

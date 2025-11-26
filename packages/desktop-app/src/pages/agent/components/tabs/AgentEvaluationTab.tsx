@@ -3,26 +3,25 @@ import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAge
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
-  AgentExamplePhrase,
-  SessionConversation,
-  Provider as SessionProvider,
+    SessionConversation,
+    Provider as SessionProvider
 } from '@aglit-ai/types';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
+    CartesianGrid,
+    Line,
+    LineChart,
+    ResponsiveContainer,
+    Tooltip,
+    XAxis,
+    YAxis,
 } from 'recharts';
 
+import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
-import { SessionDialog } from '../../../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
@@ -1313,7 +1312,7 @@ export function AgentEvaluation({
       </Dialog>
 
       {viewerOpen && selectedSession ? (
-        <SessionDialog
+        <ChatDialog
           isOpen={viewerOpen}
           onClose={() => {
             setViewerOpen(false);
@@ -1333,7 +1332,7 @@ export function AgentEvaluation({
         />
       ) : null}
       {retryAgentId && (
-        <SessionDialog
+        <ChatDialog
           key={retryDialogKey}
           isOpen={retryDialogOpen}
           onClose={() => {
@@ -1354,7 +1353,7 @@ export function AgentEvaluation({
         />
       )}
       {runEvaluationsDialog?.isOpen ? (
-        <SessionDialog
+        <ChatDialog
           key="run-evaluations-dialog"
           isOpen={runEvaluationsDialog.isOpen}
           onClose={() => setRunEvaluationsDialog(null)}

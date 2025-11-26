@@ -1,35 +1,34 @@
 import {
-  type DependencySetupStatus,
-  type ProviderSetupStatus,
-  type SetupStepKey,
-  determineInitialSetupStep,
-  fetchDependencySetupStatus,
-  fetchProviderSetupStatus,
+    type DependencySetupStatus,
+    type ProviderSetupStatus,
+    type SetupStepKey,
+    determineInitialSetupStep,
+    fetchDependencySetupStatus,
+    fetchProviderSetupStatus,
 } from '@/utils/setupChecks';
 
 import React from 'react';
 
-import { normalizeProviderInput, normalizeSessionProvider } from '@aglit-ai/types';
-import { Provider, SessionConversation, User as UserType } from '@aglit-ai/types';
+import { Provider, SessionConversation, User as UserType, normalizeProviderInput, normalizeSessionProvider } from '@aglit-ai/types';
 import {
-  Bot,
-  CheckCircle,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Container as ContainerIcon,
-  Cpu,
-  Crown,
-  Download,
-  Earth,
-  Home,
-  Puzzle,
-  Settings,
-  Shield,
-  Smartphone,
-  Terminal,
-  User,
-  Wrench,
+    Bot,
+    CheckCircle,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Container as ContainerIcon,
+    Cpu,
+    Crown,
+    Download,
+    Earth,
+    Home,
+    Puzzle,
+    Settings,
+    Shield,
+    Smartphone,
+    Terminal,
+    User,
+    Wrench,
 } from 'lucide-react';
 
 import api from '../hooks/api';
@@ -45,7 +44,7 @@ import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
-import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
+import { ChatDialog } from './chat/dialog/ChatDialog';
 import { SettingsCard, settingsCardButtonClass } from './settings/SettingsCard';
 import { DependencySetupCard, ProviderSetupCard } from './settings/SetupStatusCard';
 
@@ -107,7 +106,7 @@ export function Sidebar({
   const [isLoadingSetupStatus, setIsLoadingSetupStatus] = React.useState(false);
   const providerSetupStatusRef = React.useRef<ProviderSetupStatus | null>(null);
   const dependencySetupStatusRef = React.useRef<DependencySetupStatus | null>(null);
-  const [sessionDialogState, setSessionDialogState] = React.useState<{
+  const [chatDialogState, setChatDialogState] = React.useState<{
     isOpen: boolean;
     session: SessionConversation | null;
     agentId: string | null;
@@ -122,7 +121,7 @@ export function Sidebar({
   });
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
-  const openSessionDialog = React.useCallback(
+  const openChatDialog = React.useCallback(
     (
       conversation: SessionConversation | null,
       provider: Provider,
@@ -134,7 +133,7 @@ export function Sidebar({
         return;
       }
 
-      setSessionDialogState({
+      setChatDialogState({
         isOpen: true,
         session: conversation,
         agentId: resolvedAgentId,
@@ -142,7 +141,7 @@ export function Sidebar({
         model,
       });
     },
-    [setSessionDialogState]
+    [setChatDialogState]
   );
   const profilePicture =
     user && typeof (user as any).profilePicture === 'string'
@@ -156,14 +155,14 @@ export function Sidebar({
       return;
     }
 
-    openSessionDialog(
+    openChatDialog(
       pendingNavigation.session,
       pendingNavigation.provider,
       savedModel,
       pendingNavigation.agentId
     );
     consumeNavigation();
-  }, [pendingNavigation, consumeNavigation, openSessionDialog]);
+  }, [pendingNavigation, consumeNavigation, openChatDialog]);
 
   const handleCheckForUpdates = async () => {
     setIsCheckingUpdates(true);
@@ -858,7 +857,7 @@ export function Sidebar({
                   });
 
                   if (isActive && isSynthetic) {
-                    openSessionDialog(
+                    openChatDialog(
                       buildSyntheticConversation(),
                       fallbackProvider,
                       savedModel,
@@ -880,7 +879,7 @@ export function Sidebar({
                       const normalizedProvider = normalizeSessionProvider(
                         result.conversation.metadata?.provider
                       );
-                      openSessionDialog(
+                      openChatDialog(
                         result.conversation,
                         normalizedProvider,
                         savedModel,
@@ -892,7 +891,7 @@ export function Sidebar({
                     console.warn(
                       '⚠️ Failed to load conversation from history, falling back to synthetic session.'
                     );
-                    openSessionDialog(
+                    openChatDialog(
                       buildSyntheticConversation(),
                       fallbackProvider,
                       savedModel,
@@ -901,7 +900,7 @@ export function Sidebar({
                   } catch (error) {
                     console.error('Failed to load conversation:', error);
                     if (isActive) {
-                      openSessionDialog(
+                      openChatDialog(
                         buildSyntheticConversation(),
                         fallbackProvider,
                         savedModel,
@@ -1338,11 +1337,11 @@ export function Sidebar({
       </Dialog>
 
       {/* Session Viewer Dialog */}
-      {sessionDialogState.agentId && (
-        <SessionDialog
-          isOpen={sessionDialogState.isOpen}
+      {chatDialogState.agentId && (
+        <ChatDialog
+          isOpen={chatDialogState.isOpen}
           onClose={() =>
-            setSessionDialogState({
+            setChatDialogState({
               isOpen: false,
               session: null,
               agentId: null,
@@ -1350,10 +1349,10 @@ export function Sidebar({
               model: null,
             })
           }
-          agentId={sessionDialogState.agentId}
-          provider={sessionDialogState.provider}
-          defaultModel={sessionDialogState.model}
-          initialSession={sessionDialogState.session}
+          agentId={chatDialogState.agentId}
+          provider={chatDialogState.provider}
+          defaultModel={chatDialogState.model}
+          initialSession={chatDialogState.session}
         />
       )}
     </>

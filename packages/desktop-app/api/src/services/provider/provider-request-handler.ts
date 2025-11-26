@@ -7,10 +7,10 @@ import type { AgentConfig, Provider } from '@aglit-ai/types';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
-import { ChatContextBuilder } from '../session/chat-context-builder';
+import { ChatContextBuilder } from '../chat/chat-context-builder';
 import type { AdapterInvocationContext } from './adapters/base-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
-import { stripAnsi } from './utils/ansi-service';
+import { stripAnsi } from './support/ansi-service';
 
 import { PathManager } from '../../utils/path-manager';
 import { buildSystemPromptWithAssets } from '../agent/agent-asset-service';
@@ -22,18 +22,18 @@ import type { DesktopCapturerService } from '../core/desktop-capturer-service';
 import type { DesktopService } from '../core/desktop-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal-service';
-import type { SessionOrchestratorService } from '../session/session-orchestrator-service';
+import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
   getActiveProviderInvocations,
   ProviderInvocationHandle,
   registerProviderInvocation,
   unregisterProviderInvocation,
-} from '../session/session-orchestrator-service';
-import type { SessionQueueService } from '../session/session-queue-service';
-import { appendSessionContext, readSessionConfig } from '../sessions-service';
+  emitEventToSession,
+} from '../chat/chat-orchestrator-service';
+import type { ChatQueueService } from '../chat/chat-queue-service';
+import { appendSessionContext, readSessionConfig } from '../chat/chat-history-service';
 import { SystemSettingsService } from '../system-settings-service';
-import { emitEventToSession } from './provider-invocation-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -55,9 +55,9 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   return undefined; // Unknown provider
 };
 
-export interface ExecuteInvocationHandlerDependencies {
+export interface ProviderRequestHandlerDependencies {
   agentManagementService: AgentManagementService;
-  sessionOrchestratorService: SessionOrchestratorService;
+  sessionOrchestratorService: ChatOrchestratorService;
   storageManager: FileStorageManager;
   toolApprovalService: ToolApprovalService;
   toolsProviderService: any;
@@ -68,11 +68,11 @@ export interface ExecuteInvocationHandlerDependencies {
   apiKeyService: ApiKeyService;
   liveStreamStateService: StreamStateRepository;
   liveStreamEventStore: LiveStreamEventStore;
-  sessionQueueService: SessionQueueService;
+  sessionQueueService: ChatQueueService;
   systemSettingsService?: SystemSettingsService;
 }
 
-export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDependencies) => {
+export const createProviderRequestHandler = (deps: ProviderRequestHandlerDependencies) => {
   const {
     agentManagementService,
     sessionOrchestratorService,
@@ -166,7 +166,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       ?.fetch;
 
     if (!fetchImpl) {
-      console.warn('⚠️ [SessionQueue] Fetch API unavailable; queued message cannot be processed');
+      console.warn('⚠️ [ChatQueue] Fetch API unavailable; queued message cannot be processed');
       await sessionQueueService.markPending(agentId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
@@ -234,7 +234,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
       await sessionQueueService.markCompleted(agentId, sessionId, claimed.id);
     } catch (error) {
-      console.error('❌ [SessionQueue] Failed to process queued message:', error);
+      console.error('❌ [ChatQueue] Failed to process queued message:', error);
       await sessionQueueService.markPending(agentId, sessionId, claimed.id);
     } finally {
       queueProcessingSessions.delete(queueKey);

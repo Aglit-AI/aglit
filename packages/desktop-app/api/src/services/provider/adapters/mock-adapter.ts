@@ -1,7 +1,7 @@
 import path from 'path';
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../../system-settings-service';
-import type { ProviderIdentifier } from '../provider-invocation-service';
+import type { ProviderIdentifier } from '../provider-process-manager-service';
 import type {
   AdapterInvocationContext,
   CommandSpec,
@@ -29,7 +29,7 @@ export class MockAdapter implements ProviderAdapter {
     };
   }
 
-  async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
+  async getCommandSpec(_nodeExecutable: string, _sanitized: SanitizedArgs): Promise<CommandSpec> {
     const systemSettingsService = container.resolve(SystemSettingsService);
     const settings = await systemSettingsService.getSettings();
     const sessionId = settings.mockSessionId;
@@ -46,23 +46,23 @@ export class MockAdapter implements ProviderAdapter {
     };
   }
 
-  buildConfig(params: ConfigParams): object {
+  buildConfig(_params: ConfigParams): object {
     return {};
   }
 
-  writeConfigToHost(params: HostConfigParams): void {
+  writeConfigToHost(_params: HostConfigParams): void {
     // No config needed for mock provider
   }
 
-  buildEnvironment(context: EnvironmentContext): Record<string, string> {
+  buildEnvironment(_context: EnvironmentContext): Record<string, string> {
     return {};
   }
 
   prepareSession(
-    agentId: string,
-    sessionId: string,
-    sessionPath: string,
-    workingDirectory: string
+    _agentId: string,
+    _sessionId: string,
+    _sessionPath: string,
+    _workingDirectory: string
   ): void {
     // No session prep needed
   }
@@ -71,7 +71,7 @@ export class MockAdapter implements ProviderAdapter {
     return `mcp-server-mock-${agentId}`;
   }
 
-  handleStreamEvent(event: any, context: StreamEventContext): StreamEventResult | null {
+  handleStreamEvent(_event: any, _context: StreamEventContext): StreamEventResult | null {
     // For now, just pass through. The mock-llm-responder.ts will emit events
     // in the format the frontend expects.
     return null;
@@ -82,7 +82,7 @@ export class MockAdapter implements ProviderAdapter {
     return sanitizedArgs;
   }
 
-  buildStdinContent(imageAttachment: {
+  buildStdinContent(_imageAttachment: {
     path: string;
     mimeType: string;
     prompt?: string;
@@ -90,7 +90,7 @@ export class MockAdapter implements ProviderAdapter {
     return null;
   }
 
-  handleInvocationStart(payload: InvocationStartPayload, context: AdapterInvocationContext): void {
+  handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
     context.verboseLog('[MockAdapter] Invocation started.');
   }
 

@@ -11,12 +11,11 @@ import {
 } from '../../config/container-prewarm-config';
 import { resolveSharedCliPaths } from './container-paths';
 import {
-  ContainerBackend,
   ContainerBackendManager,
   ContainerRuntime,
   ContainerSession,
 } from './container-service';
-import { SessionOrchestratorService } from '../session/session-orchestrator-service';
+import { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import { SessionManager } from './session-manager';
 type FsDirent = import('fs').Dirent;
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -51,7 +50,7 @@ export class WarmSessionManager {
   private initializeStarted = false;
   private initializeResolver: () => void = () => {};
   private readonly cleanupIntervalMs = 60_000;
-  private sessionOrchestratorService: SessionOrchestratorService | null = null;
+  private sessionOrchestratorService: ChatOrchestratorService | null = null;
   private readonly providerPrewarmTasks = new Map<string, Promise<void>>();
   private agentManagementService: AgentManagementService | null = null;
   private readonly agentVersionCache = new Map<string, string | number | null>();
@@ -702,7 +701,7 @@ export class WarmSessionManager {
     this.hydratedAgentKeys.add(agentKey);
   }
 
-  async releaseSession(agentId: string | undefined, sessionId: string): Promise<boolean> {
+  async releaseSession(_agentId: string | undefined, sessionId: string): Promise<boolean> {
     if (!this.enabled) {
       return false;
     }
@@ -951,19 +950,19 @@ export class WarmSessionManager {
     }
   }
 
-  private resolveSessionOrchestratorService(): SessionOrchestratorService {
+  private resolveChatOrchestratorService(): ChatOrchestratorService {
     if (!this.sessionOrchestratorService) {
       try {
-        if (container.isRegistered('SessionOrchestratorService')) {
-          this.sessionOrchestratorService = container.resolve<SessionOrchestratorService>(
-            'SessionOrchestratorService'
+        if (container.isRegistered('ChatOrchestratorService')) {
+          this.sessionOrchestratorService = container.resolve<ChatOrchestratorService>(
+            'ChatOrchestratorService'
           );
         } else {
-          this.sessionOrchestratorService = container.resolve(SessionOrchestratorService);
+          this.sessionOrchestratorService = container.resolve(ChatOrchestratorService);
         }
       } catch (error) {
         console.warn(
-          '⚠️ [WarmSessionManager] Failed to resolve SessionOrchestratorService:',
+          '⚠️ [WarmSessionManager] Failed to resolve ChatOrchestratorService:',
           error
         );
         throw error;
@@ -1003,7 +1002,7 @@ export class WarmSessionManager {
 
     const task = (async () => {
       try {
-        const sessionService = this.resolveSessionOrchestratorService();
+        const sessionService = this.resolveChatOrchestratorService();
         const hostWorkingDirectory =
           containerSession.hostWorkingDirectory ?? record.workingDirectory;
 
@@ -1045,7 +1044,7 @@ export class WarmSessionManager {
   }
 
   private async releaseProviderResources(sessionId: string): Promise<void> {
-    const sessionService = this.resolveSessionOrchestratorService();
+    const sessionService = this.resolveChatOrchestratorService();
     await sessionService.cleanupPrewarmedResources(sessionId);
   }
 

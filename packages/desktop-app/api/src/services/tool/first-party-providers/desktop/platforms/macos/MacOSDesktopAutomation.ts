@@ -392,7 +392,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       throw new Error('menuPath must contain at least one entry');
     }
 
-    const bundleId = request.bundleId ?? '';
+    const bundleId = request.bundleId;
     const processName = await this.resolveProcessName(bundleId, request.processName);
     const menuPath = request.menuPath.filter(Boolean).map(name => name.trim());
     const normalizedMenuBar = normalizeMenuBarTarget(request.menuBar, processName);
@@ -401,6 +401,17 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     if (!processName) {
       console.warn('⚠️  [MacOSAutomation] Missing process name for menu selection');
       return false;
+    }
+
+    if (bundleId) {
+      try {
+        await this.executeAppleScript(
+          `tell application id "${escapeAppleScriptString(bundleId)}" to activate`,
+          2000
+        );
+      } catch (error) {
+        console.warn('⚠️  [MacOSAutomation] Failed to activate app before menu selection:', error);
+      }
     }
 
     if (request.focusWindowId !== undefined && bundleId) {
@@ -413,7 +424,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
     try {
       const script = buildMenuSelectionAppleScript({
-        bundleId,
+        bundleId: bundleId ?? '',
         processName,
         menuPath,
         menuBar: normalizedMenuBar,
@@ -436,17 +447,26 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarm();
 
-    if (!request.bundleId) {
-      throw new Error('bundleId is required to inspect menu structure');
-    }
-
     const processName = await this.resolveProcessName(request.bundleId, request.processName);
     if (!processName) {
-      throw new Error(`Unable to resolve process name for ${request.bundleId}`);
+      throw new Error(
+        `Unable to resolve process name${request.bundleId ? ` for ${request.bundleId}` : ''}. Provide processName explicitly.`
+      );
+    }
+
+    if (request.bundleId) {
+      try {
+        await this.executeAppleScript(
+          `tell application id "${escapeAppleScriptString(request.bundleId)}" to activate`,
+          2000
+        );
+      } catch (error) {
+        console.warn('⚠️  [MacOSAutomation] Failed to activate app before menu inspection:', error);
+      }
     }
 
     const script = buildMenuStructureAppleScript({
-      bundleId: request.bundleId,
+      bundleId: request.bundleId ?? '',
       processName,
       menuBar: normalizeMenuBarTarget(request.menuBar, processName),
       includeHidden: request.includeHidden ?? false,
@@ -780,11 +800,15 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   private async resolveProcessName(
-    bundleId: string,
+    bundleId?: string | null,
     explicit?: string | null
   ): Promise<string | null> {
     if (explicit && explicit.trim().length > 0) {
       return explicit.trim();
+    }
+
+    if (!bundleId || bundleId.trim().length === 0) {
+      return explicit?.trim() ?? null;
     }
 
     const script = [
@@ -1137,11 +1161,13 @@ function buildMenuSelectionAppleScript(options: {
 }): string {
   const escapedProcess = escapeAppleScriptString(options.processName);
   const includeHidden = options.includeHidden ? 'true' : 'false';
+  const allowPartial = options.exactMatch ? 'false' : 'true';
   const menuPathEntries = escapeAppleScriptList(options.menuPath);
 
   return [
     `set targetProcess to "${escapedProcess}"`,
     `set includeHiddenMenus to ${includeHidden}`,
+    `set allowPartialMatch to ${allowPartial}`,
     `set targetMenuPath to {${menuPathEntries}}`,
     'tell application "System Events"',
     '  if not (exists application process targetProcess) then return false',
@@ -1179,7 +1205,7 @@ function buildMenuSelectionAppleScript(options: {
     '          if itemName is targetText then',
     '            set foundItem to itemRef',
     '            exit repeat',
-    '          else if includeHiddenMenus and (itemName contains targetText) then',
+    '          else if allowPartialMatch and (itemName contains targetText) then',
     '            set foundItem to itemRef',
     '            exit repeat',
     '          end if',
