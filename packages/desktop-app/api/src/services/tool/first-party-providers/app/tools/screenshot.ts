@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
@@ -69,7 +69,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
             'Window ID to capture. Use the App View tool to enumerate available windows.',
         },
       },
-      required: ['bundleId', 'windowId', 'reason'],
+      required: ['bundleId', 'windowId'],
     };
   }
 
@@ -77,9 +77,6 @@ export class AppScreenshotTool extends BaseDesktopTool {
     super.validateArgs(args);
     if (!args?.bundleId || typeof args.bundleId !== 'string') {
       throw new Error('bundleId is required and must be a string');
-    }
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
     }
     if (args.format && !['png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: png, jpg');
@@ -99,7 +96,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
       this.validateArgs(args);
 
       const bundleId: string = args.bundleId.trim();
-      const reason: string = args.reason?.trim() || 'Screenshot requested';
+      const reason: string = extractReasonFromArgs(args, 'Screenshot requested');
       const format: 'png' | 'jpg' = args.format || 'png';
       const filename: string | undefined = args.filename;
       const appName = await this.getAppNameFromBundleId(bundleId);

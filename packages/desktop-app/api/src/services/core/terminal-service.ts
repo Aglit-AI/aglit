@@ -3962,6 +3962,25 @@ This README is generated once per session and provides guidance for analyzing te
     return this.stripExitMarkers(session.ptyBacklog || '');
   }
 
+  /**
+   * Returns the latest in-memory backlog for persistence workflows.
+   * Skips private terminals so we don't leak their output to disk.
+   */
+  getLiveTerminalBacklogForPersistence(terminalId: string): string | null {
+    if (!terminalId) {
+      return null;
+    }
+    const normalizedId = this.normalizeTerminalId(terminalId);
+    const session =
+      this.sessions.get(normalizedId) ??
+      (normalizedId !== terminalId ? this.sessions.get(terminalId) : undefined);
+    if (!session || session.privacyMode === 'private') {
+      return null;
+    }
+    const backlog = this.stripExitMarkers(session.rawPtyBacklog ?? session.ptyBacklog ?? '');
+    return backlog && backlog.length > 0 ? backlog : null;
+  }
+
   hasLiveSession(terminalId: string): boolean {
     const session = this.sessions.get(terminalId);
     if (!session || !session.isActive) {

@@ -7,7 +7,7 @@ import {
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
 } from '../../../shared/text-input-processor';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
 /**
@@ -94,7 +94,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
             'Window ID to target (required). Use the App View tool to enumerate windows and choose the desired dialog or surface.',
         },
       },
-      required: ['bundleId', 'text', 'windowId', 'reason'],
+      required: ['bundleId', 'text', 'windowId'],
     };
   }
 
@@ -109,10 +109,6 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
     if (typeof args.text !== 'string') {
       throw new Error('text must be a string');
-    }
-
-    if (typeof args.reason !== 'string' || !args.reason.trim()) {
-      throw new Error('reason is required and must be a non-empty string');
     }
 
     this.validateTextInput(args.text);
@@ -145,7 +141,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
       const bundleId: string = args.bundleId;
       const text = args.text;
-      const reason = typeof args.reason === 'string' ? args.reason.trim() : '';
+      const reason = extractReasonFromArgs(args, '');
       const delay = args.delay || 0;
       const dismissAutocomplete = args.dismissAutocomplete ?? false;
       const originalWindowId = args.windowId;

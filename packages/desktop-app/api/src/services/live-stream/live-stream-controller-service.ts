@@ -404,10 +404,13 @@ export class LiveStreamControllerService {
     const reasonCandidates: Array<unknown> = [
       metaRecord.reason,
       metaRecord.toolReason,
+      metaRecord.x_aglit_ai_tool_reason,
       (metaRecord.metadata as Record<string, unknown> | undefined)?.toolReason,
       (metaRecord.metadata as Record<string, unknown> | undefined)?.reason,
+      (metaRecord.metadata as Record<string, unknown> | undefined)?.x_aglit_ai_tool_reason,
       metadataRecord && metadataRecord.toolReason,
       metadataRecord && metadataRecord.reason,
+      metadataRecord && metadataRecord.x_aglit_ai_tool_reason,
     ];
 
     for (const candidate of reasonCandidates) {
@@ -481,6 +484,40 @@ export class LiveStreamControllerService {
   }
 
   /**
+   * Resolve the canonical browser frame source path.
+   * We standardize on the on-disk browser folder name including the "browser-" prefix.
+   */
+  private resolveBrowserFrameSourcePath(
+    agentId: string,
+    sessionId: string,
+    streamId: string
+  ): string | null {
+    const browserIdFromStream = streamId.split(':').pop();
+    if (!browserIdFromStream) {
+      return null;
+    }
+
+    const browserIdWithPrefix = browserIdFromStream.startsWith('browser-')
+      ? browserIdFromStream
+      : `browser-${browserIdFromStream}`;
+
+    return this.storageManager.getFullFilePath(
+      [
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        'browsers',
+        browserIdWithPrefix,
+        'live-stream',
+        'browser',
+        streamId,
+      ],
+      { ensureDirectory: false }
+    );
+  }
+
+  /**
    * Persist visual stream frames (browser/desktop/app) immediately with throttling.
    * Copies the latest frame to the numbered frames directory.
    * Uses session-level lock to prevent race conditions on state.json writes.
@@ -547,37 +584,26 @@ export class LiveStreamControllerService {
       const sanitizedStreamId = StreamSnapshotService.sanitizeStreamId(streamId);
 
       // Find source frames directory based on stream type
-      const sourcePathParts =
+      const sourcePath =
         streamType === 'browser'
-          ? [
-              'agents',
-              agentId,
-              'sessions',
-              sessionId,
-              'browsers',
-              resourceId,
-              'live-stream',
-              streamType,
-              streamId,
-            ]
-          : [
-              'agents',
-              agentId,
-              'sessions',
-              sessionId,
-              streamType,
-              resourceId,
-              'live-stream',
-              streamType,
-              streamId,
-            ];
-
-      const sourcePath = this.storageManager.getFullFilePath(sourcePathParts, {
-        ensureDirectory: false,
-      });
+          ? this.resolveBrowserFrameSourcePath(agentId, sessionId, streamId)
+          : this.storageManager.getFullFilePath(
+              [
+                'agents',
+                agentId,
+                'sessions',
+                sessionId,
+                streamType,
+                resourceId,
+                'live-stream',
+                streamType,
+                streamId,
+              ],
+              { ensureDirectory: false }
+            );
 
       const missingKey = `${cacheKey}:missing-source`;
-      if (!fs.existsSync(sourcePath)) {
+      if (!sourcePath || !fs.existsSync(sourcePath)) {
         const lastMissing = this.missingSourceCooldowns.get(missingKey) ?? 0;
         if (now - lastMissing < LiveStreamControllerService.MISSING_SOURCE_COOLDOWN_MS) {
           return;
@@ -585,7 +611,7 @@ export class LiveStreamControllerService {
         this.missingSourceCooldowns.set(missingKey, now);
         this.logPersistenceWarning(
           missingKey,
-          `⚠️  [ContinuousPersistence] Source path does not exist: ${sourcePath}`
+          `⚠️  [ContinuousPersistence] Source path does not exist for ${streamType} stream: ${sourcePath ?? '[unspecified]'}`
         );
         return;
       }
@@ -808,15 +834,23 @@ export class LiveStreamControllerService {
       //   { rawTerminalId, streamId }
       // );
 
-      const backlog = await terminalService.getTerminalBacklogSnapshot(
-        rawTerminalId,
-        sessionId,
-        agentId
-      );
+      const terminalLookupId = rawTerminalId || terminalService.normalizeTerminalId(streamId);
+      let backlog =
+        terminalLookupId &&
+        terminalService.getLiveTerminalBacklogForPersistence(terminalLookupId);
+      if (!backlog || backlog.length === 0) {
+        backlog = await terminalService.getTerminalBacklogSnapshot(
+          terminalLookupId ?? streamId,
+          sessionId,
+          agentId
+        );
+      }
 
       if (!backlog || backlog.length === 0) {
         return;
       }
+
+      const truncatedBacklog = this.truncateTerminalBacklog(backlog);
 
       // Determine backlog file path
       const backlogFilename = `${streamId}.ansi`;
@@ -850,6 +884,7 @@ export class LiveStreamControllerService {
         const mergedMetadata: Record<string, unknown> = {
           ...existingMetadata,
           terminalBacklogPath: backlogPathUrl,
+          terminalSnapshot: truncatedBacklog,
         };
         if (
           rawTerminalId &&
@@ -859,15 +894,25 @@ export class LiveStreamControllerService {
           mergedMetadata.terminalSessionId = rawTerminalId;
         }
 
+        const resolvedLabel =
+          (existingMedia && 'label' in existingMedia && existingMedia.label) ||
+          streamToUpdate.title ||
+          'Terminal';
+
         const mergedMedia: LiveStreamMedia =
-          existingMedia !== undefined
+          existingMedia && existingMedia.kind === 'text'
             ? {
                 ...existingMedia,
+                text: truncatedBacklog,
+                label: resolvedLabel,
+                format: existingMedia.format ?? 'ansi',
                 metadata: mergedMetadata,
               }
             : {
                 kind: 'text',
-                text: '',
+                text: truncatedBacklog,
+                label: resolvedLabel,
+                format: 'ansi',
                 metadata: mergedMetadata,
               };
 
@@ -1805,33 +1850,10 @@ export class LiveStreamControllerService {
   ): Promise<{ frameCount: number; framePaths: string[]; localPaths: string[] } | null> {
     try {
       const sanitizedStreamId = StreamSnapshotService.sanitizeStreamId(streamId);
-      const browserId = streamId.split(':').pop();
-      if (!browserId) {
+      const sourcePath = this.resolveBrowserFrameSourcePath(agentId, sessionId, streamId);
+      if (!sourcePath) {
         console.warn(
-          `⚠️ [LiveStreamControllerService] Could not extract browserId from streamId: ${streamId}`
-        );
-        return null;
-      }
-
-      // Find source frames in browsers directory
-      const sourcePath = this.storageManager.getFullFilePath(
-        [
-          'agents',
-          agentId,
-          'sessions',
-          sessionId,
-          'browsers',
-          browserId,
-          'live-stream',
-          'browser',
-          streamId,
-        ],
-        { ensureDirectory: false }
-      );
-
-      if (!fs.existsSync(sourcePath)) {
-        verboseLog(
-          `ℹ️ [LiveStreamControllerService] No browser frames directory found at ${sourcePath}`
+          `⚠️ [LiveStreamControllerService] No browser frame source found for ${streamId}`
         );
         return null;
       }
@@ -2401,10 +2423,12 @@ export class LiveStreamControllerService {
       if (backlogAsset && backlogAsset.assetUri) {
         terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
       }
+      const truncatedSnapshot = this.truncateTerminalBacklog(normalizedBacklog);
+      terminalMetadata.terminalSnapshot = truncatedSnapshot;
 
       combinedMedia = {
         kind: 'text',
-        text: this.truncateTerminalBacklog(normalizedBacklog),
+        text: truncatedSnapshot,
         label: entry.title ?? 'Terminal',
         format:
           typeof existingMediaRecord?.format === 'string'

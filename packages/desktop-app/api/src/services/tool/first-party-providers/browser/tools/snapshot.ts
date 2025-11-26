@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
 
 /**
@@ -58,14 +58,12 @@ export class SnapshotTool extends BaseBrowserTool {
             'Optional description of what this snapshot captures (e.g., "Before login", "After form submission")',
         },
       },
-      required: ['reason'],
+      required: [],
     };
   }
 
-  validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
+  validateArgs(_args: any): void {
+    // No required args - reason is optional
   }
 
   protected async executeWithBrowser(
@@ -210,7 +208,7 @@ This snapshot contains:
         },
         _meta: {
           action: 'snapshot',
-          reason: args?.reason?.trim() || 'Browser snapshot requested',
+          reason: extractReasonFromArgs(args, 'Browser snapshot requested'),
           snapshot: snapshotSummary,
           sessionId,
           browserId,

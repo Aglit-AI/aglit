@@ -12,6 +12,19 @@ const normalizeReason = (reason: string): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+/**
+ * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
+ */
+export function extractReasonFromArgs(args: Record<string, unknown>): string {
+  const candidates = [args?.reason, args?.x_aglit_ai_tool_reason];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return '';
+}
+
 export function applyTerminalReasonMetadata(
   result: CallToolResult,
   reason: string,

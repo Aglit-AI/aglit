@@ -12,7 +12,11 @@ import * as fs from 'fs';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { promisify } from 'util';
 import type { TerminalEvent } from '../terminal-events';
-import { annotateTerminalToolResult, applyTerminalReasonMetadata } from './terminal-tool-utils';
+import {
+  annotateTerminalToolResult,
+  applyTerminalReasonMetadata,
+  extractReasonFromArgs,
+} from './terminal-tool-utils';
 
 const MAX_TERMINAL_OUTPUT_CHARS = 1024; // limit terminal snapshots to ~1KB to keep responses lightweight
 
@@ -95,16 +99,13 @@ export class ViewTerminalTool {
             'Optional terminal ID to inspect. Defaults to the most recently used terminal for this session context.',
         },
       },
-      required: ['reason'],
+      required: [],
     };
   }
 
   validateArgs(args: any): void {
     if (!args || typeof args !== 'object') {
-      throw new Error('Arguments must be an object and include a reason.');
-    }
-    if (typeof args.reason !== 'string' || !args.reason.trim()) {
-      throw new Error('reason is required and must be a non-empty string.');
+      throw new Error('Arguments must be an object.');
     }
     if (args?.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
       throw new Error('terminal_id must be a string when provided.');
@@ -125,7 +126,7 @@ export class ViewTerminalTool {
     let reason = '';
     try {
       this.validateArgs(args);
-      reason = (args.reason as string).trim();
+      reason = extractReasonFromArgs(args);
 
       if (args.listSessions) {
         return this.listActiveSessions(terminalService, reason);

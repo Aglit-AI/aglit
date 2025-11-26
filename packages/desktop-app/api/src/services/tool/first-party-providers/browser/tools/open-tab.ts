@@ -57,10 +57,6 @@ export class OpenTabTool extends BaseBrowserTool {
     };
   }
 
-  validateArgs(args: any): void {
-    // sessionId derived from MCP context
-  }
-
   protected async executeWithBrowser(
     args: any,
     context?: ToolExecutionContext

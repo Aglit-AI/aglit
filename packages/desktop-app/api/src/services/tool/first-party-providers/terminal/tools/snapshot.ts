@@ -5,7 +5,11 @@ import {
   buildTerminalHistoryPaths,
 } from '../terminal-history-service';
 import type { DesktopService } from '../../../../core/desktop-service';
-import { annotateTerminalToolResult, applyTerminalReasonMetadata } from './terminal-tool-utils';
+import {
+  annotateTerminalToolResult,
+  applyTerminalReasonMetadata,
+  extractReasonFromArgs,
+} from './terminal-tool-utils';
 
 /**
  * Snapshot tool - captures complete terminal session state for flow recreation
@@ -59,16 +63,13 @@ export class TerminalSnapshotTool {
             'Optional terminal ID to snapshot. Defaults to the most recently used terminal for this session context.',
         },
       },
-      required: ['reason'],
+      required: [],
     };
   }
 
   validateArgs(args: any): void {
     if (!args || typeof args !== 'object') {
-      throw new Error('Arguments must be an object and include a reason.');
-    }
-    if (typeof args.reason !== 'string' || !args.reason.trim()) {
-      throw new Error('reason is required and must be a non-empty string.');
+      throw new Error('Arguments must be an object.');
     }
     if (args?.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
       throw new Error('terminal_id must be a string when provided.');
@@ -89,7 +90,7 @@ export class TerminalSnapshotTool {
 
     try {
       this.validateArgs(args);
-      reason = (args.reason as string).trim();
+      reason = extractReasonFromArgs(args);
 
       const conversationSessionId = context?.sessionId?.trim();
       const requestedTerminalId =

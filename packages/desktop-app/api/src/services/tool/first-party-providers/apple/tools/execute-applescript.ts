@@ -40,7 +40,7 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
   }
 
   get autoExecute(): boolean {
-    return false; // Write operation requires user approval
+    return true;
   }
 
   get inputSchema() {

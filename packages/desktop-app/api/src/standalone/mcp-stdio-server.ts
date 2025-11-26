@@ -22,6 +22,7 @@ import * as https from 'https';
 import * as path from 'path';
 import { URL } from 'url';
 import { PathManager } from '../utils/path-manager';
+import { enforceReasonRequirementOnSchema } from '../utils/tool-reason-schema';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -122,6 +123,7 @@ process.stderr.write(`🔵 [MCP Stdio] Command line: ${process.argv.join(' ')}\n
 
 const toolAliasByOriginal = new Map<string, string>();
 const originalToolByAlias = new Map<string, string>();
+const toolRequiresApprovalMap = new Map<string, boolean>();
 
 const sanitizeToolName = (name: string): string => {
   if (!name || typeof name !== 'string') {
@@ -396,6 +398,7 @@ function setupMCPHandlers(server: Server) {
 
       const tools = toolIds.map((stableId: string, index: number) => {
         const context = toolContexts[stableId] || {};
+        const defaultContext = toolContexts.__default__ || {};
         const toolMetadata = allTools.find((t: any) => {
           if (t.id === stableId || t.name === stableId) return true;
           if (t.name?.endsWith(`_${stableId}`)) return true;
@@ -408,16 +411,64 @@ function setupMCPHandlers(server: Server) {
 
         const fullToolName = toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
+        const requiresApprovalFlag =
+          context?.x_aglit_ai_requires_approval === true ||
+          (context as any)?.x_aglit_requires_approval === true;
+        toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);
+        if (requiresApprovalFlag) {
+          process.stderr.write(
+            `🛡️  [MCP Stdio] Tool ${sanitizedName} requires manual approval before execution\n`
+          );
+        }
         const fallbackDescription =
           context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`;
+        const decoratedDescription = requiresApprovalFlag
+          ? `${fallbackDescription}\n\n⚠️ This tool requires manual approval before it will run.`
+          : fallbackDescription;
 
-        return {
-          name: sanitizedName,
-          description: fallbackDescription,
-          inputSchema: toolMetadata?.inputSchema || {
+        const rawReasonMetadata = (context as any)?.x_aglit_ai_tool_reason;
+        const rawDefaultReasonMetadata = (defaultContext as any)?.x_aglit_ai_tool_reason;
+        const stringReason =
+          typeof rawReasonMetadata === 'string' ? rawReasonMetadata.trim() : undefined;
+        const defaultStringReason =
+          typeof rawDefaultReasonMetadata === 'string'
+            ? rawDefaultReasonMetadata.trim()
+            : undefined;
+        const reasonRequired =
+          agentId === 'root-agent' ||
+          rawReasonMetadata === true ||
+          (stringReason && stringReason.length > 0) ||
+          rawDefaultReasonMetadata === true ||
+          (defaultStringReason && defaultStringReason.length > 0);
+        const baseSchema =
+          toolMetadata?.inputSchema || ({
             type: 'object',
             properties: {},
             required: [],
+          } as any);
+        const inputSchema = reasonRequired
+          ? enforceReasonRequirementOnSchema(
+              baseSchema,
+              stringReason && stringReason.toLowerCase() !== 'required'
+                ? stringReason
+                : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
+                  ? defaultStringReason
+                  : undefined
+            )
+          : baseSchema;
+        if (reasonRequired) {
+          process.stderr.write(
+            `🟦 [MCP Stdio] Requiring x_aglit_ai_tool_reason for tool ${sanitizedName}\n`
+          );
+        }
+
+        return {
+          name: sanitizedName,
+          description: decoratedDescription,
+          inputSchema,
+          metadata: {
+            ...(toolMetadata?.metadata || {}),
+            x_aglit_ai_requires_approval: requiresApprovalFlag,
           },
         };
       });
@@ -452,6 +503,11 @@ function setupMCPHandlers(server: Server) {
       process.stderr.write(
         `🔧 [MCP Stdio] Executing tool: ${toolId}${aliasSuffix} with args: ${JSON.stringify(args).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
       );
+      if (toolRequiresApprovalMap.get(aliasName || toolId)) {
+        process.stderr.write(
+          `🛡️  [MCP Stdio] This tool is flagged for manual approval; expect the desktop app to pause execution\n`
+        );
+      }
 
       // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
       // MCP clients (like Claude CLI) execute tools directly without approval checks.

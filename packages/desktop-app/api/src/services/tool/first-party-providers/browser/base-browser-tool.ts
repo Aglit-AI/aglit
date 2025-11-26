@@ -11,6 +11,22 @@ import { BaseTool } from '../base-tool';
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
 
+/**
+ * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
+ */
+export function extractReasonFromArgs(
+  args: Record<string, unknown>,
+  defaultReason = ''
+): string {
+  const candidates = [args?.reason, args?.x_aglit_ai_tool_reason];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return defaultReason;
+}
+
 type BrowserResourceEntry = string;
 
 interface BrowserResourceSummary {
@@ -136,8 +152,18 @@ export abstract class BaseBrowserTool extends BaseTool {
     title?: string;
     metadataPreview?: string;
     detailLines?: string[];
+    reasonText?: string | null;
   }): { message: string; resources: BrowserResourceSummary } {
-    const { actionLabel, browserId, metadata, url, title, metadataPreview, detailLines } = params;
+    const {
+      actionLabel,
+      browserId,
+      metadata,
+      url,
+      title,
+      metadataPreview,
+      detailLines,
+      reasonText,
+    } = params;
     const resources = this.collectResourceSummary(metadata);
 
     const lines: string[] = [
@@ -146,6 +172,10 @@ export abstract class BaseBrowserTool extends BaseTool {
       `• Title: ${title ?? metadata?.title ?? 'Untitled'}`,
       `• Browser: ${browserId}`,
     ];
+
+    if (reasonText && reasonText.trim().length > 0) {
+      lines.push(`• Reason: ${reasonText.trim()}`);
+    }
 
     if (Array.isArray(detailLines) && detailLines.length > 0) {
       for (const detail of detailLines) {
@@ -546,12 +576,18 @@ export abstract class BaseBrowserTool extends BaseTool {
           : undefined) ??
         'default';
 
+      // Inject x_aglit_ai_tool_reason into _meta.reason if not already set
+      const baseMeta = (result._meta as Record<string, unknown> | undefined) ?? {};
+      const injectedReason =
+        baseMeta.reason ?? args?.x_aglit_ai_tool_reason ?? args?.reason ?? undefined;
+
       const annotatedResult: CallToolResult = {
         ...result,
         _meta: {
-          ...(result._meta as Record<string, unknown> | undefined),
+          ...baseMeta,
           action: actionType,
           browserId,
+          ...(injectedReason ? { reason: injectedReason } : {}),
         },
       };
 

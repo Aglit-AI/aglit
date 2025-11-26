@@ -43,11 +43,6 @@ export class ScrollTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation of why you are scrolling (e.g., "view more content", "scroll to bottom", "find element").',
-        },
         browserId: {
           type: 'string',
           description:
@@ -65,14 +60,8 @@ export class ScrollTool extends BaseBrowserTool {
           default: 0,
         },
       },
-      required: ['reason'],
+      required: [],
     };
-  }
-
-  validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
   }
 
   protected async executeWithBrowser(
@@ -140,7 +129,6 @@ export class ScrollTool extends BaseBrowserTool {
         agentId,
         browserId,
         action: 'scroll',
-        reason: args?.reason?.trim() || 'Browser scroll requested',
         deltaX,
         deltaY,
         source,

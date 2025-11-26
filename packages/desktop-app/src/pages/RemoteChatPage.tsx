@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { AgentConfig, Provider } from '@aglit-ai/types';
+import { AgentConfig, Provider, SessionConversation } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
@@ -8,6 +8,7 @@ import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
 import {
   clearRemoteSessionToken,
+  getPublicChatApiKey,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -372,6 +373,9 @@ export function RemoteChatPage() {
     string | string[] | null
   >(null);
   const sessionIdParamRef = useRef<string | null>(null);
+  const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
+    null
+  );
   const allowLocalBypass = useMemo(
     () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
     []
@@ -1138,6 +1142,79 @@ export function RemoteChatPage() {
   }, [sessionIdParam]);
 
   useEffect(() => {
+    if (!sessionIdParam || !agentId) {
+      setInitialSessionSnapshot(null);
+      return;
+    }
+    if (!allowLocalBypass && !isAuthenticated) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const fetchConversation = async () => {
+      try {
+        const encodedSessionId = encodeURIComponent(sessionIdParam);
+        const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
+        const url = `${remoteChatApiBasePath}/sessions/${encodedSessionId}/history${query}`;
+        const headers: Record<string, string> = {
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache',
+          'X-Requested-With': 'XMLHttpRequest',
+          ...getRemoteUserAuthHeaders(),
+        };
+
+        const sessionToken = getRemoteSessionToken();
+        if (sessionToken && !headers['X-Aglit-Remote-Session']) {
+          headers['X-Aglit-Remote-Session'] = sessionToken;
+        }
+
+        const apiKey = getPublicChatApiKey();
+        if (apiKey) {
+          headers['X-API-Key'] = apiKey;
+        }
+
+        const response = await fetch(url, {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+          signal: controller.signal,
+          headers,
+        });
+
+        if (!response.ok) {
+          setInitialSessionSnapshot(null);
+          return;
+        }
+
+        const payload = (await response.json().catch(() => null)) as
+          | { success?: boolean; conversation?: SessionConversation }
+          | null;
+        if (payload?.conversation) {
+          setInitialSessionSnapshot(payload.conversation);
+          return;
+        }
+        setInitialSessionSnapshot(null);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        console.warn('[RemoteChatPage] Failed to preload session conversation:', error);
+        setInitialSessionSnapshot(null);
+      }
+    };
+
+    void fetchConversation();
+
+    return () => controller.abort();
+  }, [
+    sessionIdParam,
+    agentId,
+    isAuthenticated,
+    allowLocalBypass,
+    remoteChatApiBasePath,
+  ]);
+
+  useEffect(() => {
     const bridge = (window as any).ReactNativeWebView;
     if (!bridge || !activeSessions) {
       return;
@@ -1276,7 +1353,7 @@ export function RemoteChatPage() {
   if (requiresTwoFactor) {
     const challenge = twoFactorChallenge;
     return (
-      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black px-4 py-8 text-blue-100">
+      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-blue-100">
         <div className="w-full max-w-md space-y-6 rounded-3xl border border-blue-500/30 bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
           <div className="flex items-center gap-3">
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-500/20 text-blue-200">
@@ -1437,7 +1514,7 @@ export function RemoteChatPage() {
             initialMessage=""
             autoLaunch={false}
             onAutoLaunchComplete={() => {}}
-            initialSession={null}
+            initialSession={initialSessionSnapshot}
             forkSessionId={forkSessionId}
             allowSessionActions={false}
             streamPreferencesOverride={streamPreferencesOverride ?? undefined}

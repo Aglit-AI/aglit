@@ -292,6 +292,43 @@ const shortenFileDisplayPath = (value: string): string => {
   return tail.length === 1 ? `…/${tail[0]}` : `…/${tail.join('/')}`;
 };
 
+const extractLatestAnnotationTimestampFromMetadata = (
+  metadata: Record<string, unknown> | null | undefined
+): number | null => {
+  if (!metadata) {
+    return null;
+  }
+
+  const isNumericTimestamp = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value);
+
+  const candidates: number[] = [];
+
+  const lastAction =
+    metadata && typeof metadata.lastAction === 'object' && metadata.lastAction !== null
+      ? (metadata.lastAction as Record<string, unknown>)
+      : null;
+  const lastActionTimestamp = lastAction?.timestamp;
+  if (isNumericTimestamp(lastActionTimestamp)) {
+    candidates.push(lastActionTimestamp);
+  }
+
+  if (Array.isArray(metadata.actionHistory)) {
+    for (const action of metadata.actionHistory as Array<Record<string, unknown>>) {
+      const candidate = action?.timestamp;
+      if (isNumericTimestamp(candidate)) {
+        candidates.push(candidate);
+      }
+    }
+  }
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  return Math.max(...candidates);
+};
+
 export const mapLiveStreamEntryToScreenCard = (
   entry: LiveStreamEntry
 ): SessionScreenCard | null => {
@@ -538,6 +575,23 @@ export const mapLiveStreamEntryToScreenCard = (
   }
 
   const screenStatus = statusToScreenStatus(entry.status);
+  const annotationTimestamp = extractLatestAnnotationTimestampFromMetadata(
+    effectiveMediaMetadataRecord
+  );
+  const activityTimestamp =
+    typeof entry.activityUpdatedAt === 'number' && Number.isFinite(entry.activityUpdatedAt)
+      ? entry.activityUpdatedAt
+      : null;
+  const updatedTimestamp =
+    typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
+      ? entry.updatedAt
+      : null;
+  const annotationCandidates = [annotationTimestamp, activityTimestamp].filter(
+    (value): value is number => typeof value === 'number'
+  );
+  const resolvedAnnotationTimestamp =
+    annotationCandidates.length > 0 ? Math.max(...annotationCandidates) : null;
+  const resolvedLastUpdatedAt = resolvedAnnotationTimestamp ?? updatedTimestamp ?? undefined;
 
   return {
     id: entry.streamId,
@@ -551,7 +605,7 @@ export const mapLiveStreamEntryToScreenCard = (
     ...(statusMessage ? { description: statusMessage } : {}),
     media: effectiveMedia,
     isLive: screenStatus === 'running',
-    lastUpdatedAt: entry.activityUpdatedAt ?? entry.updatedAt ?? undefined,
+    lastUpdatedAt: resolvedLastUpdatedAt,
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
     recordingPath: resolvedRecordingSrc,
     thumbnailPath: resolvedThumbnailSrc,

@@ -4,7 +4,7 @@ import { container } from 'tsyringe';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import type { ScreenVisionPayload } from '../../../../vision/screen-vision-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseDesktopTool } from '../base-desktop-tool';
+import { BaseDesktopTool, extractReasonFromArgs } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
 
 export class DesktopViewTool extends BaseDesktopTool {
@@ -52,14 +52,11 @@ export class DesktopViewTool extends BaseDesktopTool {
           default: 'webp',
         },
       },
-      required: ['reason'],
+      required: [],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
     if (args?.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
     }
@@ -75,7 +72,7 @@ export class DesktopViewTool extends BaseDesktopTool {
 
     const activeContext = context as ToolExecutionContext & { agentId: string; sessionId: string };
 
-    const reason: string = args?.reason?.trim() || 'Desktop screenshot requested';
+    const reason: string = extractReasonFromArgs(args, 'Desktop screenshot requested');
 
     const reusedFrames = await this.collectLiveStreamFrames(context);
     if (reusedFrames.length > 0) {

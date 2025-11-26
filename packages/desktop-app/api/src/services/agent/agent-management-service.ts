@@ -809,7 +809,9 @@ export class AgentManagementService {
         ...ephemeral,
         toolIdToAgentSpecificToolContext: ephemeral.toolIdToAgentSpecificToolContext || {},
       };
-      return this.hydrateRootAgentTools(agentWithContext);
+      return this.applyReasonRequirementToSystemPrompt(
+        await this.hydrateRootAgentTools(agentWithContext)
+      );
     }
 
     // Check for user-specific overrides (also covers default agents that were updated)
@@ -822,7 +824,9 @@ export class AgentManagementService {
         ...persistedAgent,
         toolIdToAgentSpecificToolContext: persistedAgent.toolIdToAgentSpecificToolContext || {},
       };
-      return this.hydrateRootAgentTools(agentWithContext);
+      return this.applyReasonRequirementToSystemPrompt(
+        await this.hydrateRootAgentTools(agentWithContext)
+      );
     }
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
@@ -835,7 +839,9 @@ export class AgentManagementService {
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
       };
-      return this.hydrateRootAgentTools(agent);
+      return this.applyReasonRequirementToSystemPrompt(
+        await this.hydrateRootAgentTools(agent)
+      );
     }
     return null;
   }
@@ -1646,7 +1652,7 @@ export class AgentManagementService {
       for (const [toolId, toolContext] of Object.entries(
         agentConfig.toolIdToAgentSpecificToolContext
       )) {
-        if (!agentConfig.toolIds.includes(toolId as any)) {
+        if (toolId !== '__default__' && !agentConfig.toolIds.includes(toolId as any)) {
           warnings.push(
             `toolIdToAgentSpecificToolContext contains tool '${toolId}' not in toolIds`
           );
@@ -1707,6 +1713,7 @@ export class AgentManagementService {
     let args: Record<string, any> = {};
     let requestSessionId: string | undefined;
     let sessionPath: string | undefined;
+    let normalizedToolReason: string | null = null;
 
     try {
       // Parse MCP-compliant request body
@@ -1721,6 +1728,9 @@ export class AgentManagementService {
 
       const rawToolName = params?.name;
       args = params?.arguments ?? {};
+      if (!params.arguments || typeof params.arguments !== 'object') {
+        params.arguments = args;
+      }
       const { _meta = {}, profiles } = req.body as any;
       const stream = _meta.stream === true;
 
@@ -1782,7 +1792,9 @@ export class AgentManagementService {
             message: 'Tool name is required',
           },
         };
-        res.status(400).json(errorResponse);
+        // Return a JSON-RPC error with HTTP 200 so the client can surface the
+        // invalid params without tearing down the session/stream.
+        res.status(200).json(errorResponse);
         return;
       }
       toolName = rawToolName;
@@ -1845,6 +1857,33 @@ export class AgentManagementService {
         };
         res.status(403).json(errorResponse);
         return;
+      }
+
+      normalizedToolReason = this.extractToolReason(args);
+
+      const reasonRequirement = this.resolveToolReasonRequirement(agentConfig, tool, toolName);
+      if (reasonRequirement.required && (!normalizedToolReason || normalizedToolReason.length === 0)) {
+        const hint =
+          reasonRequirement.hint && reasonRequirement.hint.toLowerCase() !== 'required'
+            ? ` (${reasonRequirement.hint})`
+            : '';
+        const errorResponse = {
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          error: {
+            code: -32602,
+            message: `x_aglit_ai_tool_reason is required when running tools for this agent${hint}`,
+            data: {
+              instructions:
+                'Include a short justification in `x_aglit_ai_tool_reason` every time you call a tool (for example: "grabbing current page HTML", "clicking submit button").',
+            },
+          },
+        };
+        res.status(400).json(errorResponse);
+        return;
+      }
+      if (normalizedToolReason) {
+        args.x_aglit_ai_tool_reason = normalizedToolReason;
       }
 
       const approvalBypassed = this.isApprovalBypassed(_meta);
@@ -1926,6 +1965,7 @@ export class AgentManagementService {
             sessionPath,
             requestedAt: new Date().toISOString(),
             status: 'pending',
+            message: normalizedToolReason ?? undefined,
           };
 
           if (sessionPath) {
@@ -2143,6 +2183,7 @@ export class AgentManagementService {
             sessionPath,
             requestedAt: new Date().toISOString(),
             status: 'pending',
+            message: normalizedToolReason ?? undefined,
           };
 
           if (sessionPath) {
@@ -2639,17 +2680,96 @@ export class AgentManagementService {
     const contexts: Record<string, AgentToolContext | undefined> =
       agentConfig.toolIdToAgentSpecificToolContext || {};
 
-    const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
+    const override =
+      contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
+    const defaultOverride = contexts.__default__;
+
+    if (override?.x_aglit_ai_requires_approval === true) {
+      return true;
+    }
+
+    if (override?.x_aglit_ai_requires_approval === false) {
+      return false;
+    }
+
+    if (defaultOverride?.x_aglit_ai_requires_approval === true) {
+      return true;
+    }
+
+    if (defaultOverride?.x_aglit_ai_requires_approval === false) {
+      return false;
+    }
 
     if (override && typeof override.autoExecute === 'boolean') {
       return override.autoExecute === false;
     }
 
-    if (typeof (tool as any).autoExecute === 'boolean') {
-      return !(tool as any).autoExecute;
+    return false;
+  }
+
+  private resolveToolReasonRequirement(
+    agentConfig: AgentConfig,
+    tool: ProviderTool,
+    requestedToolName: string
+  ): { required: boolean; hint?: string } {
+    const contexts: Record<string, AgentToolContext | undefined> =
+      agentConfig.toolIdToAgentSpecificToolContext || {};
+
+    const override =
+      contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
+    const defaultOverride = contexts.__default__;
+
+    const coerce = (value: unknown): { required: boolean; hint?: string } => {
+      if (value === true) {
+        return { required: true };
+      }
+      if (typeof value === 'string' && value.trim().length > 0) {
+        return { required: true, hint: value.trim() };
+      }
+      return { required: false };
+    };
+
+    const overrideResult = coerce((override as any)?.x_aglit_ai_tool_reason);
+    if (overrideResult.required) {
+      return overrideResult;
     }
 
-    return false;
+    const defaultResult = coerce((defaultOverride as any)?.x_aglit_ai_tool_reason);
+    if (defaultResult.required) {
+      return defaultResult;
+    }
+
+    if (agentConfig.id === ROOT_AGENT_ID) {
+      return { required: true };
+    }
+
+    return { required: false };
+  }
+
+  private applyReasonRequirementToSystemPrompt(agent: AgentConfig): AgentConfig {
+    const contexts: Record<string, AgentToolContext | undefined> =
+      agent.toolIdToAgentSpecificToolContext || {};
+    const requiresReason = Object.values(contexts).some(context => {
+      const raw = (context as any)?.x_aglit_ai_tool_reason;
+      return raw === true || (typeof raw === 'string' && raw.trim().length > 0);
+    });
+
+    if (!requiresReason) {
+      return agent;
+    }
+
+    const instruction =
+      'When calling any tool, include `x_aglit_ai_tool_reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
+
+    if (typeof agent.systemPrompt === 'string' && agent.systemPrompt.includes('x_aglit_ai_tool_reason')) {
+      return agent;
+    }
+
+    const systemPrompt = agent.systemPrompt
+      ? `${agent.systemPrompt.trim()}\n\nCRITICAL: ${instruction}`
+      : `CRITICAL: ${instruction}`;
+
+    return { ...agent, systemPrompt };
   }
 
   async listAgents(req: Request, res: Response) {
@@ -3462,5 +3582,60 @@ export class AgentManagementService {
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool rejection:', error);
     }
+  }
+
+  private normalizeReasonValue(value: unknown): string | null {
+    if (!value) {
+      return null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        const normalized = this.normalizeReasonValue(entry);
+        if (normalized) {
+          return normalized;
+        }
+      }
+      return null;
+    }
+    if (typeof value === 'object') {
+      const record = value as Record<string, unknown>;
+      const candidateKeys = ['text', 'message', 'reason', 'value'];
+      for (const key of candidateKeys) {
+        if (key in record) {
+          const candidate = this.normalizeReasonValue(record[key]);
+          if (candidate) {
+            return candidate;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private extractToolReason(args: Record<string, any> | null | undefined): string | null {
+    if (!args || typeof args !== 'object') {
+      return null;
+    }
+    const candidateKeys = [
+      'x_aglit_ai_tool_reason',
+      'reason',
+      'justification',
+      'description',
+      'note',
+      'explanation',
+    ];
+    for (const key of candidateKeys) {
+      if (key in args) {
+        const candidate = this.normalizeReasonValue(args[key]);
+        if (candidate) {
+          return candidate;
+        }
+      }
+    }
+    return null;
   }
 }

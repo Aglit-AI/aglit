@@ -30,29 +30,6 @@ interface UseTerminalStreamResult {
 
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
-const hasVisibleContent = (value?: string | null): value is string =>
-  Boolean(value && value.replace(/\s+/g, '').length > 0);
-const TERMINAL_DEBUG = (() => {
-  if (typeof window !== 'undefined') {
-    const explicit = (window as any).__AGLIT_DEBUG_TERMINAL;
-    if (typeof explicit === 'boolean') {
-      return explicit;
-    }
-    const localFlag = window.localStorage?.getItem('AGLIT_DEBUG_TERMINAL');
-    if (localFlag != null) {
-      return localFlag !== '0' && localFlag.toLowerCase() !== 'false';
-    }
-    return true;
-  }
-  if (typeof process !== 'undefined') {
-    const envFlag = process.env.AGLIT_DEBUG_TERMINAL;
-    if (envFlag != null) {
-      return envFlag !== '0' && envFlag.toLowerCase() !== 'false';
-    }
-    return process.env.NODE_ENV !== 'production';
-  }
-  return false;
-})();
 
 type PendingUserInputBuffer = {
   buffer: string;
@@ -209,27 +186,6 @@ export function useTerminalStream({
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   const apiClient = api;
 
-  const combinedInitialContent = useMemo(() => {
-    if (hasVisibleContent(initialContent)) {
-      TERMINAL_DEBUG &&
-        console.debug('[TerminalStream] Seeding from initialContent', {
-          streamId,
-          length: initialContent?.length ?? 0,
-        });
-      return initialContent!;
-    }
-    if (typeof metadata?.terminalSnapshot === 'string' && hasVisibleContent(metadata.terminalSnapshot)) {
-      TERMINAL_DEBUG &&
-        console.debug('[TerminalStream] Seeding from metadata terminalSnapshot', {
-          streamId,
-          length: metadata.terminalSnapshot.length,
-        });
-      return metadata.terminalSnapshot;
-    }
-    TERMINAL_DEBUG && console.debug('[TerminalStream] No initial seed available', { streamId });
-    return '';
-  }, [initialContent, metadata?.terminalSnapshot, streamId]);
-
   const liveStreamEntry = useSessionStreamingStore(
     useCallback(
       state => {
@@ -240,33 +196,9 @@ export function useTerminalStream({
         if (!sessionStreams) {
           return null;
         }
-        // Try direct streamId lookup first
-        const directMatch = sessionStreams[streamId];
-        if (directMatch) {
-          return directMatch;
-        }
-        // Fall back to searching by terminalSessionId in metadata
-        // This handles cases where the stream is stored under a different key
-        const terminalIdToMatch = terminalSessionId?.trim() || null;
-        if (terminalIdToMatch) {
-          for (const entry of Object.values(sessionStreams)) {
-            if (entry?.streamType !== 'terminal') continue;
-            const entryMetadata =
-              entry.media?.kind === 'text' && entry.media.metadata
-                ? (entry.media.metadata as Record<string, unknown>)
-                : null;
-            if (
-              entryMetadata &&
-              typeof entryMetadata.terminalSessionId === 'string' &&
-              entryMetadata.terminalSessionId.trim() === terminalIdToMatch
-            ) {
-              return entry;
-            }
-          }
-        }
-        return null;
+        return sessionStreams?.[streamId] ?? null;
       },
-      [sessionId, streamId, terminalSessionId]
+      [sessionId, streamId]
     )
   );
 
@@ -394,40 +326,22 @@ export function useTerminalStream({
   // This ensures fullscreen mode and page switches show existing terminal content immediately
   const storeContent = useMemo(() => {
     if (liveStreamEntry?.media?.kind === 'text' && typeof liveStreamEntry.media.text === 'string') {
-      const textValue = liveStreamEntry.media.text;
-      if (hasVisibleContent(textValue)) {
-        TERMINAL_DEBUG &&
-          console.debug('[TerminalStream] Store content from live media text', {
-            streamId,
-            length: textValue.length,
-          });
-        return textValue;
-      }
-      const metadataSnapshot =
-        typeof liveStreamEntry.media.metadata === 'object'
-          ? (liveStreamEntry.media.metadata as Record<string, unknown>)
-          : null;
-      const fallbackSnapshot =
-        metadataSnapshot && typeof metadataSnapshot.terminalSnapshot === 'string'
-          ? metadataSnapshot.terminalSnapshot
-          : undefined;
-      if (fallbackSnapshot && hasVisibleContent(fallbackSnapshot)) {
-        TERMINAL_DEBUG &&
-          console.debug('[TerminalStream] Store content from live metadata snapshot', {
-            streamId,
-            length: fallbackSnapshot.length,
-          });
-        return fallbackSnapshot;
-      }
+      return liveStreamEntry.media.text;
     }
     return null;
-  }, [liveStreamEntry, streamId]);
+  }, [liveStreamEntry]);
 
-  const initialSeed = storeContent ?? combinedInitialContent ?? '';
+  const initialSeed = storeContent ?? initialContent ?? '';
   // Determine if we have content at mount time (from store or prop)
   const hasInitialContent = initialSeed.length > 0;
 
-  const [content, setContent] = useState<string>(() => initialSeed);
+  const [content, setContent] = useState<string>(() => {
+    // Lazy initializer to prefer store content on mount
+    if (storeContent && storeContent.length > 0) {
+      return storeContent;
+    }
+    return initialContent ?? '';
+  });
   const contentRef = useRef(content);
   useEffect(() => {
     contentRef.current = content;
@@ -452,7 +366,7 @@ export function useTerminalStream({
   }, []);
 
   useEffect(() => {
-    const nextSeed = combinedInitialContent ?? '';
+    const nextSeed = initialContent ?? '';
     latestInitialContentRef.current = nextSeed;
     if (hasRealtimeUpdatesRef.current || historyHydratedRef.current) {
       return;
@@ -462,7 +376,7 @@ export function useTerminalStream({
     }
     lastAppliedContentRef.current = nextSeed;
     applyContentUpdate(nextSeed, { force: true });
-  }, [combinedInitialContent, applyContentUpdate]);
+  }, [initialContent, applyContentUpdate]);
 
   const resetStreamState = useCallback(() => {
     const seedContent = latestInitialContentRef.current;
@@ -524,16 +438,6 @@ export function useTerminalStream({
           : isCompletePath
             ? normalized
             : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`);
-        if (TERMINAL_DEBUG) {
-          console.debug('[TerminalStream] Fetching backlog asset', {
-            streamId,
-            sessionId,
-            backlogAssetPath,
-            requestUrl: candidate,
-            normalized,
-            assetUrl,
-          });
-        }
         const response = await fetch(assetUrl, {
           credentials: 'include',
         });
@@ -549,14 +453,6 @@ export function useTerminalStream({
         historyHydratedRef.current = true;
         hasRealtimeUpdatesRef.current = false;
         applyContentUpdate(text, { force: true });
-        if (TERMINAL_DEBUG) {
-          console.debug('[TerminalStream] Loaded backlog content', {
-            streamId,
-            sessionId,
-            length: text.length,
-            backlogSequenceHint,
-          });
-        }
         if (typeof backlogSequenceHint === 'number' && Number.isFinite(backlogSequenceHint)) {
           lastSequenceRef.current = backlogSequenceHint;
         }

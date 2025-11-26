@@ -6222,24 +6222,42 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const { streamId } = session.liveStream;
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
-    const framesDir = path.join(sessionPath, 'live-stream', 'browser', streamId);
 
-    try {
-      const files = await fs.promises.readdir(framesDir);
-      const frameFiles = files
-        .filter(f => f.startsWith('frame-') && (f.endsWith('.jpg') || f.endsWith('.png')))
-        .sort()
-        .reverse(); // Most recent first (sorted by timestamp in filename)
+    // New layout (persisted by LiveStreamControllerService):
+    // sessions/<sessionId>/browsers/<browserId>/live-stream/browser/<streamId>/frame-*.jpg
+    const browserId = session.browserId || streamId.split(':').pop() || 'browser';
+    const framesDirNew = path.join(
+      sessionPath,
+      'browsers',
+      browserId,
+      'live-stream',
+      'browser',
+      streamId
+    );
 
-      if (frameFiles.length === 0) {
+    // Legacy fallback:
+    // sessions/<sessionId>/live-stream/browser/<streamId>/frame-*.jpg
+    const framesDirLegacy = path.join(sessionPath, 'live-stream', 'browser', streamId);
+
+    const pickLatestFrame = async (dir: string): Promise<string | null> => {
+      try {
+        const files = await fs.promises.readdir(dir);
+        const frameFiles = files
+          .filter(f => f.startsWith('frame-') && (f.endsWith('.jpg') || f.endsWith('.png')))
+          .sort()
+          .reverse();
+
+        if (frameFiles.length === 0) {
+          return null;
+        }
+        return path.join(dir, frameFiles[0]);
+      } catch {
         return null;
       }
+    };
 
-      return path.join(framesDir, frameFiles[0]);
-    } catch (error) {
-      // Directory doesn't exist or other error
-      return null;
-    }
+    // Prefer new layout; fall back to legacy
+    return (await pickLatestFrame(framesDirNew)) ?? (await pickLatestFrame(framesDirLegacy));
   }
 
   /**
