@@ -8346,23 +8346,22 @@ Remember: This data persists until the browser session is closed. Use it to unde
       },
     });
 
-    // Broadcast a single event with the frame media included
-    // This avoids the race condition where an empty-frame event arrives before the media update
+    // Broadcast event to trigger continuous frame persistence
+    // Don't include media here - let persistVisualStreamFrameContinuously handle it
+    // This ensures the frontend only gets events with the correct /frames/ path and frameTimestamps
     const state = streamStateRepository.loadState(session.agentId, session.sessionId);
     const currentStream = state[streamId];
     const liveEvent = {
       type: 'browser' as const,
       streamId,
       streamName: currentStream?.title || streamLabel,
-      frame: '', // Empty - media object carries the actual frame path
+      frame: '', // Empty - let persistVisualStreamFrameContinuously provide the frame
       timestamp,
       status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
-      media: currentStream?.media ?? frameMedia, // Include media directly in the event
+      // Don't include media - persistVisualStreamFrameContinuously will broadcast with correct paths
       metadata: {
-        ...(currentStream?.media?.metadata ?? {}),
         url: currentUrl,
         streamLabel,
-        snapshot: currentStream,
       },
     };
 
@@ -8378,7 +8377,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   async stopScreenRecording(
     sessionId: string,
-    agentId: string
+    _agentId: string
   ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
     const session = this.requireSession(sessionId);
 
@@ -8388,7 +8387,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
-      const { streamId, unsubscribe } = session.recording;
+      const { unsubscribe } = session.recording;
 
       await unsubscribe().catch(error => {
         console.warn(

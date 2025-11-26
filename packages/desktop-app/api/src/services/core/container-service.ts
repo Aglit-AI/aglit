@@ -201,8 +201,8 @@ export class PodmanContainerBackend implements ContainerBackend {
             containerPort: Number(mapping.containerPort),
             protocol: (mapping.protocol ?? 'tcp').toLowerCase(),
           }))
-          .filter(mapping =>
-            Number.isFinite(mapping.hostPort) && Number.isFinite(mapping.containerPort)
+          .filter(
+            mapping => Number.isFinite(mapping.hostPort) && Number.isFinite(mapping.containerPort)
           )
           .sort((a, b) => {
             if (a.hostPort !== b.hostPort) {
@@ -494,10 +494,6 @@ export class PodmanContainerBackend implements ContainerBackend {
       await execAsync(buildCmd);
       console.log(`✅ [PodmanBackend] Built custom image in ${Date.now() - buildStart}ms`);
     }
-  }
-
-  private getSandboxHostPath(): string {
-    return path.join(os.homedir(), '.aglit-ai', 'container-sandboxes');
   }
 
   private async waitForBinaries(containerId: string, binaries: string[]): Promise<void> {
@@ -1113,11 +1109,15 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     for (const mapping of portMappings) {
       // Validate that mapping has either specific ports OR ranges, not both
-      const hasSpecificPorts = mapping.hostPort !== undefined && mapping.containerPort !== undefined;
-      const hasRanges = mapping.hostPortRange !== undefined && mapping.containerPortRange !== undefined;
+      const hasSpecificPorts =
+        mapping.hostPort !== undefined && mapping.containerPort !== undefined;
+      const hasRanges =
+        mapping.hostPortRange !== undefined && mapping.containerPortRange !== undefined;
 
       if (hasSpecificPorts && hasRanges) {
-        console.warn('⚠️ [PodmanBackend] Port mapping has both specific ports and ranges - using specific ports only');
+        console.warn(
+          '⚠️ [PodmanBackend] Port mapping has both specific ports and ranges - using specific ports only'
+        );
       }
 
       const protocol = (mapping.protocol ?? 'tcp').toLowerCase() === 'udp' ? 'udp' : 'tcp';
@@ -1143,7 +1143,9 @@ export class PodmanContainerBackend implements ContainerBackend {
           continue;
         }
         if (containerStart > containerEnd) {
-          console.warn(`⚠️ [PodmanBackend] Invalid container port range: ${containerStart}-${containerEnd}`);
+          console.warn(
+            `⚠️ [PodmanBackend] Invalid container port range: ${containerStart}-${containerEnd}`
+          );
           continue;
         }
 
@@ -1158,7 +1160,9 @@ export class PodmanContainerBackend implements ContainerBackend {
         }
 
         if (hostCount > 1000) {
-          console.warn(`⚠️ [PodmanBackend] Large port range detected (${hostCount} ports) - this may impact performance`);
+          console.warn(
+            `⚠️ [PodmanBackend] Large port range detected (${hostCount} ports) - this may impact performance`
+          );
         }
 
         // Expand range into individual port mappings
@@ -1166,7 +1170,7 @@ export class PodmanContainerBackend implements ContainerBackend {
           expandedPorts.push({
             hostPort: hostStart + i,
             containerPort: containerStart + i,
-            protocol
+            protocol,
           });
         }
       }
@@ -1184,7 +1188,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         skippedPorts.push({
           hostPort: port.hostPort,
           containerPort: port.containerPort,
-          reason: 'Port already in use'
+          reason: 'Port already in use',
         });
       }
     }
@@ -1192,7 +1196,10 @@ export class PodmanContainerBackend implements ContainerBackend {
     // Add port mappings for available ports only
     for (const port of availablePorts) {
       const protocolSuffix = port.protocol === 'udp' ? '/udp' : '';
-      podmanCommand.push('-p', shellQuote(`${port.hostPort}:${port.containerPort}${protocolSuffix}`));
+      podmanCommand.push(
+        '-p',
+        shellQuote(`${port.hostPort}:${port.containerPort}${protocolSuffix}`)
+      );
     }
 
     // Log port allocation results
@@ -1202,7 +1209,10 @@ export class PodmanContainerBackend implements ContainerBackend {
       );
 
       if (skippedPorts.length > 0) {
-        const skippedList = skippedPorts.slice(0, 5).map(p => p.hostPort).join(', ');
+        const skippedList = skippedPorts
+          .slice(0, 5)
+          .map(p => p.hostPort)
+          .join(', ');
         const remaining = skippedPorts.length > 5 ? ` and ${skippedPorts.length - 5} more` : '';
         console.warn(`⚠️ [PodmanBackend] Skipped ports already in use: ${skippedList}${remaining}`);
       }
@@ -1219,8 +1229,14 @@ export class PodmanContainerBackend implements ContainerBackend {
       // AGLIT_PORT_RANGE_START and AGLIT_PORT_RANGE_END: if using ranges
       const rangeMapping = portMappings.find(m => m.hostPortRange !== undefined);
       if (rangeMapping?.hostPortRange) {
-        podmanCommand.push('-e', shellQuote(`AGLIT_PORT_RANGE_START=${rangeMapping.hostPortRange.start}`));
-        podmanCommand.push('-e', shellQuote(`AGLIT_PORT_RANGE_END=${rangeMapping.hostPortRange.end}`));
+        podmanCommand.push(
+          '-e',
+          shellQuote(`AGLIT_PORT_RANGE_START=${rangeMapping.hostPortRange.start}`)
+        );
+        podmanCommand.push(
+          '-e',
+          shellQuote(`AGLIT_PORT_RANGE_END=${rangeMapping.hostPortRange.end}`)
+        );
       }
     }
 
@@ -1568,8 +1584,8 @@ export class PodmanContainerBackend implements ContainerBackend {
     sessionId: string,
     workingDirectory: string,
     securityOptions?: ContainerSecurityOptions,
-    profileId?: string,
-    profileVersion?: number,
+    _profileId?: string,
+    _profileVersion?: number,
     agentVersion?: string | number | null
   ): Promise<ContainerSession> {
     const startTime = Date.now();

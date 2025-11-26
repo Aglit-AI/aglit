@@ -1,7 +1,6 @@
 import { exec } from 'child_process';
-import { nativeImage, type NativeImage, type Screen } from 'electron';
+import { type NativeImage, type Screen } from 'electron';
 import { promises as fs } from 'fs';
-import sharp from 'sharp';
 import { container, singleton } from 'tsyringe';
 import { promisify } from 'util';
 
@@ -116,7 +115,6 @@ export class DesktopCapturerService {
   private captureSessions: Map<string, CaptureSession> = new Map();
   private desktopCapturer: any = null;
   private isElectronContext = false;
-  private hasAccessibilityPermissions = false;
   private systemPreferences: any = null;
   private screen: Screen | null = null;
   private screenPermissionWarningLogged = false;
@@ -272,7 +270,6 @@ export class DesktopCapturerService {
     child.on('exit', (code: number) => {
       if (code === 0) {
         verboseLog('✅ [DesktopCapturerService] Accessibility permissions granted');
-        this.hasAccessibilityPermissions = true;
       } else {
         console.warn(
           '⚠️  [DesktopCapturerService] Accessibility permissions not granted - window detection will use pattern matching fallback'
@@ -280,13 +277,10 @@ export class DesktopCapturerService {
         console.warn(
           '💡 [DesktopCapturerService] To improve accuracy, grant permissions in System Settings > Privacy & Security > Accessibility'
         );
-        this.hasAccessibilityPermissions = false;
       }
     });
 
-    child.on('error', () => {
-      this.hasAccessibilityPermissions = false;
-    });
+    child.on('error', () => {});
   }
 
   /**
@@ -481,19 +475,6 @@ export class DesktopCapturerService {
     } catch (error) {
       console.error('❌ [DesktopCapturerService] Failed to list windows:', error);
       throw error;
-    }
-  }
-
-  /**
-   * Check if a window still exists
-   */
-  private async isWindowValid(windowId: string): Promise<boolean> {
-    try {
-      const windows = await this.listWindows();
-      return windows.some(w => w.id === windowId);
-    } catch (error) {
-      console.warn('⚠️ [DesktopCapturerService] Failed to validate window existence:', error);
-      return false;
     }
   }
 

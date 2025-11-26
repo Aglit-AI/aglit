@@ -2239,20 +2239,13 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     });
   }
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
-  type SessionStatusCapable = SessionConversation & { status?: string | null };
-  const sessionStatus = (currentSession as SessionStatusCapable | null)?.status;
-  const normalizedSessionStatus =
-    typeof sessionStatus === 'string' ? sessionStatus.toLowerCase() : '';
-  const currentSessionIndicatesActive =
-    normalizedSessionStatus === 'active' ||
-    normalizedSessionStatus === 'running' ||
-    normalizedSessionStatus === 'pending';
-  const stopAvailable =
-    currentSessionIndicatesActive ||
-    isStreamActive ||
-    loading ||
-    hasStreamingOutput ||
-    isBackendSessionActive;
+
+  // Use zustand store's isBackendSessionActive as the primary source of truth for stop button.
+  // This aligns with how RecentConversationsPanel determines session state.
+  // The zustand store is updated immediately when session_stop events arrive.
+  // Also include `loading` as a fallback for when the session hasn't been registered in the
+  // zustand store yet (e.g., at the very start of a new session before SSE events arrive).
+  const stopAvailable = isBackendSessionActive || loading;
 
   // Log sidebar visibility changes
   useEffect(() => {
