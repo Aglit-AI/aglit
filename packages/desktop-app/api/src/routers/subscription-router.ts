@@ -127,7 +127,7 @@ export function createSubscriptionRouter(
       };
 
       // Get current user from auth
-      const currentUser = await getCurrentUser(req);
+      const currentUser = await getCurrentUser();
       if (!currentUser) {
         return res.status(401).json({
           success: false,
@@ -273,7 +273,7 @@ export function createSubscriptionRouter(
   const upgradeSubscriptionHandler = async (req: Request, res: Response) => {
     try {
       // Get current user from auth
-      const currentUser = await getCurrentUser(req);
+      const currentUser = await getCurrentUser();
       if (!currentUser) {
         return res.status(401).json({
           success: false,
@@ -357,7 +357,7 @@ export function createSubscriptionRouter(
   const cancelSubscriptionHandler = async (req: Request, res: Response) => {
     try {
       // Get current user from auth
-      const currentUser = await getCurrentUser(req);
+      const currentUser = await getCurrentUser();
       if (!currentUser) {
         return res.status(401).json({
           success: false,
@@ -443,7 +443,7 @@ export function createSubscriptionRouter(
       console.log('🔄 [SubscriptionRouter] Getting subscription status...');
 
       // Get current user from auth
-      const currentUser = await getCurrentUser(req);
+      const currentUser = await getCurrentUser();
       console.log(
         '👤 [SubscriptionRouter] Current user:',
         currentUser ? currentUser.user.email : 'none'
@@ -511,7 +511,7 @@ export function createSubscriptionRouter(
   const getReceiptsHandler = async (req: Request, res: Response) => {
     try {
       // Get current user from auth
-      const currentUser = await getCurrentUser(req);
+      const currentUser = await getCurrentUser();
       if (!currentUser) {
         return res.status(401).json({
           success: false,
