@@ -1229,6 +1229,81 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     })
   );
 
+  // Proxy /live-stream-interactions/* endpoints for browser/desktop interaction controls
+  withChatApiPrefixes(prefix =>
+    app.use(`${prefix}/live-stream-interactions`, requireApiKey, async (req: any, res: any) => {
+      try {
+        const rawPath = req.path || '';
+        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+        const queryParams = new URLSearchParams();
+        Object.entries(req.query || {}).forEach(([key, value]) => {
+          if (Array.isArray(value)) {
+            value.forEach(entry => queryParams.append(key, String(entry)));
+          } else if (value !== undefined && value !== null) {
+            queryParams.append(key, String(value));
+          }
+        });
+
+        const targetPath = `/live-stream-interactions${normalizedPath}`;
+        const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
+          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+        }`;
+
+        console.log(
+          `🔄 [RemoteAccess] Proxying live stream interaction: ${req.method} ${targetPath}`
+        );
+
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        const acceptHeader = req.headers['accept'];
+        if (typeof acceptHeader === 'string') {
+          headers.Accept = acceptHeader;
+        }
+
+        let body: string | undefined;
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          body = JSON.stringify(req.body ?? {});
+        }
+
+        const response = await fetch(targetUrl, {
+          method: req.method,
+          headers,
+          body,
+        });
+
+        res.status(response.status);
+        response.headers.forEach((value, key) => {
+          res.setHeader(key, value);
+        });
+
+        if (response.status === 204 || req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+
+        const contentType = response.headers.get('content-type');
+        if (contentType?.includes('application/json')) {
+          const data = await response.json();
+          res.json(data);
+        } else {
+          const text = await response.text();
+          res.send(text);
+        }
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to proxy live stream interaction request:', error);
+        res.status(500).json({
+          error: 'Proxy Error',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Failed to proxy live stream interaction request',
+        });
+      }
+    })
+  );
+
   // Proxy /provider-invocations/* endpoints (agent ID derived from subdomain)
   // Requires API key authentication
   withChatApiPrefixes(prefix =>
