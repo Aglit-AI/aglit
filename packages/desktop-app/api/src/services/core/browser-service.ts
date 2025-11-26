@@ -8346,22 +8346,23 @@ Remember: This data persists until the browser session is closed. Use it to unde
       },
     });
 
-    // Broadcast event to trigger continuous frame persistence
-    // Don't include media here - let persistVisualStreamFrameContinuously handle it
-    // This ensures the frontend only gets events with the correct /frames/ path and frameTimestamps
+    // Broadcast a single event with the frame media included
+    // This avoids the race condition where an empty-frame event arrives before the media update
     const state = streamStateRepository.loadState(session.agentId, session.sessionId);
     const currentStream = state[streamId];
     const liveEvent = {
       type: 'browser' as const,
       streamId,
       streamName: currentStream?.title || streamLabel,
-      frame: '', // Empty - let persistVisualStreamFrameContinuously provide the frame
+      frame: '', // Empty - media object carries the actual frame path
       timestamp,
       status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
-      // Don't include media - persistVisualStreamFrameContinuously will broadcast with correct paths
+      media: currentStream?.media ?? frameMedia, // Include media directly in the event
       metadata: {
+        ...(currentStream?.media?.metadata ?? {}),
         url: currentUrl,
         streamLabel,
+        snapshot: currentStream,
       },
     };
 
