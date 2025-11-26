@@ -215,6 +215,46 @@ const mergeFileHistoryEntries = (
   return Array.from(map.values());
 };
 
+const resolveStreamAnnotationRecency = (card: SessionScreenCard): number => {
+  const metadata =
+    card.media && typeof card.media === 'object' && 'metadata' in card.media
+      ? ((card.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
+
+  const isNumericTimestamp = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value);
+
+  const candidates: number[] = [];
+
+  const lastAction =
+    metadata && typeof metadata.lastAction === 'object' && metadata.lastAction !== null
+      ? (metadata.lastAction as Record<string, unknown>)
+      : null;
+  const lastActionTimestamp = lastAction?.timestamp;
+  if (isNumericTimestamp(lastActionTimestamp)) {
+    candidates.push(lastActionTimestamp);
+  }
+
+  if (Array.isArray(metadata?.actionHistory)) {
+    for (const action of metadata.actionHistory as Array<Record<string, unknown>>) {
+      const candidate = action?.timestamp;
+      if (isNumericTimestamp(candidate)) {
+        candidates.push(candidate);
+      }
+    }
+  }
+
+  if (candidates.length > 0) {
+    return Math.max(...candidates);
+  }
+
+  if (isNumericTimestamp(card.lastUpdatedAt)) {
+    return card.lastUpdatedAt;
+  }
+
+  return card.timestamp?.getTime() ?? 0;
+};
+
 const resolveAssetEventFromExecution = (
   execution: ToolExecutionRecord
 ): { assetEvent: Record<string, any>; media: { kind?: string; [key: string]: any } } | null => {
@@ -1186,6 +1226,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [docsDialogOpen, setDocsDialogOpen] = useState(false);
   const [docsTab, setDocsTab] = useState<'overview' | 'api'>('overview');
+  const [approvalDialogDismissed, setApprovalDialogDismissed] = useState(false);
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const docsServerPort = useMemo(() => {
@@ -1208,6 +1249,12 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
     return '49117';
   }, []);
+
+  useEffect(() => {
+    if (pendingToolApproval) {
+      setApprovalDialogDismissed(false);
+    }
+  }, [pendingToolApproval?.id]);
   const sessionDocsApiBaseUrl = useMemo(
     () => `http://localhost:${docsServerPort}`,
     [docsServerPort]
@@ -2092,10 +2139,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   }, [derivedFileHistoryByPath, findDerivedHistoryForPath, liveStreams]);
 
   const orderedStreamCards = useMemo(() => {
-    // Sort by recency (most recent first) - the stream with the latest update appears first/left-most
+    // Sort by most recent tool annotation; fall back to general recency if no annotations exist
     const sorted = [...streamCards].sort((a, b) => {
-      const aTime = a.lastUpdatedAt ?? a.timestamp?.getTime() ?? 0;
-      const bTime = b.lastUpdatedAt ?? b.timestamp?.getTime() ?? 0;
+      const aTime = resolveStreamAnnotationRecency(a);
+      const bTime = resolveStreamAnnotationRecency(b);
       return bTime - aTime;
     });
     return sorted;
@@ -2669,18 +2716,21 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     };
   }, []);
 
-  const desktopDockTop = Math.max(dockTopOffset, 32);
+  const desktopDockTop = Math.max(dockTopOffset, 12);
   const publicDockTop = Math.max(dockTopOffset, 0);
 
   const dialogMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-64px)]';
   const baseDialogContentClass = `relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible ${dialogMaxHeightClass}`;
   const desktopSidePaddingClass = showDesktopFloatingDock ? 'lg:pr-[420px]' : '';
   const publicSidePaddingClass = showPublicFloatingDock ? 'xl:pr-[420px]' : '';
+  const dialogWidthPaddingClass = isPublicLayout
+    ? 'w-full'
+    : 'max-w-[1100px] w-full mx-auto px-6 sm:px-8';
   const dialogContentClassName = [
     baseDialogContentClass,
     desktopSidePaddingClass,
     publicSidePaddingClass,
-    'max-w-[920px] w-full mx-auto px-8 sm:px-12',
+    dialogWidthPaddingClass,
   ]
     .filter(Boolean)
     .join(' ')
@@ -2818,6 +2868,131 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     />
   );
 
+  const shouldShowApprovalDialog = Boolean(pendingToolApproval && !approvalDialogDismissed);
+
+  const extractReasonString = (value: unknown): string | null => {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        const candidate = extractReasonString(entry);
+        if (candidate) {
+          return candidate;
+        }
+      }
+    }
+    if (value && typeof value === 'object') {
+      return extractReasonString((value as Record<string, unknown>).text);
+    }
+    return null;
+  };
+
+  const approvalReason = useMemo(() => {
+    if (!pendingToolApproval) {
+      return null;
+    }
+    const messageReason = extractReasonString(pendingToolApproval.message);
+    if (messageReason) {
+      return messageReason;
+    }
+    const candidateKeys = [
+      'x_aglit_ai_tool_reason',
+      'toolReason',
+      'reason',
+      'description',
+      'note',
+    ];
+    const args = pendingToolApproval.tool?.arguments;
+    if (args && typeof args === 'object' && !Array.isArray(args)) {
+      for (const key of candidateKeys) {
+        if (key in args) {
+          const value = (args as Record<string, unknown>)[key];
+          const extracted = extractReasonString(value);
+          if (extracted) {
+            return extracted;
+          }
+        }
+      }
+    }
+    return null;
+  }, [pendingToolApproval]);
+
+  const approvalDialog =
+    pendingToolApproval && shouldShowApprovalDialog ? (
+      <Dialog
+        isOpen
+        onClose={() => setApprovalDialogDismissed(true)}
+        title="Tool Approval Required"
+        maxWidth="lg"
+      >
+        <div className="space-y-4 text-sm text-blue-50/90">
+          <div className="space-y-1">
+            <p className="text-xs uppercase tracking-wide text-blue-200/70">Tool</p>
+            <p className="text-base font-semibold text-white">
+              {pendingToolApproval.tool?.name ??
+                pendingToolApproval.tool?.resolvedId ??
+                'Tool Request'}
+            </p>
+            <p className="text-xs text-blue-200/70">
+              Session {pendingToolApproval.sessionId ?? currentSession?.id ?? '—'}
+            </p>
+          </div>
+          {pendingToolApproval.message ? (
+            <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-3 text-sm text-blue-100">
+              {pendingToolApproval.message}
+            </div>
+          ) : null}
+          <div className="rounded-lg border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100">
+            <p className="text-[11px] uppercase tracking-wide text-amber-200/90">Reason</p>
+            <p className="text-sm text-amber-50">
+              {approvalReason ?? 'No reason was provided.'}
+            </p>
+          </div>
+          {pendingToolApproval.tool?.arguments ? (
+            <details className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-200">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-100">
+                Arguments
+              </summary>
+              <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
+                {JSON.stringify(pendingToolApproval.tool.arguments, null, 2)}
+              </pre>
+            </details>
+          ) : null}
+          <div className="flex flex-wrap justify-end gap-3 pt-2">
+            <button
+              type="button"
+              className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60"
+              onClick={() => {
+                if (!pendingToolApproval) {
+                  return;
+                }
+                void handleRejectTool(pendingToolApproval.id);
+                setApprovalDialogDismissed(true);
+              }}
+              disabled={!pendingToolApproval}
+            >
+              Reject
+            </button>
+            <button
+              type="button"
+              className="rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60"
+              onClick={() => {
+                if (!pendingToolApproval) {
+                  return;
+                }
+                void handleApproveTool(pendingToolApproval.id);
+              }}
+              disabled={approvingToolId === pendingToolApproval.id}
+            >
+              {approvingToolId === pendingToolApproval.id ? 'Approving…' : 'Approve'}
+            </button>
+          </div>
+        </div>
+      </Dialog>
+    ) : null;
+
   if (isPublicLayout) {
     return (
       <>
@@ -2827,7 +3002,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
             className="pointer-events-none fixed right-4 bottom-4 z-[100000] hidden xl:flex"
             style={{ top: `${publicDockTop}px` }}
           >
-            <div className="pointer-events-auto flex h-[calc(100vh-96px)] max-h-[calc(100vh-96px)]">
+            <div className="pointer-events-auto flex">
               <LiveStreamDock
                 streams={readyStreamCards}
                 placement="side"
@@ -2844,6 +3019,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         {publishDialog}
         {docsDialog}
         {exportDialog}
+        {approvalDialog}
         {activeStreamCard && !isToolDialogOpen ? (
           <SessionViewerLiveStreamWindow
             stream={activeStreamCard}
@@ -2869,8 +3045,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         zIndex={99999}
         variant="default"
         contentClassName="p-0"
-        overlayPaddingClassName="px-2 sm:px-4 py-4"
-        className={showDesktopFloatingDock ? 'lg:mr-[420px]' : ''}
+        overlayPaddingClassName="px-12 sm:px-16 py-12"
+        className={showDesktopFloatingDock ? 'lg:mr-[400px]' : ''}
       >
         {mainPanel}
       </Dialog>
@@ -2893,10 +3069,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               </div>
 
               <div
-                className="pointer-events-none fixed top-0 bottom-6 right-6 z-[100000] hidden lg:flex"
-                style={{ top: `${desktopDockTop}px` }}
+                className="pointer-events-none fixed right-12 sm:right-16 bottom-12 z-[100000] hidden lg:flex"
+                style={{ top: '36px' }}
               >
-                <div className="pointer-events-auto flex h-[calc(100vh-110px)] max-h-[calc(100vh-110px)]">
+                <div className="pointer-events-auto flex">
                   <LiveStreamDock
                     streams={readyStreamCards}
                     placement="side"
@@ -2917,6 +3093,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       {publishDialog}
       {docsDialog}
       {exportDialog}
+      {approvalDialog}
       {activeStreamCard && !isToolDialogOpen ? (
         <SessionViewerLiveStreamWindow
           stream={activeStreamCard}

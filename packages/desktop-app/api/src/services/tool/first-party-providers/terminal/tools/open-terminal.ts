@@ -5,7 +5,11 @@ import { TerminalService } from '../../../../core/terminal-service';
 import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
-import { annotateTerminalToolResult, applyTerminalReasonMetadata } from './terminal-tool-utils';
+import {
+  annotateTerminalToolResult,
+  applyTerminalReasonMetadata,
+  extractReasonFromArgs,
+} from './terminal-tool-utils';
 
 @singleton()
 export class OpenTerminalTool {
@@ -47,16 +51,13 @@ export class OpenTerminalTool {
             'Brief explanation for why this terminal is being opened (e.g., "start build", "new debugging session"). Displayed in the live stream footer.',
         },
       },
-      required: ['reason'],
+      required: [],
     };
   }
 
   validateArgs(args: any): void {
     if (!args || typeof args !== 'object') {
-      throw new Error('Arguments must be an object and include a reason.');
-    }
-    if (typeof args.reason !== 'string' || !args.reason.trim()) {
-      throw new Error('reason is required and must be a non-empty string.');
+      throw new Error('Arguments must be an object.');
     }
     if (args.headless !== undefined && typeof args.headless !== 'boolean') {
       throw new Error('headless must be a boolean');
@@ -72,7 +73,7 @@ export class OpenTerminalTool {
       this.validateArgs(args);
 
       console.log(`🚀 [OpenTerminalTool] Creating terminal session with args:`, args);
-      const reason = (args.reason as string).trim();
+      const reason = extractReasonFromArgs(args);
 
       const sessionId = context?.sessionId;
       if (!sessionId) {
@@ -303,7 +304,7 @@ Available terminal apps on this system: ${availableApps.join(', ')}
       return augmentedResult;
     } catch (error: any) {
       console.error(`❌ [OpenTerminalTool] Error creating terminal session:`, error);
-      const reason = typeof args?.reason === 'string' ? args.reason.trim() : '';
+      const reason = extractReasonFromArgs(args);
 
       const errorResult: CallToolResult = {
         content: [

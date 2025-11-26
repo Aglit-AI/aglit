@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 
-import { BaseDesktopTool } from '../base-desktop-tool';
+import { BaseDesktopTool, extractReasonFromArgs } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-service';
 import { ClickType, ClickActionType, DisplayInfo } from '../types';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
@@ -92,14 +92,11 @@ export class DesktopClickTool extends BaseDesktopTool {
           default: true,
         },
       },
-      required: ['reason', 'x', 'y'],
+      required: ['x', 'y'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
     if (typeof args.x !== 'number' || typeof args.y !== 'number') {
       throw new Error('x and y must be numbers');
     }
@@ -299,7 +296,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       summaryLines.push(`**Display-relative coordinates:** (${inputX}, ${inputY})`);
     }
 
-    const reason: string = args?.reason?.trim() || 'Desktop click';
+    const reason: string = extractReasonFromArgs(args, 'Desktop click');
 
     const result = this.formatSuccessResult(summaryLines.join('\n'), metadata, {
       action: 'desktop_click',

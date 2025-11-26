@@ -5,7 +5,7 @@ import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 
 const EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS = 10000;
 
@@ -71,14 +71,11 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           maximum: 60000,
         },
       },
-      required: ['reason', 'code'],
+      required: ['code'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
     if (!args?.code || typeof args.code !== 'string') {
       throw new Error('code is required and must be a string');
     }
@@ -378,6 +375,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         }
       }
 
+      const rawReasonText = extractReasonFromArgs(args, '') || '';
+      const prefixedReasonText = rawReasonText ? `JavaScript: ${rawReasonText}` : '';
+
       const summary = this.buildBrowserActionSummary({
         actionLabel: 'Execute JavaScript',
         browserId,
@@ -385,6 +385,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         url: metadata?.url ?? fallbackUrl,
         title: metadata?.title ?? fallbackTitle,
         metadataPreview,
+        reasonText: prefixedReasonText,
         detailLines: [
           `Execution time: ${executionTime}ms`,
           `Console logs captured: ${logs.length}`,
@@ -417,10 +418,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const responseText = JSON.stringify(structuredResponse, null, 2);
 
-      const reasonText =
-        typeof args.reason === 'string' && args.reason.trim().length > 0
-          ? args.reason.trim()
-          : null;
+      const reasonText = prefixedReasonText || null;
       const scriptPreviewLine = (() => {
         if (typeof code !== 'string' || code.trim().length === 0) {
           return '';
@@ -442,7 +440,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         _meta: {
           action: 'execute_javascript',
           script: code,
-          reason: args.reason,
+          reason: prefixedReasonText || rawReasonText || '',
           browserId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,

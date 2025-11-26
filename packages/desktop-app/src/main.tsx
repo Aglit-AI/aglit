@@ -10,7 +10,7 @@ import './index.css';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { useThemeStore } from './stores/themeStore';
 
-const MIN_STARTUP_SCREEN_MS = 5000;
+const MIN_STARTUP_SCREEN_MS = 0;
 const splashShownAt = performance.now();
 
 const hideInitialStartupScreen = () => {

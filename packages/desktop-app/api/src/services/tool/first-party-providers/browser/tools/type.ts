@@ -5,7 +5,7 @@ import { LiveStreamControllerService } from '../../../../live-stream/live-stream
 import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-service';
 import { TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 
 /**
  * Type tool - types text into input elements and provides page overview
@@ -101,7 +101,7 @@ Examples:
           default: 300,
         },
       },
-      required: ['text', 'reason'],
+      required: ['text'],
     };
   }
 
@@ -113,10 +113,6 @@ Examples:
     if (args.specialKeys && !Array.isArray(args.specialKeys)) {
       throw new Error('specialKeys must be an array');
     }
-
-    if (typeof args.reason !== 'string' || !args.reason.trim()) {
-      throw new Error('reason is required and must be a non-empty string');
-    }
   }
 
   protected async executeWithBrowser(
@@ -125,8 +121,7 @@ Examples:
   ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
-    const reason =
-      typeof args.reason === 'string' && args.reason.trim().length > 0 ? args.reason.trim() : null;
+    const reason = extractReasonFromArgs(args, '') || null;
 
     try {
       const agentId = this.resolveAgentId(args, context);

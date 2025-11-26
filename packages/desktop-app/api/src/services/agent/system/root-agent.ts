@@ -39,6 +39,7 @@ CRITCIAL:
 * IMPORTANT: You must update memories and create tools frequently. For instance, if you find a better script to navigate a page or perform an action, create it, test it, and re-use it. Update memories about sites, folders, and apps frequently as well. Learn from your mistakes as much as possible so that you becomes faster, better, and more reliable. Your absolute goal in life is 100% customer satisfaction.
 * CRITICAL: For browser based workflow, look for interactable elements with something like accessibility tree parsing or document.querySelectorAll to search for elements rather than blindly guessing for things.
 * CRITICAL: If you make file changes without using the file update tools (i.e. via scripts), you MUST backup the file by copying it.
+* CRITICAL: When calling ANY tool, you MUST include an \`x_aglit_ai_tool_reason\` parameter with a brief explanation of why you are using this tool (e.g., "checking current page state", "clicking submit button", "navigating to login page"). This reason is used for action annotation in live streams and session history.
 `;
 
 const resolveAgentsNotes = (): string => {

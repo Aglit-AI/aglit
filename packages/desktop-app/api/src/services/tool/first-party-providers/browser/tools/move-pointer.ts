@@ -43,11 +43,6 @@ export class MovePointerTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation of why you are moving the pointer (e.g., "hover over menu", "position for click", "trigger tooltip").',
-        },
         browserId: {
           type: 'string',
           description:
@@ -63,14 +58,11 @@ export class MovePointerTool extends BaseBrowserTool {
           description: 'Destination Y coordinate in viewport pixels.',
         },
       },
-      required: ['reason', 'x', 'y'],
+      required: ['x', 'y'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
     if (typeof args.x !== 'number' || typeof args.y !== 'number') {
       throw new Error('Both x and y coordinates are required to move the pointer.');
     }
@@ -126,7 +118,6 @@ export class MovePointerTool extends BaseBrowserTool {
         agentId,
         browserId,
         action: 'pointer_move',
-        reason: args?.reason?.trim() || 'Pointer move requested',
         coordinates: { x: args.x, y: args.y },
         source,
       },

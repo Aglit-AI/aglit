@@ -73,7 +73,7 @@ Terminal-specific tips:
             'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
       },
-      required: ['text_to_be_typed', 'reason'],
+      required: ['text_to_be_typed'],
     };
   }
 
@@ -83,9 +83,6 @@ Terminal-specific tips:
     }
     if (typeof args.text_to_be_typed !== 'string' || args.text_to_be_typed.length === 0) {
       throw new Error('text_to_be_typed is required and must be a non-empty string.');
-    }
-    if (typeof args.reason !== 'string' || !args.reason.trim()) {
-      throw new Error('reason is required and must be a non-empty string.');
     }
   }
 
@@ -104,7 +101,13 @@ Terminal-specific tips:
       this.validateArgs(args);
 
       const rawArgs = args as Record<string, unknown>;
-      const reason = typeof rawArgs.reason === 'string' ? rawArgs.reason.trim() : '';
+      const reason =
+        typeof rawArgs.reason === 'string' && rawArgs.reason.trim().length > 0
+          ? rawArgs.reason.trim()
+          : typeof rawArgs.x_aglit_ai_tool_reason === 'string' &&
+              (rawArgs.x_aglit_ai_tool_reason as string).trim().length > 0
+            ? (rawArgs.x_aglit_ai_tool_reason as string).trim()
+            : '';
       if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
         requestedTerminalId = rawArgs.terminal_id.trim();
         terminalId = requestedTerminalId;

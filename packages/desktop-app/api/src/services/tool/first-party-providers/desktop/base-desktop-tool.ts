@@ -38,6 +38,22 @@ const normalizeExecOutput = (value: unknown): string => {
   return '';
 };
 
+/**
+ * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
+ */
+export function extractReasonFromArgs(
+  args: Record<string, unknown>,
+  defaultReason = ''
+): string {
+  const candidates = [args?.reason, args?.x_aglit_ai_tool_reason];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return defaultReason;
+}
+
 interface ScreenVisionAttachment {
   indexPath: string;
   sessionAssetUri?: string;

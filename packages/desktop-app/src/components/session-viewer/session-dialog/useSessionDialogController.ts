@@ -12,6 +12,7 @@ import {
 import type {
   AgentConfig,
   AgentExamplePhrase,
+  Provider,
   SessionConversation,
   SessionLiveStreamSnapshot,
   SessionMessage,
@@ -23,6 +24,7 @@ import type {
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { SessionStreamType } from '../../../types/sessionStreamTypes';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
+import type { SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
 import api from '../../../hooks/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -43,7 +45,8 @@ import {
   normalizeExamplePhraseList,
   examplePhrasesToStrings,
 } from '../../../utils/examplePhraseUtils';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { resolveSessionAssetSrc, buildSessionAssetUrl } from '../../../utils/sessionAssetUtils';
+import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
 import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { resolveTerminalTitle } from './terminalTitle';
@@ -178,9 +181,6 @@ const resolveSnapshotUrl = (
     extractUrlFromSnapshotRecord(mediaMetadata ?? null)
   );
 };
-
-import type { Provider } from '@aglit-ai/types';
-import type { SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
 type StreamMedia =
   | {
@@ -3634,7 +3634,7 @@ export function useSessionDialogController({
         }
 
         const events = Array.isArray(response.events) ? [...response.events] : [];
-        const snapshotValues =
+        let snapshotValues =
           response.snapshots && typeof response.snapshots === 'object'
             ? Object.values(response.snapshots as Record<string, SessionLiveStreamSnapshot>)
             : [];
@@ -3650,6 +3650,97 @@ export function useSessionDialogController({
         let snapshotEntries = snapshotValues
           .map(snapshot => snapshotToLiveStreamEntry(snapshot, targetSessionId))
           .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+
+        // Always merge persisted state.json snapshots to recover ended streams
+        // (handles cases where backend returns no snapshots).
+        try {
+          const assetPath = buildSessionAssetUrl(
+            `/session-assets/${targetAgentId}/${targetSessionId}/live-streams/state.json`
+          );
+          const normalized = ensureRemoteAgentContext(assetPath ?? '');
+          const response = await fetch(
+            /^https?:\/\//i.test(normalized)
+              ? normalized
+              : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`),
+            { credentials: 'include' }
+          );
+          if (response.ok) {
+            const json = (await response.json()) as Record<string, SessionLiveStreamSnapshot>;
+            const fallbackSnapshots = Object.values(json ?? {});
+            if (fallbackSnapshots.length > 0) {
+              const fallbackEntries = fallbackSnapshots
+                .map(snapshot => snapshotToLiveStreamEntry(snapshot, targetSessionId))
+                .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+              if (fallbackEntries.length > 0) {
+                // Merge by streamId, preferring newer updatedAt
+                const mergedMap = new Map<string, LiveStreamEntry>();
+                snapshotEntries.forEach(entry => mergedMap.set(entry.streamId, entry));
+                fallbackEntries.forEach(entry => {
+                  const existing = mergedMap.get(entry.streamId);
+                  if (
+                    !existing ||
+                    (typeof existing.updatedAt === 'number' &&
+                      typeof entry.updatedAt === 'number' &&
+                      entry.updatedAt > existing.updatedAt)
+                  ) {
+                    mergedMap.set(entry.streamId, entry);
+                  }
+                });
+                snapshotEntries = Array.from(mergedMap.values());
+                if (ENABLE_SESSION_DEBUG_LOGS) {
+                  console.log(
+                    `🔄 [SessionDialog] Merged ${fallbackEntries.length} snapshot(s) from state.json for ${targetSessionId}`
+                  );
+                }
+              }
+            }
+          }
+        } catch (fallbackError) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            console.warn(
+              `[SessionDialog] Fallback snapshot merge failed for ${targetSessionId}:`,
+              fallbackError
+            );
+          }
+        }
+
+        // If backend returned no snapshots, try loading persisted state.json directly
+        if (snapshotEntries.length === 0) {
+          try {
+            const assetPath = buildSessionAssetUrl(
+              `/session-assets/${targetAgentId}/${targetSessionId}/live-streams/state.json`
+            );
+            const normalized = ensureRemoteAgentContext(assetPath ?? '');
+            const response = await fetch(
+              /^https?:\/\//i.test(normalized)
+                ? normalized
+                : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`),
+              { credentials: 'include' }
+            );
+            if (response.ok) {
+              const json = (await response.json()) as Record<string, SessionLiveStreamSnapshot>;
+              const fallbackSnapshots = Object.values(json ?? {});
+              if (fallbackSnapshots.length > 0) {
+                snapshotValues = fallbackSnapshots;
+                snapshotEntries = fallbackSnapshots
+                  .map(snapshot => snapshotToLiveStreamEntry(snapshot, targetSessionId))
+                  .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+                if (ENABLE_SESSION_DEBUG_LOGS) {
+                  console.log(
+                    `🔄 [SessionDialog] Hydrated ${snapshotEntries.length} snapshot(s) from state.json fallback for ${targetSessionId}`
+                  );
+                }
+              }
+            }
+          } catch (fallbackError) {
+            if (ENABLE_SESSION_DEBUG_LOGS) {
+              console.warn(
+                `[SessionDialog] Fallback snapshot load failed for ${targetSessionId}:`,
+                fallbackError
+              );
+            }
+          }
+        }
 
         if (snapshotEntries.length === 0) {
           const storeEntries = storeState.liveStreams[targetSessionId];

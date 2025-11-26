@@ -5,7 +5,7 @@ import { BrowserService } from '../../../../core/browser-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../../provider/utils/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 
 /**
  * Click tool - clicks on elements and provides page overview
@@ -73,15 +73,11 @@ export class ClickTool extends BaseBrowserTool {
           default: 300,
         },
       },
-      required: ['reason', 'x', 'y'],
+      required: ['x', 'y'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
-
     if (typeof args.x !== 'number' || args.x < 0) {
       throw new Error('x coordinate must be a non-negative number');
     }
@@ -200,7 +196,7 @@ Session: ${metadata.sessionId}`;
         _meta: {
           metadata,
           action: 'click',
-          reason: args.reason,
+          reason: extractReasonFromArgs(args, ''),
           sessionId: metadata.sessionId,
           browserId,
           agentId: metadata.agentId,

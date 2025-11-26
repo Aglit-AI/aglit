@@ -3,7 +3,11 @@ import { inject, singleton } from 'tsyringe';
 
 import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import {
+  BaseBrowserTool,
+  BrowserToolRunResult,
+  extractReasonFromArgs,
+} from '../base-browser-tool';
 /**
  * Navigate tool - navigates to a URL and captures page data
  */
@@ -61,11 +65,6 @@ export class NavigateTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation of why you are navigating to this URL (e.g., "open login page", "view product details", "check homepage").',
-        },
         browserId: {
           type: 'string',
           description:
@@ -87,14 +86,11 @@ export class NavigateTool extends BaseBrowserTool {
             'When true, automatically begin a manual capture after navigation. Call p1_browser_stop_capture later to collect artifacts.',
         },
       },
-      required: ['reason', 'url'],
+      required: ['url'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
     if (!args.url) {
       throw new Error('url parameter is required');
     }
@@ -213,6 +209,8 @@ export class NavigateTool extends BaseBrowserTool {
         await this.browserService.startManualCaptureSession(resolvedSessionId);
       }
 
+      const reasonText = extractReasonFromArgs(args, '') || null;
+
       const summary = this.buildBrowserActionSummary({
         actionLabel: 'Navigate',
         browserId,
@@ -220,6 +218,7 @@ export class NavigateTool extends BaseBrowserTool {
         url: navigationResult.url,
         title: navigationResult.title,
         metadataPreview,
+        reasonText,
         detailLines: [
           `Console logs captured: ${stats.consoleLogs}`,
           `Console errors observed: ${consoleErrorCount}`,
@@ -251,7 +250,6 @@ export class NavigateTool extends BaseBrowserTool {
         isError: false,
         _meta: {
           action: 'navigate',
-          reason: args?.reason?.trim() || 'Browser navigation requested',
           browserId,
           url: navigationResult.url,
           title: navigationResult.title,

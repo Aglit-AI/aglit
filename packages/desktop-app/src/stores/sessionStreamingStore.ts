@@ -1417,6 +1417,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
   };
 });
 
+// Backward-compatible helper for callers that normalized terminal stream IDs.
+// Current store keys are raw streamIds; this now simply trims whitespace.
+export const normalizeTerminalStreamId = (value: string): string =>
+  typeof value === 'string' ? value.trim() : value;
+
 // Debounce Zustand updates to reduce re-renders
 let debounceTimer: number | null = null;
 const ZUSTAND_UPDATE_DEBOUNCE_MS = 100;

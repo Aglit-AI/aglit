@@ -4,7 +4,7 @@ import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 import { ScreenVisionService, ScreenVisionPayload } from '../../../../vision/screen-vision-service';
 
 const FORMAT_MIME_TYPE: Record<string, string> = {
@@ -117,14 +117,12 @@ export class BrowserViewTool extends BaseBrowserTool {
           default: 'default',
         },
       },
-      required: ['reason'],
+      required: [],
     };
   }
 
-  validateArgs(args: any): void {
-    if (!args?.reason || typeof args.reason !== 'string') {
-      throw new Error('reason is required and must be a string');
-    }
+  validateArgs(_args: any): void {
+    // No required args - reason is optional
   }
 
   protected async executeWithBrowser(
@@ -304,7 +302,7 @@ export class BrowserViewTool extends BaseBrowserTool {
         text: summary,
       });
 
-      const reason: string = args?.reason?.trim() || 'Browser screenshot requested';
+      const reason: string = extractReasonFromArgs(args, 'Browser screenshot requested');
 
       const result: CallToolResult = {
         content,

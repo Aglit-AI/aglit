@@ -4,7 +4,11 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-service';
-import { annotateTerminalToolResult, applyTerminalReasonMetadata } from './terminal-tool-utils';
+import {
+  annotateTerminalToolResult,
+  applyTerminalReasonMetadata,
+  extractReasonFromArgs,
+} from './terminal-tool-utils';
 
 export class CloseTerminalTool {
   get name(): string {
@@ -46,16 +50,13 @@ export class CloseTerminalTool {
             'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
       },
-      required: ['reason'],
+      required: [],
     };
   }
 
   validateArgs(args: any): void {
     if (!args || typeof args !== 'object') {
-      throw new Error('Arguments must be an object and include a reason.');
-    }
-    if (typeof args.reason !== 'string' || !args.reason.trim()) {
-      throw new Error('reason is required and must be a non-empty string.');
+      throw new Error('Arguments must be an object.');
     }
     if (args.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
       throw new Error('terminal_id must be a string when provided.');
@@ -80,7 +81,7 @@ export class CloseTerminalTool {
     try {
       this.validateArgs(args);
 
-      const reason = (args.reason as string).trim();
+      const reason = extractReasonFromArgs(args);
 
       if (typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0) {
         requestedTerminalId = args.terminal_id.trim();
@@ -233,7 +234,7 @@ To start a new terminal session, use \`open_terminal\`.`,
       // Check if error is due to pending operations
       const isPendingOperationsError = error.message?.includes('operation(s) still in progress');
 
-      const reason = typeof args?.reason === 'string' ? args.reason.trim() : '';
+      const reason = extractReasonFromArgs(args);
 
       const errorResult: CallToolResult = {
         content: [
