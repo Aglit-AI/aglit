@@ -1639,7 +1639,7 @@ export function AgentEvaluation({
                             </p>
                             <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
                               {data.evaluationsCount
-                                ? `${data.evaluationsCount} evaluation${data.evaluationsCount > 1 ? 's' : ''}`
+                                ? `${data.evaluationsCount} evaluation${Number(data.evaluationsCount) > 1 ? 's' : ''}`
                                 : data.summary}
                             </p>
                           </div>

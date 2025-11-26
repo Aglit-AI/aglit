@@ -39,7 +39,6 @@ const resolveFocusSettleDelay = (): number => {
   return clamped;
 };
 const APP_VIEW_FOCUS_SETTLE_DELAY_MS = resolveFocusSettleDelay();
-const APP_VIEW_DEFER_VISION = process.env.AGLIT_APP_VIEW_DEFER_VISION === '0' ? false : true;
 
 const inferMimeType = (format?: string | null, filePath?: string): string => {
   if (format) {
@@ -232,7 +231,6 @@ export class AppViewTool extends BaseDesktopTool {
             format,
             recordLatest: index === 0,
             sessionDirs,
-            deferVision: APP_VIEW_DEFER_VISION,
             allowFocus: true,
           });
           const screenshotTime = performance.now() - screenshotStart;

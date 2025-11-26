@@ -3035,7 +3035,6 @@ app.on('window-all-closed', () => {
 
       // Look for trace.json or other common Playwright trace files
       const traceJsonPath = path.join(sourceDir, 'trace.json');
-      const traceNetworkPath = path.join(sourceDir, 'trace.network');
 
       if (await this.fileExists(traceJsonPath)) {
         const traceData = JSON.parse(await fs.promises.readFile(traceJsonPath, 'utf-8'));
@@ -5844,46 +5843,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Save network logs and console logs to disk for browser analysis
-   */
-  private async saveSessionLogs(session: BrowserSession, sessionPath: string): Promise<void> {
-    try {
-      const networkRequestsPath = path.join(sessionPath, 'network-requests');
-      await this.prepareCleanDirectory(networkRequestsPath);
-      const networkSummary = await this.writeNetworkRequestsFromSessionLogs(
-        session.networkLogs,
-        networkRequestsPath
-      );
-      await this.writeNetworkSummaryFile(networkRequestsPath, networkSummary);
-
-      // Save network logs
-      const networkLogsPath = path.join(sessionPath, 'network-logs.json');
-      await fs.promises.writeFile(
-        networkLogsPath,
-        JSON.stringify(session.networkLogs, null, 2),
-        'utf-8'
-      );
-
-      // Save console logs
-      const consoleLogsPath = path.join(sessionPath, 'console-logs.json');
-      await fs.promises.writeFile(
-        consoleLogsPath,
-        JSON.stringify(session.consoleLogs, null, 2),
-        'utf-8'
-      );
-
-      console.log(
-        `📝 [BrowserService] Saved network logs (${session.networkLogs.length}), network request files (${networkSummary.length}), and console logs (${session.consoleLogs.length}) to ${sessionPath}`
-      );
-      console.log(
-        `📝 [BrowserService] Session details: sessionId=${session.sessionId}, agentId=${session.agentId}`
-      );
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to save session logs:`, error);
-    }
-  }
-
-  /**
    * Capture screenshot for a session and save to session folder
    */
   async captureScreenshot(sessionId: string, sessionPath?: string): Promise<string | null> {
@@ -6019,22 +5978,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Prefer new layout; fall back to legacy
     return (await pickLatestFrame(framesDirNew)) ?? (await pickLatestFrame(framesDirLegacy));
-  }
-
-  /**
-   * Capture and save screenshot in capture folder
-   */
-  private async captureAndSaveScreenshot(
-    session: BrowserSession,
-    capturePath: string
-  ): Promise<void> {
-    try {
-      const screenshotPath = path.join(capturePath, 'screenshot.webp');
-
-      await this.writeScreenshot(session, screenshotPath, { fullPage: true });
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to save screenshot to capture: ${error}`);
-    }
   }
 
   /**
@@ -6397,8 +6340,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   async mouseDown(
     sessionId: string,
-    x: number,
-    y: number,
+    _x: number,
+    _y: number,
     button: 'left' | 'right' | 'middle' = 'left'
   ): Promise<void> {
     const session = this.requireSession(sessionId);
@@ -6432,8 +6375,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   async mouseUp(
     sessionId: string,
-    x: number,
-    y: number,
+    _x: number,
+    _y: number,
     button: 'left' | 'right' | 'middle' = 'left'
   ): Promise<void> {
     const session = this.requireSession(sessionId);
@@ -6597,82 +6540,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
   }
 
-  private async ensureElectronDevtoolsVisible(
-    session: BrowserSession,
-    options?: { waitMs?: number }
-  ): Promise<void> {
-    if (!session.electronApp) {
-      console.warn(
-        `⚠️ [BrowserService] Electron app reference missing; cannot open devtools for ${session.sessionId}`
-      );
-      return;
-    }
-
-    try {
-      const opened = await session.electronApp.evaluate(({ BrowserWindow }) => {
-        try {
-          const windows = BrowserWindow.getAllWindows();
-          if (!windows || windows.length === 0) {
-            return { success: false, reason: 'no_windows' };
-          }
-
-          const focused = BrowserWindow.getFocusedWindow();
-          const target =
-            focused && !focused.isDestroyed() ? focused : windows.find(win => !win.isDestroyed());
-          if (!target) {
-            return { success: false, reason: 'no_target_window' };
-          }
-
-          // Disabled: DevTools auto-open
-          // const isOpen = target.webContents.isDevToolsOpened();
-          // if (!isOpen) {
-          //   target.webContents.openDevTools({ mode: 'right' });
-          // } else {
-          //   const devtools = target.webContents.devToolsWebContents;
-          //   if (devtools && !devtools.isDestroyed()) {
-          //     devtools.focus();
-          //   }
-          // }
-
-          target.focus();
-          return {
-            success: true,
-            wasOpen: false,
-            isOpen: false,
-          };
-        } catch (error) {
-          return { success: false, reason: (error as Error).message ?? 'unknown_error' };
-        }
-      });
-
-      if (!opened?.success) {
-        console.warn(
-          `⚠️ [BrowserService] Unable to open Electron devtools for ${session.sessionId}:`,
-          opened?.reason ?? 'unknown failure'
-        );
-      } else {
-        console.log(
-          `🛠️ [BrowserService] Electron devtools ${
-            opened.wasOpen ? 'already open' : 'opened'
-          } for session ${session.sessionId}`
-        );
-      }
-
-      const waitMs =
-        typeof options?.waitMs === 'number' && Number.isFinite(options.waitMs)
-          ? Math.max(0, options.waitMs)
-          : 350;
-      if (waitMs > 0) {
-        await session.page.waitForTimeout(waitMs);
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Failed to evaluate Electron devtools open for ${session.sessionId}:`,
-        error
-      );
-    }
-  }
-
   async getConsoleLogSnapshot(
     sessionId: string,
     options?: {
@@ -6746,7 +6613,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const includeArgs = options?.includeArguments ?? false;
 
-    const entries: BrowserConsoleLogEntryView[] = pageEntries.map((item, ordinal) => {
+    const entries: BrowserConsoleLogEntryView[] = pageEntries.map(item => {
       const formattedArgs = includeArgs
         ? (item.entry.args ?? []).map(arg => this.formatConsoleArgument(arg))
         : [];
@@ -7954,7 +7821,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Move current logs to history folder before saving new current logs
    */
-  private async moveCurrentLogsToHistory(sessionPath: string, newUrl: string): Promise<void> {
+  private async moveCurrentLogsToHistory(sessionPath: string, _newUrl: string): Promise<void> {
     const currentNetworkRequestsPath = path.join(sessionPath, 'network-requests');
     const currentConsoleLogsPath = path.join(sessionPath, 'console-logs.json');
     const currentMetadataPath = path.join(sessionPath, 'page-metadata.json');
@@ -8015,7 +7882,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       },
     ];
 
-    for (const { from, to, isFolder } of itemsToMove) {
+    for (const { from, to } of itemsToMove) {
       try {
         await fs.promises.access(from);
         await fs.promises.rename(from, to);
@@ -8035,7 +7902,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   private async saveCurrentPageData(
     session: BrowserSession,
     sessionPath: string,
-    url: string
+    _url: string
   ): Promise<void> {
     // Create network-requests directory in session root (extraction happens during analysis)
     const networkRequestsPath = path.join(sessionPath, 'network-requests');
@@ -8095,7 +7962,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   private async describeManualCaptureArtifacts(
-    session: BrowserSession,
+    _session: BrowserSession,
     capturePath: string,
     traceZipPath: string | null
   ): Promise<ManualCaptureArtifacts> {
@@ -8223,7 +8090,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Start screen recording by subscribing to the active screencast feed. Frames are persisted
    * through the live-stream controller pipeline rather than an ffmpeg encoder.
    */
-  async startScreenRecording(sessionId: string, agentId: string): Promise<void> {
+  async startScreenRecording(sessionId: string, _agentId: string): Promise<void> {
     const session = this.requireSession(sessionId);
 
     // Check if already recording
