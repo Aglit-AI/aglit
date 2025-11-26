@@ -82,6 +82,7 @@ const RemoteChatPage = () => {
   const [htmlContent, setHtmlContent] = useState<string | null>(null);
   const [error, setError] = useState<RemoteChatError | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [chatReady, setChatReady] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [showMobileSettings, setShowMobileSettings] = useState(false);
   const isIOS = useMemo(
@@ -89,12 +90,38 @@ const RemoteChatPage = () => {
     []
   );
 
-  useStartupSplash(!authLoading && !loading);
+  useStartupSplash(!authLoading && chatReady);
 
   useEffect(() => {
-    if (!agentId) {
+    setChatReady(false);
+  }, [requestPath]);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data && typeof data === 'object' && data.type === 'REMOTE_CHAT_READY') {
+        setChatReady(true);
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  useEffect(() => {
+    if (chatReady) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setChatReady(true);
+    }, 15000);
+    return () => window.clearTimeout(timer);
+  }, [chatReady]);
+
+  useEffect(() => {
+  if (!agentId) {
       setError({ type: 'generic', message: 'Agent ID is required to load the chat interface.' });
       setLoading(false);
+      setChatReady(true);
       return;
     }
 
@@ -139,11 +166,13 @@ const RemoteChatPage = () => {
           if (response.status === 401) {
             setError({ type: 'auth' });
             redirectToLogin();
+            setChatReady(true);
             return;
           }
 
           if (response.status === 403) {
             setError({ type: 'agent_disabled' });
+            setChatReady(true);
             return;
           }
 
@@ -153,6 +182,7 @@ const RemoteChatPage = () => {
               normalizedMessage.includes('cannot get /agents/')
             ) {
               setError({ type: 'tunnel_unreachable' });
+              setChatReady(true);
             } else if (
               normalizedMessage.includes('remote access tunnel') ||
               normalizedMessage.includes('remote chat domain') ||
@@ -160,6 +190,7 @@ const RemoteChatPage = () => {
               normalizedMessage.includes('anywhere access')
             ) {
               setError({ type: 'agent_disabled' });
+              setChatReady(true);
             } else {
               setError({
                 type: 'generic',
@@ -173,6 +204,7 @@ const RemoteChatPage = () => {
 
           if (response.status === 502 || response.status === 504) {
             setError({ type: 'tunnel_unreachable' });
+            setChatReady(true);
             return;
           }
 
@@ -182,6 +214,7 @@ const RemoteChatPage = () => {
               parsedMessage ||
               `Unable to load remote chat (${response.status} ${response.statusText})`,
           });
+          setChatReady(true);
           return;
         }
 
@@ -200,6 +233,7 @@ const RemoteChatPage = () => {
               ? err.message
               : 'Unable to load remote chat. Please verify Anywhere Access is enabled.',
         });
+        setChatReady(true);
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);

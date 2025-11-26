@@ -35,7 +35,6 @@ import {
   useSessionStreamingStore,
   type LiveStreamEntry,
   type SessionLiveStreamMap,
-  normalizeTerminalStreamId,
 } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import {
@@ -104,41 +103,6 @@ const canonicalTerminalId = (value: string | null | undefined): string | null =>
   const resolved = stripped && stripped.length > 0 ? stripped : trimmed;
   const sanitized = sanitizeTerminalStreamId(resolved);
   return sanitized.length > 0 ? sanitized : null;
-};
-
-const extractTerminalIdFromStreamKey = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const segments = trimmed.split(':').filter(Boolean);
-  const candidate = segments.length > 0 ? segments[segments.length - 1] : trimmed;
-  const stripped = candidate.replace(/^terminal[-_:]?/i, '');
-  const resolved = stripped && stripped.length > 0 ? stripped : candidate;
-  const normalized = sanitizeTerminalStreamId(resolved);
-  if (!normalized || normalized.toLowerCase() === 'terminal') {
-    return null;
-  }
-  return normalized;
-};
-
-const deriveLegacyTerminalAliases = (streamId: string): string[] => {
-  if (!streamId || typeof streamId !== 'string') {
-    return [];
-  }
-  const stripped = streamId.replace(/^terminal[-_:]?/i, '').trim();
-  const sanitized = sanitizeTerminalStreamId(stripped);
-  const aliases = new Set<string>();
-  if (stripped) {
-    aliases.add(stripped);
-  }
-  if (sanitized && sanitized !== stripped) {
-    aliases.add(sanitized);
-  }
-  return Array.from(aliases.values());
 };
 
 const VIDEO_PATH_REGEX = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
@@ -1236,47 +1200,29 @@ const snapshotToLiveStreamEntry = (
     Boolean(metadataRecord && metadataRecord?.isTerminalStream === true) ||
     Boolean(metadataStreamSubtype && metadataStreamSubtype.toLowerCase().includes('terminal'));
 
-  const rawStreamId = typeof snapshot.streamId === 'string' ? snapshot.streamId : '';
+  const baseStreamId =
+    typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+      ? snapshot.streamId.trim()
+      : '';
   const normalizedStreamType =
     typeof snapshot.streamType === 'string' ? snapshot.streamType.toLowerCase() : '';
-  const streamIdSegments = rawStreamId.toLowerCase().split(':').filter(Boolean);
+  const streamIdSegments = baseStreamId.toLowerCase().split(':').filter(Boolean);
   const streamIdIndicatesTerminal = streamIdSegments.some(
     segment =>
       segment === 'terminal' || segment.startsWith('terminal_') || segment.startsWith('terminal-')
   );
   const looksTerminal =
     normalizedStreamType === 'terminal' || streamIdIndicatesTerminal || metadataIndicatesTerminal;
-  let normalizedStreamId = rawStreamId;
+  const canonicalTerminalSuffix = looksTerminal ? canonicalTerminalId(baseStreamId) : null;
+  let resolvedStreamId = baseStreamId;
 
   let terminalMetadata: Record<string, unknown> | null = null;
-  let hasInteractiveTerminal = false;
-  let derivedTerminalId: string | null = null;
-
-  let canonicalTerminalSuffix: string | null = null;
 
   if (looksTerminal) {
     const baseMetadata =
       mediaMetadata && typeof mediaMetadata === 'object'
         ? { ...(mediaMetadata as Record<string, unknown>) }
         : {};
-
-    const explicitTerminalId =
-      typeof baseMetadata.terminalSessionId === 'string'
-        ? baseMetadata.terminalSessionId.trim()
-        : '';
-
-    hasInteractiveTerminal = explicitTerminalId.length > 0;
-
-    derivedTerminalId = explicitTerminalId ? canonicalTerminalId(explicitTerminalId) : null;
-    if (!derivedTerminalId && rawStreamId) {
-      derivedTerminalId = extractTerminalIdFromStreamKey(rawStreamId);
-    }
-
-    if (derivedTerminalId && !baseMetadata.terminalSessionId) {
-      baseMetadata.terminalSessionId = derivedTerminalId;
-    }
-
-    canonicalTerminalSuffix = derivedTerminalId;
 
     if (typeof baseMetadata.streamSubtype !== 'string') {
       baseMetadata.streamSubtype = 'terminal_log';
@@ -1285,21 +1231,6 @@ const snapshotToLiveStreamEntry = (
     baseMetadata.isTerminalStream = true;
 
     terminalMetadata = Object.keys(baseMetadata).length > 0 ? baseMetadata : null;
-
-    const fallbackSuffix = extractTerminalIdFromStreamKey(rawStreamId);
-    canonicalTerminalSuffix =
-      canonicalTerminalSuffix || (fallbackSuffix ? canonicalTerminalId(fallbackSuffix) : null);
-
-    const canonicalStreamId = canonicalTerminalSuffix
-      ? `terminal-${canonicalTerminalSuffix}`
-      : rawStreamId && rawStreamId.trim().length > 0
-        ? rawStreamId.trim()
-        : `terminal-${sessionId ?? 'stream'}`;
-
-    normalizedStreamId = canonicalStreamId;
-    if (terminalMetadata) {
-      terminalMetadata.terminalStreamId = canonicalStreamId;
-    }
   }
 
   // streamType should always be set by backend - if missing, this is a bug
@@ -1509,32 +1440,18 @@ const snapshotToLiveStreamEntry = (
     finalMedia.kind !== 'image' &&
     finalMedia.kind !== 'text';
 
-  if (rawStreamId && derivedTerminalId && rawStreamId !== derivedTerminalId) {
-    const currentMetadata =
-      finalMedia && typeof finalMedia === 'object' && 'metadata' in finalMedia
-        ? ((finalMedia as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-        : null;
-    const mergedMetadata = currentMetadata ? { ...currentMetadata } : {};
-    mergedMetadata.rawStreamId = rawStreamId;
-    finalMedia = {
-      ...finalMedia,
-      metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
-    };
-  }
-
-  const resolvedStreamId =
-    looksTerminal && derivedTerminalId
-      ? derivedTerminalId
-      : looksTerminal
-        ? extractTerminalIdFromStreamKey(rawStreamId) || rawStreamId || normalizedStreamId || ''
-        : normalizedStreamId || snapshot.streamId || '';
   if (!resolvedStreamId) {
-    return null;
+    const snapshotKind =
+      typeof snapshot.media?.kind === 'string' && snapshot.media.kind.trim().length > 0
+        ? snapshot.media.kind.trim()
+        : 'stream';
+    resolvedStreamId = `${streamType}:${snapshotKind}:${Date.now()}:${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
   }
 
   return {
     streamId: resolvedStreamId,
-    rawStreamId: rawStreamId || undefined,
     sessionId: sessionId ?? undefined,
     title,
     media: replayMissing ? errorMedia : finalMedia,
@@ -2250,13 +2167,16 @@ const appendToolStreamUpdate = ({
         const streamTitle = imageTitleCandidate || metadataLabel || existing?.title || null;
 
         if (streamTitle) {
+          const appToolEventTimestamp = Date.now();
           const imageEntry: LiveStreamEntry = {
             streamId,
             title: streamTitle,
             media: imageMedia.media,
             streamType: 'app',
-            createdAt: existing?.createdAt ?? Date.now(),
-            updatedAt: Date.now(),
+            createdAt: existing?.createdAt ?? appToolEventTimestamp,
+            updatedAt: appToolEventTimestamp,
+            // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
+            activityUpdatedAt: appToolEventTimestamp,
             status: phase === 'error' ? 'error' : 'ended',
           };
           // Defer store updates to avoid setState during render warnings
@@ -2293,12 +2213,15 @@ const appendToolStreamUpdate = ({
             }
           }
           // Defer store updates to avoid setState during render warnings
+          const desktopToolEventTimestamp = Date.now();
           setTimeout(() => {
             updateLiveStream(sessionId, {
               ...existingDesktop,
               streamId,
               media: nextMedia,
-              updatedAt: Date.now(),
+              updatedAt: desktopToolEventTimestamp,
+              // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
+              activityUpdatedAt: desktopToolEventTimestamp,
               title: existingDesktop.title,
             });
           }, 0);
@@ -2564,13 +2487,16 @@ const appendToolStreamUpdate = ({
       return null;
     }
 
+    const toolEventTimestamp = Date.now();
     const entry: LiveStreamEntry = {
       streamId,
       title: existing.title ?? streamTitle,
       media: existing.media,
       streamType: 'terminal',
       createdAt: existing.createdAt,
-      updatedAt: Date.now(), // Update timestamp so stream moves to front when sorted by recency
+      updatedAt: toolEventTimestamp,
+      // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
+      activityUpdatedAt: toolEventTimestamp,
       status: existing.status ?? 'running',
       interaction: existing.interaction ?? {
         actions: ['type'],
@@ -2746,6 +2672,7 @@ const appendToolStreamUpdate = ({
     return null;
   }
 
+  const toolEventTimestampNonInteractive = Date.now();
   const entry: LiveStreamEntry = {
     streamId,
     title: streamTitle,
@@ -2757,8 +2684,10 @@ const appendToolStreamUpdate = ({
       metadata: hasMediaMetadata ? mediaMetadata : null,
     },
     streamType: 'terminal',
-    createdAt: existing?.createdAt ?? Date.now(),
-    updatedAt: Date.now(),
+    createdAt: existing?.createdAt ?? toolEventTimestampNonInteractive,
+    updatedAt: toolEventTimestampNonInteractive,
+    // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
+    activityUpdatedAt: toolEventTimestampNonInteractive,
     status: phase === 'start' ? 'running' : phase === 'complete' ? 'ended' : 'error',
     interaction: {
       actions: ['type'],
@@ -3237,11 +3166,7 @@ export function useSessionDialogController({
       snapshotEntries.forEach(entry => {
         let mergedEntry = entry;
         if (entry.streamType === 'terminal' && entry.streamId) {
-          const normalizedStreamId = normalizeTerminalStreamId(entry.streamId);
-          const existing =
-            sessionStreams[normalizedStreamId] ??
-            sessionStreams[entry.streamId] ??
-            sessionStreams[`terminal-${normalizedStreamId}`];
+          const existing = sessionStreams[entry.streamId];
 
           if (existing) {
             const existingText =
@@ -5381,7 +5306,7 @@ export function useSessionDialogController({
     };
 
     const deriveStreamKey = (entry: LiveStreamEntry): string => {
-      // For terminal streams, try multiple ways to derive a consistent key
+      // For terminal streams, use terminalSessionId from metadata as the canonical key
       if (entry.streamType === 'terminal') {
         const metadata =
           entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
@@ -5390,43 +5315,11 @@ export function useSessionDialogController({
 
         if (metadata && typeof metadata === 'object') {
           const terminalId =
-            typeof metadata.terminalSessionId === 'string'
-              ? metadata.terminalSessionId
-              : typeof metadata.terminalStreamId === 'string'
-                ? metadata.terminalStreamId
-                : typeof metadata.terminalId === 'string'
-                  ? metadata.terminalId
-                  : null;
-          if (terminalId && terminalId.trim().length > 0) {
-            return `terminal:${terminalId.trim().toLowerCase()}`;
-          }
-        }
-
-        // Fallback: extract terminal ID from streamId pattern
-        // Patterns: "terminal-{uuid}", "{sessionId}:terminal_{id}", "{sessionId}:tool:terminal_{id}"
-        const streamId = entry.streamId;
-
-        // Handle tool streams: "{sessionId}:tool:terminal_{id}" -> extract terminal_{id}
-        if (streamId.includes(':tool:terminal_')) {
-          const match = streamId.match(/:tool:terminal_(.+)$/);
-          if (match && match[1]) {
-            return `terminal:${match[1].toLowerCase()}`;
-          }
-        }
-
-        // Handle regular streams: "{sessionId}:terminal_{id}"
-        if (streamId.includes(':terminal_')) {
-          const parts = streamId.split(':terminal_');
-          if (parts.length >= 2 && parts[parts.length - 1]) {
-            return `terminal:${parts[parts.length - 1].toLowerCase()}`;
-          }
-        }
-
-        // Handle standalone: "terminal-{uuid}"
-        if (streamId.startsWith('terminal-')) {
-          const termId = streamId.replace('terminal-', '');
-          if (termId) {
-            return `terminal:${termId.toLowerCase()}`;
+            typeof metadata.terminalSessionId === 'string' && metadata.terminalSessionId.trim()
+              ? metadata.terminalSessionId.trim()
+              : null;
+          if (terminalId) {
+            return `terminal:${terminalId}`;
           }
         }
       }

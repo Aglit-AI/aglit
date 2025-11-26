@@ -105,6 +105,11 @@ export class BrowserViewTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why you are capturing this screenshot (e.g. "checking page loaded", "verifying button clicked").',
+        },
         browserId: {
           type: 'string',
           description:
@@ -112,12 +117,14 @@ export class BrowserViewTool extends BaseBrowserTool {
           default: 'default',
         },
       },
-      required: [],
+      required: ['reason'],
     };
   }
 
   validateArgs(args: any): void {
-    // No strict validation needed for browserId
+    if (!args?.reason || typeof args.reason !== 'string') {
+      throw new Error('reason is required and must be a string');
+    }
   }
 
   protected async executeWithBrowser(
@@ -297,12 +304,15 @@ export class BrowserViewTool extends BaseBrowserTool {
         text: summary,
       });
 
+      const reason: string = args?.reason?.trim() || 'Browser screenshot requested';
+
       const result: CallToolResult = {
         content,
         isError: false,
         _meta: {
           action: 'view_browser',
           visualTarget: 'browser',
+          reason,
           browserId,
           sessionId,
           url: currentUrl,

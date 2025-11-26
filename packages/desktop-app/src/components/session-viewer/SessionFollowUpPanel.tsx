@@ -83,8 +83,8 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
     'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors';
   const textareaSizeClasses =
     layout === 'inline'
-      ? 'min-h-[7.5rem] sm:min-h-[9rem] px-3 sm:px-4 pt-4 pb-16'
-      : 'h-20 sm:h-28 px-3 sm:px-4 pt-3 pb-12';
+      ? 'min-h-[6rem] sm:min-h-[7rem] px-3 sm:px-4 pt-3 pb-14'
+      : 'h-16 sm:h-20 px-3 sm:px-4 pt-2.5 pb-10';
 
   const trimmedMessage = followUpMessage.trim();
   const hasSuggestedFollowUps = Array.isArray(suggestedFollowUps) && suggestedFollowUps.length > 0;

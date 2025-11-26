@@ -717,7 +717,8 @@ export class LiveStreamControllerService {
 
       if (updatedStream) {
         const updateEvent: LiveStreamEvent = {
-          type: `${streamType}_stream_update`,
+          // Use canonical stream type for event name; legacy *_stream_update is deprecated
+          type: streamType,
           streamId,
           streamName: updatedStream.title || `${streamType} stream`,
           timestamp: now,
@@ -726,13 +727,14 @@ export class LiveStreamControllerService {
           metadata: {
             ...updatedStream.media?.metadata,
             snapshot: updatedStream,
+            frameUpdate: true,
           },
         };
 
         // Don't await - fire-and-forget to prevent blocking
         this.publishEvent(agentId, sessionId, updateEvent).catch(error => {
           console.warn(
-            `⚠️ [ContinuousPersistence] Failed to broadcast ${streamType}_stream_update for ${streamId}:`,
+            `⚠️ [ContinuousPersistence] Failed to broadcast ${streamType} stream update for ${streamId}:`,
             error
           );
         });

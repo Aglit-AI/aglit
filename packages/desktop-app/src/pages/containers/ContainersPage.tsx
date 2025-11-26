@@ -325,9 +325,7 @@ export function ContainersPage() {
     useState<SessionConversation | null>(null);
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const [showContainerDocs, setShowContainerDocs] = useState(false);
-  const [containerDocsTab, setContainerDocsTab] = useState<
-    'overview' | 'create' | 'update' | 'inspect'
-  >('overview');
+  const [containerDocsTab, setContainerDocsTab] = useState<'overview' | 'apis'>('overview');
   const serverPortHint = useMemo(() => {
     if (typeof window !== 'undefined' && typeof (window as any) === 'object') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;
@@ -352,9 +350,7 @@ export function ContainersPage() {
   const containerDocTabs = useMemo<Array<{ id: typeof containerDocsTab; label: string }>>(
     () => [
       { id: 'overview', label: 'Overview' },
-      { id: 'create', label: 'Create Profile' },
-      { id: 'update', label: 'Update Profile' },
-      { id: 'inspect', label: 'Manage Profile' },
+      { id: 'apis', label: 'APIs' },
     ],
     []
   );
@@ -1975,7 +1971,7 @@ export function ContainersPage() {
             onClose={handleCloseContainerDocs}
             maxWidth="3xl"
             headerContent={
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-4 px-4 pt-4 sm:px-6 sm:pt-6">
                 <div className="flex items-center gap-3">
                   <Sparkles className="h-5 w-5 text-cyan-300" />
                   <div>
@@ -1987,30 +1983,26 @@ export function ContainersPage() {
                     </p>
                   </div>
                 </div>
-                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
-                  {containerDocTabs.map(tab => {
-                    const isActive = containerDocsTab === tab.id;
-                    const tabId = `container-doc-tab-${tab.id}`;
-                    const panelId = `container-doc-panel-${tab.id}`;
-                    return (
-                      <button
-                        key={tab.id}
-                        id={tabId}
-                        role="tab"
-                        aria-controls={panelId}
-                        aria-selected={isActive}
-                        type="button"
-                        onClick={() => setContainerDocsTab(tab.id)}
-                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                          isActive
-                            ? 'bg-sky-500/20 text-sky-100'
-                            : 'bg-slate-900/60 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
+                <div>
+                  <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
+                    {containerDocTabs.map(tab => {
+                      const isActive = containerDocsTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setContainerDocsTab(tab.id)}
+                          className={`flex-shrink-0 rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold transition ${
+                            isActive
+                              ? 'border-sky-400 text-sky-100'
+                              : 'border-transparent text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             }
@@ -2044,63 +2036,61 @@ export function ContainersPage() {
                   </p>
                 </section>
               )}
-              {containerDocsTab === 'create' && (
-                <section id="container-doc-panel-create" className="space-y-3">
-                  <h3 className="text-base font-semibold text-sky-200">Create a profile</h3>
-                  <p>
-                    Call{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      p1_container_builder_create_container_profile
-                    </code>{' '}
-                    through the Tools API to bootstrap a sandbox with an allow-list of commands and
-                    directories. The builder automatically persists the record in the same store
-                    that feeds this page.
-                  </p>
-                  <CopyableCodeSnippet code={createContainerCurl} language="bash" />
-                  <p className="text-xs text-slate-400">
-                    The response echoes the serialized profile, including timestamps and the ID you
-                    can store in CI.
-                  </p>
-                </section>
-              )}
-              {containerDocsTab === 'update' && (
-                <section id="container-doc-panel-update" className="space-y-3">
-                  <h3 className="text-base font-semibold text-sky-200">Update guardrails</h3>
-                  <p>
-                    When policies evolve, call{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      p1_container_builder_update_container_profile
-                    </code>{' '}
-                    with the <code className="font-mono text-[11px] text-sky-200">profileId</code>{' '}
-                    and the fields to merge. Only the provided properties change.
-                  </p>
-                  <CopyableCodeSnippet code={updateContainerCurl} language="bash" />
-                  <p className="text-xs text-slate-400">
-                    Leave omitted fields out of the payload to keep previously saved values.
-                  </p>
-                </section>
-              )}
-              {containerDocsTab === 'inspect' && (
-                <section id="container-doc-panel-inspect" className="space-y-3">
-                  <h3 className="text-base font-semibold text-sky-200">Manage &amp; audit</h3>
-                  <p>
-                    Use{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      p1_container_builder_get_container_profile
-                    </code>{' '}
-                    to fetch the latest JSON for diffing or exporting to another tenant. Pair this
-                    with{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      GET /terminal-profiles
-                    </code>{' '}
-                    if you also need a full catalog.
-                  </p>
-                  <CopyableCodeSnippet code={inspectContainerCurl} language="bash" />
-                  <p className="text-xs text-slate-400">
-                    The Tool response mirrors what the UI shows inside the Security tab, making it
-                    safe to wire into policy checks or code reviews.
-                  </p>
-                </section>
+              {containerDocsTab === 'apis' && (
+                <>
+                  <section className="space-y-3">
+                    <h3 className="text-base font-semibold text-sky-200">Create a profile</h3>
+                    <p>
+                      Call{' '}
+                      <code className="font-mono text-[11px] text-sky-200">
+                        p1_container_builder_create_container_profile
+                      </code>{' '}
+                      through the Tools API to bootstrap a sandbox with an allow-list of commands
+                      and directories. The builder automatically persists the record in the same
+                      store that feeds this page.
+                    </p>
+                    <CopyableCodeSnippet code={createContainerCurl} language="bash" />
+                    <p className="text-xs text-slate-400">
+                      The response echoes the serialized profile, including timestamps and the ID
+                      you can store in CI.
+                    </p>
+                  </section>
+                  <section className="space-y-3">
+                    <h3 className="text-base font-semibold text-sky-200">Update guardrails</h3>
+                    <p>
+                      When policies evolve, call{' '}
+                      <code className="font-mono text-[11px] text-sky-200">
+                        p1_container_builder_update_container_profile
+                      </code>{' '}
+                      with the <code className="font-mono text-[11px] text-sky-200">profileId</code>{' '}
+                      and the fields to merge. Only the provided properties change.
+                    </p>
+                    <CopyableCodeSnippet code={updateContainerCurl} language="bash" />
+                    <p className="text-xs text-slate-400">
+                      Leave omitted fields out of the payload to keep previously saved values.
+                    </p>
+                  </section>
+                  <section className="space-y-3">
+                    <h3 className="text-base font-semibold text-sky-200">Manage &amp; audit</h3>
+                    <p>
+                      Use{' '}
+                      <code className="font-mono text-[11px] text-sky-200">
+                        p1_container_builder_get_container_profile
+                      </code>{' '}
+                      to fetch the latest JSON for diffing or exporting to another tenant. Pair this
+                      with{' '}
+                      <code className="font-mono text-[11px] text-sky-200">
+                        GET /terminal-profiles
+                      </code>{' '}
+                      if you also need a full catalog.
+                    </p>
+                    <CopyableCodeSnippet code={inspectContainerCurl} language="bash" />
+                    <p className="text-xs text-slate-400">
+                      The Tool response mirrors what the UI shows inside the Security tab, making it
+                      safe to wire into policy checks or code reviews.
+                    </p>
+                  </section>
+                </>
               )}
             </div>
           </Dialog>

@@ -523,6 +523,12 @@ export function AppPortalHomePage() {
     }
   }, [user]);
 
+  // Initial data load when user changes - using refs to avoid dependency loops
+  const loadAgentsRef = useRef(loadAgents);
+  const loadChatsRef = useRef(loadChats);
+  loadAgentsRef.current = loadAgents;
+  loadChatsRef.current = loadChats;
+
   useEffect(() => {
     if (!user) {
       setAgents([]);
@@ -535,15 +541,15 @@ export function AppPortalHomePage() {
       return;
     }
 
-    void loadAgents();
-    void loadChats(CHAT_FETCH_LIMIT, { reset: true });
-  }, [user, loadAgents, loadChats]);
+    void loadAgentsRef.current();
+    void loadChatsRef.current(CHAT_FETCH_LIMIT, { reset: true });
+  }, [user]);
 
   useEffect(() => {
     if (showNavDrawer && user) {
-      void loadChats(chatFetchLimit);
+      void loadChatsRef.current(chatFetchLimit);
     }
-  }, [chatFetchLimit, showNavDrawer, user, loadChats]);
+  }, [chatFetchLimit, showNavDrawer, user]);
 
   useEffect(() => {
     if (chatFetchInFlightRef.current) {

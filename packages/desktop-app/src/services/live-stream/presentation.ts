@@ -197,6 +197,8 @@ const buildDesktopLabelFromList = (values: unknown[]): string | null => {
   return null;
 };
 
+const lastDesktopLabelByStream = new Map<string, string>();
+
 const deriveDesktopLabelFromMetadata = (
   metadata: Record<string, unknown> | null
 ): string | null => {
@@ -311,12 +313,6 @@ export const mapLiveStreamEntryToScreenCard = (
   // Skip tool streams entirely - these are tool results, not actual live streams
   // Terminal and image streams created by tools (e.g., view_terminal, terminal_type)
   // should not be displayed as live streams - only the actual terminal sessions should show
-  const rawStreamIdCandidate =
-    entry.rawStreamId ??
-    (rawMediaMetadataRecord && typeof rawMediaMetadataRecord.rawStreamId === 'string'
-      ? (rawMediaMetadataRecord.rawStreamId as string)
-      : undefined);
-
   const metadataAction =
     typeof rawMediaMetadataRecord?.action === 'string'
       ? rawMediaMetadataRecord.action.toLowerCase()
@@ -332,7 +328,6 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const toolStreamDetected =
     streamIdContainsToolToken(entry.streamId) ||
-    streamIdContainsToolToken(rawStreamIdCandidate) ||
     metadataSubtype === 'tool_result' ||
     metadataOrigin === 'tool' ||
     metadataAction.startsWith('visual_analysis') ||
@@ -499,7 +494,23 @@ export const mapLiveStreamEntryToScreenCard = (
   }
 
   // For desktop streams, always prefer the metadata-derived label (e.g., "Desktop #1")
-  const resolvedTitle = terminalTurnLabel ?? (desktopMetadataLabel || formattedTitle);
+  let resolvedTitle = terminalTurnLabel ?? (desktopMetadataLabel || formattedTitle);
+
+  if (entry.streamType === 'desktop') {
+    if (desktopMetadataLabel) {
+      lastDesktopLabelByStream.set(entry.streamId, desktopMetadataLabel);
+    } else {
+      const previousDesktopLabel = lastDesktopLabelByStream.get(entry.streamId);
+      if (previousDesktopLabel && previousDesktopLabel !== formattedTitle) {
+        resolvedTitle = previousDesktopLabel;
+      }
+    }
+    if (!lastDesktopLabelByStream.has(entry.streamId) && resolvedTitle) {
+      lastDesktopLabelByStream.set(entry.streamId, resolvedTitle);
+    }
+  } else if (resolvedTitle) {
+    lastDesktopLabelByStream.set(entry.streamId, resolvedTitle);
+  }
 
   const canUseThumbnailAsMedia =
     entry.streamType !== 'terminal' &&
@@ -531,7 +542,6 @@ export const mapLiveStreamEntryToScreenCard = (
   return {
     id: entry.streamId,
     streamId: entry.streamId,
-    rawStreamId: entry.rawStreamId ?? rawStreamIdCandidate ?? undefined,
     sessionId: entry.sessionId,
     agentId: entry.agentId,
     title: resolvedTitle,

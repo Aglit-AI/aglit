@@ -70,7 +70,6 @@ export interface SessionScreenCard {
   rawExecution?: ToolExecutionRecord;
   builderHighlight?: BuilderHighlight;
   streamId?: string;
-  rawStreamId?: string;
   sessionId?: string;
   agentId?: string;
   isLive?: boolean;

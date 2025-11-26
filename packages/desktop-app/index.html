@@ -145,6 +145,12 @@
           transform: scaleX(0);
           transform-origin: left;
         }
+        40% {
+          transform: scaleX(0.25);
+        }
+        70% {
+          transform: scaleX(0.4);
+        }
         100% {
           transform: scaleX(0.5);
         }
@@ -154,11 +160,57 @@
           transform: scaleX(0.5);
           transform-origin: left;
         }
-        50% {
-          transform: scaleX(0.7);
+        40% {
+          transform: scaleX(0.65);
         }
-        80% {
-          transform: scaleX(0.88);
+        70% {
+          transform: scaleX(0.82);
+        }
+        100% {
+          transform: scaleX(1);
+        }
+      }
+
+      /* Remote chat mode styles - match mobile loading screen */
+      body.remote-chat-mode .startup-screen {
+        background: #020617;
+      }
+      body.remote-chat-mode .startup-screen .startup-ambient {
+        display: none;
+      }
+      body.remote-chat-mode .startup-screen::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
+          linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
+        background-size: 120px 120px;
+        opacity: 0.8;
+      }
+      body.remote-chat-mode .startup-screen .startup-logo {
+        width: 64px;
+        height: 64px;
+        border-radius: 16px;
+        box-shadow: 0 10px 25px rgba(59, 130, 246, 0.3);
+      }
+      body.remote-chat-mode .startup-screen .startup-logo img {
+        width: 36px;
+        height: 36px;
+      }
+      body.remote-chat-mode .startup-screen .startup-content {
+        gap: 20px;
+      }
+      body.remote-chat-mode .startup-screen .startup-progress {
+        width: 192px;
+      }
+      body.remote-chat-mode .startup-screen .startup-progress .bar {
+        animation: startup-progress-remote 2.5s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
+      }
+      @keyframes startup-progress-remote {
+        0% {
+          transform: scaleX(0.5);
+          transform-origin: left;
         }
         100% {
           transform: scaleX(1);
@@ -193,6 +245,18 @@
       </div>
     </div>
     <div id="root"></div>
+    <script>
+      // Detect remote chat mode and apply mobile-matching styles
+      (function() {
+        var isRemoteChat = window.location.pathname.indexOf('/remote-access') !== -1 ||
+          window.location.pathname.indexOf('/public-') !== -1 ||
+          window.location.search.indexOf('agentId=') !== -1 ||
+          window.__PUBLIC_CHAT_MODE__ === true;
+        if (isRemoteChat) {
+          document.body.classList.add('remote-chat-mode');
+        }
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
 
     <!-- Cloudflare Web Analytics -->

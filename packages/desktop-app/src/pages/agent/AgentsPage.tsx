@@ -897,9 +897,7 @@ export function AgentsPage() {
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [showAgentDocs, setShowAgentDocs] = useState(false);
-  const [docsTab, setDocsTab] = useState<
-    'overview' | 'create-agent' | 'update-agent' | 'delete-agent' | 'remote'
-  >('overview');
+  const [docsTab, setDocsTab] = useState<'overview' | 'apis'>('overview');
   const [detailActiveTab, setDetailActiveTab] = useState<string | null>(null);
   const [importUrl, setImportUrl] = useState('');
   const [isImportingAgent, setIsImportingAgent] = useState(false);
@@ -933,10 +931,7 @@ export function AgentsPage() {
   const docTabConfig = useMemo(
     () => [
       { id: 'overview', label: 'Overview' },
-      { id: 'create-agent', label: 'Create Agent' },
-      { id: 'update-agent', label: 'Update Agent' },
-      { id: 'delete-agent', label: 'Delete Agent' },
-      { id: 'remote', label: 'Remote MCP & Sharing' },
+      { id: 'apis', label: 'APIs' },
     ],
     []
   );
@@ -1003,6 +998,14 @@ export function AgentsPage() {
   );
   const deleteAgentCurl = useMemo(
     () => `curl -X DELETE ${agentApiBaseUrl}/agents/your-agent-id`,
+    [agentApiBaseUrl]
+  );
+  const listAgentsCurl = useMemo(
+    () => `curl -X GET ${agentApiBaseUrl}/agents`,
+    [agentApiBaseUrl]
+  );
+  const getAgentCurl = useMemo(
+    () => `curl -X GET ${agentApiBaseUrl}/agents/your-agent-id`,
     [agentApiBaseUrl]
   );
 
@@ -1162,9 +1165,9 @@ export function AgentsPage() {
         <button
           type="button"
           onClick={handleOpenAgentDocs}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:bg-slate-900/80 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-slate-400/40"
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
         >
-          <BookOpen size={16} />
+          <BookOpen size={14} />
           Documentation
         </button>
         <button
@@ -2957,7 +2960,7 @@ export function AgentsPage() {
           onClose={handleCloseAgentDocs}
           maxWidth="3xl"
           headerContent={
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-4 px-4 pt-4 sm:px-6 sm:pt-6">
               <div className="flex items-center gap-3">
                 <Sparkles className="h-5 w-5 text-cyan-300" />
                 <div>
@@ -2967,7 +2970,7 @@ export function AgentsPage() {
                   </p>
                 </div>
               </div>
-              <div className="px-1 sm:px-2">
+              <div>
                 <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
                   {docTabConfig.map(tab => {
                     const isActive = docsTab === tab.id;
@@ -2981,11 +2984,7 @@ export function AgentsPage() {
                         aria-controls={panelId}
                         aria-selected={isActive}
                         type="button"
-                        onClick={() =>
-                          setDocsTab(
-                            tab.id as 'overview' | 'create-agent' | 'update-agent' | 'delete-agent'
-                          )
-                        }
+                        onClick={() => setDocsTab(tab.id as 'overview' | 'apis')}
                         className={`flex-shrink-0 rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold transition ${
                           isActive
                             ? 'border-sky-400 text-sky-100'
@@ -3078,7 +3077,7 @@ export function AgentsPage() {
                 </section>
               </>
             )}
-            {docsTab === 'create-agent' && (
+            {docsTab === 'apis' && (
               <>
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">Create an agent via HTTP</h3>
@@ -3107,10 +3106,6 @@ export function AgentsPage() {
                     to confirm it was persisted.
                   </p>
                 </section>
-              </>
-            )}
-            {docsTab === 'update-agent' && (
-              <>
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">Update an agent</h3>
                   <p>
@@ -3132,10 +3127,40 @@ export function AgentsPage() {
                     .
                   </p>
                 </section>
-              </>
-            )}
-            {docsTab === 'remote' && (
-              <>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Delete an agent</h3>
+                  <p>
+                    Deletion goes through the standard REST router. Make sure the agent is not the
+                    root/system default before sending the request. Replace{' '}
+                    <code className="text-sky-200">your-agent-id</code> with the target agent.
+                  </p>
+                  <CopyableCodeSnippet code={deleteAgentCurl} language="bash" />
+                  <p>
+                    The endpoint returns{' '}
+                    <code className="font-mono text-[11px]">204 No Content</code> on success. If the
+                    agent is still published or marked default you'll receive a 400/403 with the
+                    reason.
+                  </p>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">List all agents</h3>
+                  <p>Fetch all agents registered in the desktop app.</p>
+                  <CopyableCodeSnippet code={listAgentsCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    Returns an array of agent objects with their IDs, names, and configuration.
+                  </p>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-base font-semibold text-sky-200">Get a single agent</h3>
+                  <p>
+                    Fetch the full configuration for a specific agent. Replace{' '}
+                    <code className="text-sky-200">your-agent-id</code> with the target agent.
+                  </p>
+                  <CopyableCodeSnippet code={getAgentCurl} language="bash" />
+                  <p className="text-xs text-slate-400">
+                    Returns the complete agent object including system prompt, tools, and metadata.
+                  </p>
+                </section>
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">Remote MCP endpoints</h3>
                   <p>
@@ -3199,24 +3224,6 @@ export function AgentsPage() {
                   <p className="text-xs text-slate-400">
                     Tip: keep the root agent selected when wiring up remote MCP so the aggregator
                     merges your full toolset before exposing it over HTTP/StdIO.
-                  </p>
-                </section>
-              </>
-            )}
-            {docsTab === 'delete-agent' && (
-              <>
-                <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Delete an agent</h3>
-                  <p>
-                    Deletion goes through the standard REST router. Make sure the agent is not the
-                    root/system default before sending the request.
-                  </p>
-                  <CopyableCodeSnippet code={deleteAgentCurl} language="bash" />
-                  <p>
-                    The endpoint returns{' '}
-                    <code className="font-mono text-[11px]">204 No Content</code> on success. If the
-                    agent is still published or marked default you’ll receive a 400/403 with the
-                    reason.
                   </p>
                 </section>
               </>

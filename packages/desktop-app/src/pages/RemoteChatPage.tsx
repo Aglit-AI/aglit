@@ -114,12 +114,10 @@ const snapshotToLiveStreamEntry = (
   if (!snapshot || !snapshot.kind) {
     return null;
   }
-  const rawStreamId =
-    typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
-      ? snapshot.streamId.trim()
-      : null;
   const streamId =
-    (rawStreamId && rawStreamId.length > 0 ? rawStreamId : null) ??
+    (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+      ? snapshot.streamId.trim()
+      : null) ??
     `${streamType}:${snapshot.kind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
   const timestamp =
     typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
@@ -150,7 +148,6 @@ const snapshotToLiveStreamEntry = (
         : '(no output captured)';
     return {
       streamId,
-      rawStreamId: rawStreamId ?? undefined,
       sessionId,
       title,
       streamType: resolvedStreamType,
@@ -186,7 +183,6 @@ const snapshotToLiveStreamEntry = (
 
   return {
     streamId,
-    rawStreamId: rawStreamId ?? undefined,
     sessionId,
     title,
     streamType: resolvedStreamType,
@@ -338,8 +334,7 @@ export function RemoteChatPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Loading screen transition state
-  const [isLoadingScreenVisible, setIsLoadingScreenVisible] = useState(true);
-  const [isLoadingScreenFadingOut, setIsLoadingScreenFadingOut] = useState(false);
+  const readyEventDispatchedRef = useRef(false);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [hasInjectedAgent, setHasInjectedAgent] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -354,6 +349,7 @@ export function RemoteChatPage() {
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(null);
   const [isMobileEmbed, setIsMobileEmbed] = useState(false);
+  const [isEmbedded, setIsEmbedded] = useState(false);
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
   const [twoFactorChallenge, setTwoFactorChallenge] = useState<TwoFactorChallengePayload | null>(
     null
@@ -375,29 +371,55 @@ export function RemoteChatPage() {
   const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
     string | string[] | null
   >(null);
+  const sessionIdParamRef = useRef<string | null>(null);
   const allowLocalBypass = useMemo(
     () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
     []
   );
 
-  // Handle smooth loading screen transition
   useEffect(() => {
-    // Transition out when no longer initializing OR showing login dialog
-    const shouldHideLoader = showLoginDialog || !isInitializing;
-    if (shouldHideLoader && isLoadingScreenVisible && !isLoadingScreenFadingOut) {
-      setIsLoadingScreenFadingOut(true);
-      const timer = setTimeout(() => {
-        setIsLoadingScreenVisible(false);
-      }, 400); // Match the CSS transition duration
-      return () => clearTimeout(timer);
+    // Determine if we have content ready to show the user:
+    // - 2FA form (requiresTwoFactor)
+    // - Login dialog (showLoginDialog)
+    // - Error screen (error or missing agent after init)
+    // - Chat UI (isAuthenticated && agent && agentId)
+    const hasContentToShow =
+      requiresTwoFactor ||
+      showLoginDialog ||
+      error ||
+      (isAuthenticated && agent && agentId);
+
+    const isReady = !isInitializing && hasContentToShow;
+
+    if (!readyEventDispatchedRef.current && isReady) {
+      readyEventDispatchedRef.current = true;
+      const payload = { type: 'REMOTE_CHAT_READY' };
+      try {
+        window.dispatchEvent(new CustomEvent('remoteChatReady', { detail: payload }));
+      } catch (error) {
+        console.warn('[RemoteChat] Failed to dispatch ready event', error);
+      }
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage(payload, '*');
+        }
+      } catch (error) {
+        console.warn('[RemoteChat] Failed to post ready message to parent', error);
+      }
+      try {
+        const bridge = (window as any).ReactNativeWebView;
+        if (bridge && typeof bridge.postMessage === 'function') {
+          bridge.postMessage(JSON.stringify(payload));
+        }
+      } catch (error) {
+        console.warn('[RemoteChat] Failed to notify ReactNative bridge', error);
+      }
     }
-  }, [
-    isInitializing,
-    showLoginDialog,
-    isAuthenticated,
-    isLoadingScreenVisible,
-    isLoadingScreenFadingOut,
-  ]);
+
+    if (!isReady) {
+      readyEventDispatchedRef.current = false;
+    }
+  }, [isInitializing, requiresTwoFactor, showLoginDialog, error, isAuthenticated, agent, agentId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -414,7 +436,10 @@ export function RemoteChatPage() {
       return;
     }
     const bridge = (window as any).ReactNativeWebView;
-    setIsMobileEmbed(typeof bridge?.postMessage === 'function');
+    const isMobile = typeof bridge?.postMessage === 'function';
+    const isInIframe = window.parent && window.parent !== window;
+    setIsMobileEmbed(isMobile);
+    setIsEmbedded(isMobile || isInIframe);
   }, []);
 
   useEffect(() => {
@@ -810,6 +835,10 @@ export function RemoteChatPage() {
   // Track connection state for reconnection indicator
   const { connectionState, isReconnecting } = useActiveSessionsConnectionState();
 
+  useEffect(() => {
+    sessionIdParamRef.current = sessionIdParam;
+  }, [sessionIdParam]);
+
   const handleSessionIdChange = useCallback(
     (nextSessionId: string | null) => {
       if (typeof nextSessionId !== 'string') {
@@ -820,7 +849,31 @@ export function RemoteChatPage() {
         return;
       }
 
-      setSessionIdParam(prev => (prev === trimmed ? prev : trimmed));
+      let didUpdate = false;
+      setSessionIdParam(prev => {
+        const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
+        if (normalizedPrev && normalizedPrev.length > 0 && normalizedPrev !== trimmed) {
+          return prev;
+        }
+        if (normalizedPrev !== trimmed) {
+          didUpdate = true;
+        }
+        return trimmed;
+      });
+
+      setForkSessionId(prev => {
+        const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
+        if (normalizedPrev && normalizedPrev.length > 0 && normalizedPrev !== trimmed) {
+          return prev;
+        }
+        return trimmed;
+      });
+
+      if (!didUpdate) {
+        return;
+      }
+
+      sessionIdParamRef.current = trimmed;
 
       if (typeof window === 'undefined') {
         return;
@@ -839,7 +892,7 @@ export function RemoteChatPage() {
         console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
       }
     },
-    [setSessionIdParam]
+    []
   );
 
   const hasActiveRemoteSession = useMemo(() => {
@@ -1360,68 +1413,18 @@ export function RemoteChatPage() {
   }
 
   // Render the session dialog in always-open mode, full screen
+  // When embedded (mobile/iframe), use transparent background until content is ready
+  // so the parent's loading screen remains visible
+  const hasMainContent = isAuthenticated && agent && agentId;
+  const showBackground = !isEmbedded || hasMainContent;
+
   return (
-    <div className="remote-chat-page safe-area-container flex min-h-screen w-full flex-col bg-slate-950">
-      {/* Loading screen overlay with fade transition */}
-      {isLoadingScreenVisible && (
-        <div
-          className={`fixed inset-0 z-[99999] flex items-center justify-center bg-gradient-to-br from-slate-900 via-slate-950 to-black transition-opacity duration-400 ease-out ${
-            isLoadingScreenFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
-          }`}
-        >
-          {/* Ambient background layers */}
-          <div className="absolute inset-0 overflow-hidden pointer-events-none">
-            <div className="absolute -top-36 left-1/4 h-[380px] w-[380px] rounded-full bg-sky-500/15 blur-[125px]"></div>
-            <div className="absolute bottom-[-170px] right-[14%] h-[440px] w-[440px] rounded-full bg-blue-500/12 blur-[160px]"></div>
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[620px] w-[620px] rounded-full bg-slate-800/20 blur-[180px]"></div>
-          </div>
-
-          {/* Loading content with scale transition */}
-          <div
-            className={`relative z-10 flex flex-col items-center gap-6 transition-all duration-400 ease-out ${
-              isLoadingScreenFadingOut ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
-            }`}
-          >
-            {/* App logo */}
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 shadow-lg shadow-blue-500/30 flex items-center justify-center">
-              <img
-                src={REMOTE_CHAT_LOGO_URL}
-                alt="Aglit AI"
-                className="h-9 w-9 brightness-0 invert"
-              />
-            </div>
-
-            {/* Animated progress bar */}
-            <div className="w-48 h-1 bg-slate-700/60 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-blue-500 via-cyan-400 to-blue-500 rounded-full"
-                style={{
-                  backgroundSize: '200% 100%',
-                  animation:
-                    'startup-progress-final 2.5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite',
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Inline keyframes for the progress animation */}
-          <style>{`
-            @keyframes startup-progress-final {
-              0% { width: 50%; }
-              50% { width: 70%; }
-              80% { width: 88%; }
-              100% { width: 100%; }
-            }
-            @keyframes startup-shimmer {
-              0%, 100% { background-position: 200% 0; }
-              50% { background-position: -200% 0; }
-            }
-          `}</style>
-        </div>
-      )}
+    <div
+      className={`remote-chat-page safe-area-container flex min-h-screen w-full flex-col ${showBackground ? 'bg-slate-950' : 'bg-transparent'}`}
+    >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
-      {isAuthenticated && agent && agentId ? (
+      {hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
           <SessionDialog
             isOpen={true}
@@ -1458,4 +1461,3 @@ export function RemoteChatPage() {
     </div>
   );
 }
-const REMOTE_CHAT_LOGO_URL = 'https://app.aglit.ai/logo.png';

@@ -5,7 +5,6 @@ import * as os from 'os';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
-import sharp from 'sharp';
 import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
@@ -67,12 +66,13 @@ export class ScreenVisionService {
     imagePath: string;
     outputDir: string;
     metadata?: Record<string, unknown>;
-  }): Promise<ScreenVisionResult | null> {
+  }): Promise<ScreenVisionResult> {
     try {
       await fs.promises.mkdir(params.outputDir, { recursive: true });
     } catch (error) {
-      console.warn('⚠️ [ScreenVisionService] Failed to ensure output directory:', error);
-      return null;
+      throw new Error(
+        `Failed to create output directory ${params.outputDir}: ${error instanceof Error ? error.message : error}`
+      );
     }
 
     const buffer = await fs.promises.readFile(params.imagePath);
@@ -92,46 +92,38 @@ export class ScreenVisionService {
       metadata: params.metadata,
     });
 
-    if (detectorPayload) {
-      const payloadForCache = this.stripMetadata(detectorPayload);
-      this.cache.set(hash, payloadForCache);
-      const merged = this.mergeMetadata(payloadForCache, params.metadata);
-      const detectorIndexPath = path.join(params.outputDir, 'index.json');
-      await fs.promises.writeFile(detectorIndexPath, JSON.stringify(merged, null, 2), 'utf8');
-      return { indexPath: detectorIndexPath, payload: merged };
-    }
-
-    const fallbackPayload = await this.buildFallbackPayload(
-      buffer,
-      params.imagePath,
-      params.metadata
-    );
-    this.cache.set(hash, this.stripMetadata(fallbackPayload));
-    const fallbackIndexPath = path.join(params.outputDir, 'index.json');
-    await fs.promises.writeFile(
-      fallbackIndexPath,
-      JSON.stringify(fallbackPayload, null, 2),
-      'utf8'
-    );
-    return { indexPath: fallbackIndexPath, payload: fallbackPayload };
+    const payloadForCache = this.stripMetadata(detectorPayload);
+    this.cache.set(hash, payloadForCache);
+    const merged = this.mergeMetadata(payloadForCache, params.metadata);
+    const detectorIndexPath = path.join(params.outputDir, 'index.json');
+    await fs.promises.writeFile(detectorIndexPath, JSON.stringify(merged, null, 2), 'utf8');
+    return { indexPath: detectorIndexPath, payload: merged };
   }
 
   private async runVisionWorker(params: {
     imagePath: string;
     outputDir: string;
     metadata?: Record<string, unknown>;
-  }): Promise<ScreenVisionPayload | null> {
+  }): Promise<ScreenVisionPayload> {
     const scriptOverride = process.env.AGLIT_VISION_SCRIPT;
-    const scriptPath = scriptOverride
-      ? path.resolve(scriptOverride)
-      : PathManager.getDesktopResourcesPath('vision', 'detector.py');
-
-    if (!fs.existsSync(scriptPath)) {
-      console.warn(`⚠️ [ScreenVisionService] Detector script not found at ${scriptPath}`);
-      return null;
+    let scriptPath: string;
+    try {
+      scriptPath = scriptOverride
+        ? path.resolve(scriptOverride)
+        : PathManager.getDesktopResourcesPath('vision', 'detector.py');
+    } catch (error) {
+      throw new Error(
+        `Vision detector script not found. Please install the Screen Vision dependency from Settings → Dependencies. Error: ${error instanceof Error ? error.message : error}`
+      );
     }
 
-    // Use venv Python if available, fall back to system Python
+    if (!fs.existsSync(scriptPath)) {
+      throw new Error(
+        `Vision detector script not found at ${scriptPath}. Please install the Screen Vision dependency from Settings → Dependencies.`
+      );
+    }
+
+    // Use venv Python - require it to be installed
     const venvPythonPath = path.join(
       os.homedir(),
       '.aglit-ai',
@@ -140,9 +132,14 @@ export class ScreenVisionService {
       'bin',
       'python'
     );
-    const pythonExec =
-      process.env.AGLIT_VISION_PYTHON ??
-      (fs.existsSync(venvPythonPath) ? venvPythonPath : 'python3');
+
+    if (!fs.existsSync(venvPythonPath)) {
+      throw new Error(
+        `Vision Python environment not found at ${venvPythonPath}. Please install the Screen Vision dependency from Settings → Dependencies.`
+      );
+    }
+
+    const pythonExec = process.env.AGLIT_VISION_PYTHON ?? venvPythonPath;
     const metadataPath = path.join(params.outputDir, 'vision-metadata.json');
     const metadataPayload =
       params.metadata && Object.keys(params.metadata).length > 0 ? params.metadata : {};
@@ -150,8 +147,9 @@ export class ScreenVisionService {
     try {
       await fs.promises.writeFile(metadataPath, JSON.stringify(metadataPayload, null, 2), 'utf8');
     } catch (error) {
-      console.warn('⚠️ [ScreenVisionService] Failed to write metadata stub for detector:', error);
-      return null;
+      throw new Error(
+        `Failed to write metadata for vision detector: ${error instanceof Error ? error.message : error}`
+      );
     }
 
     const args = [
@@ -164,9 +162,20 @@ export class ScreenVisionService {
       metadataPath,
     ];
 
+    // Check for UI-specific YOLO model (deki-yolo) in venv
+    const venvModelPath = path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'python-venvs',
+      'vision',
+      'models',
+      'deki-yolo.pt'
+    );
     const modelOverride = process.env.AGLIT_VISION_MODEL;
     if (modelOverride) {
       args.push('--model', modelOverride);
+    } else if (fs.existsSync(venvModelPath)) {
+      args.push('--model', venvModelPath);
     }
 
     const ocrLang = process.env.AGLIT_VISION_OCR_LANG;
@@ -185,38 +194,31 @@ export class ScreenVisionService {
       await execFileAsync(pythonExec, args, { timeout: timeoutMs });
       const indexPath = path.join(params.outputDir, 'index.json');
       const raw = await fs.promises.readFile(indexPath, 'utf8');
-      return JSON.parse(raw) as ScreenVisionPayload;
+      const payload = JSON.parse(raw) as ScreenVisionPayload;
+
+      // Verify the payload has actual elements (not just placeholders)
+      if (payload.analysisSummary?.status === 'error') {
+        throw new Error(
+          `Vision analysis failed: ${payload.analysisSummary.notes?.join(', ') || 'Unknown error'}`
+        );
+      }
+
+      return payload;
     } catch (error) {
-      console.warn('⚠️ [ScreenVisionService] Vision detector failed:', error);
-      return null;
+      // Clean up metadata file on error
+      fs.promises.unlink(metadataPath).catch(() => undefined);
+
+      if (error instanceof Error && error.message.includes('Vision analysis failed')) {
+        throw error;
+      }
+
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Vision detector failed: ${errorMessage}. Ensure the Screen Vision dependency is installed from Settings → Dependencies.`
+      );
     } finally {
       fs.promises.unlink(metadataPath).catch(() => undefined);
     }
-  }
-
-  private async buildFallbackPayload(
-    buffer: Buffer,
-    imagePath: string,
-    metadata?: Record<string, unknown>
-  ): Promise<ScreenVisionPayload> {
-    const { width, height } = await this.readDimensions(buffer, imagePath);
-    return {
-      version: 1,
-      generatedAt: new Date().toISOString(),
-      imagePath,
-      imageSize: { width, height },
-      elements: [],
-      ocrSummary: {
-        text: null,
-        engine: null,
-        notes: ['OCR pipeline not yet configured.'],
-      },
-      analysisSummary: {
-        status: 'pending',
-        notes: ['Vision analysis placeholder. Integrate YOLO + OCR to populate elements.'],
-      },
-      metadata,
-    };
   }
 
   private mergeMetadata(
@@ -243,23 +245,5 @@ export class ScreenVisionService {
       ...payload,
       metadata: undefined,
     };
-  }
-
-  private async readDimensions(
-    buffer: Buffer,
-    imagePath: string
-  ): Promise<{ width: number; height: number }> {
-    try {
-      const meta = await sharp(buffer).metadata();
-      if (typeof meta.width === 'number' && typeof meta.height === 'number') {
-        return { width: meta.width, height: meta.height };
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [ScreenVisionService] Failed to read image metadata for ${imagePath}:`,
-        error
-      );
-    }
-    return { width: 0, height: 0 };
   }
 }

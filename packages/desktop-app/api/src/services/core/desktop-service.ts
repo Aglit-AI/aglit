@@ -627,7 +627,7 @@ export class DesktopService {
         verboseLog(
           `⏸️  [DesktopService] Skipping app stream capture for ${params.streamId} (window not focused)`
         );
-        this.streamLastActivity.set(key, Date.now());
+        // Note: Don't update streamLastActivity here - let inactivity timeout work
         scheduleNextRun();
         return;
       }
@@ -663,9 +663,7 @@ export class DesktopService {
       }
     }
 
-    if (captureResult) {
-      this.streamLastActivity.set(key, Date.now());
-    } else if (this.shouldStopStreamAfterError('capture_returned_null')) {
+    if (!captureResult && this.shouldStopStreamAfterError('capture_returned_null')) {
       await this.stopDesktopStream(
         params.agentId,
         params.sessionId,

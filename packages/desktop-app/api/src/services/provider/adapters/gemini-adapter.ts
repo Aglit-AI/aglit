@@ -1312,7 +1312,7 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     };
 
-    ensureArgPair('--input-format', 'stream-json');
+    // Note: Gemini CLI only supports --output-format, not --input-format
     ensureArgPair('--output-format', 'stream-json');
 
     return {

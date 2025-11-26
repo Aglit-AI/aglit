@@ -495,15 +495,12 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       ) : null}
       <div className={BODY_BASE_CLASSES}>
         <div ref={containerRef} className="h-full w-full text-left flex flex-col" />
+        {!memoizedContent || memoizedContent.trim().length === 0 ? (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">
+            <Loader2 className="h-5 w-5 animate-spin text-sky-300" />
+          </div>
+        ) : null}
       </div>
-      {memoizedContent.length === 0 ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">
-          <span className="flex items-center gap-2 rounded-full border border-slate-600/50 bg-slate-900/70 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-200">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
-            Connecting to stream…
-          </span>
-        </div>
-      ) : null}
     </div>
   );
 });

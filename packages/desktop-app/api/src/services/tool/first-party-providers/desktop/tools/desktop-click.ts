@@ -47,6 +47,11 @@ export class DesktopClickTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
+        reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why you are clicking here (e.g., "open menu", "select file", "close dialog")',
+        },
         coordinateSystem: {
           type: 'string',
           enum: ['screen', 'display'],
@@ -87,11 +92,14 @@ export class DesktopClickTool extends BaseDesktopTool {
           default: true,
         },
       },
-      required: ['x', 'y'],
+      required: ['reason', 'x', 'y'],
     };
   }
 
   validateArgs(args: any): void {
+    if (!args?.reason || typeof args.reason !== 'string') {
+      throw new Error('reason is required and must be a string');
+    }
     if (typeof args.x !== 'number' || typeof args.y !== 'number') {
       throw new Error('x and y must be numbers');
     }
@@ -291,8 +299,11 @@ export class DesktopClickTool extends BaseDesktopTool {
       summaryLines.push(`**Display-relative coordinates:** (${inputX}, ${inputY})`);
     }
 
+    const reason: string = args?.reason?.trim() || 'Desktop click';
+
     const result = this.formatSuccessResult(summaryLines.join('\n'), metadata, {
       action: 'desktop_click',
+      reason,
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
     });
 

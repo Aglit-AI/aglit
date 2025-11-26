@@ -888,8 +888,8 @@ ${toolsList}
       if (!parsed) {
         continue;
       }
-      const eventType = typeof parsed.type === 'string' ? parsed.type : '';
-      if (eventType !== 'file' && eventType !== 'file_stream_update') {
+      const eventTypeValue = typeof parsed.type === 'string' ? parsed.type.toLowerCase().trim() : '';
+      if (eventTypeValue !== 'file') {
         continue;
       }
       const streamId = typeof parsed.streamId === 'string' ? parsed.streamId : null;

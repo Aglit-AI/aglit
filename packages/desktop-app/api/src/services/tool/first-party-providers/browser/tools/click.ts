@@ -78,6 +78,10 @@ export class ClickTool extends BaseBrowserTool {
   }
 
   validateArgs(args: any): void {
+    if (!args?.reason || typeof args.reason !== 'string') {
+      throw new Error('reason is required and must be a string');
+    }
+
     if (typeof args.x !== 'number' || args.x < 0) {
       throw new Error('x coordinate must be a non-negative number');
     }

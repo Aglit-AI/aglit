@@ -27,6 +27,7 @@ export function DependencySetupDialog({ isOpen, onClose, onComplete }: Dependenc
 
   const [status, setStatus] = useState<DependencySetupStatus | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isFinishing, setIsFinishing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [terminalKey, setTerminalKey] = useState(0);
 
@@ -93,15 +94,21 @@ export function DependencySetupDialog({ isOpen, onClose, onComplete }: Dependenc
   );
 
   const handleFinish = async () => {
-    const next = await refreshDependencyStatus();
-    const allInstalled = Boolean(next?.summary?.allRequiredInstalled);
-    if (allInstalled) {
-      setErrorMessage(null);
-      onComplete?.();
-      onClose();
-      return;
+    setIsFinishing(true);
+    setErrorMessage(null);
+    try {
+      const next = await refreshDependencyStatus();
+      const allInstalled = Boolean(next?.summary?.allRequiredInstalled);
+      if (allInstalled) {
+        setErrorMessage(null);
+        onComplete?.();
+        onClose();
+        return;
+      }
+      setErrorMessage('Complete the installer in the terminal before finishing.');
+    } finally {
+      setIsFinishing(false);
     }
-    setErrorMessage('Complete the installer in the terminal before finishing.');
   };
 
   const requiredDependencies = status?.dependencies.filter(dep => dep.required) ?? [];
@@ -186,8 +193,16 @@ export function DependencySetupDialog({ isOpen, onClose, onComplete }: Dependenc
             onClick={() => void handleFinish()}
             className="px-6 py-2 text-sm"
             variant="primary-light"
+            disabled={isFinishing}
           >
-            Finish
+            {isFinishing ? (
+              <span className="flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Checking…
+              </span>
+            ) : (
+              'Finish'
+            )}
           </GradientButton>
         </div>
       </div>

@@ -310,9 +310,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     if (!apiKey) {
       if (hasRemoteOwnerContext(req)) {
         // With user-level anywhere access, authenticated users can access without API key
-        console.log(
-          `🔓 [RemoteAccess] Remote user ${remoteUserEmail} accessing ${agentId} without API key (anywhere access enabled)`
-        );
         return next();
       }
       // Continue to check if API key is required

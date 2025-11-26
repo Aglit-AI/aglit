@@ -75,6 +75,15 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     };
   }
 
+  validateArgs(args: any): void {
+    if (!args?.reason || typeof args.reason !== 'string') {
+      throw new Error('reason is required and must be a string');
+    }
+    if (!args?.code || typeof args.code !== 'string') {
+      throw new Error('code is required and must be a string');
+    }
+  }
+
   protected async executeWithBrowser(
     args: any,
     context?: ToolExecutionContext
@@ -332,19 +341,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const executionTime = Date.now() - startTime;
 
-      let resultPreview: string;
-      if (result === null || typeof result === 'undefined') {
-        resultPreview = 'null';
-      } else if (typeof result === 'string') {
-        resultPreview = result;
-      } else {
-        try {
-          resultPreview = JSON.stringify(result, null, 2);
-        } catch (stringifyError) {
-          resultPreview = String(result);
-        }
-      }
-
       console.log('🔧 [EXECUTE-JAVASCRIPT] Browser execution completed:', {
         success,
         executionTime,
@@ -397,37 +393,29 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         ].filter(Boolean) as string[],
       });
 
-      const formatResultPreview = (value: string): string => {
-        const LIMIT = 2000;
-        if (value.length <= LIMIT) {
-          return value;
-        }
-        return `${value.slice(0, LIMIT)}\n… (truncated ${(value.length - LIMIT).toLocaleString()} characters)`;
-      };
-
-      const resultPreviewBlock = formatResultPreview(resultPreview);
       const consoleHint = timedOut
         ? 'Execution hit the timeout window. Use `p1_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
         : executionTime >= EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS * 0.8
           ? 'Execution neared the timeout. Use `p1_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
-          : 'Tip: Use `p1_browser_view_logs` to inspect the full console output when you need additional context.';
+          : undefined;
 
-      const responseSegments = [
-        summary.message,
-        '',
-        '**Result Preview**',
-        '```',
-        resultPreviewBlock,
-        '```',
-        '',
-        consoleHint,
-      ];
+      // Build structured JSON response
+      const structuredResponse: Record<string, unknown> = {
+        stdout: logs.filter(l => !l.startsWith('[ERROR]')).join('\n') || null,
+        stderr: logs.filter(l => l.startsWith('[ERROR]')).join('\n') || null,
+        result: result,
+        success,
+      };
 
-      if (metadataPreview && metadataPreview.trim().length > 0) {
-        responseSegments.push('', metadataPreview.trim());
+      if (error) {
+        structuredResponse.error = error;
       }
 
-      const responseText = responseSegments.join('\n');
+      if (consoleHint) {
+        structuredResponse.hint = consoleHint;
+      }
+
+      const responseText = JSON.stringify(structuredResponse, null, 2);
 
       const reasonText =
         typeof args.reason === 'string' && args.reason.trim().length > 0

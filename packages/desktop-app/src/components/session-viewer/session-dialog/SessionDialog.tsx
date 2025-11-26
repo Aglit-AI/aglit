@@ -2478,8 +2478,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         />
       ) : null}
 
-      {topDock}
-
       {isPublicLayout && errorBanner ? (
         <div className="px-3 pt-3 sm:px-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 shadow-sm">
@@ -2506,6 +2504,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       ) : null}
 
       <div className="flex flex-1 min-h-0 flex-col">
+        {topDock ? <div className="flex-none">{topDock}</div> : null}
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
             isPublicLayout ? 'px-1 pt-2 pb-4 sm:px-3 sm:pb-4' : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
@@ -2548,8 +2547,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       </div>
 
       <footer
-        className={`border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 ${
-          isPublicLayout ? 'py-2 sm:py-3' : 'py-3 sm:py-4'
+        className={`flex-none border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 ${
+          isPublicLayout
+            ? 'py-2 sm:py-3 min-h-[10vh] flex flex-col justify-center gap-2'
+            : 'py-3 sm:py-4'
         }`}
       >
         {hasMinimizedStreams && !isToolDialogOpen ? (
@@ -2668,7 +2669,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     };
   }, []);
 
-  const desktopDockTop = Math.max(dockTopOffset, 72);
+  const desktopDockTop = Math.max(dockTopOffset, 32);
   const publicDockTop = Math.max(dockTopOffset, 0);
 
   const dialogMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-64px)]';
@@ -2679,6 +2680,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     baseDialogContentClass,
     desktopSidePaddingClass,
     publicSidePaddingClass,
+    'max-w-[920px] w-full mx-auto px-8 sm:px-12',
   ]
     .filter(Boolean)
     .join(' ')
@@ -2861,7 +2863,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       <Dialog
         isOpen={isOpen}
         onClose={resetAndClose}
-        maxWidth="6xl"
+        maxWidth="4xl"
         showCloseButton
         headerContent={null}
         zIndex={99999}
@@ -2891,7 +2893,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               </div>
 
               <div
-                className="pointer-events-none fixed right-6 bottom-6 z-[100000] hidden lg:flex"
+                className="pointer-events-none fixed top-0 bottom-6 right-6 z-[100000] hidden lg:flex"
                 style={{ top: `${desktopDockTop}px` }}
               >
                 <div className="pointer-events-auto flex h-[calc(100vh-110px)] max-h-[calc(100vh-110px)]">

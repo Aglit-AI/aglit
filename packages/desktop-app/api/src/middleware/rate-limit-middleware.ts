@@ -94,8 +94,13 @@ export function createRateLimitMiddleware(config: RateLimitConfig) {
   } = config;
 
   return (req: Request, res: Response, next: NextFunction) => {
+    // Rate limiting disabled for development
+    // TODO: Re-enable rate limiting for production
+    return next();
+
+    /* Rate limiting logic - currently disabled
     // Skip rate limiting if skip function returns true
-    if (skip && skip(req)) {
+    if (skip?.(req)) {
       return next();
     }
 
@@ -139,6 +144,7 @@ export function createRateLimitMiddleware(config: RateLimitConfig) {
     }
 
     next();
+    */
   };
 }
 

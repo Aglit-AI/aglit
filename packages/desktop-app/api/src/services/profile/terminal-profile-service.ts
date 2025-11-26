@@ -435,6 +435,11 @@ export class TerminalProfileService {
       throw new Error(`Profile not found: ${profileId}`);
     }
 
+    // Prevent updates to managed/default profiles
+    if (profile.settings?.metadata?.managed || profile.isDefault) {
+      throw new Error('Default container profiles cannot be modified.');
+    }
+
     if (request.name !== undefined) profile.name = request.name;
     if (request.description !== undefined) profile.description = request.description;
     if (request.settings !== undefined) {
