@@ -286,7 +286,6 @@ Usage:
           action: 'file_update',
           lineStart: startLine,
           lineEnd: endLine,
-          streamLabel: absolutePath,
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
             message: summary,

@@ -168,6 +168,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     next();
   });
 
+  // Handle HEAD / health check probes from Cloudflare tunnel BEFORE any other middleware
+  // This prevents the tunnel from restarting due to failed agent resolution on health checks
+  app.head('/', (_req, res) => {
+    res.status(200).end();
+  });
+
   // Mount subdomain resolver middleware at app level BEFORE all routes
   console.log('🔧 [RemoteAccess] Mounting subdomain resolver middleware...');
   const subdomainResolver = createSubdomainResolver({
@@ -697,22 +703,34 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     ensureAnywhereAccessEnabled,
     async (req, res) => {
       try {
-        let handled = false;
         const originalUrl = req.url;
         const strippedUrl = originalUrl.replace(/^\/remote-access\/user\/api/, '') || '/';
         req.url = strippedUrl;
-        await new Promise(resolve => {
+
+        // Use Promise.race to handle both: router calling next() OR router sending a response
+        const routerHandled = await new Promise<boolean>(resolve => {
+          // Listen for response finish to detect if router sent a response
+          const onFinish = () => resolve(true);
+          res.once('finish', onFinish);
+
           userChatApiRouter(req, res, () => {
-            handled = res.headersSent;
-            resolve(null);
+            // Router called next() - it didn't handle the request
+            res.removeListener('finish', onFinish);
+            resolve(false);
           });
         });
+
         req.url = originalUrl;
-        if (handled && res.statusCode < 500) {
+        if (routerHandled && res.statusCode < 500) {
           return;
         }
       } catch {
         /* fall through to proxy */
+      }
+
+      // If router didn't handle it (or errored), fall back to proxy or stub
+      if (res.headersSent) {
+        return;
       }
 
       const { sessionId } = req.params;
@@ -753,23 +771,36 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     ensureAnywhereAccessEnabled,
     async (req, res) => {
       try {
-        let handled = false;
         const originalUrl = req.url;
         const strippedUrl = originalUrl.replace(/^\/remote-access\/user\/api/, '') || '/';
         req.url = strippedUrl;
-        await new Promise(resolve => {
+
+        // Use Promise.race to handle both: router calling next() OR router sending a response
+        const routerHandled = await new Promise<boolean>(resolve => {
+          // Listen for response finish to detect if router sent a response
+          const onFinish = () => resolve(true);
+          res.once('finish', onFinish);
+
           userChatApiRouter(req, res, () => {
-            handled = res.headersSent;
-            resolve(null);
+            // Router called next() - it didn't handle the request
+            res.removeListener('finish', onFinish);
+            resolve(false);
           });
         });
+
         req.url = originalUrl;
-        if (handled && res.statusCode < 500) {
+        if (routerHandled && res.statusCode < 500) {
           return;
         }
       } catch {
         /* fall through */
       }
+
+      // If router didn't handle it (or errored), return empty queue
+      if (res.headersSent) {
+        return;
+      }
+
       res.status(200).json({
         success: true,
         queued: [],

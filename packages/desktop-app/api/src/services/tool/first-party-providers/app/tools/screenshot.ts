@@ -118,6 +118,8 @@ export class AppScreenshotTool extends BaseDesktopTool {
         filename,
         recordLatest: true,
         allowFocus: true,
+        // App screenshot should not run vision analysis (keep that in App View)
+        generateVision: false,
       });
 
       if (!capture) {

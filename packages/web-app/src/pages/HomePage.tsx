@@ -200,13 +200,13 @@ function MarketingHomePage() {
 
   // Check if user has remote access enabled
   useEffect(() => {
-    if (!user || isMobileApp) {
+    if (!user?.email || isMobileApp) {
       setHasRemoteAccess(false);
       return;
     }
 
     const checkRemoteAccess = async () => {
-      if (!user) {
+      if (!user?.email) {
         setHasRemoteAccess(false);
         return;
       }
@@ -227,7 +227,7 @@ function MarketingHomePage() {
     };
 
     checkRemoteAccess();
-  }, [user, isMobileApp]);
+  }, [user?.email, isMobileApp]);
 
   // Close user menu when clicking outside
   useEffect(() => {

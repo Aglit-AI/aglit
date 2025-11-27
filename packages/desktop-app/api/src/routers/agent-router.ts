@@ -5,7 +5,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import multer from 'multer';
 import {
   AgentExamplePhrase,
   AgentToolContext,
@@ -13,17 +12,18 @@ import {
   CompareVersionsResponse,
   Provider,
 } from '@aglit-ai/types';
-import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-service';
+import multer from 'multer';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { buildSystemPromptWithAssets } from '../services/agent/agent-system-prompt-service';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
+import { AgentSyncService } from '../services/default/agent-sync-service';
 import type { RemoteAccessMapping } from '../services/remote/remote-access-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';
-import { AgentSyncService } from '../services/default/agent-sync-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS

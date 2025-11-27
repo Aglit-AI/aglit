@@ -3,37 +3,37 @@ import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
-    AgentExamplePhrase,
-    RootAgentContextId,
-    SessionConversation,
-    Provider as SessionProvider,
+  AgentExamplePhrase,
+  RootAgentContextId,
+  SessionConversation,
+  Provider as SessionProvider,
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types/src/defaults/builder-copy';
 import {
-    BookOpen,
-    Code,
-    Copy,
-    FileText,
-    History,
-    Play,
-    Plus,
-    Shield,
-    SlidersHorizontal,
-    Trash2,
+  BookOpen,
+  Code,
+  Copy,
+  FileText,
+  History,
+  Play,
+  Plus,
+  Shield,
+  SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { GradientButton } from '../../components/GradientButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
-    ActionConfig,
-    BaseListItem,
-    DetailView,
-    FilterPill,
-    FooterAction,
-    SearchList,
-    SearchListLayout,
-    TabConfig,
+  ActionConfig,
+  BaseListItem,
+  DetailView,
+  FilterPill,
+  FooterAction,
+  SearchList,
+  SearchListLayout,
+  TabConfig,
 } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -49,8 +49,8 @@ import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/roo
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
 import {
-    ToolDocumentationDialog,
-    ToolDocumentationSection,
+  ToolDocumentationDialog,
+  ToolDocumentationSection,
 } from './components/ToolDocumentationDialog';
 import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
@@ -2442,7 +2442,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         body: {
           params: {
             name: selectedTool.id,
-            arguments: payload,
+            arguments: {
+              ...payload,
+              x_aglit_ai_tool_reason: 'User testing tool from tool builder UI',
+            },
           },
         },
       });
@@ -2603,7 +2606,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const body: any = {
         params: {
           name: invocationName,
-          arguments: parameters,
+          arguments: {
+            ...parameters,
+            x_aglit_ai_tool_reason: 'User executing tool from tools page UI',
+          },
         },
       };
 

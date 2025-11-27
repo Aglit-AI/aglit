@@ -211,6 +211,96 @@ export function createSessionHistoryRouter(
   };
 
   /**
+   * PATCH /sessions/:sessionId/title
+   * Update the display title for a specific session
+   */
+  const updateSessionTitleHandler = async (req: Request, res: Response) => {
+    const { sessionId } = req.params;
+    const agentId = (req.query.agentId as string) || (req.body?.agentId as string);
+    const title = req.body?.title as string;
+
+    if (!agentId) {
+      res.status(400).json({
+        success: false,
+        error: 'agentId parameter is required',
+      });
+      return;
+    }
+
+    const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+    if (!trimmedTitle) {
+      res.status(400).json({
+        success: false,
+        error: 'title is required',
+      });
+      return;
+    }
+
+    try {
+      const updatedTitle = await sessionHistoryService.updateSessionTitle(
+        agentId,
+        sessionId,
+        trimmedTitle
+      );
+      res.json({
+        success: true,
+        title: updatedTitle,
+      });
+    } catch (error: any) {
+      console.error(
+        `❌ [SessionHistoryRouter] Failed to update title for session ${sessionId}:`,
+        error
+      );
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to update session title',
+      });
+    }
+  };
+
+  /**
+   * DELETE /sessions/:sessionId
+   * Delete a specific session and its resources from disk
+   */
+  const deleteSessionHandler = async (req: Request, res: Response) => {
+    const { sessionId } = req.params;
+    const agentId = (req.query.agentId as string) || (req.body?.agentId as string);
+
+    if (!agentId) {
+      res.status(400).json({
+        success: false,
+        error: 'agentId parameter is required',
+      });
+      return;
+    }
+
+    try {
+      const { deleted } = await sessionHistoryService.deleteSession(agentId, sessionId);
+      if (!deleted) {
+        res.status(404).json({
+          success: false,
+          error: `Session not found: ${sessionId} for agent: ${agentId}`,
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        deleted: true,
+      });
+    } catch (error: any) {
+      console.error(
+        `❌ [SessionHistoryRouter] Failed to delete session ${sessionId} for agent ${agentId}:`,
+        error
+      );
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to delete session',
+      });
+    }
+  };
+
+  /**
    * DELETE /sessions/all
    * Delete all agent session data from filesystem
    */
@@ -566,6 +656,16 @@ export function createSessionHistoryRouter(
       path: '/:sessionId/user-message',
       method: 'POST',
       handler: logUserMessageHandler,
+    },
+    {
+      path: '/:sessionId/title',
+      method: 'PATCH',
+      handler: updateSessionTitleHandler,
+    },
+    {
+      path: '/:sessionId',
+      method: 'DELETE',
+      handler: deleteSessionHandler,
     },
     {
       path: '/refresh',

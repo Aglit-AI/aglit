@@ -88,7 +88,6 @@ export class ChatBuilderProvider implements FirstPartyToolProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    _userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const tool = this.tools.get(toolName);

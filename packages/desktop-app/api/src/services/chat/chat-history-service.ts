@@ -73,6 +73,7 @@ type ExtractedLLMInfo = {
   provider: string;
   model?: string;
   agentVersion?: number;
+  title?: string | null;
   profiles?: {
     browserProfileId?: string;
     terminalProfileId?: string;
@@ -348,17 +349,17 @@ export class ChatHistoryService {
     metadata: SessionMetadata,
     options: { includeMessages: boolean; includeToolExecutions: boolean }
   ): Promise<SessionConversation | null> {
-    const {
-      sessionId,
-      agentId,
-      sessionPath,
-      createdAt,
-      hasToolUseData,
-      hasTerminalData,
-    } = metadata;
+    const { sessionId, agentId, sessionPath, createdAt, hasToolUseData, hasTerminalData } =
+      metadata;
 
     // Extract provider/model/agentVersion early so we can use it for external MCP session detection
-    const { provider, model, agentVersion, profiles } = await this.extractLLMInfo(sessionPath);
+    const {
+      provider,
+      model,
+      agentVersion,
+      profiles,
+      title: titleOverride,
+    } = await this.extractLLMInfo(sessionPath);
 
     // Always load messages for title generation, even if not requested
     const allMessages = await this.loadConversationMessages(sessionPath, []);
@@ -461,7 +462,9 @@ ${toolsList}
     }
 
     // Generate title using all messages
-    const title = this.generateTitle(allMessages, toolExecutions, sessionId, provider);
+    const generatedTitle = this.generateTitle(allMessages, toolExecutions, sessionId, provider);
+    const title =
+      titleOverride && titleOverride.trim().length > 0 ? titleOverride.trim() : generatedTitle;
 
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
@@ -744,8 +747,6 @@ ${toolsList}
             entry.streamType === 'video'
               ? entry.streamType
               : 'other',
-          title:
-            typeof entry.title === 'string' && entry.title.length > 0 ? entry.title : 'Live Stream',
           toolName: typeof entry.toolName === 'string' ? entry.toolName : null,
           status:
             entry.status === 'running' || entry.status === 'ended' || entry.status === 'error'
@@ -762,7 +763,6 @@ ${toolsList}
               ? {
                   kind: 'text',
                   text: media.text,
-                  label: typeof media.label === 'string' ? media.label : null,
                   format: typeof media.format === 'string' ? media.format : undefined,
                   metadata:
                     media.metadata && typeof media.metadata === 'object' ? media.metadata : null,
@@ -771,7 +771,6 @@ ${toolsList}
                   kind: media.kind,
                   path: typeof media.path === 'string' ? media.path : '',
                   mimeType: typeof media.mimeType === 'string' ? media.mimeType : undefined,
-                  label: typeof media.label === 'string' ? media.label : null,
                   metadata:
                     media.metadata && typeof media.metadata === 'object' ? media.metadata : null,
                 },
@@ -887,7 +886,8 @@ ${toolsList}
       if (!parsed) {
         continue;
       }
-      const eventTypeValue = typeof parsed.type === 'string' ? parsed.type.toLowerCase().trim() : '';
+      const eventTypeValue =
+        typeof parsed.type === 'string' ? parsed.type.toLowerCase().trim() : '';
       if (eventTypeValue !== 'file') {
         continue;
       }
@@ -908,7 +908,6 @@ ${toolsList}
       if (target[streamId]) {
         return;
       }
-      const streamName = typeof event.streamName === 'string' ? event.streamName : 'File Stream';
       const status =
         event.status === 'running' || event.status === 'ended' || event.status === 'error'
           ? event.status
@@ -920,7 +919,6 @@ ${toolsList}
           snapshotMedia = {
             kind: 'text',
             text: mediaPayload.text ?? event.frame ?? '',
-            label: mediaPayload.label ?? streamName,
             format: mediaPayload.format,
             metadata:
               mediaPayload.metadata && typeof mediaPayload.metadata === 'object'
@@ -932,7 +930,6 @@ ${toolsList}
             kind: mediaPayload.kind,
             path: typeof mediaPayload.path === 'string' ? mediaPayload.path : '',
             mimeType: typeof mediaPayload.mimeType === 'string' ? mediaPayload.mimeType : undefined,
-            label: mediaPayload.label ?? streamName,
             metadata:
               mediaPayload.metadata && typeof mediaPayload.metadata === 'object'
                 ? mediaPayload.metadata
@@ -942,7 +939,6 @@ ${toolsList}
           snapshotMedia = {
             kind: 'text',
             text: event.frame ?? '',
-            label: streamName,
             format: 'plain',
             metadata: null,
           };
@@ -951,7 +947,6 @@ ${toolsList}
         snapshotMedia = {
           kind: 'text',
           text: event.frame ?? '',
-          label: streamName,
           format: 'plain',
           metadata: null,
         };
@@ -960,7 +955,6 @@ ${toolsList}
       target[streamId] = {
         streamId,
         streamType: 'file',
-        title: streamName,
         status,
         updatedAt: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined,
         media: snapshotMedia,
@@ -1218,6 +1212,10 @@ ${toolsList}
   private async extractLLMInfo(sessionPath: string): Promise<ExtractedLLMInfo> {
     const sessionConfig = readSessionConfig(sessionPath);
     const configProfiles = sessionConfig?.profiles;
+    const configTitle =
+      typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
+        ? sessionConfig.title.trim()
+        : null;
 
     if (sessionConfig?.provider && typeof sessionConfig.provider === 'string') {
       const provider = sessionConfig.provider.trim();
@@ -1233,6 +1231,7 @@ ${toolsList}
           provider,
           ...(model ? { model } : {}),
           ...(agentVersion ? { agentVersion } : {}),
+          ...(configTitle ? { title: configTitle } : {}),
           ...(configProfiles ? { profiles: configProfiles } : {}),
         };
       }
@@ -1256,6 +1255,7 @@ ${toolsList}
               return {
                 provider: entry.metadata.provider || 'unknown',
                 model: entry.metadata.model,
+                ...(configTitle ? { title: configTitle } : {}),
                 ...(configProfiles ? { profiles: configProfiles } : {}),
               };
             }
@@ -1293,6 +1293,85 @@ ${toolsList}
       agentId,
       sessionId,
     });
+  }
+
+  /**
+   * Delete a specific session for an agent
+   */
+  async deleteSession(agentId: string, sessionId: string): Promise<{ deleted: boolean }> {
+    if (!agentId || !sessionId) {
+      throw new Error('agentId and sessionId are required to delete a session');
+    }
+
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
+
+    if (!fs.existsSync(sessionPath)) {
+      verboseLog(`ℹ️  [SessionHistoryService] Session not found for deletion: ${sessionPath}`);
+      return { deleted: false };
+    }
+
+    try {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+      this.clearCache();
+      verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionId}`);
+      return { deleted: true };
+    } catch (error) {
+      console.error(
+        `❌ [SessionHistoryService] Failed to delete session ${agentId}/${sessionId}:`,
+        error
+      );
+      return { deleted: false };
+    }
+  }
+
+  /**
+   * Update the display title for a session by persisting it to session-config.json
+   */
+  async updateSessionTitle(agentId: string, sessionId: string, title: string): Promise<string> {
+    const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+    if (!trimmedTitle) {
+      throw new Error('Title must be a non-empty string');
+    }
+
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
+
+    if (!fs.existsSync(sessionPath)) {
+      throw new Error(`Session not found: ${agentId}/${sessionId}`);
+    }
+
+    const now = new Date().toISOString();
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      // Ignore parse errors and start fresh
+      config = {};
+    }
+
+    config.title = trimmedTitle;
+    config.updatedAt = now;
+    if (!config.createdAt) {
+      config.createdAt = now;
+    }
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    this.clearCache();
+    verboseLog(`✏️  [SessionHistoryService] Updated session title for ${agentId}/${sessionId}`);
+    return trimmedTitle;
   }
 
   /**
@@ -1533,6 +1612,7 @@ export interface SessionConfigPayload {
   createdAt?: string;
   updatedAt?: string;
   prewarmed?: boolean;
+  title?: string | null;
   profiles?: SessionConfigProfiles;
   context?: string | null;
   [key: string]: any;

@@ -4,7 +4,7 @@ import { pathToRegexp, type Key } from 'path-to-regexp';
 
 export interface RouteDefinition {
   path: string;
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
   handler: (req: Request, res: Response) => Promise<any>;
   streaming?: boolean;
   requireCSRF?: boolean;

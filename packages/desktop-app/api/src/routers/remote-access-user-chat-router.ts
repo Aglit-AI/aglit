@@ -810,6 +810,94 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     )
   );
 
+  apiRouter.patch(
+    '/sessions/:sessionId/title',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics(
+      'PATCH /sessions/:sessionId/title',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId!;
+          const { sessionId } = req.params ?? {};
+          const rawTitle = req.body?.title;
+          const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+
+          if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'sessionId parameter is required',
+            });
+          }
+
+          if (!title) {
+            return res.status(400).json({
+              success: false,
+              error: 'title is required',
+            });
+          }
+
+          const sessionsService = container.resolve(ChatHistoryService);
+          const updatedTitle = await sessionsService.updateSessionTitle(
+            agentId,
+            sessionId.trim(),
+            title
+          );
+
+          res.json({
+            success: true,
+            title: updatedTitle,
+          });
+        } catch (error: any) {
+          console.error('❌ [UserChat] Failed to update session title:', error);
+          res.status(500).json({
+            success: false,
+            error: error?.message || 'Failed to update session title',
+          });
+        }
+      }
+    )
+  );
+
+  apiRouter.delete(
+    '/sessions/:sessionId',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('DELETE /sessions/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const agentId = req.agentId!;
+        const { sessionId } = req.params ?? {};
+        if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId parameter is required',
+          });
+        }
+
+        const sessionsService = container.resolve(ChatHistoryService);
+        const { deleted } = await sessionsService.deleteSession(agentId, sessionId.trim());
+
+        if (!deleted) {
+          return res.status(404).json({
+            success: false,
+            error: 'Session not found',
+          });
+        }
+
+        res.json({
+          success: true,
+          deleted: true,
+        });
+      } catch (error: any) {
+        console.error('❌ [UserChat] Failed to delete session:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to delete session',
+        });
+      }
+    })
+  );
+
   apiRouter.get(
     '/provider-invocations/active/stream',
     userChatSecurity,

@@ -216,10 +216,17 @@ class SessionEventsManager {
   }
 
   /**
-   * Check if a session is being tracked
+   * Check if a session is being tracked (has event data stored)
    */
   isTracking(sessionId: string): boolean {
     return this.sessions.has(sessionId);
+  }
+
+  /**
+   * Check if a session has an active SSE subscription
+   */
+  isSubscribed(sessionId: string): boolean {
+    return this.subscriptions.has(sessionId) || this.electronUnsubscribes.has(sessionId);
   }
 
   /**

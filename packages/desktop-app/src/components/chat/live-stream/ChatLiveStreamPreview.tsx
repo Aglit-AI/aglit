@@ -10,12 +10,12 @@ import {
   useState,
 } from 'react';
 
+import type { StreamAnnotationLabel } from '@aglit-ai/types/dist/live-stream-types';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
-  AnnotationMetadataRecord,
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
 } from '../../../utils/annotationMetadata';
@@ -716,7 +716,7 @@ export function ChatLiveStreamPreview({
   );
   const isRecordingViewActive = Boolean(recordingToggleAvailable && streamFinished);
 
-  const annotationMetadata = useMemo<AnnotationMetadataRecord | null>(() => {
+  const annotationMetadata = useMemo<StreamAnnotationLabel | null>(() => {
     const metadataCandidates = [imageMedia?.metadata, combinedMetadataRecord];
     for (const candidate of metadataCandidates) {
       const resolved = extractAnnotationMetadata(candidate ?? null);
@@ -732,6 +732,35 @@ export function ChatLiveStreamPreview({
     [annotationMetadata]
   );
   const hasAnnotationOverlay = Boolean(annotationMetadata && annotationBox);
+
+  const clickPoint = useMemo(() => {
+    const sources: Array<Record<string, any> | null | undefined> = [
+      annotationMetadata as any,
+      mediaMetadata as any,
+      (imageMedia?.metadata as any) ?? null,
+    ];
+    for (const source of sources) {
+      if (!source || typeof source !== 'object') continue;
+      const coords = source.coordinates;
+      const bounds = source.windowBounds ?? source.bounds;
+      if (
+        coords &&
+        typeof coords.x === 'number' &&
+        typeof coords.y === 'number' &&
+        bounds &&
+        typeof bounds.width === 'number' &&
+        typeof bounds.height === 'number' &&
+        bounds.width > 0 &&
+        bounds.height > 0
+      ) {
+        return {
+          x: Math.min(Math.max(coords.x / bounds.width, 0), 1),
+          y: Math.min(Math.max(coords.y / bounds.height, 0), 1),
+        };
+      }
+    }
+    return null;
+  }, [annotationMetadata, imageMedia?.metadata, mediaMetadata]);
 
   const annotationId = useMemo(() => {
     if (!annotationMetadata) {
@@ -837,20 +866,30 @@ export function ChatLiveStreamPreview({
     return 'Annotation';
   }, [annotationMetadata, displayCard.description, displayCard.title, imageMedia?.label]);
 
+  // Memoize annotation text with ref to prevent flickering
+  const lastAnnotationTextRef = useRef<string | null>(null);
   const annotationText = useMemo(() => {
-    if (!annotationMetadata) {
-      return '';
+    let currentText: string | null = null;
+    if (annotationMetadata) {
+      if (
+        typeof annotationMetadata.text === 'string' &&
+        annotationMetadata.text.trim().length > 0
+      ) {
+        currentText = annotationMetadata.text.trim();
+      } else if (
+        typeof annotationMetadata.label === 'string' &&
+        annotationMetadata.label.trim().length > 0
+      ) {
+        currentText = annotationMetadata.label.trim();
+      }
     }
-    if (typeof annotationMetadata.text === 'string' && annotationMetadata.text.trim().length > 0) {
-      return annotationMetadata.text.trim();
+
+    if (currentText) {
+      lastAnnotationTextRef.current = currentText;
+      return currentText;
     }
-    if (
-      typeof annotationMetadata.label === 'string' &&
-      annotationMetadata.label.trim().length > 0
-    ) {
-      return annotationMetadata.label.trim();
-    }
-    return '';
+    // Return last valid value if current is null/empty to prevent flickering
+    return lastAnnotationTextRef.current ?? '';
   }, [annotationMetadata]);
 
   const renderMediaShell = useCallback(
@@ -1070,10 +1109,22 @@ export function ChatLiveStreamPreview({
 
   const previewDescriptionRaw =
     typeof displayCard.description === 'string' ? displayCard.description : null;
-  const previewDescription =
+  const previewDescriptionCurrent =
     previewDescriptionRaw && previewDescriptionRaw.trim().length > 0
       ? previewDescriptionRaw.trim()
       : null;
+
+  // Memoize the last valid preview description to prevent flickering
+  // when the value temporarily becomes null during tool transitions
+  const lastPreviewDescriptionRef = useRef<string | null>(null);
+  const previewDescription = useMemo(() => {
+    if (previewDescriptionCurrent) {
+      lastPreviewDescriptionRef.current = previewDescriptionCurrent;
+      return previewDescriptionCurrent;
+    }
+    // Return last valid value if current is null
+    return lastPreviewDescriptionRef.current;
+  }, [previewDescriptionCurrent]);
 
   const containerRadiusClass = appearance === 'compact' ? 'rounded-xl' : 'rounded-2xl';
   const headerRadiusClass = appearance === 'compact' ? 'rounded-t-xl' : 'rounded-t-2xl';
@@ -1100,19 +1151,26 @@ export function ChatLiveStreamPreview({
     ),
     [previewFooterHeightPx]
   );
+  // Memoize terminal footer text with ref to prevent flickering
+  const lastTerminalFooterTextRef = useRef<string | null>(null);
   const terminalFooterText = useMemo(() => {
     // For terminal streams, show "Command: {reason}" format instead of joining with description
+    let currentText: string | null = null;
     if (previewDescription) {
-      return previewDescription;
+      currentText = previewDescription;
+    } else if (lastActionReason && lastActionReason.trim().length > 0) {
+      currentText = `Command: ${lastActionReason.trim()}`;
+    } else if (lastActionDescription && lastActionDescription.trim().length > 0) {
+      // Fallback to description only if no reason available
+      currentText = lastActionDescription.trim();
     }
-    if (lastActionReason && lastActionReason.trim().length > 0) {
-      return `Command: ${lastActionReason.trim()}`;
+
+    if (currentText) {
+      lastTerminalFooterTextRef.current = currentText;
+      return currentText;
     }
-    // Fallback to description only if no reason available
-    if (lastActionDescription && lastActionDescription.trim().length > 0) {
-      return lastActionDescription.trim();
-    }
-    return null;
+    // Return last valid value if current is null to prevent flickering
+    return lastTerminalFooterTextRef.current;
   }, [lastActionDescription, lastActionReason, previewDescription]);
   const interactiveWrapperClass = canOpenStream
     ? 'cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60'
@@ -1223,6 +1281,30 @@ export function ChatLiveStreamPreview({
     );
   };
 
+  const renderClickMarker = () => {
+    const useAnnotation = annotationBox && hasAnnotationOverlay;
+    const centerX = useAnnotation ? annotationBox.minX + annotationBox.width / 2 : clickPoint?.x;
+    const centerY = useAnnotation ? annotationBox.minY + annotationBox.height / 2 : clickPoint?.y;
+    if (centerX === undefined || centerY === undefined || centerX === null || centerY === null) {
+      return null;
+    }
+    return (
+      <div
+        className="pointer-events-none absolute w-4 h-4 -translate-x-1/2 -translate-y-1/2"
+        style={{
+          left: `${centerX * 100}%`,
+          top: `${centerY * 100}%`,
+        }}
+      >
+        <div className="absolute inset-0 animate-ping rounded-full bg-sky-400/80" />
+        <div className="absolute inset-0 rounded-full bg-sky-500/60 ring-2 ring-white/80" />
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className="h-1.5 w-1.5 rounded-full bg-sky-900 ring-2 ring-white/80" />
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div
       className={`${rootClasses} min-h-0 shrink-0 transition-all duration-300 ease-out transform ${
@@ -1261,6 +1343,7 @@ export function ChatLiveStreamPreview({
                       alt={annotationLabel}
                       className="max-h-full max-w-full object-contain"
                     />
+                    {renderClickMarker()}
                   </div>
                 );
               })()}

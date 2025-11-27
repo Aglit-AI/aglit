@@ -102,41 +102,20 @@ export default function App() {
   const [initialSetupChecked, setInitialSetupChecked] = useState(false);
   const [skipSetupFlag, setSkipSetupFlag] = useState(() => resolveSkipSetupFlag());
 
-  // Loading screen transition state
-  const [isLoadingScreenVisible, setIsLoadingScreenVisible] = useState(true);
-  const [isLoadingScreenFadingOut, setIsLoadingScreenFadingOut] = useState(false);
-  const fadeOutTimeoutRef = useRef<number | null>(null);
-
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
   const isBootstrapping = !initialSetupChecked || !isAuthResolved;
 
+  // Hide HTML splash when app is ready (APIs loaded)
   useEffect(() => {
-    if (isBootstrapping) {
-      if (!isLoadingScreenVisible) {
-        setIsLoadingScreenVisible(true);
-        setIsLoadingScreenFadingOut(false);
+    if (!isBootstrapping) {
+      const splash = document.getElementById('initial-startup-screen');
+      if (splash) {
+        splash.classList.add('startup-hidden');
+        setTimeout(() => splash.remove(), 600);
       }
-      return;
     }
-
-    if (!isLoadingScreenVisible || isLoadingScreenFadingOut) {
-      return;
-    }
-
-    setIsLoadingScreenFadingOut(true);
-    fadeOutTimeoutRef.current = window.setTimeout(() => {
-      setIsLoadingScreenVisible(false);
-      fadeOutTimeoutRef.current = null;
-    }, 400);
-
-    return () => {
-      if (fadeOutTimeoutRef.current) {
-        window.clearTimeout(fadeOutTimeoutRef.current);
-        fadeOutTimeoutRef.current = null;
-      }
-    };
-  }, [isBootstrapping, isLoadingScreenFadingOut, isLoadingScreenVisible]);
+  }, [isBootstrapping]);
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
@@ -706,36 +685,6 @@ export default function App() {
 
   return (
     <>
-      {/* Loading screen overlay with fade transition */}
-      {isLoadingScreenVisible && (
-        <div
-          className={`startup-screen fixed inset-0 z-[99999] transition-opacity duration-400 ease-out ${
-            isLoadingScreenFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
-          }`}
-        >
-          <div className="startup-ambient">
-            <span className="blob-1" />
-            <span className="blob-2" />
-            <span className="blob-3" />
-            <div className="grid-overlay"></div>
-          </div>
-
-          <div
-            className={`startup-content transition-all duration-400 ease-out ${
-              isLoadingScreenFadingOut ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
-            }`}
-          >
-            <div className="startup-logo">
-              <img src={getAssetPath('logo.png')} alt="Aglit AI" />
-            </div>
-
-            <div className="startup-progress">
-              <div className="bar startup-progress-final"></div>
-            </div>
-          </div>
-        </div>
-      )}
-
       <div
         className="relative h-screen app-background text-slate-900 dark:text-slate-100 overflow-hidden"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}

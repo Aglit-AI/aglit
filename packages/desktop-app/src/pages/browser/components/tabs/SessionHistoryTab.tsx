@@ -295,6 +295,8 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
             name: 'p1_browser_close_browser',
             arguments: {
               closeAll: true,
+              x_aglit_ai_tool_reason:
+                'User requested to close all browser sessions from session history',
             },
           },
         },

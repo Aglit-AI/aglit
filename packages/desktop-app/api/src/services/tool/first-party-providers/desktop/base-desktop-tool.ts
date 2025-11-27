@@ -41,10 +41,7 @@ const normalizeExecOutput = (value: unknown): string => {
 /**
  * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
  */
-export function extractReasonFromArgs(
-  args: Record<string, unknown>,
-  defaultReason = ''
-): string {
+export function extractReasonFromArgs(args: Record<string, unknown>, defaultReason = ''): string {
   const candidates = [args?.reason, args?.x_aglit_ai_tool_reason];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
@@ -58,6 +55,29 @@ interface ScreenVisionAttachment {
   indexPath: string;
   sessionAssetUri?: string;
   payload: ScreenVisionPayload;
+}
+
+/**
+ * Format a stream label for app streams in the format "App Name: Window Title"
+ * - If appName and windowTitle are different: "App Name: Window Title"
+ * - If they're the same or only one exists: use just the available name
+ * - Falls back to bundleId if nothing else available
+ */
+export function formatAppStreamLabel(
+  appName?: string | null,
+  windowTitle?: string | null,
+  bundleId?: string | null
+): string {
+  const app = appName?.trim() || null;
+  const window = windowTitle?.trim() || null;
+
+  // If we have both and they're different, use "App: Window" format
+  if (app && window && app.toLowerCase() !== window.toLowerCase()) {
+    return `${app}: ${window}`;
+  }
+
+  // Otherwise use whichever is available
+  return app || window || bundleId || 'App';
 }
 
 /**
@@ -241,6 +261,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       throw new Error('DesktopCapturerService not available');
     }
 
+    // Optimize: Check for existence of the window first to avoid expensive capture if it's gone
+    // But we just enumerated, so it should be there.
+
     if (!allowFocus) {
       const numericWindowId =
         typeof window.id === 'number' && Number.isFinite(window.id)
@@ -319,11 +342,13 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       });
     }
 
+    const streamLabel = formatAppStreamLabel(appName, window.title, bundleId);
+
     await this.publishScreenshotFrame({
       context,
       bundleId,
       hostPath: screenshotPath,
-      label: appName,
+      label: streamLabel,
       metadata: {
         toolId: this.id,
         windowTitle: window.title,

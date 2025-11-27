@@ -4626,35 +4626,24 @@ export class RemoteAccessService extends EventEmitter {
       });
       clearTimeout(timeoutId);
 
+      // HTTP 530 means Cloudflare can't reach the origin (cloudflared process is dead)
+      // HTTP 1033 is another Cloudflare error indicating tunnel connection issues
+      // These specifically indicate the tunnel is NOT working even though DNS resolves
+      if (response.status === 530 || response.status === 1033) {
+        verboseLog(
+          `❌ [Reachability] Tunnel ${tunnelUrl} returned ${response.status} - origin unreachable (cloudflared not connected)`
+        );
+        return false;
+      }
+
+      // Other 4xx/5xx errors mean the tunnel IS working but app returned an error
       if (!response.ok) {
         verboseLog(
-          `❌ [Reachability] Health check returned ${response.status} for tunnel ${tunnelUrl}; treating as unreachable`
+          `⚠️ [Reachability] Health check returned ${response.status} for tunnel ${tunnelUrl}; tunnel is reachable but returned error`
         );
-        return false;
       }
 
-      // Extra guard: hit the host root to catch CF 1033/530 quickly
-      try {
-        const hostResponse = await fetch(hostOnlyUrl.toString(), {
-          method: 'HEAD',
-          signal: controller.signal,
-        });
-        if (!hostResponse.ok) {
-          verboseLog(
-            `❌ [Reachability] Host check returned ${hostResponse.status} for tunnel ${tunnelUrl}; treating as unreachable`
-          );
-          return false;
-        }
-      } catch (hostError: any) {
-        verboseLog(
-          `❌ [Reachability] Host check failed for ${tunnelUrl}: ${
-            hostError instanceof Error ? hostError.message : String(hostError)
-          }`
-        );
-        return false;
-      }
-
-      // Update lastHeartbeat on successful health check for future optimizations
+      // Update lastHeartbeat on successful reachability check
       if (agentId) {
         if (agentId === USER_REMOTE_ACCESS_AGENT_ID && this.userRemoteAccessTunnel?.info) {
           this.userRemoteAccessTunnel.info.lastHeartbeat = new Date().toISOString();
@@ -4669,7 +4658,7 @@ export class RemoteAccessService extends EventEmitter {
       return true;
     } catch (error: any) {
       clearTimeout(timeoutId);
-      // Check for NXDOMAIN or connection refused errors
+      // Only fail on NXDOMAIN or connection refused errors - these indicate the tunnel is actually down
       if (
         error.code === 'ENOTFOUND' ||
         error.code === 'ECONNREFUSED' ||
@@ -4680,9 +4669,17 @@ export class RemoteAccessService extends EventEmitter {
         return false;
       }
 
-      // For other errors (timeout, etc.), assume tunnel is dead
-      verboseLog(`⚠️ [Reachability] Tunnel ${tunnelUrl} check failed: ${error.message}`);
-      return false;
+      // For timeouts and other network errors, also treat as unreachable
+      if (error.name === 'AbortError' || error.code === 'ETIMEDOUT') {
+        verboseLog(`❌ [Reachability] Tunnel ${tunnelUrl} timed out`);
+        return false;
+      }
+
+      // For other errors, log but consider tunnel reachable (might be app-level issue)
+      verboseLog(
+        `⚠️ [Reachability] Tunnel ${tunnelUrl} check had error: ${error.message}; treating as reachable`
+      );
+      return true;
     }
   }
 
@@ -4942,6 +4939,19 @@ export class RemoteAccessService extends EventEmitter {
           });
         }
 
+        // Stop listening to stdio but DON'T destroy the pipes.
+        // Destroying pipes causes SIGPIPE when cloudflared writes more output after URL extraction.
+        // Just remove listeners and let the streams drain naturally - cloudflared will keep running.
+        try {
+          tunnelProcess.stdout?.removeAllListeners();
+          tunnelProcess.stderr?.removeAllListeners();
+          verboseLog(`🔌 [UserRemoteAccess] Removed stdio listeners from tunnel process`);
+        } catch (detachError) {
+          verboseLog(
+            `⚠️ [UserRemoteAccess] Could not remove stdio listeners: ${detachError instanceof Error ? detachError.message : detachError}`
+          );
+        }
+
         // Check if tunnel is immediately reachable, warn if not (Cloudflare edge propagation can take up to 60s)
         try {
           const isReachable = await this.checkTunnelReachability(
@@ -5156,7 +5166,7 @@ export class RemoteAccessService extends EventEmitter {
               ? Date.parse(tunnelEntry.info.startedAt)
               : NaN;
             const withinWarmupWindow =
-              Number.isFinite(startedAt) && Date.now() - startedAt < 45_000;
+              Number.isFinite(startedAt) && Date.now() - startedAt < 10_000;
 
             if (withinWarmupWindow) {
               verboseLog(
@@ -5184,7 +5194,7 @@ export class RemoteAccessService extends EventEmitter {
               } else {
                 this.userRemoteAccessFailureCount += 1;
                 const attempt = this.userRemoteAccessFailureCount;
-                const threshold = 5;
+                const threshold = 3;
                 if (attempt < threshold) {
                   console.warn(
                     `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable (attempt ${attempt}/${threshold}); will retry on next heartbeat`

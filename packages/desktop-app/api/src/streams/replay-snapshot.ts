@@ -7,13 +7,11 @@ type SnapshotMedia =
       kind: 'video' | 'image';
       path: string;
       mimeType?: string;
-      label?: string | null;
       metadata?: Record<string, unknown> | null;
     }
   | {
       kind: 'text';
       text: string;
-      label?: string | null;
       format?: string;
       metadata?: Record<string, unknown> | null;
     };
@@ -22,7 +20,6 @@ import type { LiveStreamType } from '@aglit-ai/types';
 
 export interface BuildReplaySnapshotArgs {
   streamType: LiveStreamType;
-  title: string;
   /**
    * Status to use when we do not have a recording available.
    * Defaults to `ended`.
@@ -43,7 +40,6 @@ export interface BuildReplaySnapshotResult {
   kind: 'recording' | 'image' | 'text';
   update: {
     streamType: BuildReplaySnapshotArgs['streamType'];
-    title: string;
     status: StreamStatus;
     updatedAt: number;
     media: SnapshotMedia;
@@ -115,7 +111,6 @@ const normalizeExistingMedia = (
       kind,
       path: media.path,
       mimeType: typeof media.mimeType === 'string' ? media.mimeType : undefined,
-      label: typeof media.label === 'string' ? media.label : null,
       metadata:
         media.metadata && typeof media.metadata === 'object'
           ? (media.metadata as Record<string, unknown>)
@@ -127,7 +122,6 @@ const normalizeExistingMedia = (
     return {
       kind: 'text',
       text: media.text,
-      label: typeof media.label === 'string' ? media.label : null,
       format: typeof media.format === 'string' ? media.format : undefined,
       metadata:
         media.metadata && typeof media.metadata === 'object'
@@ -213,7 +207,6 @@ const isImageRecordingPath = (filePath?: string | null): boolean => {
 export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplaySnapshotResult => {
   const {
     streamType,
-    title,
     statusWithoutRecording,
     statusMessage,
     recordingInfo,
@@ -245,9 +238,6 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
   if (typeof recordingDurationMs === 'number') {
     metadataAdditions.recordingDurationMs = recordingDurationMs;
   }
-  if (typeof metadataAdditions.streamLabel !== 'string') {
-    metadataAdditions.streamLabel = title;
-  }
 
   let media = normalizedExisting;
 
@@ -261,7 +251,6 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
         kind: 'video',
         path: recordingPath,
         mimeType: inferVideoMimeTypeFromPath(recordingPath),
-        label: title,
         metadata: null,
       };
     } else if (isImageRecordingPath(recordingPath)) {
@@ -269,7 +258,6 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
         kind: 'image',
         path: recordingPath,
         mimeType: inferImageMimeTypeFromPath(recordingPath),
-        label: title,
         metadata: null,
       };
     }
@@ -287,7 +275,6 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
         kind: 'image',
         path: '',
         mimeType: 'image/jpeg',
-        label: title,
         metadata: null,
       };
     } else {
@@ -295,7 +282,6 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
       media = {
         kind: 'text',
         text: buildFallbackText(statusMessage),
-        label: title,
         format: 'plain',
         metadata: null,
       };
@@ -338,7 +324,6 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
 
   const baseUpdate = {
     streamType,
-    title,
     updatedAt: now,
     interaction: null as null,
   };

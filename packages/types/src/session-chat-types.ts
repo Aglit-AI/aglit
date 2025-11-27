@@ -141,7 +141,6 @@ export type SessionLiveStreamMediaSnapshot =
   | {
       kind: 'text';
       text: string;
-      label?: string | null;
       format?: string;
       metadata?: Record<string, any> | null;
     }
@@ -150,27 +149,15 @@ export type SessionLiveStreamMediaSnapshot =
       path: string;
       localPath?: string;
       mimeType?: string;
-      label?: string | null;
       metadata?: Record<string, any> | null;
     };
 
-/**
- * Live stream types for session streaming.
- * This is the canonical definition - use this type everywhere.
- */
-export type LiveStreamType =
-  | 'browser'
-  | 'app'
-  | 'desktop'
-  | 'terminal'
-  | 'file'
-  | 'image'
-  | 'video';
+// LiveStreamType is exported from live-stream-types.ts
+import type { LiveStreamType } from './live-stream-types';
 
 export interface SessionLiveStreamSnapshot {
   streamId: string;
   streamType: LiveStreamType;
-  title: string;
   toolName?: string | null;
   status?: 'running' | 'ended' | 'error';
   updatedAt?: string;

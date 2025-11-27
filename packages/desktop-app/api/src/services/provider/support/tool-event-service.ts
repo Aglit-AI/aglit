@@ -125,6 +125,12 @@ export const deriveDesktopStreamId = (
     (typeof payload?.appBundleId === 'string' ? (payload.appBundleId as string) : undefined) ||
     (typeof payload?.bundleId === 'string' ? (payload.bundleId as string) : undefined) ||
     null;
+  const windowTitleRaw =
+    (metadata && typeof metadata.windowTitle === 'string'
+      ? (metadata.windowTitle as string)
+      : undefined) ||
+    (typeof payload?.windowTitle === 'string' ? (payload.windowTitle as string) : undefined) ||
+    null;
   const windowIdValue =
     metadata && typeof metadata.windowId !== 'undefined'
       ? metadata.windowId
@@ -143,7 +149,9 @@ export const deriveDesktopStreamId = (
   const windowSuffix =
     normalizedWindowId !== undefined
       ? `_window_${StreamSnapshotService.sanitizeStreamId(normalizedWindowId)}`
-      : '';
+      : windowTitleRaw
+        ? `_window_${StreamSnapshotService.sanitizeStreamId(windowTitleRaw)}`
+        : '';
 
   // If no bundle ID, use simple 'app' suffix; otherwise 'app_{bundleId}'
   const suffix = rawBundleId

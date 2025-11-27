@@ -7,56 +7,56 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import React, { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-    AgentAsset,
-    AgentConfig,
-    AgentExamplePhrase,
-    AgentSecurityConfig,
-    AgentToolContext,
-    Provider,
-    SessionConversation,
-    ToolName,
-    normalizeProviderInput,
+  AgentAsset,
+  AgentConfig,
+  AgentExamplePhrase,
+  AgentSecurityConfig,
+  AgentToolContext,
+  Provider,
+  SessionConversation,
+  ToolName,
+  normalizeProviderInput,
 } from '@aglit-ai/types';
 import {
-    BookOpen,
-    Bot,
-    Clock,
-    Copy,
-    DownloadCloud,
-    MessageSquare,
-    Plug,
-    Plus,
-    Settings,
-    Share2,
-    Shield,
-    Sparkles,
-    Trash2,
-    Wrench,
+  BookOpen,
+  Bot,
+  Clock,
+  Copy,
+  DownloadCloud,
+  MessageSquare,
+  Plug,
+  Plus,
+  Settings,
+  Share2,
+  Shield,
+  Sparkles,
+  Trash2,
+  Wrench,
 } from 'lucide-react';
 
-import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
+import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
-    ActionConfig,
-    BaseListItem,
-    DetailView,
-    FilterPill,
-    FooterAction,
-    SearchList,
-    SearchListLayout,
-    TabConfig,
+  ActionConfig,
+  BaseListItem,
+  DetailView,
+  FilterPill,
+  FooterAction,
+  SearchList,
+  SearchListLayout,
+  TabConfig,
 } from '../../components/layouts';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
 import api from '../../hooks/api';
 import {
-    useAgents,
-    useCreateAgent,
-    useDeleteAgent,
-    useGetAgent,
-    useUpdateAgent,
-    useUpdateAgentTools,
+  useAgents,
+  useCreateAgent,
+  useDeleteAgent,
+  useGetAgent,
+  useUpdateAgent,
+  useUpdateAgentTools,
 } from '../../hooks/useAgents';
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { useToast } from '../../hooks/useToast';
@@ -69,9 +69,9 @@ import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import {
-    filterExamplePhrasesByTags,
-    normalizeExamplePhrase,
-    normalizeExamplePhraseList,
+  filterExamplePhrasesByTags,
+  normalizeExamplePhrase,
+  normalizeExamplePhraseList,
 } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
@@ -952,7 +952,8 @@ export function AgentsPage() {
         '        "toolIds": ["p1_browser_navigate", "p1_terminal_terminal_type"],',
         '        "categories": ["Automation"],',
         '        "examplePhrases": [{"phrase": "Prepare my dev shell"}],',
-        '        "toolTimeoutSeconds": 90',
+        '        "toolTimeoutSeconds": 90,',
+        '        "x_aglit_ai_tool_reason": "Docs demo: create agent via CLI"',
         '      }',
         '    },',
         '    "context": {',
@@ -982,7 +983,8 @@ export function AgentsPage() {
         '          "systemPrompt": "Tighten the prompt with new SOPs.",',
         '          "toolIds": ["p1_browser_navigate", "p1_terminal_terminal_type"],',
         '          "categories": ["Automation", "SRE"]',
-        '        }',
+        '        },',
+        '        "x_aglit_ai_tool_reason": "Docs demo: update agent via CLI"',
         '      }',
         '    },',
         '    "context": {',
@@ -1000,10 +1002,7 @@ export function AgentsPage() {
     () => `curl -X DELETE ${agentApiBaseUrl}/agents/your-agent-id`,
     [agentApiBaseUrl]
   );
-  const listAgentsCurl = useMemo(
-    () => `curl -X GET ${agentApiBaseUrl}/agents`,
-    [agentApiBaseUrl]
-  );
+  const listAgentsCurl = useMemo(() => `curl -X GET ${agentApiBaseUrl}/agents`, [agentApiBaseUrl]);
   const getAgentCurl = useMemo(
     () => `curl -X GET ${agentApiBaseUrl}/agents/your-agent-id`,
     [agentApiBaseUrl]

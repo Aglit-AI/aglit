@@ -2,6 +2,12 @@ import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import type { LiveStreamEntry } from '../../stores/sessionStreamingStore';
 import type { SessionScreenCard, SessionScreenMedia } from '../../components/ToolActivityPanel';
 import type { StreamInteractionDefinition } from '../../types/streamInteractionTypes';
+import type {
+  StreamMetadata,
+  DesktopStreamMetadata,
+  AppStreamMetadata,
+  FileStreamMetadata,
+} from '@aglit-ai/types/dist/live-stream-types';
 
 type LiveStreamRecordingAsset = {
   src: string;
@@ -200,44 +206,91 @@ const buildDesktopLabelFromList = (values: unknown[]): string | null => {
 const lastDesktopLabelByStream = new Map<string, string>();
 
 const deriveDesktopLabelFromMetadata = (
-  metadata: Record<string, unknown> | null
+  metadata: Record<string, unknown> | null,
+  streamId?: string
 ): string | null => {
+  if (metadata) {
+    const explicitLabelValue = metadata['desktopStreamLabel'];
+    const explicitLabel = typeof explicitLabelValue === 'string' ? explicitLabelValue.trim() : '';
+    if (explicitLabel) {
+      return explicitLabel;
+    }
+
+    const desktopStreamDisplayIds = metadata['desktopStreamDisplayIds'];
+    const displayIdsFallback = metadata['displayIds'];
+    const desktopIds = Array.isArray(desktopStreamDisplayIds)
+      ? (desktopStreamDisplayIds as unknown[])
+      : Array.isArray(displayIdsFallback as unknown[])
+        ? (displayIdsFallback as unknown[])
+        : null;
+
+    if (desktopIds && desktopIds.length > 0) {
+      const label = buildDesktopLabelFromList(desktopIds);
+      if (label) {
+        return label;
+      }
+    }
+
+    const ordinal =
+      coerceDesktopOrdinal(metadata['displayId']) ??
+      coerceDesktopOrdinal(metadata['display']) ??
+      coerceDesktopOrdinal(metadata['screenId']) ??
+      (desktopIds && desktopIds.length > 0 ? coerceDesktopOrdinal(desktopIds[0]) : null);
+
+    if (ordinal !== null) {
+      return `Desktop #${ordinal}`;
+    }
+  }
+
+  // Try to extract display number from streamId (e.g., "desktop-1" or "display:1")
+  if (streamId) {
+    const displayMatch = streamId.match(/(?:desktop|display)[:\-_]?(\d+)/i);
+    if (displayMatch && displayMatch[1]) {
+      const num = parseInt(displayMatch[1], 10);
+      if (!isNaN(num) && num > 0) {
+        return `Desktop #${num}`;
+      }
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Format a stream label for app streams in the format "App Name: Window Title"
+ */
+const formatAppStreamLabel = (
+  appName?: string | null,
+  windowTitle?: string | null,
+  bundleId?: string | null
+): string => {
+  const app = appName?.trim() || null;
+  const window = windowTitle?.trim() || null;
+
+  // When we have both app and window, always prefix window with app name
+  if (app && window) {
+    return `${app}: ${window}`;
+  }
+
+  // If only app name, use it; otherwise fallback to window title or bundle id
+  return app || window || bundleId || 'App';
+};
+
+/**
+ * Derive app stream label from metadata
+ */
+const deriveAppLabelFromMetadata = (metadata: Record<string, unknown> | null): string | null => {
   if (!metadata) {
     return null;
   }
 
-  const explicitLabelValue = metadata['desktopStreamLabel'];
-  const explicitLabel = typeof explicitLabelValue === 'string' ? explicitLabelValue.trim() : '';
-  if (explicitLabel) {
-    return explicitLabel;
-  }
+  const appName = metadata['appName'] as string | undefined;
+  const windowTitle = metadata['windowTitle'] as string | undefined;
+  const bundleId =
+    (metadata['bundleId'] as string | undefined) || (metadata['appBundleId'] as string | undefined);
 
-  const desktopStreamDisplayIds = metadata['desktopStreamDisplayIds'];
-  const displayIdsFallback = metadata['displayIds'];
-  const desktopIds = Array.isArray(desktopStreamDisplayIds)
-    ? (desktopStreamDisplayIds as unknown[])
-    : Array.isArray(displayIdsFallback as unknown[])
-      ? (displayIdsFallback as unknown[])
-      : null;
-
-  if (desktopIds && desktopIds.length > 0) {
-    const label = buildDesktopLabelFromList(desktopIds);
-    if (label) {
-      return label;
-    }
-  }
-
-  const ordinal =
-    coerceDesktopOrdinal(metadata['displayId']) ??
-    coerceDesktopOrdinal(metadata['display']) ??
-    coerceDesktopOrdinal(metadata['screenId']) ??
-    (desktopIds && desktopIds.length > 0 ? coerceDesktopOrdinal(desktopIds[0]) : null);
-
-  if (ordinal !== null) {
-    return `Desktop #${ordinal}`;
-  }
-
-  return null;
+  const label = formatAppStreamLabel(appName, windowTitle, bundleId);
+  return label !== 'App' ? label : null;
 };
 
 const FILE_TITLE_MAX_SEGMENTS = 1;
@@ -346,21 +399,23 @@ export const mapLiveStreamEntryToScreenCard = (
     rawMediaMetadata && typeof rawMediaMetadata === 'object'
       ? (rawMediaMetadata as Record<string, unknown>)
       : null;
+  const entryMetadataRecord =
+    entry.metadata && typeof entry.metadata === 'object'
+      ? (entry.metadata as Record<string, unknown>)
+      : rawMediaMetadataRecord;
 
   // Skip tool streams entirely - these are tool results, not actual live streams
   // Terminal and image streams created by tools (e.g., view_terminal, terminal_type)
   // should not be displayed as live streams - only the actual terminal sessions should show
   const metadataAction =
-    typeof rawMediaMetadataRecord?.action === 'string'
-      ? rawMediaMetadataRecord.action.toLowerCase()
-      : '';
+    typeof entryMetadataRecord?.action === 'string' ? entryMetadataRecord.action.toLowerCase() : '';
   const metadataSubtype =
-    typeof rawMediaMetadataRecord?.streamSubtype === 'string'
-      ? rawMediaMetadataRecord.streamSubtype.toLowerCase()
+    typeof entryMetadataRecord?.streamSubtype === 'string'
+      ? entryMetadataRecord.streamSubtype.toLowerCase()
       : '';
   const metadataOrigin =
-    typeof rawMediaMetadataRecord?.streamOrigin === 'string'
-      ? rawMediaMetadataRecord.streamOrigin.toLowerCase()
+    typeof entryMetadataRecord?.streamOrigin === 'string'
+      ? entryMetadataRecord.streamOrigin.toLowerCase()
       : '';
 
   const toolStreamDetected =
@@ -438,22 +493,22 @@ export const mapLiveStreamEntryToScreenCard = (
   }
 
   const screenshotPath =
-    typeof rawMediaMetadataRecord?.screenshotPath === 'string'
-      ? (rawMediaMetadataRecord.screenshotPath as string)
+    typeof entryMetadataRecord?.screenshotPath === 'string'
+      ? (entryMetadataRecord.screenshotPath as string)
       : null;
   const fallbackImageMedia: LiveStreamEntry['media'] | null =
     !entry.media && screenshotPath
       ? ({
           kind: 'image',
           path: screenshotPath,
-          metadata: rawMediaMetadataRecord ?? undefined,
+          metadata: entryMetadataRecord ?? undefined,
         } as LiveStreamEntry['media'])
       : null;
 
   const mediaSource = entry.media ?? fallbackImageMedia;
   let media = mediaSource ? mapLiveStreamMedia(mediaSource) : undefined;
-  const mediaMetadata = rawMediaMetadata;
-  let mediaMetadataRecord = rawMediaMetadataRecord;
+  const mediaMetadata = entryMetadataRecord ?? rawMediaMetadata;
+  let mediaMetadataRecord = entryMetadataRecord ?? rawMediaMetadataRecord;
   if (!media) {
     const cachedMedia = lastWorkingMediaByStream.get(entry.streamId);
     if (cachedMedia) {
@@ -499,8 +554,8 @@ export const mapLiveStreamEntryToScreenCard = (
     rawTitle && (FRAME_FILENAME_PATTERN.test(rawTitle) || IMAGE_TITLE_PATTERN.test(rawTitle));
   const sanitizedRawTitle = rawTitleLooksLikeFrame ? '' : rawTitle;
   const metadataStreamLabel =
-    effectiveMediaMetadataRecord && typeof effectiveMediaMetadataRecord.streamLabel === 'string'
-      ? effectiveMediaMetadataRecord.streamLabel.trim()
+    entryMetadataRecord && typeof entryMetadataRecord.streamLabel === 'string'
+      ? entryMetadataRecord.streamLabel.trim()
       : '';
   const screenshotLabel = screenshotPath ? shortenFileDisplayPath(screenshotPath) : '';
   const effectiveTitle = sanitizedRawTitle || metadataStreamLabel || screenshotLabel || baseTitle;
@@ -521,19 +576,28 @@ export const mapLiveStreamEntryToScreenCard = (
         })()
       : null;
 
+  // Derive labels based on stream type:
+  // - desktop: display number from metadata or streamId
+  // - app: "App Name: Window Title" format
+  // - browser/terminal: use ordinal title from entry.title (already derived by store)
+  // - file: filename from metadata
   const desktopMetadataLabel =
     entry.streamType === 'desktop'
-      ? deriveDesktopLabelFromMetadata(effectiveMediaMetadataRecord)
+      ? deriveDesktopLabelFromMetadata(effectiveMediaMetadataRecord, entry.streamId)
       : null;
+
+  const appMetadataLabel =
+    entry.streamType === 'app' ? deriveAppLabelFromMetadata(effectiveMediaMetadataRecord) : null;
 
   if (effectiveMedia && (effectiveMedia.kind === 'image' || effectiveMedia.kind === 'video')) {
     lastWorkingMediaByStream.set(entry.streamId, effectiveMedia);
   }
 
-  // For desktop streams, always prefer the metadata-derived label (e.g., "Desktop #1")
-  let resolvedTitle = terminalTurnLabel ?? (desktopMetadataLabel || formattedTitle);
-
+  // Derive title based on stream type
+  let resolvedTitle: string;
   if (entry.streamType === 'desktop') {
+    // Desktop: use display number from metadata or streamId
+    resolvedTitle = desktopMetadataLabel || formattedTitle;
     if (desktopMetadataLabel) {
       lastDesktopLabelByStream.set(entry.streamId, desktopMetadataLabel);
     } else {
@@ -545,8 +609,15 @@ export const mapLiveStreamEntryToScreenCard = (
     if (!lastDesktopLabelByStream.has(entry.streamId) && resolvedTitle) {
       lastDesktopLabelByStream.set(entry.streamId, resolvedTitle);
     }
-  } else if (resolvedTitle) {
-    lastDesktopLabelByStream.set(entry.streamId, resolvedTitle);
+  } else if (entry.streamType === 'app') {
+    // App: use "App Name: Window Title" format
+    resolvedTitle = appMetadataLabel || formattedTitle;
+  } else if (entry.streamType === 'terminal') {
+    // Terminal: use turn label if available, otherwise ordinal from store
+    resolvedTitle = terminalTurnLabel || formattedTitle;
+  } else {
+    // Browser, file, etc.: use formatted title (ordinal or filename)
+    resolvedTitle = formattedTitle;
   }
 
   const canUseThumbnailAsMedia =

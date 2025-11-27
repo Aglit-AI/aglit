@@ -530,7 +530,7 @@ export function AppPortalHomePage() {
   loadChatsRef.current = loadChats;
 
   useEffect(() => {
-    if (!user) {
+    if (!user?.email) {
       setAgents([]);
       setAgentsError(null);
       setChats([]);
@@ -543,7 +543,7 @@ export function AppPortalHomePage() {
 
     void loadAgentsRef.current();
     void loadChatsRef.current(CHAT_FETCH_LIMIT, { reset: true });
-  }, [user]);
+  }, [user?.email]);
 
   useEffect(() => {
     if (showNavDrawer && user) {

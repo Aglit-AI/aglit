@@ -85,6 +85,19 @@ let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
 let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
 let windowInfoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
 var results: [[String: Any]] = []
+var pidBundleCache: [Int: String] = [:]
+
+func getBundleId(for pid: Int) -> String {
+    if let cached = pidBundleCache[pid] {
+        return cached
+    }
+    var bundleId = ""
+    if let app = NSRunningApplication(processIdentifier: pid_t(pid)) {
+        bundleId = app.bundleIdentifier ?? ""
+    }
+    pidBundleCache[pid] = bundleId
+    return bundleId
+}
 
 func matchesFilter(bundleId: String, ownerName: String, title: String) -> Bool {
     if filterBundle == nil && filterApp == nil {
@@ -116,9 +129,22 @@ for info in windowInfoList {
     let pid = info[kCGWindowOwnerPID as String] as? Int ?? 0
     let windowName = info[kCGWindowName as String] as? String ?? ""
 
+    // Optimization: Check if ownerName matches first before expensive bundle ID lookup
+    // Only fetch bundle ID if we have a bundle filter or if we can't decide by name
     var bundleIdentifier = ""
-    if let app = NSRunningApplication(processIdentifier: pid_t(pid)) {
-        bundleIdentifier = app.bundleIdentifier ?? ""
+    if filterBundle != nil {
+        bundleIdentifier = getBundleId(for: pid)
+    } else {
+        // If no bundle filter, lazy load only if needed later? 
+        // Actually just cache it, it's cheap after first hit per PID
+        if let cached = pidBundleCache[pid] {
+            bundleIdentifier = cached
+        } else {
+             // Defer until we know we might need it? 
+             // But matchesFilter needs it. 
+             // Let's purely rely on caching to speed this up.
+             bundleIdentifier = getBundleId(for: pid)
+        }
     }
 
     if !matchesFilter(bundleId: bundleIdentifier, ownerName: ownerName, title: windowName) {
@@ -199,14 +225,18 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
         ...process.env,
         AGLIT_WINDOW_FILTER: JSON.stringify(filter ?? {}),
       } as NodeJS.ProcessEnv;
+
+      const execStart = performance.now();
       const { stdout } = await execFileAsync('swift', [scriptPath], {
         env,
         timeout: 8000,
         maxBuffer: 10 * 1024 * 1024,
       });
+      const execTime = performance.now() - execStart;
+
       const parsed = stdout.trim().length ? (JSON.parse(stdout) as EnumeratedWindow[]) : [];
       console.log(
-        `✅ [WindowEnumerator] Swift enumeration returned ${parsed.length} windows (took ${Date.now() - startTime}ms)`
+        `✅ [WindowEnumerator] Swift enumeration returned ${parsed.length} windows (exec: ${execTime.toFixed(2)}ms, total: ${Date.now() - startTime}ms)`
       );
       windowCache.set(filterKey, { timestamp: Date.now(), data: parsed });
       return parsed;

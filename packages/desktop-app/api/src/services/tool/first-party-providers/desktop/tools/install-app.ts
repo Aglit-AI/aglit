@@ -78,6 +78,9 @@ export class InstallAppTool extends BaseDesktopTool {
   async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     let mountedVolume: string | null = null;
     let downloadedFile: string | null = null;
+    let downloadedContentType: string | null | undefined = null;
+    let downloadedSize = 0;
+    let finalDownloadUrl: string | undefined;
 
     try {
       // Check macOS compatibility
@@ -86,26 +89,52 @@ export class InstallAppTool extends BaseDesktopTool {
       // Validate arguments
       this.validateArgs(args);
 
+      const normalizedInput = this.normalizeDmgInput(args.dmgPath);
       let dmgPath: string;
-      const inputPath = args.dmgPath;
       const requestedAppName: string | undefined = args.appName;
 
       // Check if input is a URL
-      if (this.isURL(inputPath)) {
-        console.log(`🌐 [InstallApp] Downloading DMG from URL: ${inputPath}`);
+      if (normalizedInput.kind === 'url') {
+        const normalizedUrl = normalizedInput.value;
+        if (normalizedUrl !== args.dmgPath) {
+          console.log(`🌐 [InstallApp] Normalized DMG URL: ${normalizedUrl}`);
+        }
+        console.log(`🌐 [InstallApp] Downloading DMG from URL: ${normalizedUrl}`);
 
         try {
-          dmgPath = await this.downloadFile(inputPath);
+          const download = await this.downloadFile(normalizedUrl);
+          dmgPath = download.path;
+          downloadedContentType = download.contentType;
+          downloadedSize = download.sizeBytes;
+          finalDownloadUrl = download.finalUrl;
           downloadedFile = dmgPath;
           console.log(`✅ [InstallApp] Downloaded to: ${dmgPath}`);
+
+          const validation = this.validateDownloadedDMG({
+            path: dmgPath,
+            contentType: downloadedContentType ?? undefined,
+            sizeBytes: downloadedSize,
+            sourceUrl: finalDownloadUrl ?? normalizedUrl,
+          });
+          if (!validation.ok) {
+            if (fs.existsSync(dmgPath)) {
+              fs.unlinkSync(dmgPath);
+            }
+            return this.formatErrorResult(validation.message, {
+              url: args.dmgPath,
+              finalUrl: finalDownloadUrl ?? undefined,
+              contentType: downloadedContentType ?? undefined,
+              sizeBytes: downloadedSize,
+            });
+          }
         } catch (error: any) {
           return this.formatErrorResult(
             `Failed to download DMG from URL: ${error.message}\n\n**Troubleshooting:**\n- Verify the URL is correct and accessible\n- Check your internet connection\n- The server may be temporarily unavailable`,
-            { url: inputPath, error: error.message }
+            { url: args.dmgPath, error: error.message }
           );
         }
       } else {
-        dmgPath = this.expandPath(inputPath);
+        dmgPath = this.expandPath(normalizedInput.value);
         console.log(`📦 [InstallApp] Starting installation from ${dmgPath}`);
 
         // Verify DMG file exists
@@ -118,10 +147,16 @@ export class InstallAppTool extends BaseDesktopTool {
       }
 
       // Verify it's a DMG file
-      if (!dmgPath.toLowerCase().endsWith('.dmg')) {
+      const looksLikeDMG =
+        dmgPath.toLowerCase().endsWith('.dmg') ||
+        (downloadedContentType &&
+          ['application/x-apple-diskimage', 'application/octet-stream'].includes(
+            downloadedContentType.toLowerCase()
+          ));
+      if (!looksLikeDMG) {
         return this.formatErrorResult(
-          `File must be a .dmg file. Provided: ${path.basename(dmgPath)}`,
-          { dmgPath }
+          `File must be a .dmg file. Provided: ${path.basename(dmgPath)} (${downloadedContentType ?? 'unknown content-type'})`,
+          { dmgPath, contentType: downloadedContentType ?? undefined }
         );
       }
 
@@ -372,76 +407,109 @@ export class InstallAppTool extends BaseDesktopTool {
   /**
    * Download a file from a URL to a temporary location
    */
-  private async downloadFile(url: string): Promise<string> {
+  private async downloadFile(
+    url: string,
+    redirectDepth = 0
+  ): Promise<{ path: string; contentType?: string | null; sizeBytes: number; finalUrl: string }> {
+    const MAX_REDIRECTS = 5;
     return new Promise((resolve, reject) => {
       try {
         const parsedUrl = new URL(url);
         const fileName = path.basename(parsedUrl.pathname) || 'download.dmg';
         const tempDir = process.env.TMPDIR || process.env.TEMP || '/tmp';
-        const outputPath = path.join(tempDir, `aglit-install-${Date.now()}-${fileName}`);
+        const outputPath = path.join(
+          tempDir,
+          `aglit-install-${Date.now()}-${fileName || 'download.dmg'}`
+        );
 
         console.log(`⬇️  [InstallApp] Downloading to: ${outputPath}`);
 
         const file = fs.createWriteStream(outputPath);
         const protocol = parsedUrl.protocol === 'https:' ? https : http;
 
-        const request = protocol.get(url, response => {
-          // Handle redirects
-          if (
-            response.statusCode === 301 ||
-            response.statusCode === 302 ||
-            response.statusCode === 307 ||
-            response.statusCode === 308
-          ) {
-            const redirectUrl = response.headers.location;
-            if (!redirectUrl) {
-              reject(new Error('Redirect without location header'));
+        const request = protocol.get(
+          {
+            ...parsedUrl,
+            headers: {
+              'User-Agent': 'Aglit-InstallApp/1.0',
+            },
+          },
+          response => {
+            // Handle redirects
+            if (
+              response.statusCode === 301 ||
+              response.statusCode === 302 ||
+              response.statusCode === 303 ||
+              response.statusCode === 307 ||
+              response.statusCode === 308
+            ) {
+              const redirectUrl = response.headers.location;
+              if (!redirectUrl) {
+                reject(new Error('Redirect without location header'));
+                return;
+              }
+
+              const resolvedRedirect = new URL(redirectUrl, url).toString();
+              console.log(`🔀 [InstallApp] Following redirect to: ${resolvedRedirect}`);
+              file.close();
+              fs.unlinkSync(outputPath);
+
+              if (redirectDepth >= MAX_REDIRECTS) {
+                reject(new Error('Too many redirects'));
+                return;
+              }
+
+              // Follow redirect
+              this.downloadFile(resolvedRedirect, redirectDepth + 1)
+                .then(resolve)
+                .catch(reject);
               return;
             }
 
-            console.log(`🔀 [InstallApp] Following redirect to: ${redirectUrl}`);
-            file.close();
-            fs.unlinkSync(outputPath);
-
-            // Follow redirect
-            this.downloadFile(redirectUrl).then(resolve).catch(reject);
-            return;
-          }
-
-          if (response.statusCode !== 200) {
-            file.close();
-            fs.unlinkSync(outputPath);
-            reject(new Error(`Failed to download: HTTP ${response.statusCode}`));
-            return;
-          }
-
-          const totalSize = parseInt(response.headers['content-length'] || '0', 10);
-          let downloadedSize = 0;
-          let lastLoggedPercent = 0;
-
-          response.on('data', chunk => {
-            downloadedSize += chunk.length;
-
-            // Log progress every 10%
-            if (totalSize > 0) {
-              const percent = Math.floor((downloadedSize / totalSize) * 100);
-              if (percent >= lastLoggedPercent + 10) {
-                console.log(
-                  `📊 [InstallApp] Download progress: ${percent}% (${this.formatBytes(downloadedSize)} / ${this.formatBytes(totalSize)})`
-                );
-                lastLoggedPercent = percent;
-              }
+            if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
+              file.close();
+              fs.unlinkSync(outputPath);
+              reject(
+                new Error(
+                  `Failed to download: HTTP ${response.statusCode}${response.statusMessage ? ` ${response.statusMessage}` : ''}`
+                )
+              );
+              return;
             }
-          });
 
-          response.pipe(file);
+            const totalSize = parseInt(response.headers['content-length'] || '0', 10);
+            let downloadedSize = 0;
+            let lastLoggedPercent = 0;
 
-          file.on('finish', () => {
-            file.close();
-            console.log(`✅ [InstallApp] Download complete: ${this.formatBytes(downloadedSize)}`);
-            resolve(outputPath);
-          });
-        });
+            response.on('data', chunk => {
+              downloadedSize += chunk.length;
+
+              // Log progress every 10%
+              if (totalSize > 0) {
+                const percent = Math.floor((downloadedSize / totalSize) * 100);
+                if (percent >= lastLoggedPercent + 10) {
+                  console.log(
+                    `📊 [InstallApp] Download progress: ${percent}% (${this.formatBytes(downloadedSize)} / ${this.formatBytes(totalSize)})`
+                  );
+                  lastLoggedPercent = percent;
+                }
+              }
+            });
+
+            response.pipe(file);
+
+            file.on('finish', () => {
+              file.close();
+              console.log(`✅ [InstallApp] Download complete: ${this.formatBytes(downloadedSize)}`);
+              resolve({
+                path: outputPath,
+                contentType: response.headers['content-type'] || null,
+                sizeBytes: downloadedSize,
+                finalUrl: url,
+              });
+            });
+          }
+        );
 
         request.on('error', err => {
           file.close();
@@ -486,5 +554,88 @@ export class InstallAppTool extends BaseDesktopTool {
     const i = Math.floor(Math.log(bytes) / Math.log(k));
 
     return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
+  }
+
+  private validateDownloadedDMG(params: {
+    path: string;
+    contentType?: string;
+    sizeBytes: number;
+    sourceUrl: string;
+  }): { ok: boolean; message: string } {
+    const { path: filePath, contentType, sizeBytes, sourceUrl } = params;
+
+    const sizeLabel = this.formatBytes(sizeBytes);
+    const contentTypeLabel = contentType ?? 'unknown';
+
+    // DMGs are typically large; a very small file is likely an HTML error page
+    if (sizeBytes > 0 && sizeBytes < 500_000) {
+      return {
+        ok: false,
+        message: `Downloaded file is too small to be a DMG (${sizeLabel}, content-type: ${contentTypeLabel}). The server may have returned an HTML page instead of the installer.\n\nSource: ${sourceUrl}`,
+      };
+    }
+
+    // Reject obvious non-DMG content types
+    if (
+      contentType &&
+      (contentType.toLowerCase().includes('text/html') ||
+        contentType.toLowerCase().startsWith('text/'))
+    ) {
+      return {
+        ok: false,
+        message: `Downloaded file is not a DMG (received ${contentTypeLabel}, ${sizeLabel}). The URL likely returned an HTML page instead of the installer.\n\nSource: ${sourceUrl}`,
+      };
+    }
+
+    // Basic magic sniff to avoid mounting HTML/error pages
+    try {
+      const buffer = fs.readFileSync(filePath);
+      const header = buffer.slice(0, 512).toString('utf8');
+      const lowered = header.toLowerCase();
+      if (
+        lowered.includes('<html') ||
+        lowered.includes('<!doctype') ||
+        lowered.includes('not found')
+      ) {
+        return {
+          ok: false,
+          message: `Downloaded content looks like HTML, not a DMG (size ${sizeLabel}, content-type: ${contentTypeLabel}).\n\nSource: ${sourceUrl}`,
+        };
+      }
+    } catch {
+      // If we can't read, fall through to allow mounting attempt
+    }
+
+    return { ok: true, message: '' };
+  }
+
+  private normalizeDmgInput(
+    value: string
+  ): { kind: 'url'; value: string } | { kind: 'path'; value: string } {
+    const trimmed = value.trim();
+    if (this.isURL(trimmed)) {
+      return { kind: 'url', value: this.normalizeDmgUrl(trimmed) };
+    }
+    return { kind: 'path', value: this.normalizeLocalDmgPath(trimmed) };
+  }
+
+  private normalizeDmgUrl(url: string): string {
+    try {
+      const parsed = new URL(url);
+      if (parsed.pathname.toLowerCase().endsWith('.dmg/')) {
+        parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+        return parsed.toString();
+      }
+      return url;
+    } catch {
+      return url;
+    }
+  }
+
+  private normalizeLocalDmgPath(pathStr: string): string {
+    if (pathStr.toLowerCase().endsWith('.dmg/')) {
+      return pathStr.replace(/\/+$/, '');
+    }
+    return pathStr;
   }
 }

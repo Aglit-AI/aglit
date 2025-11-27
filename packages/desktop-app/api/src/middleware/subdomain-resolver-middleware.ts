@@ -212,6 +212,12 @@ function addPrivacyHeaders(_req: Request, res: Response, host: string) {
 export function createSubdomainResolver(options: SubdomainResolutionOptions = {}) {
   return async (req: SubdomainRequest, res: Response, next: NextFunction) => {
     try {
+      // Ignore bare HEAD / probes (Cloudflare/health checks) without forcing subdomain resolution
+      const path = typeof req.path === 'string' ? req.path : req.url || '';
+      if (req.method === 'HEAD' && (path === '/' || path === '')) {
+        return next();
+      }
+
       // Check X-Forwarded-Host first (set by Cloudflare Worker proxy)
       // Then fall back to Host header for direct tunnel access
       const host = req.get('X-Forwarded-Host') || req.get('Host');

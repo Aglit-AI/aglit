@@ -4,20 +4,25 @@ import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import { AgentConfig, Provider, TerminalSecuritySettings, ActiveSessionSnapshot } from '@aglit-ai/types';
+import {
+  ActiveSessionSnapshot,
+  AgentConfig,
+  Provider,
+  TerminalSecuritySettings,
+} from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
 
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { BrowserService } from '../core/browser-service';
-import { DesktopService } from '../core/desktop-service';
 import { DesktopCapturerService } from '../core/desktop-capturer-service';
-import { TerminalService } from '../core/terminal-service';
+import { DesktopService } from '../core/desktop-service';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { TerminalService } from '../core/terminal-service';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 
-import { buildSystemPromptWithAssets } from '../agent/agent-asset-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentMemoryService } from '../agent/agent-memory-service';
+import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
   ProviderAdapter,
@@ -27,8 +32,8 @@ import type {
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
-import { QwenAdapter } from '../provider/adapters/qwen-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
+import { QwenAdapter } from '../provider/adapters/qwen-adapter';
 import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
 
 export type ProviderIdentifier = Provider;
@@ -369,7 +374,6 @@ export const removePersistedInvocationsForSession = (sessionId: string): number 
 
   return removed;
 };
-
 
 // Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
 // 1. Sessions appear "active" in UI but stdout/stderr are not reconnected
@@ -1129,9 +1133,7 @@ export class ChatOrchestratorService {
         claudeConfigDir = path.join(hostHomeDir, '.claude');
         hostEnv.CLAUDE_CONFIG_DIR = claudeConfigDir;
       }
-      console.log(
-        `[ChatOrchestratorService] Claude will use config directory: ${claudeConfigDir}`
-      );
+      console.log(`[ChatOrchestratorService] Claude will use config directory: ${claudeConfigDir}`);
 
       try {
         fs.mkdirSync(claudeConfigDir, { recursive: true, mode: 0o700 });
@@ -1402,7 +1404,6 @@ export class ChatOrchestratorService {
     const args = [...baseArgs];
     const enforceMcpOnly = true;
 
-
     if (provider === 'codex') {
       const ensureConfigOverride = (key: string, value: string) => {
         const directMatch = args.some(arg => arg.startsWith('--config=') || arg.startsWith('-c='));
@@ -1447,7 +1448,6 @@ export class ChatOrchestratorService {
     // Other providers manage their own flags inside their adapters.
     return args;
   }
-
 
   private resolveOptionalService<T>(
     token: string,

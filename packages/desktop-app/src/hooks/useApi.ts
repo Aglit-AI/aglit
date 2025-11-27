@@ -113,6 +113,9 @@ export const useApi = () => {
 
   // Agent API methods
   const getAllAgents = useCallback(async () => {
+    if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
+      return { agents: [] };
+    }
     return api.call<{ agents: any[] }>({
       method: 'GET',
       path: '/agents',
@@ -165,7 +168,7 @@ export const useApi = () => {
   );
 
   const executeAgentTool = useCallback(
-    async (agentId: string, toolName: string, args: any = {}) => {
+    async (agentId: string, toolName: string, args: any = {}, reason?: string) => {
       return api.call<any>({
         method: 'POST',
         path: '/agents/:agentId/tools/execute',
@@ -173,7 +176,10 @@ export const useApi = () => {
         body: {
           params: {
             name: toolName,
-            arguments: args,
+            arguments: {
+              ...args,
+              ...(reason ? { x_aglit_ai_tool_reason: reason } : {}),
+            },
           },
         },
       });

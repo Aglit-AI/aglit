@@ -117,7 +117,6 @@ export interface BrowserSession {
   };
   liveStream?: {
     streamId: string;
-    label: string;
     unsubscribe: () => Promise<void>;
   };
   networkBlockingEnabled?: boolean;
@@ -2159,7 +2158,7 @@ export class BrowserService {
       tracingActive: false,
       latestScreenshotPath: this.readLatestScreenshotPath(params.sessionPath) ?? undefined,
       devtoolsShown: false,
-      startInFocus: true,
+      startInFocus: false,
       previousFrontmostProcess: null,
       needsWarmupFocus: false,
       electronLogs: [],
@@ -8139,22 +8138,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const streamId = deriveBrowserStreamId(session.sessionId, { browserId: session.browserId });
 
-    // Count existing browser streams to number this one
-    // Use streamStateRepository to load current state
-    const streamStateRepository = container.resolve<StreamStateRepository>('StreamStateRepository');
-    const existingState = streamStateRepository.loadState(session.agentId, session.sessionId);
-    const existingBrowsers = Object.values(existingState || {}).filter(
-      entry => entry.streamType === 'browser'
-    );
-    const browserNumber = existingBrowsers.length + 1;
-    const streamLabel = `Browser #${browserNumber}`;
-
     try {
       await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
         type: 'browser',
         streamId,
-        streamName: streamLabel,
-        frame: `${streamLabel} stream starting…`,
+        frame: 'Browser stream starting…',
         timestamp: Date.now(),
       });
 
@@ -8164,7 +8152,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         streamId,
         streamType: 'browser',
         snapshot: {
-          title: streamLabel,
           status: 'running',
           updatedAt: Date.now(),
           url: safePageUrl(session.page),
@@ -8174,7 +8161,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const unsubscribe = await this.startScreencast(
         session.sessionId,
         frame => {
-          void this.handleBrowserLiveFrame(session, streamId, streamLabel, frame).catch(error => {
+          void this.handleBrowserLiveFrame(session, streamId, frame).catch(error => {
             console.warn('⚠️ [BrowserService] Failed to process live stream frame:', error);
           });
         },
@@ -8189,7 +8176,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       session.liveStream = {
         streamId,
-        label: streamLabel,
         unsubscribe,
       };
       console.log(`🎥 [BrowserService] Live stream started for session ${session.sessionId}`);
@@ -8206,7 +8192,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return;
     }
 
-    const { streamId, label, unsubscribe } = session.liveStream;
+    const { streamId, unsubscribe } = session.liveStream;
     session.liveStream = undefined;
 
     try {
@@ -8220,12 +8206,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const timestamp = Date.now();
     const message =
-      reason === 'error' ? `${label} stream ended due to an error.` : `${label} stream ended.`;
+      reason === 'error' ? 'Browser stream ended due to an error.' : 'Browser stream ended.';
 
     await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
       type: 'browser',
       streamId,
-      streamName: label,
       frame: message,
       timestamp,
     });
@@ -8236,7 +8221,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       streamId,
       streamType: 'browser',
       snapshot: {
-        title: label,
         status: 'ended',
         updatedAt: timestamp,
       },
@@ -8284,7 +8268,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
   private async handleBrowserLiveFrame(
     session: BrowserSession,
     streamId: string,
-    streamLabel: string,
     frame: { data: string; metadata: Record<string, any>; format: string }
   ): Promise<void> {
     if (!frame.data) {
@@ -8327,7 +8310,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
           mimeType: frameMimeType,
           metadata: {
             url: currentUrl,
-            streamLabel,
             previewFramePath: frameAssetPath,
           },
         }
@@ -8335,13 +8317,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Update stream state with the frame
     streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
-      title: streamLabel,
       updatedAt: timestamp,
       url: currentUrl,
       media: frameMedia ?? {
         metadata: {
           url: currentUrl,
-          streamLabel,
         },
       },
     });
@@ -8353,7 +8333,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const liveEvent = {
       type: 'browser' as const,
       streamId,
-      streamName: currentStream?.title || streamLabel,
       frame: '', // Empty - media object carries the actual frame path
       timestamp,
       status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
@@ -8361,7 +8340,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       metadata: {
         ...(currentStream?.media?.metadata ?? {}),
         url: currentUrl,
-        streamLabel,
         snapshot: currentStream,
       },
     };

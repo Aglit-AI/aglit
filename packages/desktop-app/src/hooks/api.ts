@@ -57,6 +57,17 @@ class UnifiedAPIService {
    * Respects environment mode - no fallback behavior for security
    */
   async call<T = any>(request: APIRequest): Promise<T> {
+    // In remote/public chat, suppress agent list fetch spam (simple flag)
+    if (
+      typeof window !== 'undefined' &&
+      (window as any).__PUBLIC_CHAT_MODE__ === true &&
+      request.method?.toUpperCase() === 'GET' &&
+      request.path?.startsWith('/agents')
+    ) {
+      const payload: any = { agents: [] };
+      return payload as T;
+    }
+
     // Use IPC in Electron environment (handle FormData conversion)
     if (this.isElectron() && !request.rawResponse) {
       const electronAPI = window.electronAPI as any;
@@ -466,16 +477,29 @@ class UnifiedAPIService {
   async executeAgentTool(
     agentId: string,
     payload:
-      | { params: { name: string; arguments: any }; userId?: string }
-      | { toolName: string; arguments: any; userId?: string }
+      | { params: { name: string; arguments: any }; userId?: string; reason?: string }
+      | { toolName: string; arguments: any; userId?: string; reason?: string }
   ): Promise<any> {
+    const reason = payload.reason;
     const body =
       'params' in payload
-        ? payload
+        ? {
+            ...payload,
+            params: {
+              ...payload.params,
+              arguments: {
+                ...payload.params.arguments,
+                ...(reason ? { x_aglit_ai_tool_reason: reason } : {}),
+              },
+            },
+          }
         : {
             params: {
               name: payload.toolName,
-              arguments: payload.arguments,
+              arguments: {
+                ...payload.arguments,
+                ...(reason ? { x_aglit_ai_tool_reason: reason } : {}),
+              },
             },
             ...(payload.userId ? { userId: payload.userId } : {}),
           };

@@ -2,7 +2,7 @@ import { AgentConfig, AgentExamplePhrase, CallToolResult } from '@aglit-ai/types
 import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import { createProviderInvocationRouter } from '../../../../../routers/provider-invocation-router';
-import { buildSystemPromptWithAssets } from '../../../../agent/agent-asset-service';
+import { buildSystemPromptWithAssets } from '../../../../agent/agent-system-prompt-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 

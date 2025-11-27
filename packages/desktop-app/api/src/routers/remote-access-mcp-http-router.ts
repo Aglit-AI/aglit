@@ -863,15 +863,10 @@ export async function createRemoteAccessMCPHttpRouter(_config: MCPRouterConfig =
                 '../services/tool/first-party-providers/system/system-tools.js'
               );
               const systemToolsProvider = container.resolve(SystemToolsProvider);
-              const result = await systemToolsProvider.executeTool(
-                name,
-                normalizedArgs || {},
-                null,
-                {
-                  sessionId: executionSessionId, // 👈 session id visible to UI
-                  agentId,
-                }
-              );
+              const result = await systemToolsProvider.executeTool(name, normalizedArgs || {}, {
+                sessionId: executionSessionId, // 👈 session id visible to UI
+                agentId,
+              });
 
               if (name === 'p1_system_start_session') {
                 const nextSessionId = (result as any)?.metadata?.sessionId;

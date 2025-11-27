@@ -24,8 +24,7 @@ import {
   normalizeInputPath,
   resolveAbsoluteFilePath,
 } from '../file-tool-service';
-
-const MAX_EMBED_BYTES = 100 * 1024; // 100 KB hard cap per earlier guidance
+import { prepareImageAttachment, TARGET_IMAGE_BYTES } from '../../common/capture-analysis-helper';
 
 interface ImageAnalysisArgs {
   file_path: string;
@@ -43,11 +42,11 @@ export class ImageAnalysisTool {
   }
 
   get description(): string {
-    return `Ask the active agent a question about an image by embedding its full contents (≤100KB) directly into a temporary provider invocation. Pass the image file path plus a query describing what you need to know about the image. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).`;
+    return `Ask the active agent a question about an image by embedding its contents directly into a temporary provider invocation. Large images are automatically compressed to ≤50KB. Pass the image file path plus a query describing what you need to know about the image. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).`;
   }
 
   get shortDescription(): string {
-    return 'Ask a question about an image (≤100KB)';
+    return 'Ask a question about an image (auto-compressed to ≤50KB)';
   }
 
   get categories(): string[] {
@@ -207,12 +206,6 @@ export class ImageAnalysisTool {
         };
       }
 
-      if (stats.size > MAX_EMBED_BYTES) {
-        throw new Error(
-          `${displayPath} is ${formatFileSize(stats.size)}. Image is too large for analysis (≤${formatFileSize(MAX_EMBED_BYTES)}).`
-        );
-      }
-
       const agentConfig = await this.getAgentManagementService().getAgent(agentId);
       if (!agentConfig) {
         throw new Error(`Agent '${agentId}' is not registered.`);
@@ -221,25 +214,34 @@ export class ImageAnalysisTool {
       const provider = (agentConfig.provider as Provider | undefined) ?? 'claude';
       const sessionPath = this.ensureSessionPath(agentId, sessionId);
 
-      const isBinary = isBinaryFilePath(filePath);
-      const buffer = fs.readFileSync(filePath);
-      const textContent = !isBinary ? buffer.toString('utf-8') : undefined;
-      const base64Content = isBinary ? buffer.toString('base64') : undefined;
-      const mimeType = inferMimeTypeFromPath(filePath);
+      // Prepare and compress the image to fit within TARGET_IMAGE_BYTES (50KB)
+      const preparedImage = await prepareImageAttachment(filePath);
+      console.log(
+        `[ImageAnalysisTool:${executionId}] Image prepared: original=${formatFileSize(stats.size)}, ` +
+          `compressed=${preparedImage.sizeLabel}, wasResized=${preparedImage.wasResized}, metTarget=${preparedImage.metTarget}`
+      );
+
+      const mimeType = preparedImage.mimeType;
       const prompt = this.buildPrompt({
         query: args.query.trim(),
         displayPath,
         filePath,
         mimeType,
         formatHint: inferTextFormatFromPath(filePath),
-        isBinary,
-        sizeLabel: formatFileSize(stats.size),
-        sizeBytes: stats.size,
-        textContent,
-        base64Content,
+        isBinary: true, // Always treat as binary since we're using the prepared attachment
+        sizeLabel: preparedImage.sizeLabel,
+        sizeBytes: preparedImage.sizeBytes,
+        textContent: undefined,
+        base64Content: preparedImage.base64,
       });
 
-      const imageAttachmentPath = this.prepareImageAttachmentFile(filePath, sessionPath);
+      // Write the compressed image to a temp file for providers that need file paths
+      const imageAttachmentPath = this.prepareCompressedImageFile(
+        preparedImage.base64,
+        preparedImage.mimeType,
+        sessionPath,
+        filePath
+      );
 
       const answer = await this.invokeProvider({
         provider,
@@ -568,17 +570,39 @@ export class ImageAnalysisTool {
   private agentService?: AgentManagementService;
   private orchestratorService?: ChatOrchestratorService;
 
-  private prepareImageAttachmentFile(sourcePath: string, sessionPath: string): string {
+  private prepareCompressedImageFile(
+    base64Data: string,
+    mimeType: string,
+    sessionPath: string,
+    originalPath: string
+  ): string {
     try {
       const attachmentsDir = path.join(sessionPath, 'image-analyze');
       fs.mkdirSync(attachmentsDir, { recursive: true });
-      const fileName = `${Date.now()}-${path.basename(sourcePath)}`;
+
+      // Determine file extension from mime type
+      const extMap: Record<string, string> = {
+        'image/jpeg': '.jpg',
+        'image/png': '.png',
+        'image/webp': '.webp',
+        'image/gif': '.gif',
+        'image/bmp': '.bmp',
+      };
+      const ext = extMap[mimeType] || path.extname(originalPath) || '.jpg';
+      const fileName = `${Date.now()}-compressed${ext}`;
       const destinationPath = path.join(attachmentsDir, fileName);
-      fs.copyFileSync(sourcePath, destinationPath);
+
+      // Write the compressed base64 data as binary
+      const buffer = Buffer.from(base64Data, 'base64');
+      fs.writeFileSync(destinationPath, buffer);
       return destinationPath;
     } catch (error) {
-      console.warn('[ImageAnalysisTool] Failed to copy image into session directory:', error);
-      return sourcePath;
+      console.warn(
+        '[ImageAnalysisTool] Failed to write compressed image to session directory:',
+        error
+      );
+      // Fall back to original file
+      return originalPath;
     }
   }
 }

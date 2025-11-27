@@ -9,12 +9,12 @@ import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
 import { BoundingBox, ImageAnnotator } from '../../../../utils/image-annotator';
+import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
   findAssetInAgent,
   getAssetCacheDirectory,
   resolveAssetUri,
-} from '../../../agent/agent-asset-service';
-import { AgentManagementService } from '../../../agent/agent-management-service';
+} from '../../../agent/agent-system-prompt-service';
 import { PdfConversionService } from '../../../asset/pdf-conversion-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';

@@ -58,7 +58,7 @@ export class BaseRouter {
 
     // Register REST endpoint
     if (this.mode === 'rest' || this.mode === 'both') {
-      const expressMethod = method.toLowerCase() as 'get' | 'post' | 'put' | 'delete';
+      const expressMethod = method.toLowerCase() as 'get' | 'post' | 'put' | 'delete' | 'patch';
 
       // Ensure the router method exists
       if (!this.router || typeof this.router[expressMethod] !== 'function') {
@@ -404,7 +404,23 @@ export class BaseRouter {
       },
       getResult: () => {
         if (statusCode >= 400) {
-          throw new Error(`HTTP ${statusCode}: ${result?.error || 'Unknown error'}`);
+          // Handle different error formats: string, { message } object, or nested { error: { message } }
+          let errorMessage = 'Unknown error';
+          if (typeof result?.error === 'string') {
+            errorMessage = result.error;
+          } else if (typeof result?.error?.message === 'string') {
+            errorMessage = result.error.message;
+          } else if (typeof result?.message === 'string') {
+            errorMessage = result.message;
+          } else if (result?.error) {
+            // Fallback: try to stringify the error object
+            try {
+              errorMessage = JSON.stringify(result.error);
+            } catch {
+              errorMessage = String(result.error);
+            }
+          }
+          throw new Error(`HTTP ${statusCode}: ${errorMessage}`);
         }
         return result;
       },
