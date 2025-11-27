@@ -129,7 +129,7 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
 
   async execute(
     args: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { targetType, targetId, includeAddressed = true, limit } = args;

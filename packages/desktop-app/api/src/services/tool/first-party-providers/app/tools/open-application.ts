@@ -172,7 +172,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     context?: ToolExecutionContext;
     automationMessage?: string | null;
   }): Promise<CallToolResult> {
-    const { bundleId, appName, waitForLaunch, activateApp, context, automationMessage } = options;
+    const { bundleId, appName, activateApp, context, automationMessage } = options;
     const timeoutMs = Math.max(options.timeoutMs ?? 2000, 1000);
 
     let resolvedBundleId = bundleId ? bundleId.trim() : null;
@@ -416,16 +416,8 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     message?: string;
     cachedWindows?: DesktopWindow[] | null;
   }): Promise<CallToolResult> {
-    const {
-      bundleId,
-      appName,
-      activateApp,
-      launchConfirmed,
-      frontmost,
-      context,
-      message,
-      cachedWindows,
-    } = options;
+    const { bundleId, appName, activateApp, launchConfirmed, frontmost, context, message } =
+      options;
 
     const identifier = appName || bundleId || 'Application';
 

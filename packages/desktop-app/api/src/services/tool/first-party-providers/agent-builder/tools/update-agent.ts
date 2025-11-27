@@ -76,7 +76,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
 
   async execute(
     args: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { agentId, updates } = args;
@@ -114,11 +114,6 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
       }
 
       // Apply updates to agent configuration
-      const updatedConfig = {
-        ...existingAgent,
-        ...updates,
-        id: agentId, // Preserve agent ID
-      };
 
       // Track changes
       const changes: any[] = [];

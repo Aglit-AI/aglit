@@ -52,7 +52,7 @@ export class AppCloseTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       this.checkMacOS();
       this.validateArgs(args);

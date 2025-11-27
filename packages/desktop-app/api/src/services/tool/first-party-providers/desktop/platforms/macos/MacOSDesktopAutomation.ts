@@ -31,7 +31,6 @@ type SwiftStatement = string;
  */
 export class MacOSDesktopAutomation implements IDesktopAutomation {
   private prewarmPromise: Promise<void> | null = null;
-  private accessibilityVerified = false;
   private systemEventsReady = false;
   private displayCache: { timestamp: number; displays: DisplayInfo[] } | null = null;
   private displayRefreshPromise: Promise<DisplayInfo[]> | null = null;
@@ -756,29 +755,6 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
   }
 
-  private async ensureAccessibilityEnabled(): Promise<void> {
-    if (this.accessibilityVerified) {
-      return;
-    }
-
-    const script = [
-      'tell application "System Events"',
-      '  set isEnabled to UI elements enabled',
-      'end tell',
-      'if isEnabled then',
-      '  return "true"',
-      'else',
-      '  return "false"',
-      'end if',
-    ].join('\n');
-
-    const result = await this.executeAppleScript(script, 4000);
-    if (!normalizeBoolean(result)) {
-      throw new Error(ERROR_MESSAGES.PERMISSION_DENIED);
-    }
-    this.accessibilityVerified = true;
-  }
-
   private async ensureSystemEventsActive(): Promise<void> {
     if (this.systemEventsReady) {
       return;
@@ -1260,16 +1236,6 @@ function normalizeMenuBarTarget(
   return 'app';
 }
 
-function getMenuBarItemReference(menuBar: MenuBarTarget): string {
-  if (typeof menuBar === 'number' && Number.isFinite(menuBar)) {
-    return `menu bar item ${menuBar} of menu bar 1`;
-  }
-  if (menuBar === 'help') {
-    return 'menu bar item "Help" of menu bar 1';
-  }
-  return 'menu bar item 1 of menu bar 1';
-}
-
 function buildMenuStructureAppleScript(options: {
   bundleId: string;
   processName: string;
@@ -1322,7 +1288,7 @@ function transformAppleScriptMenuStructure(result: string, maxDepth: number): Me
   const stack: MenuItemNode[] = [];
 
   for (const line of lines) {
-    const [depthRaw, name, enabledRaw, hasSubmenuRaw] = line.split('|||');
+    const [depthRaw, name, enabledRaw] = line.split('|||');
     const depth = parseInt(depthRaw, 10) || 0;
     if (depth >= maxDepth) {
       continue;

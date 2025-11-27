@@ -2,7 +2,7 @@ import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
 import { RemoteAccessService } from '../../../remote/remote-access-service';
-import { FirstPartyToolProvider, RegisteredTool } from '../../first-party-tools-provider-service';
+import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import {
   ProviderTool,
   ToolExecutionContext,

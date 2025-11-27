@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import git from 'isomorphic-git';
-import { getToolsRoot } from './tool-filesystem';
 
 /**
  * Git utilities for tool versioning
@@ -65,7 +64,7 @@ export async function commitToolVersion(
     dir: toolPath,
   });
 
-  for (const [filepath, head, workdir, stage] of status) {
+  for (const [filepath, head, workdir] of status) {
     // If file exists in workdir but not in git (new file)
     if (workdir !== 0 && head === 0) {
       await git.add({

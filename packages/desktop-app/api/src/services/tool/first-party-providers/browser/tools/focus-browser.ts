@@ -52,7 +52,7 @@ export class FocusBrowserTool extends BaseBrowserTool {
     };
   }
 
-  validateArgs(args: any): void {
+  validateArgs(_args: any): void {
     // No specific validation needed
   }
 

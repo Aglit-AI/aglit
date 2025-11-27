@@ -46,7 +46,7 @@ export class GetCursorPositionTool extends BaseDesktopTool {
     };
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(_args: any): Promise<CallToolResult> {
     try {
       // Check platform compatibility
       this.desktopService.checkPlatformSupported();

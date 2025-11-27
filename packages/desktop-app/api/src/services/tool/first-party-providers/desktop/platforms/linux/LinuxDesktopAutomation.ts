@@ -142,7 +142,10 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
 
   async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
     try {
-      const enumerated = await enumerateWindows({ bundleId: appIdentifier, appName: appIdentifier });
+      const enumerated = await enumerateWindows({
+        bundleId: appIdentifier,
+        appName: appIdentifier,
+      });
       return enumerated.map((window, index) => {
         const numericIdMatch = window.id.match(/window:(\d+):/);
         const numericId = numericIdMatch ? Number(numericIdMatch[1]) : Number(window.id);
@@ -168,9 +171,9 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async focusWindow(
-    windowId: number,
-    appIdentifier: string,
-    processName?: string
+    _windowId: number,
+    _appIdentifier: string,
+    _processName?: string
   ): Promise<boolean> {
     // Linux window focusing would require wmctrl or xdotool
     // RobotJS doesn't provide window focusing capabilities
@@ -182,9 +185,9 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async setWindowBounds(
-    windowId: number,
-    bundleId: string,
-    bounds: { x: number; y: number; width: number; height: number }
+    _windowId: number,
+    _bundleId: string,
+    _bounds: { x: number; y: number; width: number; height: number }
   ): Promise<boolean> {
     console.warn('⚠️ [LinuxAutomation] Window bounds setting not yet implemented on Linux');
     return false;

@@ -1,16 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { exec } from 'child_process';
-import type { ExecException } from 'child_process';
 import type { CommandHistoryEntry, TerminalSession } from '../../../../core/terminal-service';
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
-import { DesktopService } from '../../../../core/desktop-service';
-import { pathToFileURL } from 'url';
-import * as path from 'path';
-import * as fs from 'fs';
-import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { promisify } from 'util';
 import type { TerminalEvent } from '../terminal-events';
 import {
   annotateTerminalToolResult,
@@ -20,8 +12,6 @@ import {
 
 const MAX_TERMINAL_OUTPUT_CHARS = 1024; // limit terminal snapshots to ~1KB to keep responses lightweight
 
-const storageManager = new FileStorageManager();
-const execAsync = promisify(exec);
 const MAX_TERMINAL_OUTPUT_LABEL =
   MAX_TERMINAL_OUTPUT_CHARS >= 1024
     ? `${Math.round(MAX_TERMINAL_OUTPUT_CHARS / 1024)}KB`
@@ -49,11 +39,7 @@ const formatTerminalEvent = (event: TerminalEvent): string | null => {
 };
 
 export class ViewTerminalTool {
-  private desktopService?: DesktopService;
-
-  constructor(desktopService?: DesktopService) {
-    this.desktopService = desktopService;
-  }
+  constructor() {}
   get name(): string {
     return 'p1_terminal_view_terminal';
   }
@@ -704,70 +690,5 @@ ${terminalBuffer || '(terminal is empty)'}
     });
 
     return augmentedResult;
-  }
-
-  /**
-   * Capture a screenshot of the terminal window if in visible mode
-   */
-  private async captureTerminalScreenshot(context?: ToolExecutionContext): Promise<{
-    fileUri: string;
-    sessionAssetUri?: string;
-    sharedPath?: string;
-  } | null> {
-    if (!this.desktopService || !context?.agentId || !context?.sessionId) {
-      return null;
-    }
-
-    try {
-      // Get Terminal.app windows
-      const windows = await this.desktopService.getWindows('com.apple.Terminal');
-      if (!windows || windows.length === 0) {
-        console.log('⚠️ [ViewTerminalTool] No Terminal.app windows found for screenshot');
-        return null;
-      }
-
-      // Use the frontmost terminal window, or first available
-      const targetWindow = windows.find(w => w.isFrontmost) || windows[0];
-
-      // Create screenshots directory
-      const screenshotsDir = storageManager.getFullFilePath(
-        ['agents', context.agentId, 'sessions', context.sessionId, 'terminal', 'screenshots'],
-        { ensureDirectory: true }
-      );
-
-      await fs.promises.mkdir(screenshotsDir, { recursive: true });
-
-      // Generate filename with timestamp
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const filename = `terminal-${timestamp}.png`;
-      const outputPath = path.join(screenshotsDir, filename);
-
-      // Capture screenshot using macOS screencapture
-      await execAsync(`screencapture -l ${targetWindow.id} -x -t png "${outputPath}"`);
-
-      // Build URIs
-      const fileUri = pathToFileURL(outputPath).toString();
-      const encodedAgent = encodeURIComponent(context.agentId);
-      const encodedSession = encodeURIComponent(context.sessionId);
-      const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/terminal/screenshots/${encodeURIComponent(filename)}`;
-      const sharedPath = `~/.aglit-ai/agents/${context.agentId}/sessions/${context.sessionId}/terminal/screenshots/${filename}`;
-
-      console.log('📸 [ViewTerminalTool] Captured terminal screenshot', {
-        agentId: context.agentId,
-        sessionId: context.sessionId,
-        outputPath,
-        sessionAssetUri,
-        sharedPath,
-      });
-
-      return {
-        fileUri,
-        sessionAssetUri,
-        sharedPath,
-      };
-    } catch (error) {
-      console.warn('⚠️ [ViewTerminalTool] Failed to capture terminal screenshot:', error);
-      return null;
-    }
   }
 }

@@ -286,7 +286,6 @@ function makeHttpRequest(pathOrUrl: string, options: any = {}): Promise<any> {
 
 // Get agent configuration for proper naming
 let agentName = 'Aglit AI';
-let agentConfig: any = null;
 
 async function getAgentConfig() {
   try {
@@ -297,7 +296,6 @@ async function getAgentConfig() {
     const response = await makeHttpRequest(url);
     const reqDuration = Date.now() - reqStart;
     process.stderr.write(`📡 [MCP Stdio] Agent config request completed (${reqDuration}ms)\n`);
-    agentConfig = response;
     agentName = response.name || 'Executive Assistant';
     process.stderr.write(`✅ [MCP Stdio] Loaded agent config: ${agentName}\n`);
   } catch (error) {
@@ -393,9 +391,6 @@ function setupMCPHandlers(server: Server) {
       const allTools = allToolsResponse.tools || [];
       process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} tools\n`);
 
-      const TERMINAL_WORKFLOW_HINT =
-        'Preferred workflow: open_terminal → terminal_type (send commands/keystrokes) → view_terminal → close_terminal. Use terminal_file_write or terminal_file_update for editing files directly.';
-
       const tools = toolIds.map((stableId: string, index: number) => {
         const context = toolContexts[stableId] || {};
         const defaultContext = toolContexts.__default__ || {};
@@ -441,7 +436,8 @@ function setupMCPHandlers(server: Server) {
           rawDefaultReasonMetadata === true ||
           (defaultStringReason && defaultStringReason.length > 0);
         const baseSchema =
-          toolMetadata?.inputSchema || ({
+          toolMetadata?.inputSchema ||
+          ({
             type: 'object',
             properties: {},
             required: [],

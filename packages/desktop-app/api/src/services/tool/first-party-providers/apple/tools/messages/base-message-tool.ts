@@ -1,4 +1,3 @@
-import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../../base-apple-tool';
 
 /**
@@ -37,9 +36,7 @@ export abstract class BaseMessageTool extends BaseAppleTool {
     const isContactName = recipient.length >= 2 && recipient.length <= 100;
 
     if (!isPhoneNumber && !isEmail && !isContactName) {
-      throw new Error(
-        'Recipient must be a valid phone number, email address, or contact name'
-      );
+      throw new Error('Recipient must be a valid phone number, email address, or contact name');
     }
   }
 

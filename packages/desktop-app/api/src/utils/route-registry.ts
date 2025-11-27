@@ -52,14 +52,17 @@ export class RouteRegistry {
       throw new Error(`Failed to compile route pattern: ${path}`);
     }
 
-    const fallbackKeys: RouteKeys = Array.from(path.matchAll(/[:*]([A-Za-z0-9_-]+)/g)).map(match => ({
-      type: match[0].startsWith('*') ? ('wildcard' as RouteKey['type']) : ('param' as RouteKey['type']),
-      name: match[1],
-    }));
+    const fallbackKeys: RouteKeys = Array.from(path.matchAll(/[:*]([A-Za-z0-9_-]+)/g)).map(
+      match => ({
+        type: match[0].startsWith('*')
+          ? ('wildcard' as RouteKey['type'])
+          : ('param' as RouteKey['type']),
+        name: match[1],
+      })
+    );
 
-    const keys: RouteKeys = Array.isArray(extractedKeys) && extractedKeys.length > 0
-      ? extractedKeys
-      : fallbackKeys;
+    const keys: RouteKeys =
+      Array.isArray(extractedKeys) && extractedKeys.length > 0 ? extractedKeys : fallbackKeys;
 
     this.compiledRoutes.set(key, { regex, keys });
   }
@@ -77,8 +80,7 @@ export class RouteRegistry {
 
     // If no exact match, try parameter matching using compiled regexes
     for (const [routeKey, definition] of this.routes) {
-      const [routeMethod, ...routePathParts] = routeKey.split(':');
-      const routePath = routePathParts.join(':'); // Rejoin in case path contains colons
+      const [routeMethod] = routeKey.split(':');
 
       if (routeMethod !== method) continue;
 
@@ -94,7 +96,10 @@ export class RouteRegistry {
   /**
    * Get route with extracted parameters
    */
-  getRouteWithParams(method: string, path: string): { route: RouteDefinition; params: Record<string, string> } | undefined {
+  getRouteWithParams(
+    method: string,
+    path: string
+  ): { route: RouteDefinition; params: Record<string, string> } | undefined {
     // First try exact match for performance
     const exactKey = `${method}:${path}`;
     const exactMatch = this.routes.get(exactKey);
@@ -104,8 +109,7 @@ export class RouteRegistry {
 
     // If no exact match, try parameter matching using compiled regexes
     for (const [routeKey, definition] of this.routes) {
-      const [routeMethod, ...routePathParts] = routeKey.split(':');
-      const routePath = routePathParts.join(':'); // Rejoin in case path contains colons
+      const [routeMethod] = routeKey.split(':');
 
       if (routeMethod !== method) continue;
 

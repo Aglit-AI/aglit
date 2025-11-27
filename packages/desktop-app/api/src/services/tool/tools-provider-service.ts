@@ -247,16 +247,6 @@ export class ToolsProviderService {
     return { entry, normalizedProviderId };
   }
 
-  private extractProviderFromToolId(toolId: string): string | undefined {
-    const separatorIndex = toolId.indexOf(':');
-    if (separatorIndex === -1) {
-      return undefined;
-    }
-
-    const providerSegment = toolId.slice(0, separatorIndex);
-    return providerSegment ? normalizeProviderId(providerSegment) : undefined;
-  }
-
   private async collectProviderEntries(): Promise<ProviderEntry[]> {
     const entries: ProviderEntry[] = [];
 

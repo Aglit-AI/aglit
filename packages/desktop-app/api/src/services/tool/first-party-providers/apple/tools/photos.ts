@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../base-apple-tool';
 import { AppleScriptContext } from '../types';
-import { EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../constants';
+import { EXECUTION_TIMEOUTS } from '../constants';
 
 /**
  * Tool for managing photos via macOS Photos app

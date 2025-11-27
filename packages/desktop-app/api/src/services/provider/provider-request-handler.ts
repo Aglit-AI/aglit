@@ -7,7 +7,6 @@ import type { AgentConfig, Provider } from '@aglit-ai/types';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
-import { ChatContextBuilder } from '../chat/chat-context-builder';
 import type { AdapterInvocationContext } from './adapters/base-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
@@ -78,19 +77,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     sessionOrchestratorService,
     storageManager,
     toolApprovalService,
-    toolsProviderService,
-    browserService,
-    desktopService,
-    terminalService,
-    desktopCapturerService,
     apiKeyService,
     // liveStreamStateService,
     // liveStreamEventStore,
     sessionQueueService,
     systemSettingsService,
   } = deps;
-
-  const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
   const queueProcessingSessions = new Set<string>();
 
@@ -130,7 +122,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   const maybeProcessQueuedMessages = async (
     agentId: string,
     sessionId: string,
-    reason: string = 'unknown'
+    _reason: string = 'unknown'
   ): Promise<void> => {
     if (!agentId || !sessionId) {
       return;

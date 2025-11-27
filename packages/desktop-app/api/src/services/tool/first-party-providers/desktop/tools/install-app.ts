@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-service';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
+import { DESKTOP_CATEGORIES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -75,7 +75,7 @@ export class InstallAppTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     let mountedVolume: string | null = null;
     let downloadedFile: string | null = null;
 

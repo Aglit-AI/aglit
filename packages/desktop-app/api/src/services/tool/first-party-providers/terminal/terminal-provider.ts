@@ -38,7 +38,6 @@ export class TerminalProvider {
 
   private backgroundManager: BackgroundExecutionManager;
   private terminalService: TerminalService;
-  private desktopService: DesktopService;
   private tools: Map<string, any> = new Map();
 
   constructor(
@@ -48,7 +47,6 @@ export class TerminalProvider {
     @inject('DesktopService') desktopService: DesktopService
   ) {
     this.terminalService = terminalService;
-    this.desktopService = desktopService;
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 120000, // 2 minutes default for terminal commands
       maxConcurrentExecutions: 10, // Allow multiple terminal operations concurrently
@@ -368,7 +366,6 @@ export class TerminalProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     return await this.callTool(toolName, args, context);
@@ -469,19 +466,14 @@ export class TerminalProvider {
     };
   }
 
-  async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
+  async checkSetupStatus(_context?: SetupContext): Promise<SetupStatus> {
     try {
       // Terminal tools work locally, so we check basic shell access
       const activeSessions = this.terminalService.listSessions().length;
 
       // Test basic shell functionality
-      let shellAvailable = false;
       try {
-        // This is a simple test - in a real implementation, you might test with a simple command
-        shellAvailable = true; // Assume shell is available unless we detect issues
-      } catch (error) {
-        shellAvailable = false;
-      }
+      } catch (error) {}
 
       return {
         isConfigured: true, // Session-based terminals work locally
@@ -504,7 +496,7 @@ export class TerminalProvider {
     }
   }
 
-  async initiateSetup(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async initiateSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       const status = await this.checkSetupStatus(context);
 
@@ -546,10 +538,9 @@ export class TerminalProvider {
     }
   }
 
-  async completeSetup(params: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async completeSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       // Test terminal functionality with a simple command
-      const testCommand = process.platform === 'win32' ? 'echo test' : 'echo test';
 
       try {
         // We would test actual command execution here

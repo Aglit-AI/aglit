@@ -190,56 +190,6 @@ export class GoogleDriveReadTool extends GoogleToolBase {
   }
 
   /**
-   * Extract text content using Google's built-in capabilities
-   */
-  private async extractTextContent(
-    drive: any,
-    fileId: string,
-    mimeType: string,
-    fileName: string
-  ): Promise<string | undefined> {
-    const supportedTextFormats = [
-      'text/plain',
-      'application/json',
-      'text/csv',
-      'text/html',
-      'text/css',
-      'text/javascript',
-      'application/javascript',
-      'text/markdown',
-      'application/xml',
-      'text/xml',
-    ];
-
-    const supportedOfficeFormats = [
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // .docx
-      'application/msword', // .doc
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
-      'application/vnd.ms-excel', // .xls
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation', // .pptx
-      'application/vnd.ms-powerpoint', // .ppt
-      'application/pdf',
-    ];
-
-    // 1. Direct text files - download as-is
-    if (supportedTextFormats.includes(mimeType)) {
-      const response = await drive.files.get({
-        fileId: fileId,
-        alt: 'media',
-      });
-      return String(response.data || '');
-    }
-
-    // 2. Google Workspace documents - use export API
-    if (mimeType.startsWith('application/vnd.google-apps.')) {
-      return await this.extractGoogleWorkspaceContent(drive, fileId, mimeType);
-    }
-
-    // 3. Any other uploaded documents - try blob conversion approach
-    return await this.extractOfficeDocumentContent(drive, fileId, mimeType, fileName);
-  }
-
-  /**
    * Extract content from Google Workspace documents using export API
    */
   private async extractGoogleWorkspaceContent(

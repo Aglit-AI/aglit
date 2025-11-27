@@ -1,4 +1,3 @@
-import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../../base-apple-tool';
 import Database from 'better-sqlite3';
 import * as fs from 'fs';
@@ -121,7 +120,7 @@ export abstract class BaseMailTool extends BaseAppleTool {
         execAsync(`find "${mailDir}" -name "${rowId}.emlx" -type f 2>/dev/null | head -1`),
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('Message file search timed out')), timeoutMs)
-        )
+        ),
       ]);
 
       const resolvedPath = stdout.trim();
@@ -130,7 +129,10 @@ export abstract class BaseMailTool extends BaseAppleTool {
         return resolvedPath;
       }
     } catch (error) {
-      console.warn(`⚠️ [MailTool] Unable to locate message file for ROWID ${rowId}:`, error instanceof Error ? error.message : error);
+      console.warn(
+        `⚠️ [MailTool] Unable to locate message file for ROWID ${rowId}:`,
+        error instanceof Error ? error.message : error
+      );
     }
 
     return null;
@@ -152,7 +154,7 @@ export abstract class BaseMailTool extends BaseAppleTool {
     const body = emailContent.substring(headerEndIndex + 2);
     return {
       headers,
-      body: this.normalizeMessageBody(body)
+      body: this.normalizeMessageBody(body),
     };
   }
 
@@ -163,33 +165,36 @@ export abstract class BaseMailTool extends BaseAppleTool {
       .trim();
   }
 
-  protected buildBodyPreview(body: string, maxLength = 280): { preview: string; truncated: boolean } {
-    const normalized = body
-      .replace(/\s+/g, ' ')
-      .trim();
+  protected buildBodyPreview(
+    body: string,
+    maxLength = 280
+  ): { preview: string; truncated: boolean } {
+    const normalized = body.replace(/\s+/g, ' ').trim();
 
     if (!normalized) {
       return {
         preview: 'No message body available.',
-        truncated: false
+        truncated: false,
       };
     }
 
     if (normalized.length <= maxLength) {
       return {
         preview: normalized,
-        truncated: false
+        truncated: false,
       };
     }
 
     const snippet = normalized.slice(0, maxLength).trimEnd();
     return {
       preview: `${snippet}…`,
-      truncated: true
+      truncated: true,
     };
   }
 
-  protected async loadMessageBody(rowId: number): Promise<{ filePath: string; body: string } | null> {
+  protected async loadMessageBody(
+    rowId: number
+  ): Promise<{ filePath: string; body: string } | null> {
     const filePath = await this.locateMessageFile(rowId);
     if (!filePath) {
       return null;
@@ -240,7 +245,9 @@ export abstract class BaseMailTool extends BaseAppleTool {
       if (accountPart.includes('@')) {
         const accountId = await this.lookupAccountIdByEmail(accountPart);
         if (accountId) {
-          const accountMatches = allMailboxes.filter(mb => mb.accountId.toLowerCase() === accountId.toLowerCase());
+          const accountMatches = allMailboxes.filter(
+            mb => mb.accountId.toLowerCase() === accountId.toLowerCase()
+          );
           const mailboxMatch = this.findMailboxInAccount(accountMatches, normalizedMailbox);
           if (mailboxMatch) {
             return mailboxMatch;
@@ -251,19 +258,20 @@ export abstract class BaseMailTool extends BaseAppleTool {
         }
       }
 
-      const accountMatches = allMailboxes.filter(mb =>
-        mb.accountId.toLowerCase() === normalizedAccount ||
-        (mb.accountEmail && mb.accountEmail.toLowerCase() === normalizedAccount)
+      const accountMatches = allMailboxes.filter(
+        mb =>
+          mb.accountId.toLowerCase() === normalizedAccount ||
+          (mb.accountEmail && mb.accountEmail.toLowerCase() === normalizedAccount)
       );
 
-        if (accountMatches.length > 0) {
-          const mailboxMatch = this.findMailboxInAccount(accountMatches, normalizedMailbox);
-          if (mailboxMatch) {
-            return mailboxMatch;
-          }
-
-          return this.pickPreferredMailbox(accountMatches);
+      if (accountMatches.length > 0) {
+        const mailboxMatch = this.findMailboxInAccount(accountMatches, normalizedMailbox);
+        if (mailboxMatch) {
+          return mailboxMatch;
         }
+
+        return this.pickPreferredMailbox(accountMatches);
+      }
     }
 
     const labelMatches = allMailboxes.filter(mb => mb.label.toLowerCase() === normalized);
@@ -271,18 +279,20 @@ export abstract class BaseMailTool extends BaseAppleTool {
       return this.pickPreferredMailbox(labelMatches);
     }
 
-    const accountMatches = allMailboxes.filter(mb =>
-      mb.accountId.toLowerCase() === normalized ||
-      (mb.accountEmail && mb.accountEmail.toLowerCase() === normalized)
+    const accountMatches = allMailboxes.filter(
+      mb =>
+        mb.accountId.toLowerCase() === normalized ||
+        (mb.accountEmail && mb.accountEmail.toLowerCase() === normalized)
     );
     if (accountMatches.length > 0) {
       return this.pickPreferredMailbox(accountMatches);
     }
 
-    const partialMatches = allMailboxes.filter(mb =>
-      mb.friendlyPath.toLowerCase() === normalized ||
-      mb.friendlyPath.toLowerCase().includes(normalized) ||
-      mb.url.toLowerCase().includes(normalized)
+    const partialMatches = allMailboxes.filter(
+      mb =>
+        mb.friendlyPath.toLowerCase() === normalized ||
+        mb.friendlyPath.toLowerCase().includes(normalized) ||
+        mb.url.toLowerCase().includes(normalized)
     );
     if (partialMatches.length > 0) {
       return this.pickPreferredMailbox(partialMatches);
@@ -291,7 +301,10 @@ export abstract class BaseMailTool extends BaseAppleTool {
     return null;
   }
 
-  private findMailboxInAccount(mailboxes: MailboxMetadata[], normalizedMailbox: string): MailboxMetadata | null {
+  private findMailboxInAccount(
+    mailboxes: MailboxMetadata[],
+    normalizedMailbox: string
+  ): MailboxMetadata | null {
     if (mailboxes.length === 0) {
       return null;
     }
@@ -304,16 +317,19 @@ export abstract class BaseMailTool extends BaseAppleTool {
       return this.pickPreferredMailbox(mailboxes);
     }
 
-    const exactMatches = mailboxes.filter(mb =>
-      mb.friendlyPath.toLowerCase() === normalizedMailbox ||
-      mb.label.toLowerCase() === normalizedMailbox
+    const exactMatches = mailboxes.filter(
+      mb =>
+        mb.friendlyPath.toLowerCase() === normalizedMailbox ||
+        mb.label.toLowerCase() === normalizedMailbox
     );
 
     if (exactMatches.length > 0) {
       return this.pickPreferredMailbox(exactMatches);
     }
 
-    const partialMatches = mailboxes.filter(mb => mb.friendlyPath.toLowerCase().includes(normalizedMailbox));
+    const partialMatches = mailboxes.filter(mb =>
+      mb.friendlyPath.toLowerCase().includes(normalizedMailbox)
+    );
     if (partialMatches.length > 0) {
       return this.pickPreferredMailbox(partialMatches);
     }
@@ -385,7 +401,12 @@ export abstract class BaseMailTool extends BaseAppleTool {
 
     for (const row of rows) {
       if (!row.url) continue;
-      const parsed = this.parseMailboxUrl(row.ROWID, row.url, row.message_count ?? 0, row.unread_count ?? 0);
+      const parsed = this.parseMailboxUrl(
+        row.ROWID,
+        row.url,
+        row.message_count ?? 0,
+        row.unread_count ?? 0
+      );
       if (parsed) {
         metadata.push(parsed);
         uniqueAccounts.add(parsed.accountId);
@@ -431,7 +452,7 @@ export abstract class BaseMailTool extends BaseAppleTool {
       friendlyPath,
       label,
       messageCount,
-      unreadCount
+      unreadCount,
     };
   }
 
@@ -453,7 +474,9 @@ export abstract class BaseMailTool extends BaseAppleTool {
       WHERE instr(url, ?) > 0
       LIMIT 1
     `;
-    const mailboxRows = await this.executeDirectQuery<{ ROWID: number }>(mailboxQuery, [`${accountId}/`]);
+    const mailboxRows = await this.executeDirectQuery<{ ROWID: number }>(mailboxQuery, [
+      `${accountId}/`,
+    ]);
     if (mailboxRows.length === 0) {
       return null;
     }

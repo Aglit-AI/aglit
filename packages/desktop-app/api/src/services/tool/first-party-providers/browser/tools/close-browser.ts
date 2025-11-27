@@ -66,7 +66,7 @@ export class CloseBrowserTool extends BaseBrowserTool {
     };
   }
 
-  validateArgs(args: any): void {
+  validateArgs(_args: any): void {
     // sessionId derived from MCP context
   }
 

@@ -158,7 +158,7 @@ if let data = try? JSONSerialization.data(withJSONObject: results, options: []) 
 }
 `;
 
-let swiftScriptCache: { path: string | null } = { path: null };
+const swiftScriptCache: { path: string | null } = { path: null };
 
 async function ensureSwiftEnumeratorScript(): Promise<string> {
   if (swiftScriptCache.path) {
@@ -204,9 +204,7 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
         timeout: 8000,
         maxBuffer: 10 * 1024 * 1024,
       });
-      const parsed = stdout.trim().length
-        ? (JSON.parse(stdout) as EnumeratedWindow[])
-        : [];
+      const parsed = stdout.trim().length ? (JSON.parse(stdout) as EnumeratedWindow[]) : [];
       console.log(
         `✅ [WindowEnumerator] Swift enumeration returned ${parsed.length} windows (took ${Date.now() - startTime}ms)`
       );
@@ -214,7 +212,9 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
       return parsed;
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
-        console.error('❌ [WindowEnumerator] Swift executable not found. Install Xcode Command Line Tools to enable window enumeration.');
+        console.error(
+          '❌ [WindowEnumerator] Swift executable not found. Install Xcode Command Line Tools to enable window enumeration.'
+        );
       }
       console.error('❌ [WindowEnumerator] Swift enumeration failed:', error);
       const fallback = windowCache.get(filterKey);
@@ -259,7 +259,11 @@ $windows | ConvertTo-Json -Compress
         if (!item) return false;
         const bundle = (item.bundleId || '').toLowerCase();
         const name = (item.appName || '').toLowerCase();
-        if (filterBundle && bundle.indexOf(filterBundle) === -1 && name.indexOf(filterBundle) === -1) {
+        if (
+          filterBundle &&
+          bundle.indexOf(filterBundle) === -1 &&
+          name.indexOf(filterBundle) === -1
+        ) {
           return false;
         }
         if (filterName) {
@@ -280,7 +284,10 @@ $windows | ConvertTo-Json -Compress
         isOnScreen: true,
       }));
   } catch (error) {
-    console.warn('⚠️ [WindowEnumerator] Failed to enumerate Windows windows via PowerShell:', error);
+    console.warn(
+      '⚠️ [WindowEnumerator] Failed to enumerate Windows windows via PowerShell:',
+      error
+    );
     return [];
   }
 }
@@ -288,7 +295,10 @@ $windows | ConvertTo-Json -Compress
 async function enumerateWindowsLinux(filter: WindowFilter): Promise<EnumeratedWindow[]> {
   try {
     const { stdout } = await execFileAsync('wmctrl', ['-lp'], { maxBuffer: 10 * 1024 * 1024 });
-    const lines = stdout.split('\n').map(line => line.trim()).filter(Boolean);
+    const lines = stdout
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean);
     const filterBundle = normalizeFilterValue(filter.bundleId);
     const filterName = normalizeFilterValue(filter.appName);
     const windows: EnumeratedWindow[] = [];
@@ -317,10 +327,18 @@ async function enumerateWindowsLinux(filter: WindowFilter): Promise<EnumeratedWi
       const bundleId = appName;
       const loweredTitle = title.toLowerCase();
       const loweredApp = appName.toLowerCase();
-      if (filterBundle && loweredApp.indexOf(filterBundle) === -1 && loweredTitle.indexOf(filterBundle) === -1) {
+      if (
+        filterBundle &&
+        loweredApp.indexOf(filterBundle) === -1 &&
+        loweredTitle.indexOf(filterBundle) === -1
+      ) {
         continue;
       }
-      if (filterName && loweredTitle.indexOf(filterName) === -1 && loweredApp.indexOf(filterName) === -1) {
+      if (
+        filterName &&
+        loweredTitle.indexOf(filterName) === -1 &&
+        loweredApp.indexOf(filterName) === -1
+      ) {
         continue;
       }
       windows.push({

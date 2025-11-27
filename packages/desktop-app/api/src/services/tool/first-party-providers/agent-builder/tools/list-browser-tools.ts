@@ -94,15 +94,12 @@ export class ListBrowserToolsTool extends BaseAgentBuilderTool {
 
   async execute(
     rawArgs: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { domain, requiresAuth } = rawArgs;
 
       // Get all tools from the provider
-      const allTools = this.toolsProviderService
-        ? await this.toolsProviderService.getAllProviderTools()
-        : [];
 
       // Get custom tools from database
       let customTools: any[] = [];

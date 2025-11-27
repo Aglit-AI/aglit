@@ -104,7 +104,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
 
   async execute(
     args: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { name, description, toolIds, toolConfigurations = [] } = args;

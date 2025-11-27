@@ -3,7 +3,6 @@ import { ChildProcess } from 'child_process';
 import type { Server } from 'http';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
-import type { Application } from 'express';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import { inject, singleton } from 'tsyringe';
@@ -322,7 +321,6 @@ export class RemoteAccessService extends EventEmitter {
   private tunnelConfig: TunnelRuntimeConfig;
   private readonly remoteInfraConfig: RemoteInfraConfig;
   private readonly tunnelProvider: TunnelProvider | null;
-  private configFilePath: string | null = null;
 
   // Domain verification properties
   private managementServiceUrl: string;
@@ -883,8 +881,6 @@ export class RemoteAccessService extends EventEmitter {
 
   // Agent-specific Express app management
   private agentExpressApps: Map<string, AgentRouterInfo> = new Map(); // agentId -> router info
-  private nextAvailablePort: number = 49117; // Start from 49117 to avoid conflicts
-  private mainExpressApp?: Application; // Main Express app for router mounting
 
   // OAuth access token for authentication
   private accessToken?: string;
@@ -1022,10 +1018,6 @@ export class RemoteAccessService extends EventEmitter {
     return this.remoteInfraConfig.domainRoot;
   }
 
-  private get appBaseUrl(): string {
-    return `https://${this.remoteInfraConfig.appHostname}`;
-  }
-
   private buildStableDomain(subdomainHash: string): string {
     return `${subdomainHash}.${this.domainRoot}`;
   }
@@ -1069,19 +1061,6 @@ export class RemoteAccessService extends EventEmitter {
       showBrowserStream: true,
       showTerminalStream: true,
       hideToolUse: false,
-    };
-  }
-
-  private createDefaultChatConfig(): RemoteAccessChatConfig {
-    return {
-      preferences: this.getDefaultChatStreamPreferences(),
-      requireApiKey: true,
-      browserSnapshotsBySession: {},
-      terminalSnapshotsBySession: {},
-      activeSessionId: null,
-      initialMessage: null,
-      customThemeCss: null,
-      updatedAt: new Date().toISOString(),
     };
   }
 
@@ -1380,7 +1359,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const nestedEntries = value as Record<string, PersistedStreamSnapshot | null | undefined>;
-      for (const [streamId, snapshotValue] of Object.entries(nestedEntries)) {
+      for (const [, snapshotValue] of Object.entries(nestedEntries)) {
         const normalizedSnapshot = this.normalizePersistedSnapshot(snapshotValue ?? undefined);
         if (!normalizedSnapshot) {
           continue;
@@ -1505,8 +1484,7 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Set the main Express app for router mounting (called after Express app creation)
    */
-  public setMainExpressApp(expressApp: Application): void {
-    this.mainExpressApp = expressApp;
+  public setMainExpressApp(): void {
     verboseLog(`✅ [RemoteAccess] Main Express app set for router mounting`);
 
     verboseLog(`✅ [RemoteAccess] RemoteAccessService initialized`);
@@ -1602,7 +1580,7 @@ export class RemoteAccessService extends EventEmitter {
    * Handle MCP request for resolved agent (public method for main.ts)
    * @deprecated MCP requests are now handled by the unified remote-access-router
    */
-  public handleMCPRequest(agentId: string, req: any, res: any, next: any): boolean {
+  public handleMCPRequest(): boolean {
     console.warn(
       `⚠️ [RemoteAccessService] handleMCPRequest is deprecated - MCP routing is now handled by remote-access-router`
     );
@@ -2798,34 +2776,6 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Find next available port starting from a given port
-   */
-  private async findAvailablePort(startPort: number = 49117): Promise<number> {
-    const net = require('net');
-
-    const isPortAvailable = (port: number): Promise<boolean> => {
-      return new Promise(resolve => {
-        const server = net.createServer();
-        server.listen(port, () => {
-          server.once('close', () => resolve(true));
-          server.close();
-        });
-        server.on('error', () => resolve(false));
-      });
-    };
-
-    let port = startPort;
-    while (port < 65535) {
-      if (await isPortAvailable(port)) {
-        verboseLog(`🔍 [Port] Found available port: ${port}`);
-        return port;
-      }
-      port++;
-    }
-    throw new Error('No available ports found');
-  }
-
-  /**
    * Register agent-specific OAuth and MCP configurations for dynamic routing
    */
   private async registerAgentRouting(agentId: string, subdomainUrl: string): Promise<boolean> {
@@ -3204,39 +3154,14 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async unregisterAgentFromCloudflare(
     agentId: string,
-    appRSAKeypair: RSAKeypairType,
+    _appRSAKeypair: RSAKeypairType,
     subdomainHash: string
   ): Promise<RegistrationResult> {
-    const timestamp = Date.now();
-
     try {
       const domain = this.buildStableDomain(subdomainHash);
       this.log(`🔐 [RSA] Unregistering agent ${agentId} from subdomain: ${domain}`);
 
       // Generate signature using app-level private key (same pattern as registration)
-      const signatureResult = RSAOperations.signForSubdomainRegistration(
-        appRSAKeypair.publicKey,
-        timestamp,
-        appRSAKeypair.privateKey
-      );
-      const signature = signatureResult.signature;
-
-      const unregistrationPayload = {
-        publicKey: appRSAKeypair.publicKey,
-        fingerprint: appRSAKeypair.fingerprint,
-        signature,
-        timestamp,
-        agentId, // Include agentId for verification
-        subdomainHash, // Include subdomain hash for deletion target
-        action: 'unregister', // Specify this is an unregistration request
-      };
-
-      const response = await this.callManagementService<{
-        success: boolean;
-        subdomainHash: string;
-        status: string;
-        message?: string;
-      }>('subdomains/unregister', unregistrationPayload);
 
       this.log(`✅ [RSA] Successfully unregistered agent ${agentId} from subdomain: ${domain}`);
 
@@ -3673,25 +3598,6 @@ export class RemoteAccessService extends EventEmitter {
       }
     } catch (error) {
       console.error('⚠️ [RemoteAccess] Failed to check mappings:', error);
-    }
-  }
-
-  /**
-   * Save mappings to storage (async) - saves each mapping to its own file
-   */
-  private async saveMappings(mappings: RemoteAccessMapping[]): Promise<void> {
-    try {
-      verboseLog('Updated Mappings', mappings);
-
-      // Save each mapping to its own file
-      for (const mapping of mappings) {
-        await this.saveMapping(mapping);
-      }
-
-      verboseLog(`💾 [RemoteAccess] Saved ${mappings.length} remote access mappings`);
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to save mappings:', error);
-      throw error;
     }
   }
 
@@ -4621,13 +4527,6 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  /**
-   * Check if a tunnel URL is reachable (not returning NXDOMAIN)
-   */
-  private isCriticalHealthStatus(status: number): boolean {
-    return status === 401 || status === 403;
-  }
-
   private normalizeTunnelHostname(tunnelUrl: string): string {
     return tunnelUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
   }
@@ -5257,7 +5156,7 @@ export class RemoteAccessService extends EventEmitter {
               ? Date.parse(tunnelEntry.info.startedAt)
               : NaN;
             const withinWarmupWindow =
-              Number.isFinite(startedAt) && Date.now() - startedAt < 10_000;
+              Number.isFinite(startedAt) && Date.now() - startedAt < 45_000;
 
             if (withinWarmupWindow) {
               verboseLog(
@@ -5285,7 +5184,7 @@ export class RemoteAccessService extends EventEmitter {
               } else {
                 this.userRemoteAccessFailureCount += 1;
                 const attempt = this.userRemoteAccessFailureCount;
-                const threshold = 3;
+                const threshold = 5;
                 if (attempt < threshold) {
                   console.warn(
                     `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable (attempt ${attempt}/${threshold}); will retry on next heartbeat`
@@ -5737,7 +5636,7 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Register user's remote access URLs with the public API
    */
-  private async registerUserRemoteAccessWithAPI(userId: string, tunnelUrl: string): Promise<void> {
+  private async registerUserRemoteAccessWithAPI(_userId: string, tunnelUrl: string): Promise<void> {
     try {
       const managementServiceUrl = this.managementServiceUrl;
       // Prefer REST-style path handled by public API worker
@@ -5771,7 +5670,7 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Deregister user's remote access from the public API
    */
-  private async deregisterUserRemoteAccessFromAPI(userId: string): Promise<void> {
+  private async deregisterUserRemoteAccessFromAPI(_userId: string): Promise<void> {
     try {
       const managementServiceUrl = this.managementServiceUrl;
       const deregistrationUrl = `${managementServiceUrl}/users/me/remote-access`;

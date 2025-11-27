@@ -72,7 +72,6 @@ export class GitHubProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
@@ -263,7 +262,7 @@ I can detect your operating system and provide specific installation commands. I
     };
   }
 
-  async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
+  async checkSetupStatus(_context?: SetupContext): Promise<SetupStatus> {
     try {
       const cliWrapper = new GitHubCLIWrapper();
 
@@ -327,7 +326,7 @@ I can detect your operating system and provide specific installation commands. I
     }
   }
 
-  async initiateSetup(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async initiateSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       const status = await this.checkSetupStatus(context);
 
@@ -382,7 +381,7 @@ I can detect your operating system and provide specific installation commands. I
     }
   }
 
-  async completeSetup(params: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async completeSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       // Verify the setup is working
       const status = await this.checkSetupStatus(context);

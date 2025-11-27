@@ -21,11 +21,13 @@ export class RemoteTunnelService {
     this.publicPort = parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
 
     const configuredBackend = Number.parseInt(process.env.REMOTE_ACCESS_BACKEND_PORT || '', 10);
-    this.backendPort = Number.isFinite(configuredBackend) ? configuredBackend : this.publicPort + 2000;
+    // Default backend port stays stable so dev/prod can diverge via env files without extra fallbacks
+    this.backendPort = Number.isFinite(configuredBackend) ? configuredBackend : 51118;
 
     process.env.REMOTE_ACCESS_BACKEND_PORT = String(this.backendPort);
-    process.env.REMOTE_ACCESS_TARGET_PORT = String(this.backendPort);
     process.env.REMOTE_ACCESS_GATEWAY_PORT = String(this.publicPort);
+    // Legacy alias kept for compatibility, but code should read REMOTE_ACCESS_BACKEND_PORT
+    process.env.REMOTE_ACCESS_TARGET_PORT = String(this.backendPort);
 
     const pidDir = this.storageManager.getFullFilePath(['remote-access'], {
       ensureDirectory: true,

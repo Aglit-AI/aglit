@@ -83,7 +83,7 @@ export class SearchMcpServersTool extends BaseAgentBuilderTool {
 
   async execute(
     args: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const query = (args.query || '').toLowerCase().trim();
@@ -149,7 +149,7 @@ export class SearchMcpServersTool extends BaseAgentBuilderTool {
   /**
    * Search Claude MCP Registry
    */
-  private async searchClaudeMcpRegistry(query: string): Promise<any[]> {
+  private async searchClaudeMcpRegistry(_query: string): Promise<any[]> {
     try {
       // Claude's official MCP server registry
       // Based on https://github.com/modelcontextprotocol/servers
@@ -229,7 +229,7 @@ export class SearchMcpServersTool extends BaseAgentBuilderTool {
   /**
    * Search Rube.dev MCP registry
    */
-  private async searchRubeDev(query: string): Promise<any[]> {
+  private async searchRubeDev(_query: string): Promise<any[]> {
     try {
       // Rube.dev is a community MCP server registry
       // For now, return known servers from the registry
@@ -291,7 +291,7 @@ export class SearchMcpServersTool extends BaseAgentBuilderTool {
   /**
    * Search GitHub for MCP servers
    */
-  private async searchGitHub(query: string): Promise<any[]> {
+  private async searchGitHub(_query: string): Promise<any[]> {
     try {
       // Search for MCP servers on GitHub
       // For now, return known community servers

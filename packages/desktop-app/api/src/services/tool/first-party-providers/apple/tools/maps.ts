@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseAppleTool } from '../base-apple-tool';
 import { AppleScriptContext } from '../types';
-import { EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../constants';
+import { EXECUTION_TIMEOUTS } from '../constants';
 
 /**
  * Tool for managing maps and directions via macOS Maps app
@@ -340,33 +340,5 @@ export class MapsTool extends BaseAppleTool {
     }
 
     return `${baseUrl}?${params.toString()}`;
-  }
-
-  // Alternative method using URL schemes for better integration
-  private async openMapsUrl(url: string): Promise<CallToolResult> {
-    const script = `
-      tell application "System Events"
-        try
-          open location "${this.escapeAppleScriptString(url)}"
-          return "Maps URL opened successfully"
-        on error errorMessage
-          return "Error opening Maps URL: " & errorMessage
-        end try
-      end tell
-    `;
-
-    const context: AppleScriptContext = {
-      script,
-      returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT,
-    };
-
-    const result = await this.executeAppleScript(context);
-
-    if (!result.success) {
-      return this.formatErrorResult(result.error || 'Failed to open Maps URL');
-    }
-
-    return this.formatSuccessResult(`🗺️ **Maps Opened**\n\n${result.output}`);
   }
 }

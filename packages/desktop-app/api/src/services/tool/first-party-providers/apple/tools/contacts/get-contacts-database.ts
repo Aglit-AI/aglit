@@ -46,7 +46,7 @@ export class GetContactsDatabaseTool extends BaseAppleTool {
     };
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(_args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();
 

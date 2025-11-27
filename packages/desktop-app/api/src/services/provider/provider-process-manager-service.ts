@@ -2,15 +2,7 @@ import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { singleton } from 'tsyringe';
 
-import {
-  addSubscriber,
-  removeSubscriber,
-  getActiveProviderInvocations,
-  emitEventToProcess,
-  killProcessBySessionId,
-  ProviderIdentifier,
-  ProviderInvocationHandle,
-} from '../chat/chat-orchestrator-service';
+import { ProviderIdentifier, ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -36,14 +28,6 @@ interface SpawnInvocationOptions {
 
 @singleton()
 export class ProviderProcessManagerService {
-  private async retryWithDelay(attemptNumber: number): Promise<void> {
-    const delay = attemptNumber * 500; // 500ms, 1000ms, 1500ms
-    verboseLog(
-      `[ProviderProcessManagerService] Waiting ${delay}ms before retry attempt ${attemptNumber}...`
-    );
-    return new Promise(resolve => setTimeout(resolve, delay));
-  }
-
   spawnInvocation(options: SpawnInvocationOptions): ProviderInvocationHandle {
     const { provider, command, args, env, cwd, displayCommand, cleanupFn, terminateFn } = options;
 
@@ -106,7 +90,9 @@ export class ProviderProcessManagerService {
       }
     };
 
-    verboseLog(`🚀 [ProviderProcessManagerService] Spawning child process for provider=${provider}`);
+    verboseLog(
+      `🚀 [ProviderProcessManagerService] Spawning child process for provider=${provider}`
+    );
     verboseLog(`   Command: ${command}`);
     verboseLog(`   Args: ${args.join(' ')}`);
     verboseLog(`   CWD: ${cwd}`);
@@ -368,7 +354,10 @@ export class ProviderProcessManagerService {
         try {
           child.stdin.write(chunk);
         } catch (error) {
-          console.warn('⚠️ [ProviderProcessManagerService] Failed to write to process stdin:', error);
+          console.warn(
+            '⚠️ [ProviderProcessManagerService] Failed to write to process stdin:',
+            error
+          );
         }
       };
     }

@@ -86,12 +86,12 @@ export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
   /**
    * Poll provider status until OAuth completes (status changes from 'authenticating')
    * @param providerId Provider ID to monitor
-   * @param providerName Provider display name for logging
+   * @param _providerName Provider display name for logging
    * @returns Promise that resolves when OAuth completes or fails
    */
   private async waitForOAuthCompletion(
     providerId: string,
-    providerName: string
+    _providerName: string
   ): Promise<'completed' | 'failed'> {
     const maxPolls = 90; // 90 polls * 2 seconds = 3 minutes
     const pollInterval = 2000; // 2 seconds
@@ -164,7 +164,7 @@ export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
 
   async execute(
     args: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { name, url, description, connectionType = 'http' } = args;
@@ -268,12 +268,6 @@ export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
           });
 
           result.oauthUrl = oauthUrl;
-
-          const textMessage =
-            `MCP server "${name}" requires OAuth authentication.\n\n` +
-            `Provider ID: ${provider.id}\n` +
-            `Status: Authenticating\n\n` +
-            `Opening browser for authentication. Waiting for you to complete the OAuth flow...\n\n`;
 
           // Return with auto-open, but also start polling for completion
           // We'll use a special structure that the frontend can handle

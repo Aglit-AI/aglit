@@ -165,7 +165,7 @@ export class GitHubOperationsTool {
 
   public async execute(
     args: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const {
       operation,
@@ -180,7 +180,6 @@ export class GitHubOperationsTool {
       prNumber,
       issueNumber,
       mediaFiles = [],
-      releaseTag,
       workingDirectory = process.cwd(),
     } = args;
 

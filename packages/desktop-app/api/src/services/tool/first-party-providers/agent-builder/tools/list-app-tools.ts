@@ -106,7 +106,7 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
 
   async execute(
     rawArgs: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { bundleId, applescriptSupport, requiresAuth } = rawArgs;

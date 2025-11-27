@@ -16,8 +16,15 @@ export interface CalendarLookupResult {
 }
 
 const CALENDAR_ROOTS = [
-  path.join(os.homedir(), 'Library', 'Group Containers', 'group.com.apple.calendar', 'Library', 'Calendars'),
-  path.join(os.homedir(), 'Library', 'Calendars')
+  path.join(
+    os.homedir(),
+    'Library',
+    'Group Containers',
+    'group.com.apple.calendar',
+    'Library',
+    'Calendars'
+  ),
+  path.join(os.homedir(), 'Library', 'Calendars'),
 ];
 
 export async function discoverCalendarDirectories(): Promise<CalendarDirectory[]> {
@@ -47,7 +54,10 @@ export async function discoverCalendarDirectories(): Promise<CalendarDirectory[]
           }
           if (typeof info?.SourceTitle === 'string' && info.SourceTitle.trim()) {
             store = info.SourceTitle.trim();
-          } else if (typeof info?.CalDAVAccountDescription === 'string' && info.CalDAVAccountDescription.trim()) {
+          } else if (
+            typeof info?.CalDAVAccountDescription === 'string' &&
+            info.CalDAVAccountDescription.trim()
+          ) {
             store = info.CalDAVAccountDescription.trim();
           }
         } catch {
@@ -78,7 +88,7 @@ export function resolveCalendars(
   const normalized = calendars.map(calendar => ({
     calendar,
     name: calendar.name.trim().toLowerCase(),
-    store: calendar.store?.trim().toLowerCase()
+    store: calendar.store?.trim().toLowerCase(),
   }));
 
   for (const rawName of requestedNames) {
@@ -139,7 +149,10 @@ export interface IcsComponents {
 export function extractIcsComponents(content: string): IcsComponents {
   const normalized = content.replace(/\r\n/g, '\n');
   const unfolded = unfoldLines(normalized);
-  const lines = unfolded.split('\n').map(line => line.trimEnd()).filter(line => line.length > 0);
+  const lines = unfolded
+    .split('\n')
+    .map(line => line.trimEnd())
+    .filter(line => line.length > 0);
 
   const calendarProps = new Set<string>();
   const timezones = new Set<string>();
@@ -164,7 +177,6 @@ export function extractIcsComponents(content: string): IcsComponents {
     }
 
     if (line.startsWith('END:')) {
-      const blockName = line.slice('END:'.length).toUpperCase();
       const block = stack.pop();
       if (block) {
         block.lines.push(line);
@@ -200,7 +212,7 @@ export function extractIcsComponents(content: string): IcsComponents {
   return {
     calendarProperties: Array.from(calendarProps),
     timezones: Array.from(timezones),
-    events
+    events,
   };
 }
 
@@ -223,7 +235,12 @@ export function parseEventFromIcs(content: string): ParsedCalendarEvent | null {
   const rawLines = unfolded
     .split('\n')
     .map(line => line.trimEnd())
-    .filter(line => line.length > 0 && line.toUpperCase() !== 'BEGIN:VEVENT' && line.toUpperCase() !== 'END:VEVENT');
+    .filter(
+      line =>
+        line.length > 0 &&
+        line.toUpperCase() !== 'BEGIN:VEVENT' &&
+        line.toUpperCase() !== 'END:VEVENT'
+    );
 
   const data = new Map<string, { value: string; params: Record<string, string> }>();
 
@@ -262,7 +279,7 @@ export function parseEventFromIcs(content: string): ParsedCalendarEvent | null {
     allDay,
     start: startDate,
     end: endDate ?? startDate,
-    timezone
+    timezone,
   };
 }
 
@@ -315,7 +332,7 @@ function parseDateValue(
     const [, year, month, day] = match;
     return {
       date: new Date(Number(year), Number(month) - 1, Number(day)),
-      allDay: true
+      allDay: true,
     };
   }
 
@@ -335,7 +352,7 @@ function parseDateValue(
   if (zFlag === 'Z') {
     return {
       date: new Date(Date.UTC(year, month, day, hour, minute, second)),
-      allDay: false
+      allDay: false,
     };
   }
 
@@ -343,13 +360,13 @@ function parseDateValue(
     const utcMillis = getUtcMillisFromTimeZone(year, month, day, hour, minute, second, tzid);
     return {
       date: new Date(utcMillis),
-      allDay: false
+      allDay: false,
     };
   }
 
   return {
     date: new Date(year, month, day, hour, minute, second),
-    allDay: false
+    allDay: false,
   };
 }
 
@@ -377,7 +394,7 @@ function getTimeZoneOffsetMinutes(date: Date, timeZone: string): number {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    second: '2-digit'
+    second: '2-digit',
   });
 
   const parts = formatter.formatToParts(date);

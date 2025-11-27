@@ -94,16 +94,16 @@ export class MockAdapter implements ProviderAdapter {
     context.verboseLog('[MockAdapter] Invocation started.');
   }
 
-  shouldFilterPlainTextLine(line: string, context: AdapterInvocationContext): boolean {
+  shouldFilterPlainTextLine(_line: string, _context: AdapterInvocationContext): boolean {
     return false;
   }
 
-  handleStdoutChunk(payload: StdoutChunkPayload, context: AdapterInvocationContext): void {
+  handleStdoutChunk(_payload: StdoutChunkPayload, _context: AdapterInvocationContext): void {
     // The mock-llm-responder.ts writes JSON events to stdout.
     // The core infrastructure will parse these and call handleInvocationEvent.
   }
 
-  handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
+  handleInvocationEvent(_event: any, _context: AdapterInvocationContext): StreamEventResult | null {
     // The mock-llm-responder.ts emits events that should be understood by the frontend
     // without any special handling here.
     return { handled: false };

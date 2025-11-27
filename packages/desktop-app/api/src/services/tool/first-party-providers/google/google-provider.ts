@@ -11,11 +11,7 @@ import {
   SetupStatus,
 } from '@aglit-ai/types';
 import { singleton } from 'tsyringe';
-import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
-} from '../../tool-provider-types';
+import { ProviderTool, deriveProviderMetadata } from '../../tool-provider-types';
 import { GoogleAuthProvider } from './google-auth';
 import { googleDriveListTool } from './google-drive-list';
 import { googleDriveReadTool } from './google-drive-read';
@@ -73,8 +69,7 @@ export class GoogleProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
-    context?: ToolExecutionContext
+    userConnection?: any
   ): Promise<CallToolResult> {
     const toolInstance = this.googleTools.get(toolName);
 
@@ -262,7 +257,7 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
     }
   }
 
-  async initiateSetup(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async initiateSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       const status = await this.checkSetupStatus(context);
 
@@ -316,7 +311,7 @@ I can walk you through each step and help troubleshoot any issues that arise.`,
 
   async completeSetup(params: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
     try {
-      const { authCode, state } = params;
+      const { authCode } = params;
 
       if (!authCode) {
         return {

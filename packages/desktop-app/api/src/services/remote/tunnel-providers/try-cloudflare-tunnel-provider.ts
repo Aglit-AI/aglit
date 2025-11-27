@@ -103,6 +103,36 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       detached: true,
     });
 
+    // Pipe stderr/stdout for diagnostics so we can see CF errors (e.g., 1033/530)
+    child.stdout?.setEncoding('utf-8');
+    child.stderr?.setEncoding('utf-8');
+
+    const label = options.agentId ? `cf:${options.agentId}` : 'cf:user-remote';
+    const forward = (
+      stream: NodeJS.ReadableStream | null,
+      logger: (msg: string) => void,
+      name: string
+    ) => {
+      if (!stream) return;
+      stream.on('data', chunk => {
+        const text = chunk.toString();
+        text
+          .split(/\r?\n/)
+          .map((line: string) => line.trim())
+          .filter(Boolean)
+          .forEach((line: string) => logger(`[${label}:${name}] ${line}`));
+      });
+    };
+
+    forward(child.stdout, msg => console.log(msg), 'stdout');
+    forward(child.stderr, msg => console.warn(msg), 'stderr');
+
+    child.on('exit', (code, signal) => {
+      console.warn(
+        `[TryCloudflare] cloudflared exited (code=${code}, signal=${signal}) for ${label}`
+      );
+    });
+
     return child;
   }
 
@@ -120,12 +150,9 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     };
 
     if (options.metadata?.purpose === 'user-remote-access') {
-      const preferred =
-        parsePort(process.env.REMOTE_ACCESS_GATEWAY_PORT) ||
-        parsePort(process.env.REMOTE_ACCESS_BACKEND_PORT) ||
-        parsePort(process.env.REMOTE_ACCESS_TARGET_PORT);
-      if (preferred) {
-        return preferred;
+      const gatewayPort = parsePort(process.env.REMOTE_ACCESS_GATEWAY_PORT);
+      if (gatewayPort) {
+        return gatewayPort;
       }
     }
 
@@ -133,17 +160,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       return options.localPort;
     }
 
-    if (options.metadata?.purpose === 'user-remote-access') {
-      const fallback =
-        parsePort(process.env.REMOTE_ACCESS_PORT) ||
-        parsePort(process.env.REMOTE_CHAT_GATEWAY_PORT) ||
-        parsePort(process.env.REMOTE_CHAT_PORT);
-      if (fallback) {
-        return fallback;
-      }
-    }
-
-    return parsePort(process.env.REMOTE_ACCESS_PORT) ?? 49118;
+    return 49118;
   }
 
   private getDefaultBinaryPathCandidates(): string[] {

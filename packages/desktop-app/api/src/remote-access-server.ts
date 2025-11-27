@@ -667,7 +667,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         const { agentId } = req.params;
         const { chatConfig, fullAgentConfig } =
           await RemoteAccessChatPageService.loadChatResources(agentId);
-        const hydrated = chatConfig ? { ...chatConfig, requireApiKey: false } : { requireApiKey: false };
+        const hydrated = chatConfig
+          ? { ...chatConfig, requireApiKey: false }
+          : { requireApiKey: false };
         res.json({
           success: true,
           agentId,
@@ -675,7 +677,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           agent: fullAgentConfig ?? null,
         });
       } catch (error) {
-        console.warn('⚠️ [RemoteAccess] Local chat-config load failed, proxying to main server:', error);
+        console.warn(
+          '⚠️ [RemoteAccess] Local chat-config load failed, proxying to main server:',
+          error
+        );
         res.status(200).json({
           success: true,
           agentId: req.params.agentId,
@@ -723,7 +728,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         const bodyText = await response.text();
         res.send(bodyText);
       } catch (error) {
-        console.warn('⚠️ [RemoteAccess] History proxy failed, returning empty conversation:', error);
+        console.warn(
+          '⚠️ [RemoteAccess] History proxy failed, returning empty conversation:',
+          error
+        );
         res.status(200).json({
           success: true,
           conversation: {
@@ -2195,8 +2203,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 export async function startRemoteAccessServer(config: RemoteAccessServerConfig = {}): Promise<any> {
   const gatewayPort = parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
   const backendPort =
-    config.port ||
-    parseInt(process.env.REMOTE_ACCESS_BACKEND_PORT || process.env.REMOTE_ACCESS_TARGET_PORT || String(gatewayPort + 2000), 10);
+    config.port || parseInt(process.env.REMOTE_ACCESS_BACKEND_PORT || '51118', 10);
   const port = backendPort;
   const host = config.host || process.env.SERVER_HOST || '0.0.0.0';
 

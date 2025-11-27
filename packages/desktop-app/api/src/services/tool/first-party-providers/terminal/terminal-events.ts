@@ -33,7 +33,7 @@ export class TerminalStreamParser {
   private buffer = '';
   private lastCommand?: string;
 
-  constructor(private readonly sessionId: string, private readonly terminalId: string) {}
+  constructor() {}
 
   setLastCommand(command: string | undefined) {
     this.lastCommand = command ? command.trim() : undefined;

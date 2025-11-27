@@ -1,6 +1,6 @@
 import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import { ProviderTool, deriveProviderMetadata } from '../../tool-provider-types';
 
 /**
  * Abstract base class for Google tools providing common functionality
@@ -52,16 +52,18 @@ export abstract class GoogleToolBase {
       const markdownText = `### Items (${data.length})\n\nFound ${data.length} items`;
 
       return {
-        content: [{
-          type: 'text',
-          text: markdownText
-        }],
+        content: [
+          {
+            type: 'text',
+            text: markdownText,
+          },
+        ],
         is_error: false,
         structuredContent: { items: data },
         _meta: {
           toolResult: data,
-          toolName: this.toolId
-        }
+          toolName: this.toolId,
+        },
       };
     }
 
@@ -72,7 +74,9 @@ export abstract class GoogleToolBase {
       // Add each file with markdown formatting
       data.files.slice(0, 10).forEach((file: any, index: number) => {
         const fileIcon = this.getFileIcon(file.mimeType);
-        const fileSize = file.size ? Math.round(parseInt(file.size) / 1024) + ' KB' : 'Unknown size';
+        const fileSize = file.size
+          ? Math.round(parseInt(file.size) / 1024) + ' KB'
+          : 'Unknown size';
         const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleDateString() : '';
         const owner = file.owners?.[0]?.displayName || 'Unknown';
 
@@ -89,17 +93,19 @@ export abstract class GoogleToolBase {
       }
 
       return {
-        content: [{
-          type: 'text',
-          text: markdownText
-        }],
+        content: [
+          {
+            type: 'text',
+            text: markdownText,
+          },
+        ],
         is_error: false,
         structuredContent: data.files, // Keep for web UI compatibility
         _meta: {
           toolResult: data,
           toolName: this.toolId,
-          contentType: 'file_list'
-        }
+          contentType: 'file_list',
+        },
       };
     }
 
@@ -127,32 +133,36 @@ export abstract class GoogleToolBase {
       }
 
       return {
-        content: [{
-          type: 'text',
-          text: markdownText
-        }],
+        content: [
+          {
+            type: 'text',
+            text: markdownText,
+          },
+        ],
         is_error: false,
         structuredContent: data.messages, // Keep for web UI compatibility
         _meta: {
           toolResult: data,
           toolName: this.toolId,
-          contentType: 'message_list'
-        }
+          contentType: 'message_list',
+        },
       };
     }
 
     // Fallback for other data types
     return {
-      content: [{
-        type: 'text',
-        text: `### Tool Result\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\``
-      }],
+      content: [
+        {
+          type: 'text',
+          text: `### Tool Result\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\``,
+        },
+      ],
       is_error: false,
       structuredContent: data,
       _meta: {
         toolResult: data,
-        toolName: this.toolId
-      }
+        toolName: this.toolId,
+      },
     };
   }
 
@@ -178,13 +188,13 @@ export abstract class GoogleToolBase {
   protected createErrorResult(error: string, meta?: any): CallToolResult {
     const content: TextContent = {
       type: 'text',
-      text: error
+      text: error,
     };
 
     return {
       content: [content],
       is_error: true,
-      _meta: meta
+      _meta: meta,
     };
   }
 
@@ -201,7 +211,6 @@ export abstract class GoogleToolBase {
     return scopeError;
   }
 
-
   /**
    * Handle Google API errors with proper MCP format
    */
@@ -217,15 +226,15 @@ export abstract class GoogleToolBase {
     }
 
     if (error.code === 400) {
-      const isParamError = error.message?.includes('Invalid value') ||
-                          error.message?.includes('pageSize') ||
-                          error.message?.includes('parameter');
+      const isParamError =
+        error.message?.includes('Invalid value') ||
+        error.message?.includes('pageSize') ||
+        error.message?.includes('parameter');
 
       if (isParamError) {
-        return this.createErrorResult(
-          `Invalid parameters: ${error.message}`,
-          { errorType: 'parameter_error' }
-        );
+        return this.createErrorResult(`Invalid parameters: ${error.message}`, {
+          errorType: 'parameter_error',
+        });
       }
     }
 
@@ -248,7 +257,7 @@ export abstract class GoogleToolBase {
   /**
    * Generate signed download URL for Google Drive files
    */
-  protected generateSignedDownloadUrl(auth: any, fileId: string, fileName?: string): string {
+  protected generateSignedDownloadUrl(auth: any, fileId: string, _fileName?: string): string {
     try {
       const accessToken = auth.credentials?.access_token;
       if (!accessToken) {
@@ -263,7 +272,7 @@ export abstract class GoogleToolBase {
   /**
    * Generate signed preview URL for Google Drive files
    */
-  protected generateSignedPreviewUrl(auth: any, fileId: string, fileName?: string): string {
+  protected generateSignedPreviewUrl(auth: any, fileId: string, _fileName?: string): string {
     try {
       const accessToken = auth.credentials?.access_token;
       if (!accessToken) {
@@ -292,14 +301,17 @@ export abstract class GoogleToolBase {
       id: this.toolId,
       name: this.toolName,
       description: this.toolDescription,
-      shortDescription: this.toolDescription.length > 100 ? this.toolDescription.substring(0, 97) + '...' : this.toolDescription,
+      shortDescription:
+        this.toolDescription.length > 100
+          ? this.toolDescription.substring(0, 97) + '...'
+          : this.toolDescription,
       categories: ['google'],
       providerId: 'p1',
       requiresAuth: true,
       autoExecute: this.autoExecute,
       inputSchema: this.getInputSchema(),
       outputSchema: this.getOutputSchema(),
-      execute: this.execute.bind(this)
+      execute: this.execute.bind(this),
     };
   }
 
@@ -319,27 +331,33 @@ export abstract class GoogleToolBase {
   public getTools(): ProviderTool[] {
     const toolDef = this.getToolDefinition();
     const { providerType, providerName } = deriveProviderMetadata(toolDef.id);
-    return [{
-      ...toolDef,
-      id: toolDef.id,
-      name: toolDef.id,
-      displayName: toolDef.name,
-      shortDescription:
-        toolDef.description.length > 100
-          ? toolDef.description.substring(0, 97) + '...'
-          : toolDef.description,
-      categories: ['google'],
-      providerId: providerType,
-      providerType,
-      providerName,
-      requiresAuth: true,
-    }];
+    return [
+      {
+        ...toolDef,
+        id: toolDef.id,
+        name: toolDef.id,
+        displayName: toolDef.name,
+        shortDescription:
+          toolDef.description.length > 100
+            ? toolDef.description.substring(0, 97) + '...'
+            : toolDef.description,
+        categories: ['google'],
+        providerId: providerType,
+        providerType,
+        providerName,
+        requiresAuth: true,
+      },
+    ];
   }
 
   /**
    * Execute tool by name for ToolProvider interface
    */
-  public async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  public async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: any
+  ): Promise<CallToolResult> {
     if (toolName !== this.toolId) {
       throw new Error(`Unknown tool: ${toolName}`);
     }

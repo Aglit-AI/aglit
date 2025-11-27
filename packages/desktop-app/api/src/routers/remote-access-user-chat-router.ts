@@ -205,14 +205,6 @@ const resolveTwoFactorRequirement = async (): Promise<boolean> => {
   return systemSettingsService.isAnywhereAccessTwoFactorRequired();
 };
 
-interface RemoteSessionAuthChallenge {
-  challengeId: string;
-  deviceLabel: string;
-  userAgentSummary: string | null;
-  createdAt: string;
-  expiresAt: string;
-}
-
 export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
   try {
     const remoteReq = req as RemoteAccessRequest;
@@ -273,7 +265,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   const apiRouter = Router();
 
   const withMetrics =
-    (label: string, handler: (req: RemoteAccessRequest, res: Response) => void | Promise<void | Response>) =>
+    (
+      label: string,
+      handler: (req: RemoteAccessRequest, res: Response) => void | Promise<void | Response>
+    ) =>
     async (req: RemoteAccessRequest, res: Response) => {
       const start = Date.now();
       try {
@@ -368,7 +363,11 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         if (verification.success && verification.sessionToken && verification.session) {
           const host = req.get('Host') ?? undefined;
-          RemoteAccessChatPageService.setRemoteSessionCookie(response, verification.sessionToken, host);
+          RemoteAccessChatPageService.setRemoteSessionCookie(
+            response,
+            verification.sessionToken,
+            host
+          );
 
           return response.json({
             authenticated: true,
@@ -528,9 +527,12 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     try {
       const agentId = req.agentId!;
       const agent = req.agent!;
-      const { chatConfig, fullAgentConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+      const { chatConfig, fullAgentConfig } =
+        await RemoteAccessChatPageService.loadChatResources(agentId);
 
-      const hydratedConfig = chatConfig ? { ...chatConfig, requireApiKey: false } : { requireApiKey: false };
+      const hydratedConfig = chatConfig
+        ? { ...chatConfig, requireApiKey: false }
+        : { requireApiKey: false };
       if (hydratedConfig) {
         hydratedConfig.requireApiKey = false;
       }
@@ -703,53 +705,54 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     '/sessions/:sessionId/history',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics('GET /sessions/:sessionId/history', async (req: RemoteAccessRequest, res: Response) => {
-      try {
-        const agentId = req.agentId!;
-        const { sessionId } = req.params ?? {};
-        if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId parameter is required',
-          });
-        }
-
-        const trimmedSessionId = sessionId.trim();
-        const sessionsService = container.resolve(ChatHistoryService);
-        let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
-
-        if (!conversation) {
-          // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
-          try {
-            const mainServerUrl = `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49117'}`;
-            const query = new URLSearchParams({
-              agentId,
-              includeMessages: 'true',
-              includeToolExecutions: 'true',
+    withMetrics(
+      'GET /sessions/:sessionId/history',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId!;
+          const { sessionId } = req.params ?? {};
+          if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'sessionId parameter is required',
             });
-            const response = await fetch(
-              `${mainServerUrl}/api/sessions/${encodeURIComponent(trimmedSessionId)}?${query.toString()}`
-            );
-            if (response.ok) {
-              const payload = (await response.json().catch(() => null)) as
-                | { conversation?: any }
-                | null;
-              if (payload?.conversation) {
-                conversation = payload.conversation as any;
-              }
-            }
-          } catch (fallbackError) {
-            console.warn(
-              '⚠️ [UserChat] Fallback fetch for session history failed:',
-              fallbackError
-            );
           }
-        }
 
-        if (!conversation) {
-          // If the session directory exists (or even if it doesn't), return a minimal stub to avoid 404s
-          const sessionPath =
-            path.join(
+          const trimmedSessionId = sessionId.trim();
+          const sessionsService = container.resolve(ChatHistoryService);
+          let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
+
+          if (!conversation) {
+            // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
+            try {
+              const mainServerUrl = `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49117'}`;
+              const query = new URLSearchParams({
+                agentId,
+                includeMessages: 'true',
+                includeToolExecutions: 'true',
+              });
+              const response = await fetch(
+                `${mainServerUrl}/api/sessions/${encodeURIComponent(trimmedSessionId)}?${query.toString()}`
+              );
+              if (response.ok) {
+                const payload = (await response.json().catch(() => null)) as {
+                  conversation?: any;
+                } | null;
+                if (payload?.conversation) {
+                  conversation = payload.conversation as any;
+                }
+              }
+            } catch (fallbackError) {
+              console.warn(
+                '⚠️ [UserChat] Fallback fetch for session history failed:',
+                fallbackError
+              );
+            }
+          }
+
+          if (!conversation) {
+            // If the session directory exists (or even if it doesn't), return a minimal stub to avoid 404s
+            const sessionPath = path.join(
               process.env.AGLIT_HOME || path.join(os.homedir(), '.aglit-ai'),
               'agents',
               agentId,
@@ -757,53 +760,54 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               trimmedSessionId
             );
 
-          const title = (() => {
-            try {
-              const configPath = path.join(sessionPath, 'session-config.json');
-              if (fs.existsSync(configPath)) {
-                const raw = fs.readFileSync(configPath, 'utf8');
-                const parsed = JSON.parse(raw);
-                if (parsed?.title && typeof parsed.title === 'string') {
-                  return parsed.title;
+            const title = (() => {
+              try {
+                const configPath = path.join(sessionPath, 'session-config.json');
+                if (fs.existsSync(configPath)) {
+                  const raw = fs.readFileSync(configPath, 'utf8');
+                  const parsed = JSON.parse(raw);
+                  if (parsed?.title && typeof parsed.title === 'string') {
+                    return parsed.title;
+                  }
                 }
+              } catch {
+                /* ignore title parse */
               }
-            } catch {
-              /* ignore title parse */
-            }
-            return `Session ${trimmedSessionId}`;
-          })();
+              return `Session ${trimmedSessionId}`;
+            })();
 
-          const now = new Date();
-          conversation = {
-            id: trimmedSessionId,
-            agentId,
-            agentName: agentId,
-            sessionPath: fs.existsSync(sessionPath) ? sessionPath : null,
-            startTime: now,
-            lastActivity: now,
-            messages: [],
-            toolExecutions: [],
-            metadata: {},
-            pausedAction: null,
-            title,
-          } as any;
+            const now = new Date();
+            conversation = {
+              id: trimmedSessionId,
+              agentId,
+              agentName: agentId,
+              sessionPath: fs.existsSync(sessionPath) ? sessionPath : null,
+              startTime: now,
+              lastActivity: now,
+              messages: [],
+              toolExecutions: [],
+              metadata: {},
+              pausedAction: null,
+              title,
+            } as any;
+          }
+
+          res.json({
+            success: true,
+            conversation,
+          });
+        } catch (error) {
+          console.error('❌ [UserChat] Failed to fetch session history:', error);
+          res.status(500).json({
+            success: false,
+            error:
+              error instanceof Error && error.message
+                ? error.message
+                : 'Failed to retrieve session history',
+          });
         }
-
-        res.json({
-          success: true,
-          conversation,
-        });
-      } catch (error) {
-        console.error('❌ [UserChat] Failed to fetch session history:', error);
-        res.status(500).json({
-          success: false,
-          error:
-            error instanceof Error && error.message
-              ? error.message
-              : 'Failed to retrieve session history',
-        });
       }
-    })
+    )
   );
 
   apiRouter.get(
@@ -870,7 +874,11 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         sessions: ActiveSessionSnapshot[],
         reason: ActiveSessionsChangeReason
       ) => {
-        if (!safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: formatSessions(sessions) })}\n\n`)) {
+        if (
+          !safeWrite(
+            `data: ${JSON.stringify({ type: 'sessions', sessions: formatSessions(sessions) })}\n\n`
+          )
+        ) {
           return;
         }
 

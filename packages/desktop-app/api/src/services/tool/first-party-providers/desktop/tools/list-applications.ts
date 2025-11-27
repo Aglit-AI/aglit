@@ -1,16 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { execFile } from 'child_process';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { promisify } from 'util';
 import { DesktopService } from '../../../../core/desktop-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
-
-const execFileAsync = promisify(execFile);
 
 interface InstalledApplication {
   name: string;

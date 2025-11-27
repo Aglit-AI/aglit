@@ -1,13 +1,9 @@
-import { exec } from 'child_process';
 import * as fs from 'fs';
 import * as net from 'net';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
-import { promisify } from 'util';
 import { BrowserProfile, BrowserProfileService } from '../../../profile/browser-profile-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { BrowserSession, ConsoleLogEntry, NetworkLogEntry } from './types';
-
-const execAsync = promisify(exec);
 
 export class BrowserSessionManager {
   public sessions: Map<string, BrowserSession> = new Map();
@@ -231,10 +227,6 @@ export class BrowserSessionManager {
   ): string {
     // All browser session artifacts live under agentId/sessions/<sessionId>/browser
     const resolvedAgent = agentId || 'default';
-    const basePath = this.storageManager.getFullFilePath(
-      this.buildAgentPath(resolvedAgent, 'sessions', sessionId, 'browser', 'profiles'),
-      { ensureDirectory: true }
-    );
     switch (profileMode) {
       case 'existing':
         return this.storageManager.getFullFilePath(
@@ -298,7 +290,7 @@ export class BrowserSessionManager {
   async getOrCreateSession(
     sessionId: string = this.defaultSessionId,
     profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing',
-    headless: boolean = false,
+    _headless: boolean = false,
     browserProfileId?: string,
     agentId?: string
   ): Promise<BrowserSession> {
@@ -328,7 +320,7 @@ export class BrowserSessionManager {
   private async createConcurrentBrowserSession(
     sessionId: string,
     profileMode: 'existing' | 'dedicated' | 'isolated',
-    headless: boolean = false,
+    _headless: boolean = false,
     browserProfileId?: string,
     agentId?: string
   ): Promise<BrowserSession> {

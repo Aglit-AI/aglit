@@ -21,9 +21,9 @@ import {
   emitEventToSession,
 } from '../../../chat/chat-orchestrator-service';
 import {
-    ProviderTool,
-    ToolExecutionContext,
-    deriveProviderMetadata,
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { CreateChatTool } from './tools/create-chat-tool';
@@ -190,7 +190,7 @@ export class SystemToolsProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
+    _userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {
@@ -299,7 +299,7 @@ export class SystemToolsProvider {
   }
 
   private async getSystemPrompt(
-    args: Record<string, any>,
+    _args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {

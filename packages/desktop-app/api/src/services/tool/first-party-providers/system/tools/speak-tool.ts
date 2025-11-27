@@ -98,7 +98,7 @@ export class SpeakTool extends BaseTool {
     };
   }
 
-  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       const {
         text,
