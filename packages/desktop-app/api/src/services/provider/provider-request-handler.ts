@@ -12,26 +12,26 @@ import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
 
 import { PathManager } from '../../utils/path-manager';
-import { buildSystemPromptWithAssets } from '../agent/agent-asset-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
+import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
+import { appendSessionContext, readSessionConfig } from '../chat/chat-history-service';
+import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
+import {
+  broadcastToSubscribers,
+  emitEventToSession,
+  getActiveProviderInvocations,
+  ProviderInvocationHandle,
+  registerProviderInvocation,
+  unregisterProviderInvocation,
+} from '../chat/chat-orchestrator-service';
+import type { ChatQueueService } from '../chat/chat-queue-service';
 import type { BrowserService } from '../core/browser-service';
 import type { DesktopCapturerService } from '../core/desktop-capturer-service';
 import type { DesktopService } from '../core/desktop-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal-service';
-import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
-import {
-  broadcastToSubscribers,
-  getActiveProviderInvocations,
-  ProviderInvocationHandle,
-  registerProviderInvocation,
-  unregisterProviderInvocation,
-  emitEventToSession,
-} from '../chat/chat-orchestrator-service';
-import type { ChatQueueService } from '../chat/chat-queue-service';
-import { appendSessionContext, readSessionConfig } from '../chat/chat-history-service';
 import { SystemSettingsService } from '../system-settings-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';

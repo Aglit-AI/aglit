@@ -56,7 +56,7 @@ export const buildUserChatPath = (
   return queryString ? `${basePath}?${queryString}` : basePath;
 };
 
-const buildUserChatUrl = (
+export const buildUserChatUrl = (
   agentId: string,
   options?: ChatPathOptions & { origin?: string }
 ): string => {

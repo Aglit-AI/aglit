@@ -14,7 +14,7 @@ import {
 import { PathManager } from '../../../../utils/path-manager';
 import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
 
-const TARGET_IMAGE_BYTES = 50 * 1024;
+export const TARGET_IMAGE_BYTES = 50 * 1024;
 
 export interface PreparedImageAttachment {
   base64: string;

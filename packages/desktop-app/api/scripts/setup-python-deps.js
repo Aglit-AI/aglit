@@ -15,9 +15,15 @@ const STATUS_DIR = path.join(os.homedir(), '.aglit-ai', 'status');
 function writeStatusMarker(name) {
   try {
     fs.mkdirSync(STATUS_DIR, { recursive: true });
-    fs.writeFileSync(path.join(STATUS_DIR, `${name}-installed.json`), JSON.stringify({ installedAt: new Date().toISOString() }), 'utf8');
+    fs.writeFileSync(
+      path.join(STATUS_DIR, `${name}-installed.json`),
+      JSON.stringify({ installedAt: new Date().toISOString() }),
+      'utf8'
+    );
   } catch (error) {
-    console.warn(`⚠️  Failed to write status marker for ${name}: ${error instanceof Error ? error.message : error}`);
+    console.warn(
+      `⚠️  Failed to write status marker for ${name}: ${error instanceof Error ? error.message : error}`
+    );
   }
 }
 
@@ -26,21 +32,23 @@ const ENVIRONMENTS = [
     name: 'eventkit',
     packages: ['pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],
     testImport: 'from EventKit import EKEventStore',
-    description: 'Apple Calendar/Contacts integration'
+    description: 'Apple Calendar/Contacts integration',
   },
   {
     name: 'piper-tts',
     packages: ['piper-tts'],
     testImport: 'import piper',
     description: 'Text-to-speech with Piper',
-    postInstall: async (venvPython) => {
+    postInstall: async venvPython => {
       // Download the default voice model (en_US-lessac-medium)
       console.log('📥 Downloading en_US-lessac-medium voice model (default)...');
       const modelDir = path.join(VENV_BASE, 'piper-tts', 'models');
       fs.mkdirSync(modelDir, { recursive: true });
 
-      const modelUrl = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx';
-      const configUrl = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json';
+      const modelUrl =
+        'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx';
+      const configUrl =
+        'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json';
 
       // Use curl to download
       const modelPath = path.join(modelDir, 'en_US-lessac-medium.onnx');
@@ -59,34 +67,36 @@ const ENVIRONMENTS = [
           console.warn('⚠️  Failed to download voice config');
         }
       }
-    }
+    },
   },
   {
     name: 'vision',
     packages: ['ultralytics>=8.1.0', 'easyocr>=1.7.1', 'pillow'],
     testImport: 'from ultralytics import YOLO; import easyocr',
     description: 'Screen vision analysis (YOLO + OCR)',
-    postInstall: async (venvPython) => {
-      // Download deki-yolo model for UI element detection (trained on UI elements, not COCO)
-      console.log('📥 Downloading UI-specific YOLO model (deki-yolo)...');
+    postInstall: async venvPython => {
+      // Download a lightweight YOLOv8 nano model for UI element detection
+      console.log('📥 Downloading UI YOLO model (yolov8n)...');
       const modelDir = path.join(VENV_BASE, 'vision', 'models');
       fs.mkdirSync(modelDir, { recursive: true });
 
-      // deki-yolo: trained to detect View, ImageView, Text, Line UI elements
-      const modelUrl = 'https://huggingface.co/orasul/deki-yolo/resolve/main/best.pt';
-      const modelPath = path.join(modelDir, 'deki-yolo.pt');
+      // yolov8n: fast, small model suitable for bounding box extraction
+      const modelUrl = 'https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.pt';
+      const modelPath = path.join(modelDir, 'yolov8n.pt');
 
-      if (!fs.existsSync(modelPath) || fs.statSync(modelPath).size < 10000000) {
-        console.log('    Downloading from HuggingFace (~34MB)...');
+      if (!fs.existsSync(modelPath) || fs.statSync(modelPath).size < 5000000) {
+        console.log('    Downloading yolov8n (~7MB)...');
         const result = spawnSync('curl', ['-L', '-o', modelPath, modelUrl], { stdio: 'inherit' });
         if (result.status !== 0) {
-          throw new Error('Failed to download UI YOLO model');
+          throw new Error('Failed to download UI YOLO model (yolov8n)');
         }
-        // Verify file size (should be ~34MB)
+        // Verify file size (should be ~7MB)
         const stats = fs.statSync(modelPath);
-        if (stats.size < 10000000) {
+        if (stats.size < 5000000) {
           fs.unlinkSync(modelPath);
-          throw new Error(`Downloaded YOLO model is too small (${stats.size} bytes), download may have failed`);
+          throw new Error(
+            `Downloaded YOLO model is too small (${stats.size} bytes), download may have failed`
+          );
         }
         console.log(`✅ UI YOLO model downloaded (${(stats.size / 1024 / 1024).toFixed(1)}MB)`);
       } else {
@@ -95,14 +105,16 @@ const ENVIRONMENTS = [
 
       // Copy model to resources path for the detector script
       const resourcesModelDir = path.join(__dirname, '..', '..', 'resources', 'vision', 'models');
-      const resourcesModelPath = path.join(resourcesModelDir, 'deki-yolo.pt');
+      const resourcesModelPath = path.join(resourcesModelDir, 'yolov8n.pt');
 
       // Only copy if resources dir exists and model is missing or too small
       if (fs.existsSync(path.dirname(resourcesModelDir))) {
         try {
           fs.mkdirSync(resourcesModelDir, { recursive: true });
-          const existingSize = fs.existsSync(resourcesModelPath) ? fs.statSync(resourcesModelPath).size : 0;
-          if (existingSize < 10000000) {
+          const existingSize = fs.existsSync(resourcesModelPath)
+            ? fs.statSync(resourcesModelPath).size
+            : 0;
+          if (existingSize < 5000000) {
             fs.copyFileSync(modelPath, resourcesModelPath);
             console.log('✅ UI YOLO model copied to resources directory');
           }
@@ -126,23 +138,26 @@ except Exception as e:
 `;
       const result = spawnSync(venvPython, ['-c', easyocrScript], {
         stdio: 'inherit',
-        timeout: 300000 // 5 minute timeout for model download
+        timeout: 300000, // 5 minute timeout for model download
       });
       if (result.status !== 0) {
         console.warn('⚠️  EasyOCR model pre-download failed, will download on first use');
       }
-    }
-  }
+    },
+  },
 ];
 
 const args = process.argv.slice(2);
-let selectedEnvs = new Set();
+const selectedEnvs = new Set();
 let showList = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
   if (arg === '--env' && i + 1 < args.length) {
-    const names = args[++i].split(',').map(name => name.trim()).filter(Boolean);
+    const names = args[++i]
+      .split(',')
+      .map(name => name.trim())
+      .filter(Boolean);
     names.forEach(name => selectedEnvs.add(name));
   } else if (arg === '--list') {
     showList = true;
@@ -158,13 +173,14 @@ if (showList) {
 }
 
 if (selectedEnvs.size > 0) {
-  const unknown = Array.from(selectedEnvs).filter(name => !ENVIRONMENTS.some(env => env.name === name));
+  const unknown = Array.from(selectedEnvs).filter(
+    name => !ENVIRONMENTS.some(env => env.name === name)
+  );
   if (unknown.length > 0) {
     console.error(`Unknown environment(s): ${unknown.join(', ')}`);
     process.exit(1);
   }
 }
-
 
 function findSystemPython() {
   const candidates = [];
@@ -220,7 +236,7 @@ async function setupEnvironment(env) {
   console.log('📦 Creating virtual environment...');
   const venvResult = spawnSync(systemPython, ['-m', 'venv', venvDir], {
     encoding: 'utf8',
-    stdio: 'inherit'
+    stdio: 'inherit',
   });
 
   if (venvResult.status !== 0) {
@@ -231,19 +247,15 @@ async function setupEnvironment(env) {
   // Upgrade pip
   console.log('⬆️  Upgrading pip...');
   spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], {
-    stdio: 'inherit'
+    stdio: 'inherit',
   });
 
   // Install packages
   console.log(`📥 Installing packages: ${packages.join(', ')}...`);
-  const installResult = spawnSync(
-    venvPython,
-    ['-m', 'pip', 'install', ...packages],
-    {
-      encoding: 'utf8',
-      stdio: 'inherit'
-    }
-  );
+  const installResult = spawnSync(venvPython, ['-m', 'pip', 'install', ...packages], {
+    encoding: 'utf8',
+    stdio: 'inherit',
+  });
 
   if (installResult.status !== 0) {
     console.error(`❌ Failed to install packages for ${name}`);
@@ -253,7 +265,7 @@ async function setupEnvironment(env) {
   // Verify installation
   console.log('✓ Verifying installation...');
   const verifyResult = spawnSync(venvPython, ['-c', testImport], {
-    encoding: 'utf8'
+    encoding: 'utf8',
   });
 
   if (verifyResult.status !== 0) {
@@ -277,9 +289,8 @@ async function main() {
   let successCount = 0;
   let failCount = 0;
 
-  const environments = selectedEnvs.size > 0
-    ? ENVIRONMENTS.filter(env => selectedEnvs.has(env.name))
-    : ENVIRONMENTS;
+  const environments =
+    selectedEnvs.size > 0 ? ENVIRONMENTS.filter(env => selectedEnvs.has(env.name)) : ENVIRONMENTS;
 
   if (environments.length === 0) {
     console.log('No environments selected.');

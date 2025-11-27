@@ -2,7 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
+import type {
+  LiveStreamEvent,
+  LiveStreamMedia,
+  StreamMetadata,
+} from '@aglit-ai/types/dist/live-stream-types';
 
 import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
 import { buildReplaySnapshot } from '../../streams/replay-snapshot';
@@ -80,7 +84,6 @@ export interface ReplaySnapshotOptions {
   sessionId: string;
   streamId: string;
   streamType: ReplayStreamType;
-  title: string;
   status?: StreamStatus;
   existingMedia?: Record<string, unknown> | null;
   statusMessage?: string | null;
@@ -110,6 +113,7 @@ export interface StreamSnapshotPayload {
   title?: string;
   status?: StreamStatus;
   updatedAt?: number;
+  metadata?: StreamMetadata | null;
   media?: LiveStreamMedia;
   interaction?: StreamInteractionDefinition | null;
   recording?: SnapshotRecordingInfo | null;
@@ -203,6 +207,7 @@ export class LiveStreamControllerService {
   private readonly lastFramePersistTime = new Map<string, number>();
   private readonly lastCopiedTimestamp = new Map<string, number>(); // Track last copied frame timestamp to copy all new frames
   private readonly frameTimestamps = new Map<string, Record<number, number>>(); // Tracks timestamps for each frame by stream
+  private readonly streamCreatedAt = new Map<string, number>();
   private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Max 2 frames per second
   private static readonly PERSISTENCE_WARNING_THROTTLE_MS = 2000;
   private static readonly MISSING_SOURCE_COOLDOWN_MS = 2000;
@@ -248,6 +253,35 @@ export class LiveStreamControllerService {
       return;
     }
 
+    const key = `${agentId}:${sessionId}:${event.streamId}`;
+    const timestamp =
+      typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
+        ? event.timestamp
+        : Date.now();
+    event.timestamp = timestamp;
+
+    const previousCreatedAt = this.streamCreatedAt.get(key);
+    const createdAtCandidate =
+      typeof event.createdAt === 'number' && Number.isFinite(event.createdAt)
+        ? event.createdAt
+        : timestamp;
+    const createdAt = previousCreatedAt ?? createdAtCandidate;
+    if (!previousCreatedAt) {
+      this.streamCreatedAt.set(key, createdAt);
+    }
+    event.createdAt = createdAt;
+    event.updatedAt = timestamp;
+
+    const mediaMetadata =
+      event.media && typeof event.media === 'object' && 'metadata' in event.media
+        ? ((event.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+        : null;
+    const envelopeMetadata = {
+      ...(mediaMetadata ?? {}),
+      ...(event.metadata ?? {}),
+    };
+    event.metadata = envelopeMetadata;
+
     // Debug logging to detect duplicate publications
     if (event.type === 'terminal') {
       const framePreview =
@@ -263,6 +297,9 @@ export class LiveStreamControllerService {
 
     try {
       await this.liveStreamEventStore.appendEvent(agentId, sessionId, event);
+      if (event.status === 'ended' || event.status === 'error') {
+        this.streamCreatedAt.delete(key);
+      }
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamControllerService] Failed to append event for ${agentId}/${sessionId}:`,
@@ -455,7 +492,6 @@ export class LiveStreamControllerService {
 
     await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
       streamType: currentStream.streamType,
-      title: currentStream.title,
       status: currentStream.status,
       updatedAt: Date.now(),
       recordingPath: currentStream.recordingPath,
@@ -741,10 +777,8 @@ export class LiveStreamControllerService {
 
       if (updatedStream) {
         const updateEvent: LiveStreamEvent = {
-          // Use canonical stream type for event name; legacy *_stream_update is deprecated
           type: streamType,
           streamId,
-          streamName: updatedStream.title || `${streamType} stream`,
           timestamp: now,
           status: updatedStream.status as 'running' | 'ended' | 'error',
           media: updatedStream.media,
@@ -834,8 +868,7 @@ export class LiveStreamControllerService {
 
       const terminalLookupId = rawTerminalId || terminalService.normalizeTerminalId(streamId);
       let backlog =
-        terminalLookupId &&
-        terminalService.getLiveTerminalBacklogForPersistence(terminalLookupId);
+        terminalLookupId && terminalService.getLiveTerminalBacklogForPersistence(terminalLookupId);
       if (!backlog || backlog.length === 0) {
         backlog = await terminalService.getTerminalBacklogSnapshot(
           terminalLookupId ?? streamId,
@@ -902,21 +935,18 @@ export class LiveStreamControllerService {
             ? {
                 ...existingMedia,
                 text: truncatedBacklog,
-                label: resolvedLabel,
                 format: existingMedia.format ?? 'ansi',
                 metadata: mergedMetadata,
               }
             : {
                 kind: 'text',
                 text: truncatedBacklog,
-                label: resolvedLabel,
                 format: 'ansi',
                 metadata: mergedMetadata,
               };
 
         await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: streamToUpdate.streamType,
-          title: streamToUpdate.title,
           status: streamToUpdate.status,
           updatedAt: Date.now(),
           recordingPath: streamToUpdate.recordingPath,
@@ -1530,7 +1560,6 @@ export class LiveStreamControllerService {
       const event: LiveStreamEvent = {
         type: streamType,
         streamId,
-        streamName: streamSnapshot.title || 'Live Stream',
         timestamp: Date.now(),
         status: (streamSnapshot.status as 'running' | 'ended' | 'error') ?? 'running',
         metadata,
@@ -1549,7 +1578,6 @@ export class LiveStreamControllerService {
     sessionId: string,
     streamId: string,
     streamType: ReplayStreamType,
-    title: string,
     update: BuildReplaySnapshotResult['update'],
     statusMessage: string | null
   ): Promise<void> {
@@ -1557,16 +1585,15 @@ export class LiveStreamControllerService {
       return;
     }
 
-    const media = this.snapshotMediaToLiveMedia(update.media, title);
+    const media = this.snapshotMediaToLiveMedia(update.media);
     const eventType = this.resolveEventType(streamType, update.status);
     const timestamp = update.updatedAt ?? Date.now();
 
-    const frame = this.buildStatusFrame(streamType, title, update.status, statusMessage);
+    const frame = this.buildStatusFrame(streamType, update.status, statusMessage);
 
     const event: LiveStreamEvent = {
       type: eventType,
       streamId,
-      streamName: title,
       frame,
       media,
       timestamp,
@@ -1581,7 +1608,6 @@ export class LiveStreamControllerService {
       sessionId,
       streamId,
       streamType,
-      title,
       status = 'ended',
       existingMedia,
       statusMessage,
@@ -1598,7 +1624,6 @@ export class LiveStreamControllerService {
 
     const snapshotResult = buildReplaySnapshot({
       streamType: normalizedStreamType,
-      title,
       statusWithoutRecording: status,
       statusMessage: statusMessage ?? undefined,
       existingMedia: existingMedia ?? undefined,
@@ -1649,7 +1674,6 @@ export class LiveStreamControllerService {
       sessionId,
       streamId,
       normalizedStreamType,
-      title,
       snapshotResult.update,
       statusMessage ?? null
     ).catch(error => {
@@ -1718,7 +1742,6 @@ export class LiveStreamControllerService {
         return 'Live Stream';
     }
   }
-
 
   private async performFullSessionFinalization(
     options: FinalizeSessionBeforeCancelOptions & { agentId: string }
@@ -1789,7 +1812,6 @@ export class LiveStreamControllerService {
     );
     notifyActiveSessionsChanged();
   }
-
 
   private tryResolveRemoteAccessService(): RemoteAccessService | null {
     try {
@@ -1966,7 +1988,6 @@ export class LiveStreamControllerService {
         sessionId,
         streamId,
         streamType: 'browser',
-        title: baseTitle,
         status: 'ended',
         statusMessage,
         existingMedia: updatedMedia,
@@ -1981,7 +2002,6 @@ export class LiveStreamControllerService {
       });
     }
   }
-
 
   private async finalizeResidualStreams(
     agentId: string,
@@ -2131,10 +2151,6 @@ export class LiveStreamControllerService {
             delete metadata.recordingPending;
             sanitizedExistingMedia.metadata = metadata;
           }
-          // Ensure label is set
-          if (!sanitizedExistingMedia.label || typeof sanitizedExistingMedia.label !== 'string') {
-            sanitizedExistingMedia.label = entry.title ?? defaultLabel;
-          }
         }
 
         if (!hasMeaningfulContent) {
@@ -2157,10 +2173,8 @@ export class LiveStreamControllerService {
                 typeof existingMedia?.mimeType === 'string' && existingMedia.mimeType.length > 0
                   ? existingMedia.mimeType
                   : 'image/jpeg',
-              label: entry.title ?? defaultLabel,
               metadata: {
                 ...existingMetadata,
-                streamLabel: entry.title ?? defaultLabel,
                 statusMessage,
               },
             };
@@ -2168,12 +2182,8 @@ export class LiveStreamControllerService {
             sanitizedExistingMedia = {
               kind: 'text',
               text: statusMessage ?? 'Desktop recording unavailable for this stream.',
-              label: entry.title ?? defaultLabel,
               format: 'plain',
-              metadata: {
-                ...existingMetadata,
-                streamLabel: entry.title ?? defaultLabel,
-              },
+              metadata: existingMetadata,
             };
           }
         }
@@ -2183,7 +2193,6 @@ export class LiveStreamControllerService {
           sessionId,
           streamId,
           streamType,
-          title,
           status: 'ended',
           statusMessage: 'Desktop stream ended.',
           existingMedia: sanitizedExistingMedia,
@@ -2202,17 +2211,18 @@ export class LiveStreamControllerService {
           ? media.path
           : (entry.recording?.current?.src ?? entry.recordingPath ?? undefined);
 
+      // Derive display name from stream type for status messages
+      const streamDisplayName = streamType.charAt(0).toUpperCase() + streamType.slice(1);
       this.persistReplaySnapshot({
         agentId,
         sessionId,
         streamId,
         streamType,
-        title,
         status: 'ended',
         statusMessage:
           status === 'error'
-            ? `${title} stream encountered an error and was finalized automatically.`
-            : `${title} stream ended without additional frames.`,
+            ? `${streamDisplayName} stream encountered an error and was finalized automatically.`
+            : `${streamDisplayName} stream ended without additional frames.`,
         existingMedia: media ?? undefined,
         timestampMs: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
         turnIndex,
@@ -2322,13 +2332,11 @@ export class LiveStreamControllerService {
       sessionId,
       streamId,
       streamType: 'terminal',
-      title: entry.title ?? 'Terminal',
       status: 'ended',
       statusMessage: 'Terminal exited.',
       existingMedia: combinedMedia ?? undefined,
     });
   }
-
 
   private truncateTerminalBacklog(content: string): string {
     if (!content) {
@@ -2398,7 +2406,7 @@ export class LiveStreamControllerService {
     return `/session-assets/${encodedAgent}/${encodedSession}/${encodedSegments.join('/')}`;
   }
 
-  private snapshotMediaToLiveMedia(media: any, title: string): LiveStreamMedia | null {
+  private snapshotMediaToLiveMedia(media: any): LiveStreamMedia | null {
     if (!media || typeof media !== 'object') {
       return null;
     }
@@ -2413,26 +2421,23 @@ export class LiveStreamControllerService {
             : media.kind === 'video'
               ? 'video/mp4'
               : 'image/png',
-        label:
-          typeof media.label === 'string' && media.label.trim().length > 0 ? media.label : title,
         metadata:
           media.metadata && typeof media.metadata === 'object'
             ? (media.metadata as Record<string, unknown>)
             : null,
-      } as LiveStreamMedia;
+      };
     }
 
     if (media.kind === 'text' && typeof media.text === 'string') {
       return {
         kind: 'text',
         text: media.text,
-        label: typeof media.label === 'string' ? media.label : title,
         format: typeof media.format === 'string' ? media.format : 'plain',
         metadata:
           media.metadata && typeof media.metadata === 'object'
             ? (media.metadata as Record<string, unknown>)
             : null,
-      } as LiveStreamMedia;
+      };
     }
 
     return null;
@@ -2454,7 +2459,6 @@ export class LiveStreamControllerService {
 
   private buildStatusFrame(
     streamType: ReplayStreamType,
-    title: string,
     status: StreamStatus,
     statusMessage: string | null
   ): string {
@@ -2466,13 +2470,15 @@ export class LiveStreamControllerService {
       return statusMessage;
     }
 
+    // Use generic stream type name - frontend derives display labels dynamically
+    const streamTypeName = streamType.charAt(0).toUpperCase() + streamType.slice(1);
     switch (status) {
       case 'ended':
-        return `${title} stream ended.`;
+        return `${streamTypeName} stream ended.`;
       case 'error':
-        return `${title} stream encountered an error.`;
+        return `${streamTypeName} stream encountered an error.`;
       default:
-        return `${title} stream update.`;
+        return `${streamTypeName} stream update.`;
     }
   }
 

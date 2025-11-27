@@ -1,5 +1,8 @@
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type {
+  LiveStreamEvent,
+  TerminalStreamMetadata,
+} from '@aglit-ai/types/dist/live-stream-types';
 import { randomUUID } from 'crypto';
 import { ChildProcess, exec, spawn } from 'child_process';
 import { promises as fs, existsSync, readdirSync, statSync } from 'fs';
@@ -3361,7 +3364,7 @@ This README is generated once per session and provides guidance for analyzing te
 
   private getTerminalStreamContext(
     session: TerminalSession
-  ): { agentId: string; sessionId: string; streamId: string; streamName: string } | null {
+  ): { agentId: string; sessionId: string; streamId: string } | null {
     const agentId = session.agentId?.trim();
     const sessionId = session.sessionId?.trim();
     if (!agentId || !sessionId) {
@@ -3373,9 +3376,8 @@ This README is generated once per session and provides guidance for analyzing te
         ? session.terminalId.trim()
         : sessionId) ?? sessionId;
     const streamId = this.resolveCachedStreamId(session, terminalKey);
-    const streamName = this.ensureTerminalDisplayName(session);
 
-    return { agentId, sessionId, streamId, streamName };
+    return { agentId, sessionId, streamId };
   }
 
   private resolveCachedStreamId(session: TerminalSession, terminalKey: string): string {
@@ -3402,47 +3404,31 @@ This README is generated once per session and provides guidance for analyzing te
 
   private async publishTerminalEvent(
     session: TerminalSession,
-    event: Pick<LiveStreamEvent, 'type' | 'frame' | 'timestamp' | 'metadata'> & {
-      streamName?: string;
-    }
+    event: Pick<LiveStreamEvent, 'type' | 'frame' | 'timestamp' | 'metadata'>
   ): Promise<void> {
     const context = this.getTerminalStreamContext(session);
     if (!context) {
       return;
     }
 
-    const metadata: Record<string, unknown> = {
+    const metadata: TerminalStreamMetadata = {
       ...(event.metadata ?? {}),
+      isTerminalStream: true,
+      streamSubtype: 'terminal_log',
+      terminalSequence: session.terminalSequence,
+      terminalBacklogPath:
+        context.agentId && context.sessionId
+          ? this.buildTerminalBacklogPath(context.agentId, context.sessionId, context.streamId)
+          : undefined,
     };
-
-    if (session.terminalSequence !== undefined) {
-      metadata.terminalSequence = session.terminalSequence;
-    }
-    if (context.agentId && context.sessionId) {
-      metadata.terminalBacklogPath = this.buildTerminalBacklogPath(
-        context.agentId,
-        context.sessionId,
-        context.streamId
-      );
-    }
 
     const payload: LiveStreamEvent = {
       type: event.type,
       streamId: context.streamId,
-      streamName: event.streamName ?? context.streamName,
       frame: event.frame,
       timestamp: event.timestamp ?? Date.now(),
-      metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+      metadata,
     };
-
-    // Debug logging to detect duplicate publications
-    if (event.type === 'terminal' && event.frame) {
-      // const framePreview =
-      //   event.frame.length > 50 ? event.frame.substring(0, 50) + '...' : event.frame;
-      // console.log(
-      //   `[TerminalService] Publishing terminal for ${context.streamId}: ${JSON.stringify(framePreview)}`
-      // );
-    }
 
     await this.liveStreamControllerService.publishEvent(
       context.agentId,
@@ -3476,7 +3462,8 @@ This README is generated once per session and provides guidance for analyzing te
     if (isFirstChunk) {
       this.activeTerminalStreams.add(context.streamId);
 
-      // Persist the numbered terminal title to state.json so it survives app restarts
+      // Persist terminal stream to state.json so it survives app restarts
+      // Title is derived by frontend based on ordinal
       if (context.agentId && context.sessionId) {
         await this.liveStreamControllerService.persistStreamSnapshot({
           agentId: context.agentId,
@@ -3484,20 +3471,16 @@ This README is generated once per session and provides guidance for analyzing te
           streamId: context.streamId,
           streamType: 'terminal',
           snapshot: {
-            title: context.streamName, // This is the numbered title like "Terminal #1"
             status: 'running',
             updatedAt: Date.now(),
+            metadata: {
+              isTerminalStream: true,
+              streamSubtype: 'terminal_log',
+            },
             media: {
               kind: 'text',
               text: chunk,
-              label: context.streamName,
               format: 'ansi',
-              metadata: {
-                isTerminalStream: true,
-                streamSubtype: 'terminal_log',
-                terminalSessionId: session.terminalId,
-                terminalStreamId: context.streamId,
-              },
             },
           },
         });
@@ -3547,7 +3530,6 @@ This README is generated once per session and provides guidance for analyzing te
     await this.publishTerminalEvent(session, {
       type: 'terminal',
       frame: bufferedChunk,
-      streamName: context.streamName,
       timestamp: Date.now(),
       metadata:
         rawBuffer && rawBuffer.length > 0
@@ -3577,6 +3559,14 @@ This README is generated once per session and provides guidance for analyzing te
 
     const terminalId = session.terminalId;
 
+    // Clear the flush timer FIRST to prevent race condition where timer fires
+    // during the await below and causes duplicate/lost events
+    const timer = this.streamFlushTimers.get(terminalId);
+    if (timer) {
+      clearTimeout(timer);
+      this.streamFlushTimers.delete(terminalId);
+    }
+
     // Flush any remaining buffered chunks before stopping
     const bufferedChunk = this.streamChunkBuffers.get(terminalId);
     if (bufferedChunk && bufferedChunk.length > 0) {
@@ -3584,7 +3574,6 @@ This README is generated once per session and provides guidance for analyzing te
       await this.publishTerminalEvent(session, {
         type: 'terminal',
         frame: bufferedChunk,
-        streamName: context.streamName,
         timestamp: Date.now(),
         metadata:
           rawBuffer && rawBuffer.length > 0
@@ -3596,17 +3585,12 @@ This README is generated once per session and provides guidance for analyzing te
       });
     }
 
-    // Clean up buffers and timers
-    const timer = this.streamFlushTimers.get(terminalId);
-    if (timer) {
-      clearTimeout(timer);
-    }
+    // Clean up buffers (timer already cleared above)
     this.streamChunkBuffers.delete(terminalId);
     this.rawStreamBuffers.delete(terminalId);
-    this.streamFlushTimers.delete(terminalId);
     this.activeTerminalStreams.delete(context.streamId);
 
-    // Persist the final state as "ended" while keeping the numbered title
+    // Persist the final state as "ended"
     if (context.agentId && context.sessionId) {
       void this.liveStreamControllerService.persistStreamSnapshot({
         agentId: context.agentId,
@@ -3614,7 +3598,6 @@ This README is generated once per session and provides guidance for analyzing te
         streamId: context.streamId,
         streamType: 'terminal',
         snapshot: {
-          title: context.streamName,
           status: 'ended',
           updatedAt: Date.now(),
         },
@@ -3624,7 +3607,6 @@ This README is generated once per session and provides guidance for analyzing te
     await this.publishTerminalEvent(session, {
       type: 'terminal',
       frame,
-      streamName: context.streamName,
       timestamp: Date.now(),
     });
   }

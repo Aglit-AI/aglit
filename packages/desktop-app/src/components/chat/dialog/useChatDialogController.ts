@@ -271,9 +271,7 @@ const sessionHasPendingRecordings = (streams?: SessionLiveStreamMap | null): boo
   return Object.values(streams).some(streamNeedsRecordingHydration);
 };
 
-const toAgentSummary = (
-  input: Agent | AgentConfig | null | undefined
-): ChatAgentSummary | null => {
+const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgentSummary | null => {
   if (!input) {
     return null;
   }
@@ -755,10 +753,7 @@ const buildConversationFromEvents = (
             }
           }
         } catch (autoOpenError) {
-          console.error(
-            '❌ [ChatDialogController] Error handling auto-open URL:',
-            autoOpenError
-          );
+          console.error('❌ [ChatDialogController] Error handling auto-open URL:', autoOpenError);
         }
 
         break;
@@ -1045,7 +1040,6 @@ const snapshotMediaToLiveStreamMedia = (
     return {
       kind: 'text',
       text: snapshot.text,
-      label: snapshot.label ?? null,
       format:
         snapshot.format === 'ansi' || snapshot.format === 'markdown' ? snapshot.format : 'plain',
       metadata: snapshot.metadata ?? null,
@@ -1068,7 +1062,6 @@ const snapshotMediaToLiveStreamMedia = (
       return {
         kind: 'text',
         text: snapshot.kind === 'video' ? 'Video stream unavailable.' : 'Image stream unavailable.',
-        label: snapshot.label ?? null,
         format: 'plain',
         metadata: snapshot.metadata ?? null,
       };
@@ -1078,7 +1071,6 @@ const snapshotMediaToLiveStreamMedia = (
       kind: snapshot.kind,
       path: resolvedSrc,
       mimeType: snapshot.mimeType || (snapshot.kind === 'video' ? 'video/mp4' : 'image/png'),
-      label: snapshot.label ?? null,
       metadata: snapshot.metadata ?? null,
     };
   }
@@ -1170,7 +1162,31 @@ const snapshotToLiveStreamEntry = (
   sessionId?: string | null,
   options?: { assumeFinalized?: boolean }
 ): LiveStreamEntry | null => {
-  const media = snapshotMediaToLiveStreamMedia(snapshot.media);
+  let media = snapshotMediaToLiveStreamMedia(snapshot.media);
+  if (!media) {
+    const snapshotRecord = snapshot as unknown as Record<string, unknown>;
+    const fallbackCandidates: Array<string | null | undefined> = [
+      snapshotRecord?.previewFramePath as string | null | undefined,
+      snapshotRecord?.thumbnailPath as string | null | undefined,
+      (snapshotRecord?.recording as { current?: { src?: string | null } } | null | undefined)
+        ?.current?.src,
+    ];
+    const fallbackPath = fallbackCandidates.find(
+      value => typeof value === 'string' && value.trim().length > 0
+    ) as string | undefined;
+    if (fallbackPath) {
+      const mimeType =
+        fallbackPath.toLowerCase().endsWith('.webm') || fallbackPath.toLowerCase().endsWith('.mp4')
+          ? 'video/webm'
+          : inferImageMimeType(fallbackPath);
+      media = {
+        kind: mimeType.startsWith('video/') ? 'video' : 'image',
+        path: resolveSessionAssetSrc([fallbackPath]) ?? fallbackPath,
+        mimeType,
+        metadata: snapshot.media?.metadata ?? null,
+      } as unknown as StreamMedia;
+    }
+  }
   if (!media) {
     return null;
   }
@@ -1250,14 +1266,56 @@ const snapshotToLiveStreamEntry = (
   }
 
   const terminalTitle = resolveTerminalTitle(
-    snapshot.title,
     canonicalTerminalSuffix,
     typeof terminalMetadata?.terminalStreamId === 'string'
       ? (terminalMetadata.terminalStreamId as string)
       : null
   );
-  const title =
-    looksTerminal || streamType === 'terminal' ? terminalTitle : snapshot.title || 'Live Stream';
+
+  // Derive title from stream type and metadata
+  const deriveStreamTitle = (): string => {
+    if (looksTerminal || streamType === 'terminal') {
+      return terminalTitle;
+    }
+    if (streamType === 'browser') {
+      return 'Browser';
+    }
+    if (streamType === 'app') {
+      const appName =
+        mediaMetadata && typeof (mediaMetadata as Record<string, unknown>).appName === 'string'
+          ? ((mediaMetadata as Record<string, unknown>).appName as string)
+          : null;
+      const windowTitle =
+        mediaMetadata && typeof (mediaMetadata as Record<string, unknown>).windowTitle === 'string'
+          ? ((mediaMetadata as Record<string, unknown>).windowTitle as string)
+          : null;
+      if (appName && windowTitle) {
+        return `${appName}: ${windowTitle}`;
+      }
+      return appName ?? windowTitle ?? 'App';
+    }
+    if (streamType === 'desktop') {
+      const displayId =
+        mediaMetadata && typeof (mediaMetadata as Record<string, unknown>).displayId === 'string'
+          ? ((mediaMetadata as Record<string, unknown>).displayId as string)
+          : null;
+      return displayId ? `Desktop (${displayId})` : 'Desktop';
+    }
+    if (streamType === 'file') {
+      const filePath =
+        mediaMetadata && typeof (mediaMetadata as Record<string, unknown>).filePath === 'string'
+          ? ((mediaMetadata as Record<string, unknown>).filePath as string)
+          : null;
+      if (filePath) {
+        const parts = filePath.split('/');
+        return parts[parts.length - 1] || 'File';
+      }
+      return 'File';
+    }
+    return 'Live Stream';
+  };
+
+  const title = deriveStreamTitle();
 
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
   let normalizedStatus: LiveStreamEntry['status'] =
@@ -1290,7 +1348,7 @@ const snapshotToLiveStreamEntry = (
 
   const isComplete = normalizedStatus === 'ended';
   const isIncomplete = !isComplete;
-  const streamLabel = snapshot.title || 'Live Stream';
+  const streamLabel = title; // Use the derived title
 
   let finalMedia: LiveStreamEntry['media'] =
     streamType === 'browser' && normalizedMedia.kind === 'image' && isIncomplete
@@ -2865,6 +2923,21 @@ export function useChatDialogController({
     return trimmed.length > 0 ? trimmed : null;
   }, [sessionContext]);
 
+  // When an initialSession arrives after mount (e.g., remote chat), seed session tracking
+  // so hydration and rebuilds use the correct ID before any user-initiated streams start.
+  useEffect(() => {
+    const targetInitialId = initialSession?.id;
+    if (!targetInitialId) {
+      return;
+    }
+    if (!sessionIdRef.current) {
+      sessionIdRef.current = targetInitialId;
+    }
+    if (!sessionId) {
+      setSessionId(targetInitialId);
+    }
+  }, [initialSession?.id, sessionId]);
+
   // Track locked streams to prevent status regression
   const streamStatusLocksRef = useRef<Set<string>>(new Set());
   const liveStreamHydrationStateRef = useRef<
@@ -2966,7 +3039,15 @@ export function useChatDialogController({
   const markActive = useSessionStreamingStore(state => state.markActive);
   const markComplete = useSessionStreamingStore(state => state.markComplete);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
-  const effectiveSessionId = sessionId ?? currentSession?.id ?? null;
+  // Use same derivation as targetSessionId in SSE subscription to avoid race condition
+  // where events are stored under one key but read under another
+  const effectiveSessionId =
+    sessionIdRef.current ??
+    sessionId ??
+    initialSession?.id ??
+    forkSessionId ??
+    currentSession?.id ??
+    null;
   const liveStreamMapRaw = useSessionLiveStreams(effectiveSessionId);
   const deferredLiveStreamMap = useDeferredValue(liveStreamMapRaw);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -2982,10 +3063,15 @@ export function useChatDialogController({
       }
 
       try {
-        const path = `${REMOTE_ACCESS_ROUTES.user.sessionQueue.replace(
-          ':sessionId',
-          encodeURIComponent(activeSessionId)
-        )}?agentId=${encodeURIComponent(agentId)}`;
+        // Use context-aware path: IPC routes don't have remote-access prefix
+        const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
+        const basePath = `/provider-invocations/sessions/${encodeURIComponent(activeSessionId)}/queue`;
+        const path = isElectron
+          ? `${basePath}?agentId=${encodeURIComponent(agentId)}`
+          : `${REMOTE_ACCESS_ROUTES.user.sessionQueue.replace(
+              ':sessionId',
+              encodeURIComponent(activeSessionId)
+            )}?agentId=${encodeURIComponent(agentId)}`;
         const response = await api.call<{
           queued?: SessionQueuedMessage[];
           pendingCount?: number;
@@ -3131,7 +3217,24 @@ export function useChatDialogController({
     };
   }, [streamPreferencesOverride]);
 
-  const agents = useAgentStore(state => state.agents);
+  // Use a targeted selector to only re-render when the specific agent changes
+  // Subscribing to the entire agents array caused unnecessary re-renders on any agent update
+  const agentFromStore = useAgentStore(
+    useCallback(
+      state => {
+        if (!agentId) return null;
+        return (
+          state.agents.find(entry => entry.id === agentId) ??
+          state.agents.find(entry => {
+            const candidateSlug = (entry as { slug?: string }).slug;
+            return typeof candidateSlug === 'string' && candidateSlug === agentId;
+          }) ??
+          null
+        );
+      },
+      [agentId]
+    )
+  );
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const hydrationInflightRef = useRef<Record<string, boolean>>({});
   const streamHydrationOpenRef = useRef(false);
@@ -3167,6 +3270,7 @@ export function useChatDialogController({
 
       snapshotEntries.forEach(entry => {
         let mergedEntry = entry;
+        const storeEntry = sessionStreams[entry.streamId];
         if (entry.streamType === 'terminal' && entry.streamId) {
           const existing = sessionStreams[entry.streamId];
 
@@ -3197,6 +3301,20 @@ export function useChatDialogController({
               };
             }
           }
+        }
+
+        // If incoming snapshot has no media/path and store has media, preserve last good media
+        if (
+          (!mergedEntry.media ||
+            (mergedEntry.media.kind !== 'text' &&
+              typeof (mergedEntry.media as any).path !== 'string')) &&
+          storeEntry?.media
+        ) {
+          mergedEntry = {
+            ...mergedEntry,
+            media: storeEntry.media,
+            updatedAt: storeEntry.updatedAt ?? mergedEntry.updatedAt,
+          };
         }
 
         entriesToHydrate.push(mergedEntry);
@@ -3570,9 +3688,7 @@ export function useChatDialogController({
         now - hydrationState.lastHydratedAt < 1500
       ) {
         if (ENABLE_SESSION_DEBUG_LOGS) {
-          console.log(
-            `⏳ [ChatDialog] hydrateSessionLiveStreams throttled for ${targetSessionId}`
-          );
+          console.log(`⏳ [ChatDialog] hydrateSessionLiveStreams throttled for ${targetSessionId}`);
         }
         return;
       }
@@ -3643,6 +3759,7 @@ export function useChatDialogController({
         }
 
         const storeState = useSessionStreamingStore.getState();
+        const endedSessions = storeState.endedSessions;
 
         let snapshotEntries = snapshotValues
           .map(snapshot => snapshotToLiveStreamEntry(snapshot, targetSessionId))
@@ -3765,10 +3882,29 @@ export function useChatDialogController({
         let appliedSnapshotState = false;
 
         if (snapshotEntries.length > 0) {
+          const hasRunningEntry = snapshotEntries.some(
+            entry => entry.status !== 'ended' && entry.status !== 'error'
+          );
+
           snapshotEntries.forEach(entry => {
             storeState.updateLiveStream(targetSessionId, entry);
-            markSessionEnded(targetSessionId);
           });
+
+          if (hasRunningEntry) {
+            // Clear any stale "ended" flag so live events aren't dropped for active sessions
+            useSessionStreamingStore.setState(state => ({
+              endedSessions: (() => {
+                if (!state.endedSessions[targetSessionId]) {
+                  return state.endedSessions;
+                }
+                const nextEnded = { ...state.endedSessions };
+                delete nextEnded[targetSessionId];
+                return nextEnded;
+              })(),
+            }));
+          } else {
+            markSessionEnded(targetSessionId);
+          }
           appliedSnapshotState = true;
         }
 
@@ -4154,17 +4290,8 @@ export function useChatDialogController({
     if (agentConfigOverride) {
       return agentConfigOverride;
     }
-    if (!agentId) {
-      return null;
-    }
-    const fromStore =
-      agents.find(entry => entry.id === agentId) ??
-      agents.find(entry => {
-        const candidateSlug = (entry as { slug?: string }).slug;
-        return typeof candidateSlug === 'string' && candidateSlug === agentId;
-      });
-    return fromStore ?? null;
-  }, [agentConfigOverride, agents, agentId]);
+    return agentFromStore;
+  }, [agentConfigOverride, agentFromStore]);
 
   const resolvedAgent = useMemo<ChatAgentSummary | null>(
     () => toAgentSummary(resolvedAgentConfig),
@@ -4201,14 +4328,8 @@ export function useChatDialogController({
   }, [agentModelOverride, defaultModel]);
 
   const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
-    const normalized = normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
-    console.log('[ChatDialog] Normalized example phrases:', {
-      agentId: resolvedAgent?.id,
-      count: normalized.length,
-      phrases: normalized,
-    });
-    return normalized;
-  }, [resolvedAgent?.examplePhrases, resolvedAgent?.id]);
+    return normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
+  }, [resolvedAgent?.examplePhrases]);
 
   const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
     if (!examplePhraseTagFilter) {
@@ -4779,10 +4900,7 @@ export function useChatDialogController({
           ]);
         }
         if (!event.data || typeof event.data !== 'object') {
-          console.warn(
-            '⚠️ [ChatDialogController] paused_action_created with invalid data:',
-            event
-          );
+          console.warn('⚠️ [ChatDialogController] paused_action_created with invalid data:', event);
           return;
         }
         const rawPausedAction = event.data as SessionPausedAction;
@@ -5317,10 +5435,15 @@ export function useChatDialogController({
 
     setQueueSubmitting(true);
     try {
-      const path = REMOTE_ACCESS_ROUTES.user.sessionQueue.replace(
-        ':sessionId',
-        encodeURIComponent(activeSessionId)
-      );
+      // Use context-aware path: IPC routes don't have remote-access prefix
+      const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
+      const basePath = `/provider-invocations/sessions/${encodeURIComponent(activeSessionId)}/queue`;
+      const path = isElectron
+        ? basePath
+        : REMOTE_ACCESS_ROUTES.user.sessionQueue.replace(
+            ':sessionId',
+            encodeURIComponent(activeSessionId)
+          );
       await api.call({
         method: 'POST',
         path,
@@ -5400,14 +5523,101 @@ export function useChatDialogController({
       return 0;
     };
 
+    const getEntryMetadata = (entry: LiveStreamEntry): Record<string, unknown> | null => {
+      if (entry.media && typeof entry.media === 'object' && 'metadata' in entry.media) {
+        const metadata = (entry.media as { metadata?: Record<string, unknown> | null }).metadata;
+        return metadata && typeof metadata === 'object'
+          ? (metadata as Record<string, unknown>)
+          : null;
+      }
+      return null;
+    };
+
+    const coerceDesktopOrdinal = (value: unknown): number | null => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        const normalized = Math.trunc(value);
+        return normalized > 0 ? normalized : null;
+      }
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) {
+          return null;
+        }
+        const parsed = Number.parseInt(trimmed, 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          return parsed;
+        }
+      }
+      return null;
+    };
+
+    const deriveDesktopKey = (metadata: Record<string, unknown> | null): string | null => {
+      if (!metadata) {
+        return null;
+      }
+      const explicit =
+        typeof metadata.desktopStreamLabel === 'string' && metadata.desktopStreamLabel.trim()
+          ? metadata.desktopStreamLabel.trim().toLowerCase()
+          : null;
+      if (explicit) {
+        return `desktop:${explicit}`;
+      }
+      const displayIds =
+        Array.isArray(metadata.desktopStreamDisplayIds) &&
+        metadata.desktopStreamDisplayIds.length > 0
+          ? metadata.desktopStreamDisplayIds
+          : Array.isArray(metadata.displayIds) && metadata.displayIds.length > 0
+            ? metadata.displayIds
+            : null;
+      const ordinals = (displayIds ?? [])
+        .map(coerceDesktopOrdinal)
+        .filter((value): value is number => value !== null);
+      const primaryOrdinal =
+        ordinals[0] ??
+        coerceDesktopOrdinal(metadata.displayId) ??
+        coerceDesktopOrdinal(metadata.display) ??
+        coerceDesktopOrdinal(metadata.screenId);
+      if (primaryOrdinal !== null) {
+        return `desktop:display:${primaryOrdinal}`;
+      }
+      return null;
+    };
+
+    const deriveAppKey = (metadata: Record<string, unknown> | null): string | null => {
+      if (!metadata) {
+        return null;
+      }
+      const appName =
+        typeof metadata.appName === 'string' && metadata.appName.trim().length > 0
+          ? metadata.appName.trim()
+          : null;
+      const windowTitle =
+        typeof metadata.windowTitle === 'string' && metadata.windowTitle.trim().length > 0
+          ? metadata.windowTitle.trim()
+          : null;
+      const bundleId =
+        typeof metadata.bundleId === 'string' && metadata.bundleId.trim().length > 0
+          ? metadata.bundleId.trim()
+          : typeof metadata.appBundleId === 'string' && metadata.appBundleId.trim().length > 0
+            ? metadata.appBundleId.trim()
+            : null;
+      if (appName || windowTitle || bundleId) {
+        const labelParts = [appName, windowTitle].filter(Boolean) as string[];
+        const label =
+          labelParts.length === 2 && labelParts[0].toLowerCase() !== labelParts[1].toLowerCase()
+            ? `${labelParts[0]}: ${labelParts[1]}`
+            : (labelParts[0] ?? bundleId);
+        if (label) {
+          return `app:${label.toLowerCase()}`;
+        }
+      }
+      return null;
+    };
+
     const deriveStreamKey = (entry: LiveStreamEntry): string => {
+      const metadata = getEntryMetadata(entry);
       // For terminal streams, use terminalSessionId from metadata as the canonical key
       if (entry.streamType === 'terminal') {
-        const metadata =
-          entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
-            ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-            : null;
-
         if (metadata && typeof metadata === 'object') {
           const terminalId =
             typeof metadata.terminalSessionId === 'string' && metadata.terminalSessionId.trim()
@@ -5416,6 +5626,21 @@ export function useChatDialogController({
           if (terminalId) {
             return `terminal:${terminalId}`;
           }
+        }
+      }
+
+      if (entry.streamType === 'desktop') {
+        const desktopKey = deriveDesktopKey(metadata);
+        if (desktopKey) {
+          return desktopKey;
+        }
+      }
+
+      if (entry.streamType === 'app') {
+        const appKey =
+          deriveAppKey(metadata) ?? (entry.title ? `app:${entry.title.toLowerCase()}` : null);
+        if (appKey) {
+          return appKey;
         }
       }
 
@@ -5717,7 +5942,10 @@ export function useChatDialogController({
       return;
     }
 
-    if (sessionEventsManager.isTracking(targetSessionId)) {
+    // Use isSubscribed instead of isTracking to allow re-subscription after session_stop.
+    // isTracking returns true if we have stored events (kept for replay), but the SSE
+    // connection may have been closed. isSubscribed checks for an active connection.
+    if (sessionEventsManager.isSubscribed(targetSessionId)) {
       return;
     }
 
@@ -5752,6 +5980,9 @@ export function useChatDialogController({
     agentId,
     resolvedAgent?.id,
     storeSessionKey,
+    // Re-run when session becomes active again (e.g., queued message starts processing)
+    // This ensures we re-subscribe to SSE after session_stop closed the previous connection
+    storeSessionActiveStatus,
   ]);
 
   // Subscribe to session events from sessionEventsManager

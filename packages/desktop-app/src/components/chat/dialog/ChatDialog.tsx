@@ -26,6 +26,7 @@ import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { usePageStore } from '../../../stores/pageStore';
+import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
@@ -33,12 +34,12 @@ import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { CopyableCodeSnippet } from '../../CopyableCodeSnippet';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { ChatExportDialog } from '../ChatExportDialog';
 import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
-import { ChatExportDialog } from '../ChatExportDialog';
-import { type ChatTimelineItem, ChatTimeline } from '../ChatTimeline';
-import { LiveStreamDock } from '../live-stream/LiveStreamDock';
+import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
 import { ChatLiveStreamWindow } from '../live-stream/ChatLiveStreamWindow';
+import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { ChatDialogHeader } from './ChatDialogHeader';
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
@@ -1114,10 +1115,7 @@ const isStreamCardReady = (card: SessionScreenCard): boolean => {
   if (!media) {
     const ready = Boolean(card.thumbnailPath || card.recordingPath);
     if (!ready) {
-      chatDialogStreamLog(
-        '[ChatDialog] stream card missing media, thumbnail, and recording',
-        card
-      );
+      chatDialogStreamLog('[ChatDialog] stream card missing media, thumbnail, and recording', card);
     }
     return ready;
   }
@@ -1188,12 +1186,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     containerClassName = '',
     onSessionIdChange,
     hideHeader = false,
+    initialSession = null,
   } = props;
 
   const {
     message,
     setMessage,
     loading,
+    sessionId,
     agent,
     currentSession,
     examplePhrases,
@@ -1226,9 +1226,54 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [docsDialogOpen, setDocsDialogOpen] = useState(false);
   const [docsTab, setDocsTab] = useState<'overview' | 'api'>('overview');
+  const [closeResourcesLoading, setCloseResourcesLoading] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameSubmitting, setRenameSubmitting] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [viewConfigDialogOpen, setViewConfigDialogOpen] = useState(false);
+  const [viewConfigTab, setViewConfigTab] = useState<'session' | 'tools' | 'profiles'>('session');
   const [approvalDialogDismissed, setApprovalDialogDismissed] = useState(false);
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
+  const sessionTitle = useMemo(
+    () => currentSession?.title ?? initialSession?.title ?? 'Session',
+    [currentSession?.title, initialSession?.title]
+  );
+
+  const sessionProfiles = useMemo(() => {
+    const profiles = currentSession?.metadata?.profiles;
+    const browserProfileId =
+      profiles?.browserProfileId ??
+      (currentSession as any)?.profiles?.browserProfileId ??
+      undefined;
+    const terminalProfileId =
+      profiles?.terminalProfileId ??
+      (currentSession as any)?.profiles?.terminalProfileId ??
+      undefined;
+    return {
+      browserProfileId,
+      terminalProfileId,
+    };
+  }, [currentSession]);
+
+  const toolSummary = useMemo(() => {
+    const executions = currentSession?.toolExecutions ?? [];
+    const counts = new Map<string, number>();
+    executions.forEach(exec => {
+      const name = exec?.toolName ?? 'Unknown Tool';
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    });
+    return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
+  }, [currentSession?.toolExecutions]);
+
+  useEffect(() => {
+    if (renameDialogOpen) {
+      setRenameValue(sessionTitle);
+    }
+  }, [renameDialogOpen, sessionTitle]);
   const docsServerPort = useMemo(() => {
     if (typeof window !== 'undefined') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;
@@ -1275,7 +1320,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         '        "context": "You are the hidden incident orchestration guide.",',
         '        "attachments": [',
         '          {"path": "/Users/me/incidents.md", "label": "PagerDuty digest"}',
-        '        ]',
+        '        ],',
+        '        "x_aglit_ai_tool_reason": "Docs demo: seed chat via CLI"',
         '      }',
         '    },',
         '    "context": {',
@@ -1303,7 +1349,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         '        "agent_id": "root-agent",',
         '        "session_id": "session-from-create-chat",',
         '        "follow_up_text": "Summarize any open incidents.",',
-        '        "history_limit": 20',
+        '        "history_limit": 20,',
+        '        "x_aglit_ai_tool_reason": "Docs demo: send follow-up via CLI"',
         '      }',
         '    },',
         '    "context": {',
@@ -1324,8 +1371,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
   const isPublicLayout = layout === 'public';
-  const activeSessionId = currentSession?.id ?? agentId;
-  const sessionId = currentSession?.id ?? null;
+  const isRemotePublic =
+    isPublicLayout ||
+    (typeof window !== 'undefined' && Boolean((window as any).__PUBLIC_CHAT_MODE__ === true));
+  const activeSessionId = sessionId ?? agentId;
   const layoutAgentId = currentSession?.agentId ?? agentId;
 
   useEffect(() => {
@@ -1620,6 +1669,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return raw;
   }, [currentSession?.metadata?.model]);
 
+  const sessionConfigSummary = useMemo(() => {
+    const providerValue = providerLabel ?? provider ?? 'unknown';
+    const modelValue = modelLabel ?? currentSession?.metadata?.model ?? 'Not recorded';
+    const agentVersionValue =
+      currentSession?.metadata?.agentVersion ?? agent?.version ?? 'Not recorded';
+    const agentNameValue = agent?.name ?? currentSession?.agentName ?? agentId;
+    return {
+      provider: providerValue,
+      model: modelValue,
+      agentVersion: agentVersionValue,
+      agentName: agentNameValue,
+    };
+  }, [
+    agent?.name,
+    agent?.version,
+    agentId,
+    currentSession?.agentName,
+    currentSession?.metadata?.agentVersion,
+    currentSession?.metadata?.model,
+    modelLabel,
+    provider,
+    providerLabel,
+  ]);
+
   const toolNames = useMemo(
     () => collectToolNames(currentSession?.toolExecutions),
     [currentSession?.toolExecutions]
@@ -1762,6 +1835,180 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setPublishLoading(false);
     }
   }, [agentId, currentSession?.agentId, showError]);
+
+  const handleCloseResources = useCallback(async () => {
+    const targetSessionId = currentSession?.id ?? sessionId ?? null;
+    if (!targetSessionId) {
+      showError('Session has not started yet.');
+      return;
+    }
+
+    try {
+      setCloseResourcesLoading(true);
+      await abortStreaming();
+
+      const agentIdentifier = currentSession?.agentId ?? agent?.id ?? agentId;
+      const cancelStreamPromises =
+        liveStreams?.map(stream => {
+          if (!stream?.streamId) {
+            return null;
+          }
+          const encodedStreamId = encodeURIComponent(stream.streamId);
+          const agentQuery = agentIdentifier
+            ? `?agentId=${encodeURIComponent(agentIdentifier)}`
+            : '';
+          return api
+            .call({
+              method: 'POST',
+              path: `/provider-invocations/streams/${encodedStreamId}/cancel${agentQuery}`,
+            })
+            .catch(error => {
+              console.warn(`⚠️ Failed to cancel stream ${stream.streamId}:`, error);
+            });
+        }) ?? [];
+      await Promise.all(cancelStreamPromises.filter(Boolean));
+
+      // Proactively close browser and terminal resources for this session only
+      const closeReason =
+        'User requested to close session resources from chat header (session-scoped cleanup)';
+      const closeTasks: Promise<unknown>[] = [];
+
+      closeTasks.push(
+        api
+          .call({
+            method: 'POST',
+            path: '/agents/root-agent/tools/execute',
+            body: {
+              params: {
+                name: 'p1_browser_close_browser',
+                arguments: {
+                  closeAll: true,
+                  sessionId: targetSessionId,
+                  x_aglit_ai_tool_reason: closeReason,
+                },
+              },
+            },
+          })
+          .catch(error => {
+            console.warn('⚠️ Failed to close browser resources:', error);
+          })
+      );
+
+      closeTasks.push(
+        api
+          .call({
+            method: 'POST',
+            path: '/agents/root-agent/tools/execute',
+            body: {
+              params: {
+                name: 'p1_terminal_close_terminal',
+                arguments: {
+                  close_all_for_session: true,
+                  session_id: targetSessionId,
+                  x_aglit_ai_tool_reason: closeReason,
+                },
+              },
+            },
+          })
+          .catch(error => {
+            console.warn('⚠️ Failed to close terminal resources:', error);
+          })
+      );
+
+      await Promise.all(closeTasks);
+    } catch (error) {
+      console.error('❌ Failed to close session resources:', error);
+      showError('Failed to close session resources.');
+    } finally {
+      setCloseResourcesLoading(false);
+    }
+  }, [
+    abortStreaming,
+    currentSession?.agentId,
+    currentSession?.id,
+    liveStreams,
+    agent?.id,
+    agentId,
+    sessionId,
+    showError,
+  ]);
+
+  const handleRenameChat = useCallback(async () => {
+    const targetSessionId = currentSession?.id ?? sessionId ?? null;
+    const trimmedTitle = renameValue.trim();
+
+    if (!targetSessionId) {
+      showError('Session has not started yet.');
+      return;
+    }
+
+    if (!trimmedTitle) {
+      showError('Please enter a chat name.');
+      return;
+    }
+
+    try {
+      setRenameSubmitting(true);
+      const encodedSessionId = encodeURIComponent(targetSessionId);
+      const encodedAgentId = encodeURIComponent(agentId);
+      await api.call<{ success: boolean; title?: string }>({
+        method: 'PATCH',
+        path: `/sessions/${encodedSessionId}/title?agentId=${encodedAgentId}`,
+        body: { title: trimmedTitle },
+      });
+      await reconnectSession();
+      await refreshSessionHistory(undefined, agentId).catch(() => {});
+      setRenameDialogOpen(false);
+    } catch (error) {
+      console.error('❌ Failed to rename chat:', error);
+      showError('Failed to rename chat.');
+    } finally {
+      setRenameSubmitting(false);
+    }
+  }, [
+    agentId,
+    currentSession?.id,
+    refreshSessionHistory,
+    reconnectSession,
+    renameValue,
+    sessionId,
+    showError,
+  ]);
+
+  const handleDeleteChat = useCallback(async () => {
+    const targetSessionId = currentSession?.id ?? sessionId ?? null;
+    if (!targetSessionId) {
+      showError('Session has not started yet.');
+      return;
+    }
+
+    try {
+      setDeleteSubmitting(true);
+      await abortStreaming();
+      const encodedSessionId = encodeURIComponent(targetSessionId);
+      const encodedAgentId = encodeURIComponent(agentId);
+      await api.call<{ success: boolean }>({
+        method: 'DELETE',
+        path: `/sessions/${encodedSessionId}?agentId=${encodedAgentId}`,
+      });
+      await refreshSessionHistory(undefined, agentId).catch(() => {});
+      setDeleteDialogOpen(false);
+      resetAndClose();
+    } catch (error) {
+      console.error('❌ Failed to delete chat:', error);
+      showError('Failed to delete chat.');
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  }, [
+    abortStreaming,
+    agentId,
+    currentSession?.id,
+    refreshSessionHistory,
+    resetAndClose,
+    sessionId,
+    showError,
+  ]);
 
   const exportPayload = useMemo(() => {
     if (!currentSession) {
@@ -2492,6 +2739,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .filter(Boolean)
     .join(' ')
     .trim();
+  const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
+  const canUseSessionActions = Boolean(effectiveSessionId);
+  const disableHeaderActions = closeResourcesLoading || renameSubmitting || deleteSubmitting;
+
   const mainPanel = (
     <div className={mainPanelClasses}>
       {!hideHeader ? (
@@ -2515,6 +2766,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           metadataTooltip={metadataTooltip}
           variant={headerVariant}
           onBack={isPublicLayout ? (onBack ?? undefined) : undefined}
+          onCloseResources={
+            canUseSessionActions && !disableHeaderActions ? handleCloseResources : undefined
+          }
+          onRenameChat={
+            canUseSessionActions && !disableHeaderActions
+              ? () => setRenameDialogOpen(true)
+              : undefined
+          }
+          onDeleteChat={
+            canUseSessionActions && !disableHeaderActions
+              ? () => setDeleteDialogOpen(true)
+              : undefined
+          }
+          onViewConfig={
+            canUseSessionActions && !disableHeaderActions && !isRemotePublic
+              ? () => setViewConfigDialogOpen(true)
+              : undefined
+          }
+          chatTitle={sessionTitle}
+          isRemotePublic={isRemotePublic}
         />
       ) : null}
 
@@ -2800,7 +3071,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     Use `p1_system_send_follow_up_chat` to continue an existing session (pass the
                     `session_id` from the first response).
                   </li>
-                  <li>Attachments should be ≤100KB per file; larger files should be summarized.</li>
+                  <li>
+                    Image attachments are auto-compressed to ≤50KB; larger images are automatically
+                    resized.
+                  </li>
                   <li>
                     Both endpoints live under `POST /agents/root-agent/tools/execute` on localhost.
                   </li>
@@ -2859,6 +3133,203 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onCopy={handleCopyExport}
       sessionId={sessionId}
     />
+  );
+
+  const renameDialog = (
+    <Dialog
+      isOpen={renameDialogOpen}
+      onClose={() => {
+        if (renameSubmitting) {
+          return;
+        }
+        setRenameDialogOpen(false);
+      }}
+      title="Rename Chat"
+      maxWidth="sm"
+    >
+      <div className="space-y-4">
+        <div className="space-y-2">
+          <label htmlFor="chat-rename-input" className="block text-sm font-semibold text-slate-100">
+            Chat name
+          </label>
+          <input
+            id="chat-rename-input"
+            type="text"
+            value={renameValue}
+            disabled={renameSubmitting}
+            onChange={event => setRenameValue(event.target.value)}
+            className="w-full rounded-lg border border-slate-700/70 bg-slate-900/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
+            placeholder="Name this chat"
+          />
+          <p className="text-xs text-slate-400">
+            This updates the session title shown in chat history.
+          </p>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setRenameDialogOpen(false)}
+            disabled={renameSubmitting}
+            className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRenameChat()}
+            disabled={renameSubmitting || renameValue.trim().length === 0}
+            className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
+          >
+            {renameSubmitting ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+
+  const deleteDialog = (
+    <Dialog
+      isOpen={deleteDialogOpen}
+      onClose={() => {
+        if (deleteSubmitting) {
+          return;
+        }
+        setDeleteDialogOpen(false);
+      }}
+      title="Delete Chat"
+      maxWidth="sm"
+    >
+      <div className="space-y-4 text-sm text-slate-200">
+        <p>
+          Delete <span className="font-semibold text-white">“{sessionTitle}”</span>? This removes
+          the transcript, attachments, recordings, and live-stream assets associated with this
+          session.
+        </p>
+        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+          This action cannot be undone.
+        </div>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setDeleteDialogOpen(false)}
+            disabled={deleteSubmitting}
+            className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleDeleteChat()}
+            disabled={deleteSubmitting}
+            className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
+          >
+            {deleteSubmitting ? 'Deleting…' : 'Delete'}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+
+  const viewConfigDialog = (
+    <Dialog
+      isOpen={viewConfigDialogOpen}
+      onClose={() => setViewConfigDialogOpen(false)}
+      title="Session Configuration"
+      maxWidth="lg"
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'session', label: 'Session' },
+            { id: 'tools', label: 'Tools' },
+            { id: 'profiles', label: 'Profiles' },
+          ].map(tab => {
+            const isActive = viewConfigTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setViewConfigTab(tab.id as 'session' | 'tools' | 'profiles')}
+                className={`rounded-lg border px-3 py-1.5 text-sm font-semibold transition ${
+                  isActive
+                    ? 'border-sky-400 bg-sky-500/10 text-sky-100'
+                    : 'border-slate-700/70 text-slate-200 hover:border-sky-400/50 hover:text-sky-50'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {viewConfigTab === 'session' ? (
+          <div className="space-y-2 text-sm text-slate-200">
+            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+              <span className="text-slate-400">Agent</span>
+              <span className="font-semibold text-slate-100">
+                {sessionConfigSummary.agentName ?? 'Agent'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+              <span className="text-slate-400">Provider</span>
+              <span className="font-semibold text-slate-100">
+                {sessionConfigSummary.provider ?? 'Unknown'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+              <span className="text-slate-400">Model</span>
+              <span className="font-semibold text-slate-100">
+                {sessionConfigSummary.model ?? 'Not recorded'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+              <span className="text-slate-400">Agent Version</span>
+              <span className="font-semibold text-slate-100">
+                {sessionConfigSummary.agentVersion ?? 'Not recorded'}
+              </span>
+            </div>
+          </div>
+        ) : null}
+
+        {viewConfigTab === 'tools' ? (
+          <div className="space-y-2 text-sm text-slate-200">
+            {toolSummary.length === 0 ? (
+              <p className="text-slate-400">No tools have run in this session yet.</p>
+            ) : (
+              <div className="rounded-lg border border-slate-800/70 bg-slate-900/70">
+                <ul className="divide-y divide-slate-800/70">
+                  {toolSummary.map(item => (
+                    <li key={item.name} className="flex items-center justify-between px-3 py-2">
+                      <span className="font-semibold text-slate-100">{item.name}</span>
+                      <span className="text-xs text-slate-400">
+                        {item.count} run{item.count === 1 ? '' : 's'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {viewConfigTab === 'profiles' ? (
+          <div className="space-y-2 text-sm text-slate-200">
+            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+              <span className="text-slate-400">Browser Profile</span>
+              <span className="font-semibold text-slate-100">
+                {sessionProfiles.browserProfileId ?? 'Not captured'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+              <span className="text-slate-400">Terminal Profile</span>
+              <span className="font-semibold text-slate-100">
+                {sessionProfiles.terminalProfileId ?? 'Not captured'}
+              </span>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </Dialog>
   );
 
   const shouldShowApprovalDialog = Boolean(pendingToolApproval && !approvalDialogDismissed);
@@ -3004,6 +3475,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {publishDialog}
         {docsDialog}
         {exportDialog}
+        {viewConfigDialog}
+        {renameDialog}
+        {deleteDialog}
         {approvalDialog}
         {activeStreamCard && !isToolDialogOpen ? (
           <ChatLiveStreamWindow
@@ -3078,6 +3552,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {publishDialog}
       {docsDialog}
       {exportDialog}
+      {viewConfigDialog}
+      {renameDialog}
+      {deleteDialog}
       {approvalDialog}
       {activeStreamCard && !isToolDialogOpen ? (
         <ChatLiveStreamWindow

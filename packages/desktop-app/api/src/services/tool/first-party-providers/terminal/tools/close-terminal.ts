@@ -49,6 +49,16 @@ export class CloseTerminalTool {
           description:
             'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
+        close_all_for_session: {
+          type: 'boolean',
+          description: 'If true, close all terminals associated with the provided session_id.',
+          default: false,
+        },
+        session_id: {
+          type: 'string',
+          description:
+            'Session ID whose terminals should be closed when close_all_for_session is true.',
+        },
       },
       required: [],
     };
@@ -82,6 +92,37 @@ export class CloseTerminalTool {
       this.validateArgs(args);
 
       const reason = extractReasonFromArgs(args);
+
+      if (args?.close_all_for_session === true) {
+        const targetSessionId =
+          (typeof args.session_id === 'string' && args.session_id.trim()) || conversationSessionId;
+        if (targetSessionId) {
+          await terminalService.closeSession(targetSessionId);
+          const sessionResult: CallToolResult = {
+            content: [
+              {
+                type: 'text',
+                text: `Closed all terminals for session ${targetSessionId}.`,
+              },
+            ],
+            isError: false,
+            _meta: {
+              action: 'close_terminal',
+              toolName: 'close_terminal',
+              sessionId: targetSessionId,
+            },
+          };
+          applyTerminalReasonMetadata(sessionResult, reason, 'close_terminal');
+          await annotateTerminalToolResult({
+            agentId: context?.agentId ?? args?.agentId,
+            sessionId: targetSessionId,
+            terminalId: undefined,
+            toolResult: sessionResult,
+            loggerPrefix: 'CloseTerminalTool',
+          });
+          return sessionResult;
+        }
+      }
 
       if (typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0) {
         requestedTerminalId = args.terminal_id.trim();

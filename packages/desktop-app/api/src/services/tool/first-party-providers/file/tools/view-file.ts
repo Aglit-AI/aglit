@@ -1,5 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
+import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import * as fs from 'fs';
+import * as path from 'path';
 
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -8,8 +10,10 @@ import {
   createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
   inferTextFormatFromPath,
+  inferMimeTypeFromPath,
   isBinaryFilePath,
   normalizeInputPath,
+  persistFilePreviewAsset,
   resolveAbsoluteFilePath,
   formatFileSize,
 } from '../file-tool-service';
@@ -156,13 +160,67 @@ Usage:
       }
 
       // Check if binary file
+      const mimeType = inferMimeTypeFromPath(absolutePath);
+      const isImage = mimeType.startsWith('image/');
       if (isBinaryFilePath(absolutePath)) {
         const fileSize = formatFileSize(stats.size);
+        let assetEvent:
+          | ReturnType<typeof createTextAssetEventMetadata>
+          | { title: string; status: 'ended'; message: string; media: LiveStreamMedia } =
+          createTextAssetEventMetadata({
+            filePath: absolutePath,
+            message: `Binary file (${fileSize})`,
+            content: `[Binary file: ${absolutePath}]`,
+            format: 'plain',
+            metadata: {
+              operation: 'file_view',
+              fileSize: stats.size,
+              isBinary: true,
+            },
+          });
+
+        // If we have session context and this is an image, attach an image preview to the stream
+        if (isImage && context?.agentId && sessionId) {
+          try {
+            const { sessionAssetUri, sharedPath } = await persistFilePreviewAsset({
+              sourcePath: absolutePath,
+              agentId: context.agentId,
+              sessionId,
+              subdirectory: 'file-previews',
+            });
+
+            const fileName = path.basename(absolutePath);
+            assetEvent = {
+              title: fileName || absolutePath,
+              status: 'ended',
+              message: `Image file (${fileSize})`,
+              media: {
+                kind: 'image',
+                path: sessionAssetUri,
+                mimeType,
+                metadata: {
+                  filePath: absolutePath,
+                  sharedPath,
+                  fileSize: stats.size,
+                  statusMessage: `Image file (${fileSize})`,
+                },
+              },
+            };
+          } catch (error) {
+            console.warn(
+              `⚠️ [ViewFileTool:${executionId}] Failed to attach image preview for ${absolutePath}:`,
+              error
+            );
+          }
+        }
+
         return {
           content: [
             {
               type: 'text',
-              text: `Binary file: ${absolutePath} (${fileSize})`,
+              text: isImage
+                ? `Image file: ${absolutePath} (${fileSize}). Preview attached to the file stream.`
+                : `Binary file: ${absolutePath} (${fileSize})`,
             },
           ],
           isError: false,
@@ -173,18 +231,7 @@ Usage:
             action: 'file_view',
             isBinary: true,
             fileSize: stats.size,
-            streamLabel: absolutePath,
-            assetEvent: createTextAssetEventMetadata({
-              filePath: absolutePath,
-              message: `Binary file (${fileSize})`,
-              content: `[Binary file: ${absolutePath}]`,
-              format: 'plain',
-              metadata: {
-                operation: 'file_view',
-                fileSize: stats.size,
-                isBinary: true,
-              },
-            }),
+            assetEvent,
           },
         };
       }
@@ -240,7 +287,6 @@ Usage:
           action: 'file_view',
           isTruncated,
           contentLength,
-          streamLabel: absolutePath,
           ...((args.line_range_start !== undefined || args.line_range_end !== undefined) && {
             lineRangeStart: args.line_range_start,
             lineRangeEnd: args.line_range_end,

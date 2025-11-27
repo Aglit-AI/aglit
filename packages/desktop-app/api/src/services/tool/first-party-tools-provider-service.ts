@@ -21,7 +21,6 @@ export interface FirstPartyToolProvider {
   executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult>;
 }
@@ -249,7 +248,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
             tool.validateArgs(finalArgs);
           }
 
-          const result = await provider.executeTool(toolId, finalArgs, undefined, context);
+          const result = await provider.executeTool(toolId, finalArgs, context);
 
           // Tool output truncation disabled to support reading large files and images
           return result;

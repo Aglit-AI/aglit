@@ -146,6 +146,7 @@ export function buildSystemPromptWithAssets(
     '- DevTools panes and secondary windows may stream separately—inspect them for console logs or UI state before proceeding.',
     '- Human interactions are replayed via tools marked with source "user"; treat them as complete and continue from that state.',
     '- Annotation streams capture highlighted evidence; reference them when summarizing findings or citing assets.',
+    '- You should populate x_aglit_ai_tool_reason for each tool call to help populate the footer.',
   ].join('\n');
 
   const parts: string[] = [];

@@ -10,16 +10,16 @@ import * as path from 'path';
 import { AgentMemorySummary, CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
-import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentMemoryService } from '../../../agent/agent-memory-service';
+import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
-import { SessionManager } from '../../../core/session-manager';
-import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import {
   ChatOrchestratorService,
   emitEventToSession,
 } from '../../../chat/chat-orchestrator-service';
+import { SessionManager } from '../../../core/session-manager';
+import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -190,7 +190,6 @@ export class SystemToolsProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    _userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {

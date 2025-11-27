@@ -353,7 +353,11 @@ export async function renderChatPage({
   const serializedBasePath = JSON.stringify(basePath).replace(/</g, '\\u003c');
   const serializedApiBasePath = JSON.stringify(apiBasePath).replace(/</g, '\\u003c');
 
-  const injectedScript = `
+  // Bootstrap script MUST be injected into <head> BEFORE the React bundle loads
+  // to set __PUBLIC_CHAT_MODE__ before agentStore.ts module initialization runs.
+  // Previously injected at </body> which caused a race condition where the React
+  // bundle would load and initialize stores before the flag was set.
+  const injectedHeadScript = `
     <script>
       window.__PUBLIC_CHAT_MODE__ = true;
       window.__AGENT_ID__ = ${serializedAgentId};
@@ -381,7 +385,7 @@ export async function renderChatPage({
       window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
       window.__ALLOW_LOCAL_REMOTE_CHAT__ = ${allowLocalRemoteChat ? 'true' : 'false'};
     </script>
-  </body>`;
+  </head>`;
 
   const rewriteAssetPaths = (markup: string): string => {
     const absoluteAssets = '/assets';
@@ -400,7 +404,7 @@ export async function renderChatPage({
     return output;
   };
 
-  html = rewriteAssetPaths(html).replace('</body>', injectedScript);
+  html = rewriteAssetPaths(html).replace('</head>', injectedHeadScript);
   if (resolvedAgent?.name) {
     html = html.replace(/<title>.*?<\/title>/, `<title>${resolvedAgent.name}</title>`);
     if (html.includes('<meta name="description"')) {

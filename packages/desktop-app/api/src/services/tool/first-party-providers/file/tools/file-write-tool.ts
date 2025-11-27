@@ -152,7 +152,6 @@ Usage:
           terminalId,
           filePath: absolutePath,
           action: 'file_write',
-          streamLabel: absolutePath,
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
             message: statusLine,

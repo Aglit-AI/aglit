@@ -3,22 +3,22 @@ import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
-    AgentExamplePhrase,
-    SessionConversation,
-    Provider as SessionProvider,
+  AgentExamplePhrase,
+  SessionConversation,
+  Provider as SessionProvider,
 } from '@aglit-ai/types';
 import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
 import {
-    BookOpen,
-    Container as ContainerIcon,
-    Copy,
-    History,
-    Info,
-    RotateCcw,
-    Settings,
-    Shield,
-    Sparkles,
-    Trash2,
+  BookOpen,
+  Container as ContainerIcon,
+  Copy,
+  History,
+  Info,
+  RotateCcw,
+  Settings,
+  Shield,
+  Sparkles,
+  Trash2,
 } from 'lucide-react';
 
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
@@ -27,14 +27,14 @@ import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
-    ActionConfig,
-    BaseListItem,
-    DetailView,
-    FilterPill,
-    type FooterAction,
-    SearchList,
-    SearchListLayout,
-    TabConfig,
+  ActionConfig,
+  BaseListItem,
+  DetailView,
+  FilterPill,
+  type FooterAction,
+  SearchList,
+  SearchListLayout,
+  TabConfig,
 } from '../../components/layouts';
 import { type TerminalSessionDescriptor } from '../../components/terminal/InteractiveTerminal';
 import api from '../../hooks/api';
@@ -373,7 +373,8 @@ export function ContainersPage() {
         '          "allowedWriteDirectories": ["${session}"],',
         '          "workingDirectory": "${workspace}",',
         '          "environmentVariables": { "NODE_ENV": "development" }',
-        '        }',
+        '        },',
+        '        "x_aglit_ai_tool_reason": "Docs demo: create container profile"',
         '      }',
         '    },',
         '    "context": {',
@@ -402,7 +403,8 @@ export function ContainersPage() {
         '          "allowedCommands": ["git", "pnpm", "npm", "ls", "cat", "curl"],',
         '          "timeoutSeconds": 180,',
         '          "workingDirectory": "${workspace}"',
-        '        }',
+        '        },',
+        '        "x_aglit_ai_tool_reason": "Docs demo: update container profile"',
         '      }',
         '    },',
         '    "context": {',
@@ -424,7 +426,10 @@ export function ContainersPage() {
         '    "id": "inspect-container-profile",',
         '    "params": {',
         '      "name": "p1_container_builder_get_container_profile",',
-        '      "arguments": { "profileId": "container-profile-id" }',
+        '      "arguments": {',
+        '        "profileId": "container-profile-id",',
+        '        "x_aglit_ai_tool_reason": "Docs demo: inspect container profile"',
+        '      }',
         '    },',
         '    "context": {',
         '      "agentId": "root-agent",',

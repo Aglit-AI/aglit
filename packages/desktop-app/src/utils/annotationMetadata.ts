@@ -1,30 +1,13 @@
-interface BoundingBoxCorner {
-  x: number;
-  y: number;
-  [key: string]: unknown;
-}
+import type {
+  BoundingBoxCorner,
+  StreamAnnotationBoundingBox,
+  StreamAnnotationLabel,
+} from '@aglit-ai/types/dist/live-stream-types';
 
-interface NormalizedBoundingBoxRecord {
-  topLeft?: BoundingBoxCorner;
-  topRight?: BoundingBoxCorner;
-  bottomRight?: BoundingBoxCorner;
-  bottomLeft?: BoundingBoxCorner;
-  [key: string]: unknown;
-}
-
-export interface AnnotationMetadataRecord {
-  annotation?: AnnotationMetadataRecord;
-  normalizedBoundingBox?: unknown;
-  boundingBox?: unknown;
-  label?: unknown;
-  text?: unknown;
-  annotationId?: unknown;
-  statusMessage?: unknown;
-  reason?: unknown;
-  [key: string]: unknown;
-}
-
-interface NormalizedAnnotationBox {
+/**
+ * Computed bounding box with min/max coordinates for rendering
+ */
+export interface NormalizedAnnotationBox {
   minX: number;
   minY: number;
   width: number;
@@ -38,15 +21,14 @@ const isBoundingBoxCorner = (value: unknown): value is BoundingBoxCorner => {
   if (!isRecord(value)) {
     return false;
   }
-  const candidate = value as Record<string, unknown>;
-  return typeof candidate.x === 'number' && typeof candidate.y === 'number';
+  return typeof value.x === 'number' && typeof value.y === 'number';
 };
 
-const isNormalizedBoundingBox = (value: unknown): value is NormalizedBoundingBoxRecord => {
+const isNormalizedBoundingBox = (value: unknown): value is StreamAnnotationBoundingBox => {
   if (!isRecord(value)) {
     return false;
   }
-  const candidate = value as NormalizedBoundingBoxRecord;
+  const candidate = value as Partial<StreamAnnotationBoundingBox>;
   return (
     isBoundingBoxCorner(candidate.topLeft) &&
     isBoundingBoxCorner(candidate.topRight) &&
@@ -55,30 +37,40 @@ const isNormalizedBoundingBox = (value: unknown): value is NormalizedBoundingBox
   );
 };
 
-export const extractAnnotationMetadata = (value: unknown): AnnotationMetadataRecord | null => {
+/**
+ * Extracts annotation metadata from a stream metadata object.
+ * Handles both direct annotation fields and nested `annotation` property.
+ */
+export const extractAnnotationMetadata = (value: unknown): StreamAnnotationLabel | null => {
   if (!isRecord(value)) {
     return null;
   }
 
-  const candidate = value as AnnotationMetadataRecord;
-  if (candidate.annotation && isRecord(candidate.annotation)) {
-    return candidate.annotation;
+  // Check for nested annotation object first
+  const nested = value.annotation;
+  if (nested && isRecord(nested)) {
+    return nested as StreamAnnotationLabel;
   }
 
+  // Check for direct annotation fields
   if (
-    'normalizedBoundingBox' in candidate ||
-    'boundingBox' in candidate ||
-    'label' in candidate ||
-    'text' in candidate
+    'normalizedBoundingBox' in value ||
+    'boundingBox' in value ||
+    'label' in value ||
+    'text' in value
   ) {
-    return candidate;
+    return value as StreamAnnotationLabel;
   }
 
   return null;
 };
 
+/**
+ * Computes a normalized bounding box for rendering from annotation metadata.
+ * Returns min coordinates and dimensions for CSS positioning.
+ */
 export const computeNormalizedAnnotationBox = (
-  metadata: AnnotationMetadataRecord | null
+  metadata: StreamAnnotationLabel | null
 ): NormalizedAnnotationBox | null => {
   if (!metadata) {
     return null;

@@ -1,6 +1,9 @@
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
-import { RemoteAccessRequest, remoteChatSecurity } from '../middleware/remote-api-access-security-middleware.js';
+import {
+  RemoteAccessRequest,
+  remoteChatSecurity,
+} from '../middleware/remote-api-access-security-middleware.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import {
   RemoteAccessService,
@@ -74,7 +77,10 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   }
 
   const withMetrics =
-    (label: string, handler: (req: RemoteAccessRequest, res: Response) => Promise<void | Response> | void) =>
+    (
+      label: string,
+      handler: (req: RemoteAccessRequest, res: Response) => Promise<void | Response> | void
+    ) =>
     async (req: RemoteAccessRequest, res: Response) => {
       const start = Date.now();
       try {
@@ -95,58 +101,61 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
 
-      const host = req.get('Host') ?? undefined;
-      const allowLocalBypass =
-        process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
-        (host?.startsWith('localhost') ||
-          host?.startsWith('127.0.0.1') ||
-          host?.startsWith('::1'));
+        const host = req.get('Host') ?? undefined;
+        const allowLocalBypass =
+          process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
+          (host?.startsWith('localhost') ||
+            host?.startsWith('127.0.0.1') ||
+            host?.startsWith('::1'));
 
-      const requireApiKey = allowLocalBypass ? false : chatConfig?.requireApiKey !== false;
+        const requireApiKey = allowLocalBypass ? false : chatConfig?.requireApiKey !== false;
 
-      if (!requireApiKey) {
-        RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-        return res.status(200).json({
+        if (!requireApiKey) {
+          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+          return res.status(200).json({
+            authenticated: true,
+            requiresApiKey: false,
+            expiresAt: null,
+          });
+        }
+
+        const rawApiKey = (req.body as { apiKey?: string } | undefined)?.apiKey;
+        const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
+
+        if (!apiKey) {
+          return res.status(400).json({
+            error: 'api_key_required',
+            message: 'API key is required',
+          });
+        }
+
+        const apiKeyService = getApiKeyService();
+        const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+        if (!isValid) {
+          return res.status(401).json({
+            error: 'invalid_api_key',
+            message: 'Invalid API key',
+          });
+        }
+
+        const { sessionId, expiresAt } = remoteAccessService.createPublicChatSession(
+          agentId,
+          apiKey
+        );
+        RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
+
+        res.status(201).json({
           authenticated: true,
-          requiresApiKey: false,
-          expiresAt: null,
+          requiresApiKey: true,
+          expiresAt,
+        });
+      } catch (error) {
+        console.error('❌ [PublicChat] Failed to create session:', error);
+        res.status(500).json({
+          error: 'session_creation_failed',
+          message: 'Failed to create remote chat session',
         });
       }
-
-      const rawApiKey = (req.body as { apiKey?: string } | undefined)?.apiKey;
-      const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
-
-      if (!apiKey) {
-        return res.status(400).json({
-          error: 'api_key_required',
-          message: 'API key is required',
-        });
-      }
-
-      const apiKeyService = getApiKeyService();
-      const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
-      if (!isValid) {
-        return res.status(401).json({
-          error: 'invalid_api_key',
-          message: 'Invalid API key',
-        });
-      }
-
-      const { sessionId, expiresAt } = remoteAccessService.createPublicChatSession(agentId, apiKey);
-      RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
-
-      res.status(201).json({
-        authenticated: true,
-        requiresApiKey: true,
-        expiresAt,
-      });
-    } catch (error) {
-      console.error('❌ [PublicChat] Failed to create session:', error);
-      res.status(500).json({
-        error: 'session_creation_failed',
-        message: 'Failed to create remote chat session',
-      });
-    }
     })
   );
 
@@ -159,61 +168,61 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
         const host = req.get('Host') ?? undefined;
-      const allowLocalBypass =
-        process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
-        (host?.startsWith('localhost') ||
-          host?.startsWith('127.0.0.1') ||
-          host?.startsWith('::1'));
+        const allowLocalBypass =
+          process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
+          (host?.startsWith('localhost') ||
+            host?.startsWith('127.0.0.1') ||
+            host?.startsWith('::1'));
 
-      const requireApiKey = allowLocalBypass ? false : chatConfig?.requireApiKey !== false;
+        const requireApiKey = allowLocalBypass ? false : chatConfig?.requireApiKey !== false;
 
-      if (!requireApiKey) {
-        RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-        return res.json({
+        if (!requireApiKey) {
+          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+          return res.json({
+            authenticated: true,
+            requiresApiKey: false,
+            expiresAt: null,
+          });
+        }
+
+        const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+        const cookieSessionId =
+          typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
+            ? cookieSessionIdRaw.trim()
+            : null;
+
+        if (!cookieSessionId) {
+          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+          return res.status(401).json({ authenticated: false, requiresApiKey: true });
+        }
+
+        const session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
+        if (!session) {
+          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+          return res.status(401).json({ authenticated: false, requiresApiKey: true });
+        }
+
+        const apiKeyService = getApiKeyService();
+        const isValid = await apiKeyService.validateApiKey(agentId, session.apiKey);
+        if (!isValid) {
+          remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
+          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+          return res.status(401).json({ authenticated: false, requiresApiKey: true });
+        }
+
+        RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
+        res.json({
           authenticated: true,
-          requiresApiKey: false,
-          expiresAt: null,
+          requiresApiKey: true,
+          expiresAt: session.expiresAt,
+        });
+      } catch (error) {
+        console.error('❌ [PublicChat] Failed to validate session:', error);
+        res.status(500).json({
+          error: 'session_validation_failed',
+          message: 'Failed to validate remote chat session',
         });
       }
-
-      const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
-      const cookieSessionId =
-        typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
-          ? cookieSessionIdRaw.trim()
-          : null;
-
-      if (!cookieSessionId) {
-        RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-        return res.status(401).json({ authenticated: false, requiresApiKey: true });
-      }
-
-      const session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
-      if (!session) {
-        RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-        return res.status(401).json({ authenticated: false, requiresApiKey: true });
-      }
-
-      const apiKeyService = getApiKeyService();
-      const isValid = await apiKeyService.validateApiKey(agentId, session.apiKey);
-      if (!isValid) {
-        remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
-        RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-        return res.status(401).json({ authenticated: false, requiresApiKey: true });
-      }
-
-      RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
-      res.json({
-        authenticated: true,
-        requiresApiKey: true,
-        expiresAt: session.expiresAt,
-      });
-    } catch (error) {
-      console.error('❌ [PublicChat] Failed to validate session:', error);
-      res.status(500).json({
-        error: 'session_validation_failed',
-        message: 'Failed to validate remote chat session',
-      });
-    }
     })
   );
 
@@ -225,7 +234,8 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
       const agentId = req.agentId!;
       const agent = req.agent!;
       const host = req.get('Host') ?? undefined;
-      const { chatConfig, fullAgentConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+      const { chatConfig, fullAgentConfig } =
+        await RemoteAccessChatPageService.loadChatResources(agentId);
       const requireApiKey = chatConfig?.requireApiKey !== false;
       const apiKeyService = getApiKeyService();
 
@@ -312,11 +322,164 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   apiRouter.get(
     '/sessions/:sessionId/history',
     remoteChatSecurity,
-    withMetrics('GET /sessions/:sessionId/history', async (req: RemoteAccessRequest, res: Response) => {
+    withMetrics(
+      'GET /sessions/:sessionId/history',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId!;
+          const { sessionId } = req.params ?? {};
+          const host = req.get('Host') ?? undefined;
+          if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'sessionId parameter is required',
+            });
+          }
+
+          const trimmedSessionId = sessionId.trim();
+          const remoteAccessService = getRemoteAccessService();
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const requireApiKey = chatConfig?.requireApiKey !== false;
+
+          if (requireApiKey) {
+            const { apiKey, sessionId: cookieSessionId } = await resolveSessionApiKey(req, res);
+            if (!apiKey) {
+              return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+              });
+            }
+
+            const apiKeyService = getApiKeyService();
+            const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+            if (!isValid) {
+              if (cookieSessionId) {
+                remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
+                RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+              }
+              return res.status(401).json({
+                success: false,
+                error: 'Invalid API key',
+              });
+            }
+          }
+
+          const sessionsService = getChatHistoryService();
+          const conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
+
+          if (!conversation) {
+            return res.status(404).json({
+              success: false,
+              error: 'Session not found',
+            });
+          }
+
+          res.json({
+            success: true,
+            conversation,
+          });
+        } catch (error) {
+          console.error('❌ [PublicChat] Failed to fetch session history:', error);
+          res.status(500).json({
+            success: false,
+            error:
+              error instanceof Error && error.message
+                ? error.message
+                : 'Failed to retrieve session history',
+          });
+        }
+      }
+    )
+  );
+
+  apiRouter.patch(
+    '/sessions/:sessionId/title',
+    remoteChatSecurity,
+    withMetrics(
+      'PATCH /sessions/:sessionId/title',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId!;
+          const { sessionId } = req.params ?? {};
+          const host = req.get('Host') ?? undefined;
+          const rawTitle = req.body?.title;
+          const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+
+          if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'sessionId parameter is required',
+            });
+          }
+
+          if (!title) {
+            return res.status(400).json({
+              success: false,
+              error: 'title is required',
+            });
+          }
+
+          const remoteAccessService = getRemoteAccessService();
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const requireApiKey = chatConfig?.requireApiKey !== false;
+
+          if (requireApiKey) {
+            const { apiKey, sessionId: cookieSessionId } = await resolveSessionApiKey(req, res);
+            if (!apiKey) {
+              return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+              });
+            }
+
+            const apiKeyService = getApiKeyService();
+            const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+            if (!isValid) {
+              if (cookieSessionId) {
+                remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
+                RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+              }
+              return res.status(401).json({
+                success: false,
+                error: 'Invalid API key',
+              });
+            }
+          }
+
+          const sessionsService = getChatHistoryService();
+          const updatedTitle = await sessionsService.updateSessionTitle(
+            agentId,
+            sessionId.trim(),
+            title
+          );
+
+          res.json({
+            success: true,
+            title: updatedTitle,
+          });
+        } catch (error) {
+          console.error('❌ [PublicChat] Failed to update session title:', error);
+          res.status(500).json({
+            success: false,
+            error:
+              error instanceof Error && error.message
+                ? error.message
+                : 'Failed to update session title',
+          });
+        }
+      }
+    )
+  );
+
+  apiRouter.delete(
+    '/sessions/:sessionId',
+    remoteChatSecurity,
+    withMetrics('DELETE /sessions/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
       try {
         const agentId = req.agentId!;
         const { sessionId } = req.params ?? {};
         const host = req.get('Host') ?? undefined;
+
         if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
           return res.status(400).json({
             success: false,
@@ -324,7 +487,6 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           });
         }
 
-        const trimmedSessionId = sessionId.trim();
         const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
         const requireApiKey = chatConfig?.requireApiKey !== false;
@@ -353,9 +515,9 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         }
 
         const sessionsService = getChatHistoryService();
-        const conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
+        const { deleted } = await sessionsService.deleteSession(agentId, sessionId.trim());
 
-        if (!conversation) {
+        if (!deleted) {
           return res.status(404).json({
             success: false,
             error: 'Session not found',
@@ -364,16 +526,14 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
         res.json({
           success: true,
-          conversation,
+          deleted: true,
         });
       } catch (error) {
-        console.error('❌ [PublicChat] Failed to fetch session history:', error);
+        console.error('❌ [PublicChat] Failed to delete session:', error);
         res.status(500).json({
           success: false,
           error:
-            error instanceof Error && error.message
-              ? error.message
-              : 'Failed to retrieve session history',
+            error instanceof Error && error.message ? error.message : 'Failed to delete session',
         });
       }
     })

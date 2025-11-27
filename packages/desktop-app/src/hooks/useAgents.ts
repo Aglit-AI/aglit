@@ -49,6 +49,12 @@ export function useAgents() {
       const response = await callApi<{ agents: AgentConfig[] }>('/agents');
       return response.agents;
     },
+    enabled:
+      typeof window === 'undefined' ||
+      ((window as any).__PUBLIC_CHAT_MODE__ !== true &&
+        !/public-chats|remote-access\/user\/chat|remote-access\/public/i.test(
+          window.location?.pathname ?? ''
+        )),
     staleTime: 5 * 60 * 1000, // 5 minutes
   });
 }

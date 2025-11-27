@@ -158,11 +158,26 @@ const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAss
   return normalized;
 };
 
+const isRemoteChatEnv = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  if ((window as any).__PUBLIC_CHAT_MODE__ === true) {
+    return true;
+  }
+  const pathname = window.location?.pathname ?? '';
+  const host = window.location?.host ?? '';
+  return (
+    /public-chats|remote-access\/user\/(chat|chats)|remote-access\/public/i.test(pathname) ||
+    /trycloudflare\.com/i.test(host) ||
+    (window.location?.search || '').includes('remoteAccessToken')
+  );
+};
+
 // Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   // Skip loading in remote chat mode - agent config is injected
-  const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
-  if (isPublicChatMode) {
+  if (isRemoteChatEnv()) {
     console.log('[AgentStore] Remote chat mode detected, skipping agent list load');
     return [];
   }
@@ -187,6 +202,11 @@ const initializeAgents = (() => {
   let initialized = false;
   return (set: (updater: (state: AgentState) => Partial<AgentState>) => void) => {
     if (initialized) {
+      return;
+    }
+    // In remote chat we skip agent loading entirely
+    if (isRemoteChatEnv()) {
+      initialized = true;
       return;
     }
     initialized = true;
@@ -414,6 +434,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     return get().agents.filter(agent => agent.scope === 'organization');
   },
   refreshAgents: async () => {
+    if (isRemoteChatEnv()) {
+      return;
+    }
     const backendAgents = await loadAgentsFromBackend();
     if (backendAgents.length > 0) {
       // Replace with backend list and ensure uniqueness by id

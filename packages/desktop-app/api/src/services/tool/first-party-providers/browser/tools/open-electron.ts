@@ -139,19 +139,17 @@ export class OpenElectronTool extends BaseBrowserTool {
       }
 
       if (enableStream && context?.streamUpdate) {
-        const streamLabel = 'Electron Desktop';
         try {
           const payload = {
             sessionId,
             streamId: `${sessionId}:electron`,
-            toolName: streamLabel,
+            toolName: 'open_electron',
             reason: 'open_electron',
             force: true,
             metadata: {
               requestedBy: this.id,
               requestedAt: new Date().toISOString(),
               runtime: 'electron',
-              browserStreamLabel: streamLabel,
               browserId,
             },
           };

@@ -6,6 +6,7 @@ import type { ScreenVisionPayload } from '../../../../vision/screen-vision-servi
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, extractReasonFromArgs } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
+import { DesktopService } from '../../../../core/desktop-service';
 
 export class DesktopViewTool extends BaseDesktopTool {
   get id(): string {
@@ -174,6 +175,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           );
           const { container } = await import('tsyringe');
           const streamControllerService = container.resolve(LiveStreamControllerService);
+          const desktopService = container.resolve<DesktopService>(DesktopService);
 
           // Annotate each display's stream
           for (const displayId of displayIds) {
@@ -181,6 +183,7 @@ export class DesktopViewTool extends BaseDesktopTool {
               displayId,
               metadata: finalResult._meta,
             });
+            desktopService.touchStreamActivity(context.agentId, context.sessionId, streamId);
             await streamControllerService.annotateStreamAction({
               agentId: context.agentId,
               sessionId: context.sessionId,

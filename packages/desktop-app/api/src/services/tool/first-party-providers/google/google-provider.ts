@@ -11,7 +11,11 @@ import {
   SetupStatus,
 } from '@aglit-ai/types';
 import { singleton } from 'tsyringe';
-import { ProviderTool, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { GoogleAuthProvider } from './google-auth';
 import { googleDriveListTool } from './google-drive-list';
 import { googleDriveReadTool } from './google-drive-read';
@@ -68,8 +72,8 @@ export class GoogleProvider {
 
   async executeTool(
     toolName: string,
-    args: Record<string, any>,
-    userConnection?: any
+    _args: Record<string, any>,
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const toolInstance = this.googleTools.get(toolName);
 
@@ -85,44 +89,21 @@ export class GoogleProvider {
       };
     }
 
-    if (!userConnection || !userConnection.tokens) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Google authentication required for ${toolName}. Please authenticate with your Google account first.`,
-          },
-        ],
-        isError: true,
-        _meta: {
-          error: 'AUTHENTICATION_REQUIRED',
-          authRequired: true,
-          provider: 'google',
+    // Google tools require OAuth which is not currently supported
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Google authentication required for ${toolName}. Google Workspace tools are not currently available.`,
         },
-      };
-    }
-
-    try {
-      console.log(`🔧 [GOOGLE-PROVIDER] Executing tool: ${toolName}`);
-      return await toolInstance.execute(args, userConnection);
-    } catch (error) {
-      console.error(`❌ [GOOGLE-PROVIDER] Tool execution failed: ${toolName}`, error);
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Google tool execution failed: ${error instanceof Error ? error.message : String(error)}`,
-          },
-        ],
-        isError: true,
-        _meta: {
-          toolName,
-          provider: this.name,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      };
-    }
+      ],
+      isError: true,
+      _meta: {
+        error: 'AUTHENTICATION_REQUIRED',
+        authRequired: true,
+        provider: 'google',
+      },
+    };
   }
 
   // Setup system implementation

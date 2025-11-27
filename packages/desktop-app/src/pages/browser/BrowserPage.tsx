@@ -4,16 +4,16 @@ import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } f
 
 import type { AgentExamplePhrase, Provider, SessionConversation } from '@aglit-ai/types';
 import {
-    BookOpen,
-    Copy,
-    Earth as Globe,
-    History,
-    Info,
-    RotateCcw,
-    Settings,
-    Shield,
-    Sparkles,
-    Trash2,
+  BookOpen,
+  Copy,
+  Earth as Globe,
+  History,
+  Info,
+  RotateCcw,
+  Settings,
+  Shield,
+  Sparkles,
+  Trash2,
 } from 'lucide-react';
 
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
@@ -22,14 +22,14 @@ import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
-    ActionConfig,
-    BaseListItem,
-    DetailView,
-    FilterPill,
-    type FooterAction,
-    SearchList,
-    SearchListLayout,
-    TabConfig,
+  ActionConfig,
+  BaseListItem,
+  DetailView,
+  FilterPill,
+  type FooterAction,
+  SearchList,
+  SearchListLayout,
+  TabConfig,
 } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -336,7 +336,8 @@ export function BrowserPage() {
         '        },',
         '        "settings": {',
         '          "sessionOptions": { "shareSessionDataAcrossAgents": false }',
-        '        }',
+        '        },',
+        '        "x_aglit_ai_tool_reason": "Docs demo: create browser profile"',
         '      }',
         '    },',
         '    "context": {',
@@ -370,7 +371,8 @@ export function BrowserPage() {
         '        },',
         '        "settings": {',
         '          "metadata": { "categories": ["Vendors", "Ops"] }',
-        '        }',
+        '        },',
+        '        "x_aglit_ai_tool_reason": "Docs demo: update browser profile"',
         '      }',
         '    },',
         '    "context": {',
@@ -392,7 +394,10 @@ export function BrowserPage() {
         '    "id": "inspect-browser-profile",',
         '    "params": {',
         '      "name": "p1_browser_builder_get_browser_profile",',
-        '      "arguments": { "profileId": "browser-profile-id" }',
+        '      "arguments": {',
+        '        "profileId": "browser-profile-id",',
+        '        "x_aglit_ai_tool_reason": "Docs demo: inspect browser profile"',
+        '      }',
         '    },',
         '    "context": {',
         '      "agentId": "root-agent",',
@@ -1353,6 +1358,7 @@ export function BrowserPage() {
             name: 'p1_browser_close_browser',
             arguments: {
               closeAll: true,
+              x_aglit_ai_tool_reason: 'User requested to close all browser sessions from settings',
             },
           },
         },
@@ -1652,13 +1658,15 @@ export function BrowserPage() {
                     <code className="font-mono text-[11px] text-sky-200">
                       p1_browser_builder_update_browser_profile
                     </code>{' '}
-                    with the fields you want to adjust. Anything omitted remains untouched so you can
-                    script incremental policy changes.
+                    with the fields you want to adjust. Anything omitted remains untouched so you
+                    can script incremental policy changes.
                   </p>
                   <CopyableCodeSnippet code={updateBrowserCurl} language="bash" />
                   <p className="text-xs text-slate-400">
                     Pair this with{' '}
-                    <code className="font-mono text-[11px] text-sky-200">GET /browser-profiles</code>{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      GET /browser-profiles
+                    </code>{' '}
                     to confirm the latest state before making destructive edits.
                   </p>
                 </section>
@@ -1677,7 +1685,9 @@ export function BrowserPage() {
                   <CopyableCodeSnippet code={inspectBrowserCurl} language="bash" />
                   <p className="text-xs text-slate-400">
                     For fleet-wide inventory, hit{' '}
-                    <code className="font-mono text-[11px] text-sky-200">GET /browser-profiles</code>{' '}
+                    <code className="font-mono text-[11px] text-sky-200">
+                      GET /browser-profiles
+                    </code>{' '}
                     and iterate over the returned IDs through the Tool endpoint above.
                   </p>
                 </section>

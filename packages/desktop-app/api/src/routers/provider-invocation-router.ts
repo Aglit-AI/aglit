@@ -157,8 +157,8 @@ export function createProviderInvocationRouter(
   const sessionQueueService = container.resolve(ChatQueueService);
   const systemSettingsService = container.resolve(SystemSettingsService);
 
-  const { handler: executeInvocationHandler, processQueuedMessages } =
-    createProviderRequestHandler({
+  const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler(
+    {
       agentManagementService,
       sessionOrchestratorService,
       storageManager,
@@ -173,7 +173,8 @@ export function createProviderInvocationRouter(
       liveStreamEventStore,
       sessionQueueService,
       systemSettingsService,
-    });
+    }
+  );
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<
     (sessions: any[], reason: ActiveSessionsChangeReason) => void
@@ -620,7 +621,6 @@ export function createProviderInvocationRouter(
             const stopEvent: LiveStreamEvent = {
               type: 'session_stop',
               streamId: sessionId,
-              streamName: 'Session',
               status: 'ended',
               timestamp: stopTimestamp,
             };

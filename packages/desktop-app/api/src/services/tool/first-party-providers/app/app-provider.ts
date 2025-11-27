@@ -11,6 +11,7 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { DesktopTool } from '../desktop/types';
+import { formatAppStreamLabel } from '../desktop/base-desktop-tool';
 
 // Import app-specific tools
 import { AppClickTool } from './tools/click';
@@ -146,7 +147,6 @@ export class AppProvider implements FirstPartyToolProvider {
   async executeTool(
     id: string,
     args: Record<string, any>,
-    _userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const tool = this.tools.get(id);
@@ -234,12 +234,15 @@ export class AppProvider implements FirstPartyToolProvider {
         screenId: args?.screenId,
       });
 
-      const streamLabel =
-        (typeof metadata.appName === 'string' && metadata.appName.trim().length > 0
+      const appNameValue =
+        typeof metadata.appName === 'string' && metadata.appName.trim().length > 0
           ? metadata.appName.trim()
-          : typeof metadata.windowTitle === 'string' && metadata.windowTitle.trim().length > 0
-            ? metadata.windowTitle.trim()
-            : normalizedBundleId || 'App Stream') ?? 'App Stream';
+          : null;
+      const windowTitleValue =
+        typeof metadata.windowTitle === 'string' && metadata.windowTitle.trim().length > 0
+          ? metadata.windowTitle.trim()
+          : null;
+      const streamLabel = formatAppStreamLabel(appNameValue, windowTitleValue, normalizedBundleId);
 
       if (agentId && sessionId) {
         await this.desktopService.ensureDesktopStreamStarted({
@@ -252,7 +255,7 @@ export class AppProvider implements FirstPartyToolProvider {
             type: 'app',
             bundleId: normalizedBundleId,
             windowId: resolvedWindowId,
-            appName: streamLabel,
+            appName: appNameValue || windowTitleValue || normalizedBundleId || 'App',
           },
         });
       }

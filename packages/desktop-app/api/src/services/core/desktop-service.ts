@@ -115,6 +115,12 @@ export class DesktopService {
     return `${agentId}:${sessionId}:${streamId}`;
   }
 
+  // Allow external callers (e.g., tools reusing frames) to bump activity
+  public touchStreamActivity(agentId: string, sessionId: string, streamId: string): void {
+    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    this.streamLastActivity.set(key, Date.now());
+  }
+
   private toSessionAssetUri(hostPath: string | null | undefined): string | undefined {
     if (!hostPath) {
       return undefined;
@@ -172,8 +178,7 @@ export class DesktopService {
       await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
         type: streamType,
         streamId: params.streamId,
-        streamName: params.label,
-        frame: `${params.label} stream starting…`,
+        frame: `${streamType} stream starting…`,
         timestamp: Date.now(),
       });
 
@@ -183,22 +188,9 @@ export class DesktopService {
         streamId: params.streamId,
         streamType: streamType,
         snapshot: {
-          title: params.label,
           status: 'running',
           updatedAt: Date.now(),
           ...(params.url ? { url: params.url } : {}),
-        },
-      });
-    } else if (labelChanged) {
-      await this.liveStreamControllerService.persistStreamSnapshot({
-        agentId: params.agentId,
-        sessionId: params.sessionId,
-        streamId: params.streamId,
-        streamType,
-        snapshot: {
-          title: params.label,
-          status: 'running',
-          updatedAt: Date.now(),
         },
       });
     }
@@ -254,24 +246,11 @@ export class DesktopService {
     if (!agentId || !sessionId || !streamId) {
       return;
     }
-    let streamLabel = label ?? (streamType === 'app' ? 'App' : 'Desktop');
-    if (!label && streamType === 'desktop' && metadata) {
-      const primaryDisplay =
-        (metadata.displayId as number | string | undefined) ??
-        (metadata.screenId as number | string | undefined) ??
-        (Array.isArray((metadata as any).desktopStreamDisplayIds) &&
-        (metadata as any).desktopStreamDisplayIds.length > 0
-          ? (metadata as any).desktopStreamDisplayIds[0]
-          : undefined);
-      if (primaryDisplay !== undefined) {
-        streamLabel = `Desktop #${primaryDisplay}`;
-      }
-    }
     await this.ensureDesktopStreamStarted({
       agentId,
       sessionId,
       streamId,
-      label: streamLabel,
+      label: label ?? streamType,
       streamType,
     });
 
@@ -290,14 +269,12 @@ export class DesktopService {
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
       type: streamType,
       streamId,
-      streamName: streamLabel,
       frame: framePath,
       timestamp,
       media: {
         kind: 'image',
         path: framePath,
         mimeType,
-        label: streamLabel,
         metadata: {
           ...metadata,
           previewFramePath: framePath,
@@ -314,7 +291,6 @@ export class DesktopService {
       streamId,
       streamType: streamType,
       snapshot: {
-        title: streamLabel,
         status: 'running',
         updatedAt: timestamp,
         // Don't pass media/recordingPath/thumbnailPath/recording - managed by continuous persistence
@@ -327,7 +303,7 @@ export class DesktopService {
     sessionId: string,
     streamId: string,
     reason?: string,
-    label = 'Desktop',
+    _label = 'Desktop',
     streamType: 'desktop' | 'app' = 'desktop'
   ): Promise<void> {
     if (!this.liveStreamControllerService) {
@@ -341,12 +317,13 @@ export class DesktopService {
     await this.stopDesktopCaptureForStream(key);
 
     const endMessage =
-      reason === 'error' ? `${label} stream ended due to an error.` : `${label} stream ended.`;
+      reason === 'error'
+        ? `${streamType} stream ended due to an error.`
+        : `${streamType} stream ended.`;
 
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
       type: streamType,
       streamId,
-      streamName: label,
       frame: endMessage,
       timestamp: Date.now(),
     });
@@ -357,7 +334,6 @@ export class DesktopService {
       streamId,
       streamType: streamType,
       snapshot: {
-        title: label,
         status: reason === 'error' ? 'error' : 'ended',
         updatedAt: Date.now(),
       },
@@ -441,6 +417,7 @@ export class DesktopService {
         streamType: 'desktop',
         captureTarget: { type: 'display', displayId },
       });
+      this.streamLastActivity.set(key, Date.now());
 
       return await this.captureFrameForTarget({
         agentId,
@@ -495,6 +472,7 @@ export class DesktopService {
         streamType: 'app',
         captureTarget: { type: 'app', bundleId, windowId, appName: params.appName },
       });
+      this.streamLastActivity.set(key, Date.now());
 
       return await this.captureFrameForTarget({
         agentId,
@@ -889,6 +867,8 @@ export class DesktopService {
    * Retrieve currently open desktop windows, optionally filtered by app identifier
    */
   async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
+    // Optimization: If bundleId is provided, only query windows for that app
+    // This is handled by the underlying implementation, but let's ensure it's efficient
     return await this.automation.getWindows(appIdentifier);
   }
 

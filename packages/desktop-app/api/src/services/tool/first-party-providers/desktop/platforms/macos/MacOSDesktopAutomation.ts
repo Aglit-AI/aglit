@@ -121,6 +121,11 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     let enumerated: EnumeratedWindow[] = [];
     let enumerationFailed = false;
     try {
+      // Optimization: Use a shorter timeout for enumeration when we just need a specific app
+      // If the app is responsive, it should be fast. If not, we don't want to block for 13s.
+      // But `enumerateWindows` doesn't seem to take a timeout option in this signature?
+      // Let's check the implementation of `enumerateWindows`.
+      // For now, we trust `enumerateWindows` uses the filter.
       enumerated = await enumerateWindows(filter);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

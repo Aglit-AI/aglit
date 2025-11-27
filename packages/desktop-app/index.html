@@ -135,39 +135,30 @@
         background: linear-gradient(90deg, #3b82f6, #2dd4bf, #3b82f6);
         background-size: 200% 100%;
         transform-origin: left;
-        animation: startup-progress-initial 5s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
+        animation: startup-progress 8s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
       }
-      .startup-screen .startup-progress .bar.startup-progress-final {
-        animation: startup-progress-final 5s ease-out forwards, startup-shimmer 1.5s ease-in-out infinite;
-      }
-      @keyframes startup-progress-initial {
+      @keyframes startup-progress {
         0% {
           transform: scaleX(0);
           transform-origin: left;
         }
-        40% {
-          transform: scaleX(0.25);
+        20% {
+          transform: scaleX(0.2);
         }
-        70% {
+        40% {
           transform: scaleX(0.4);
         }
-        100% {
-          transform: scaleX(0.5);
+        60% {
+          transform: scaleX(0.6);
         }
-      }
-      @keyframes startup-progress-final {
-        0% {
-          transform: scaleX(0.5);
-          transform-origin: left;
+        80% {
+          transform: scaleX(0.8);
         }
-        40% {
-          transform: scaleX(0.65);
-        }
-        70% {
-          transform: scaleX(0.82);
+        95% {
+          transform: scaleX(0.92);
         }
         100% {
-          transform: scaleX(1);
+          transform: scaleX(0.95);
         }
       }
 

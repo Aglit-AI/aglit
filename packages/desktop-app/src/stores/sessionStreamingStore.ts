@@ -11,6 +11,12 @@
 import type {
   FileStreamHistoryEntry,
   LiveStreamEvent,
+  LiveStreamType,
+  StreamMetadata,
+  TerminalStreamMetadata,
+  AppStreamMetadata,
+  DesktopStreamMetadata,
+  FileStreamMetadata,
 } from '@aglit-ai/types/dist/live-stream-types';
 import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
@@ -111,6 +117,19 @@ const STREAM_URL_KEYS = [
   'initialUrl',
   'canonicalUrl',
 ];
+
+/**
+ * Normalize metadata to StreamMetadata type.
+ * Legacy label/title fields are ignored by the title derivation system.
+ */
+const cleanMetadata = (
+  metadata: Record<string, unknown> | null | undefined
+): StreamMetadata | null => {
+  if (!metadata || typeof metadata !== 'object') {
+    return null;
+  }
+  return metadata as StreamMetadata;
+};
 
 const coerceHttpUrl = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -272,6 +291,7 @@ export interface LiveStreamEntry {
   recording?: LiveStreamRecordingInfo | null;
   interaction?: StreamInteractionDefinition | null;
   media: LiveStreamMedia;
+  metadata?: StreamMetadata | null;
   fileHistory?: FileStreamHistoryEntry[];
   url?: string;
 }
@@ -348,6 +368,188 @@ const defaultTitleForType = (type: SessionStreamType): string => {
       return 'Video';
     default:
       return 'Live Stream';
+  }
+};
+
+/**
+ * Format a stream label for app streams in the format "App Name: Window Title"
+ * - If appName and windowTitle are different: "App Name: Window Title"
+ * - If they're the same or only one exists: use just the available name
+ * - Falls back to bundleId if nothing else available
+ */
+const formatAppStreamLabel = (
+  appName?: string | null,
+  windowTitle?: string | null,
+  bundleId?: string | null
+): string => {
+  const app = appName?.trim() || null;
+  const window = windowTitle?.trim() || null;
+
+  // If we have both and they're different, use "App: Window" format
+  if (app && window && app.toLowerCase() !== window.toLowerCase()) {
+    return `${app}: ${window}`;
+  }
+
+  // Otherwise use whichever is available
+  return app || window || bundleId || 'App';
+};
+
+/**
+ * Shorten a file path for display, showing just the filename or last path segment
+ */
+const shortenFileDisplayPath = (value: string): string => {
+  if (!value) {
+    return 'File';
+  }
+  const normalized = value.replace(/\\/g, '/');
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.length === 0) {
+    return normalized || 'File';
+  }
+  // Return just the filename
+  return segments[segments.length - 1];
+};
+
+/**
+ * Derive desktop label from metadata (display ID/number).
+ * Uses DesktopStreamMetadata fields: displayId, display, screenId, desktopStreamDisplayIds
+ */
+const deriveDesktopLabelFromMetadata = (
+  metadata: DesktopStreamMetadata | null,
+  streamId: string
+): string => {
+  if (metadata) {
+    // Check for explicit label first
+    const label = metadata.desktopStreamLabel;
+    if (typeof label === 'string' && label.trim()) {
+      return label.trim();
+    }
+
+    // Try to extract display ID from typed fields
+    const displayIds = metadata.desktopStreamDisplayIds;
+    const displayId =
+      metadata.displayId ??
+      metadata.display ??
+      metadata.screenId ??
+      (Array.isArray(displayIds) && displayIds.length > 0 ? displayIds[0] : undefined);
+
+    if (displayId !== undefined && displayId !== null) {
+      const numericId =
+        typeof displayId === 'number'
+          ? displayId
+          : typeof displayId === 'string'
+            ? parseInt(displayId, 10)
+            : null;
+      if (numericId !== null && !isNaN(numericId) && numericId > 0) {
+        return `Desktop #${numericId}`;
+      }
+    }
+  }
+
+  // Try to extract display number from streamId (e.g., "desktop-1" or "display:1")
+  const displayMatch = streamId.match(/(?:desktop|display)[:\-_]?(\d+)/i);
+  if (displayMatch && displayMatch[1]) {
+    const num = parseInt(displayMatch[1], 10);
+    if (!isNaN(num) && num > 0) {
+      return `Desktop #${num}`;
+    }
+  }
+
+  return 'Desktop';
+};
+
+/**
+ * Build ordinal-based title (e.g., "Browser #1", "Terminal #2")
+ * Used for browser and terminal streams
+ */
+const buildOrdinalTitle = (
+  type: SessionStreamType,
+  streamId: string,
+  sessionStreams: Record<string, LiveStreamEntry>,
+  createdAtHint: number,
+  existingEntry: LiveStreamEntry | null
+): string => {
+  // For browser/terminal, recalculate ordinal based on creation order
+  const baseTitle = defaultTitleForType(type);
+  const candidates: Array<{ id: string; createdAt: number }> = [];
+
+  Object.values(sessionStreams).forEach(entry => {
+    if (entry.streamType !== type) return;
+    candidates.push({
+      id: entry.streamId,
+      createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : createdAtHint,
+    });
+  });
+
+  // Include current stream in ordering if not already present
+  if (!candidates.some(c => c.id === streamId)) {
+    candidates.push({
+      id: streamId,
+      createdAt: existingEntry?.createdAt ?? createdAtHint,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.createdAt !== b.createdAt) {
+      return a.createdAt - b.createdAt;
+    }
+    return a.id.localeCompare(b.id);
+  });
+
+  const ordinal = candidates.findIndex(c => c.id === streamId) + 1;
+  return ordinal > 0 ? `${baseTitle} #${ordinal}` : baseTitle;
+};
+
+/**
+ * Derive stream title based on stream type and metadata.
+ * Titles are derived dynamically, not stored:
+ * - file: filename from metadata.filePath
+ * - browser/terminal: ordinal based on creation order (Browser #1, Terminal #2)
+ * - desktop: display number from metadata.displayId or streamId pattern
+ * - app: "AppName: WindowTitle" from metadata.appName + metadata.windowTitle
+ */
+const deriveStreamTitle = (
+  type: SessionStreamType,
+  streamId: string,
+  sessionStreams: Record<string, LiveStreamEntry>,
+  createdAtHint: number,
+  existingEntry: LiveStreamEntry | null,
+  metadata: StreamMetadata | null
+): string => {
+  switch (type) {
+    case 'file': {
+      const fileMetadata = metadata as FileStreamMetadata | null;
+      const filePath = fileMetadata?.filePath ?? fileMetadata?.fileName ?? null;
+      if (filePath) {
+        return shortenFileDisplayPath(filePath);
+      }
+      return 'File';
+    }
+
+    case 'desktop': {
+      const desktopMetadata = metadata as DesktopStreamMetadata | null;
+      return deriveDesktopLabelFromMetadata(desktopMetadata, streamId);
+    }
+
+    case 'app': {
+      const appMetadata = metadata as AppStreamMetadata | null;
+      return formatAppStreamLabel(
+        appMetadata?.appName,
+        appMetadata?.windowTitle,
+        appMetadata?.bundleId ?? appMetadata?.appBundleId
+      );
+    }
+
+    case 'browser':
+    case 'terminal': {
+      return buildOrdinalTitle(type, streamId, sessionStreams, createdAtHint, existingEntry);
+    }
+
+    case 'image':
+    case 'video':
+    default: {
+      return defaultTitleForType(type);
+    }
   }
 };
 
@@ -508,14 +710,16 @@ const decodeBase64ToString = (value: string): string | null => {
   return null;
 };
 
-const extractRawTerminalChunk = (metadata?: Record<string, unknown> | null): string | null => {
+const extractRawTerminalChunk = (metadata?: StreamMetadata | null): string | null => {
   if (!metadata) {
     return null;
   }
-  const encoding = metadata['rawFrameEncoding'];
-  const rawValue = metadata['rawFrame'];
-  if (encoding === 'base64' && typeof rawValue === 'string') {
-    return decodeBase64ToString(rawValue);
+  const terminalMetadata = metadata as TerminalStreamMetadata;
+  if (
+    terminalMetadata.rawFrameEncoding === 'base64' &&
+    typeof terminalMetadata.rawFrame === 'string'
+  ) {
+    return decodeBase64ToString(terminalMetadata.rawFrame);
   }
   return null;
 };
@@ -693,10 +897,11 @@ const buildMediaFromEvent = (
   streamId: string
 ): LiveStreamMedia | null => {
   const frame = typeof event.frame === 'string' ? event.frame : '';
-  const eventMetadata =
+  const eventMetadata = cleanMetadata(
     event.metadata && typeof event.metadata === 'object'
       ? ((event.metadata as Record<string, unknown>) ?? null)
-      : null;
+      : null
+  );
   const rawFrameChunk = extractRawTerminalChunk(eventMetadata);
 
   const previousMetadata =
@@ -713,8 +918,15 @@ const buildMediaFromEvent = (
         ? (previousTerminalMetadata.terminalSequence as number)
         : undefined;
     const additionSource = rawFrameChunk ?? frame;
-    const addition =
+    let addition =
       additionSource && additionSource.length > 0 ? sanitizeTerminalText(additionSource) : '';
+    if (previousText.length === 0 && addition) {
+      addition = addition.replace(/^[\s\r\n]+/, '');
+    }
+    // If the addition is only whitespace, still keep a single newline to show prompt movement.
+    if (!previousText && !addition.trim() && addition.length > 0) {
+      addition = '\n';
+    }
 
     const rawSequence =
       event.metadata && typeof event.metadata === 'object'
@@ -800,8 +1012,7 @@ const buildMediaFromEvent = (
   if (event.media) {
     const mediaPayload = event.media as LiveStreamMedia;
     if (mediaPayload.kind === 'video' || mediaPayload.kind === 'image') {
-      const metadataCandidate =
-        (mediaPayload.metadata as Record<string, unknown> | null) ?? previousMetadata ?? null;
+      const metadataCandidate = mergeMetadata(previousMetadata, eventMetadata);
       return {
         kind: mediaPayload.kind,
         path: mediaPayload.path ?? null,
@@ -813,8 +1024,7 @@ const buildMediaFromEvent = (
     }
 
     if (mediaPayload.kind === 'text') {
-      const metadataCandidate =
-        (mediaPayload.metadata as Record<string, unknown> | null) ?? previousMetadata ?? null;
+      const metadataCandidate = mergeMetadata(previousMetadata, eventMetadata);
       return {
         kind: 'text',
         text: mediaPayload.text ?? '',
@@ -831,7 +1041,10 @@ const buildMediaFromEvent = (
       : null;
 
   if (!frame && !event.media && metadataUpdate && existing?.media) {
-    const mergedMetadata = mergeMetadata(previousMetadata, metadataUpdate);
+    const mergedMetadata = mergeMetadata(
+      mergeMetadata(previousMetadata, eventMetadata),
+      metadataUpdate
+    );
 
     if (metadataShallowEqual(previousMetadata, mergedMetadata)) {
       return existing.media;
@@ -848,6 +1061,22 @@ const buildMediaFromEvent = (
       return {
         ...existing.media,
         metadata: mergedMetadata,
+      };
+    }
+  }
+
+  // If we have no frame/media yet, emit a placeholder so the stream appears immediately.
+  if (!frame && !event.media) {
+    if (existing?.media) {
+      return existing.media;
+    }
+    if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app') {
+      return {
+        kind: 'text',
+        text: '(stream starting…)',
+        label: title,
+        format: 'plain',
+        metadata: previousMetadata ?? null,
       };
     }
   }
@@ -968,7 +1197,25 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
           streamId,
           createdAt: normalizedCreatedAt,
           updatedAt: normalizedUpdatedAt,
+          metadata: entry.metadata ?? existing?.metadata ?? null,
         };
+
+        const combinedExistingMetadata =
+          normalizedEntry.media &&
+          typeof normalizedEntry.media === 'object' &&
+          'metadata' in normalizedEntry.media
+            ? ((normalizedEntry.media as { metadata?: Record<string, unknown> | null }).metadata ??
+              null)
+            : null;
+        const derivedTitle = deriveStreamTitle(
+          normalizedEntry.streamType,
+          streamId,
+          sessionStreams,
+          normalizedCreatedAt,
+          existing,
+          combinedExistingMetadata
+        );
+        normalizedEntry.title = derivedTitle;
 
         if (entry.fileHistory === undefined && existing?.fileHistory) {
           normalizedEntry.fileHistory = existing.fileHistory;
@@ -1043,9 +1290,16 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
       const endedSessions = get().endedSessions;
       const isFinalizationEvent = event.status === 'ended' || event.status === 'error';
+      const isRevivalEvent = event.status === 'running' || event.type === 'live_stream_event';
       if (endedSessions[sessionId] && !isFinalizationEvent) {
-        // Allow finalization events through even for ended sessions
-        return;
+        if (isRevivalEvent) {
+          const nextEnded = { ...endedSessions };
+          delete nextEnded[sessionId];
+          set({ endedSessions: nextEnded });
+        } else {
+          // Allow finalization events through even for ended sessions
+          return;
+        }
       }
 
       const streamId = event.streamId.trim();
@@ -1088,28 +1342,22 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         return;
       }
 
-      const title =
-        event.streamName?.trim() || existingEntry?.title || defaultTitleForType(resolvedStreamType);
+      const eventTimestamp =
+        typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
+          ? event.timestamp
+          : Date.now();
 
-      const eventMetadata =
+      const eventMetadata = cleanMetadata(
         event.metadata && typeof event.metadata === 'object'
           ? ((event.metadata as Record<string, unknown>) ?? null)
-          : null;
+          : null
+      );
 
       let metadataSequence: number | undefined;
       if (eventMetadata) {
         const candidate = eventMetadata.terminalSequence;
         if (typeof candidate === 'number' && Number.isFinite(candidate)) {
           metadataSequence = candidate;
-        }
-      }
-      if (metadataSequence === undefined && event.media && typeof event.media === 'object') {
-        const mediaMetadata = (event.media as LiveStreamMedia)?.metadata;
-        if (mediaMetadata && typeof mediaMetadata === 'object') {
-          const candidate = (mediaMetadata as Record<string, unknown>).terminalSequence;
-          if (typeof candidate === 'number' && Number.isFinite(candidate)) {
-            metadataSequence = candidate;
-          }
         }
       }
 
@@ -1120,6 +1368,17 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       if (resolvedStreamType === 'terminal' && terminalChunk.length > 0) {
         get().recordTerminalChunk(sessionId, streamId, terminalChunk, metadataSequence);
       }
+
+      // Derive title dynamically based on stream type and metadata
+      // No explicit labels needed - titles are always computed from stream characteristics
+      const title = deriveStreamTitle(
+        resolvedStreamType,
+        streamId,
+        existingSessionStreams,
+        eventTimestamp,
+        existingEntry,
+        eventMetadata
+      );
 
       const media = buildMediaFromEvent(resolvedStreamType, title, event, existingEntry, streamId);
       if (!media) {
@@ -1137,15 +1396,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         interaction = null;
       }
 
-      const eventTimestamp =
-        typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
-          ? event.timestamp
-          : Date.now();
-
-      const mediaMetadata =
+      const mediaMetadata = cleanMetadata(
         media && typeof media === 'object' && 'metadata' in media && media.metadata
           ? (media.metadata as unknown as Record<string, unknown>)
-          : null;
+          : null
+      );
       const resolvedUrl =
         resolveUrlCandidate(eventMetadata, mediaMetadata) ?? existingEntry?.url ?? undefined;
 
@@ -1295,6 +1550,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         recording: recordingInfo,
         interaction,
         media,
+        metadata: eventMetadataRecord ?? rawMediaMetadataRecord ?? null,
         fileHistory:
           metadataFileHistory.length > 0
             ? metadataFileHistory

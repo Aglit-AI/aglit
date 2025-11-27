@@ -132,7 +132,6 @@ export class FileProvider implements FirstPartyToolProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    _userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const tool = this.tools.get(toolName);
@@ -161,19 +160,16 @@ export class FileProvider implements FirstPartyToolProvider {
         // Create file stream if we have file metadata
         if (meta.filePath && meta.assetEvent) {
           const streamId = this.generateFileStreamId(meta.filePath);
-          const streamLabel = meta.assetEvent.title || meta.filePath;
 
           // Publish file stream event
           await this.liveStreamControllerService.publishEvent(context.agentId, context.sessionId, {
             type: 'file',
             streamId,
-            streamName: streamLabel,
             media: meta.assetEvent.media,
             timestamp: Date.now(),
             metadata: {
               filePath: meta.filePath,
               action: meta.action,
-              streamLabel,
             },
           });
 
@@ -184,7 +180,6 @@ export class FileProvider implements FirstPartyToolProvider {
             streamId,
             streamType: 'file',
             snapshot: {
-              title: streamLabel,
               status: meta.assetEvent.status || 'ended',
               media: meta.assetEvent.media,
               updatedAt: Date.now(),

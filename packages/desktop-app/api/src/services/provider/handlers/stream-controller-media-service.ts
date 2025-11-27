@@ -171,26 +171,60 @@ export const compressFrameIfNeeded = async (
 
     console.log(`🔄 [StreamCompression] Converting large frame (${sizeKB}KB) to WebP`);
 
-    // Try quality 70 first
-    let compressedBuffer = await sharp(buffer)
-      .webp({ quality: 70 })
-      .toBuffer();
+    const maxOutputSizeBytes = 50 * 1024; // 50KB binary target
 
-    let compressedSizeKB = (compressedBuffer.length / 1024).toFixed(1);
+    // Progressive quality reduction to meet 50KB target
+    const qualityLevels = [70, 50, 35, 25];
+    let compressedBuffer = buffer;
+    let compressedSizeKB = sizeKB;
 
-    // If still too large (>100KB), try lower quality
-    const maxOutputSizeBytes = 100 * 1024; // 100KB binary
-    if (compressedBuffer.length > maxOutputSizeBytes) {
-      console.log(`⚠️ [StreamCompression] First pass too large (${compressedSizeKB}KB), trying quality 40`);
-      compressedBuffer = await sharp(buffer)
-        .webp({ quality: 40 })
-        .toBuffer();
+    for (const quality of qualityLevels) {
+      compressedBuffer = await sharp(buffer).webp({ quality }).toBuffer();
       compressedSizeKB = (compressedBuffer.length / 1024).toFixed(1);
+
+      if (compressedBuffer.length <= maxOutputSizeBytes) {
+        console.log(
+          `✅ [StreamCompression] Compressed to ${compressedSizeKB}KB at quality ${quality}`
+        );
+        break;
+      }
+      console.log(
+        `⚠️ [StreamCompression] Quality ${quality} yielded ${compressedSizeKB}KB, trying lower`
+      );
+    }
+
+    // If still too large, also resize the image
+    if (compressedBuffer.length > maxOutputSizeBytes) {
+      console.log(
+        `⚠️ [StreamCompression] Still ${compressedSizeKB}KB after quality reduction, resizing`
+      );
+      const metadata = await sharp(buffer).metadata();
+      const width = metadata.width || 1920;
+      const height = metadata.height || 1080;
+
+      // Progressively reduce dimensions until we meet the target
+      let scale = 0.75;
+      while (compressedBuffer.length > maxOutputSizeBytes && scale >= 0.25) {
+        const newWidth = Math.floor(width * scale);
+        const newHeight = Math.floor(height * scale);
+        compressedBuffer = await sharp(buffer)
+          .resize(newWidth, newHeight, { fit: 'inside' })
+          .webp({ quality: 35 })
+          .toBuffer();
+        compressedSizeKB = (compressedBuffer.length / 1024).toFixed(1);
+
+        if (compressedBuffer.length <= maxOutputSizeBytes) {
+          console.log(
+            `✅ [StreamCompression] Resized to ${newWidth}x${newHeight}, final size ${compressedSizeKB}KB`
+          );
+          break;
+        }
+        scale -= 0.15;
+      }
     }
 
     // Note: If still too large after compression, chunking will handle it
-    // We don't skip frames anymore - chunking prevents SSE truncation
-    console.log(`✅ [StreamCompression] Compressed to ${compressedSizeKB}KB`);
+    console.log(`✅ [StreamCompression] Final size: ${compressedSizeKB}KB`);
 
     return {
       frameData: compressedBuffer.toString('base64'),
@@ -220,10 +254,7 @@ export interface FrameChunk {
   data: string;
 }
 
-export const chunkFrameData = (
-  frameData: string,
-  frameId: string
-): FrameChunk[] => {
+export const chunkFrameData = (frameData: string, frameId: string): FrameChunk[] => {
   const chunks: FrameChunk[] = [];
   const totalChunks = Math.ceil(frameData.length / SSE_CHUNK_SIZE_BYTES);
 

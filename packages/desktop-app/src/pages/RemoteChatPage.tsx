@@ -7,12 +7,12 @@ import { Loader2, ShieldCheck } from 'lucide-react';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import {
-    clearRemoteSessionToken,
-    getPublicChatApiKey,
-    getRemoteSessionClientId,
-    getRemoteSessionToken,
-    getRemoteUserAuthHeaders,
-    setRemoteSessionToken,
+  clearRemoteSessionToken,
+  getPublicChatApiKey,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+  setRemoteSessionToken,
 } from '../config/api';
 import api from '../hooks/api';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
@@ -330,6 +330,9 @@ const normalizeAgentForRemoteChat = (agent: AgentConfig | null | undefined): Age
  * This reuses the ChatDialog component but renders it in a standalone page context
  */
 export function RemoteChatPage() {
+  if (typeof window !== 'undefined') {
+    (window as any).__PUBLIC_CHAT_MODE__ = true;
+  }
   const [agent, setAgent] = useState<AgentConfig | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -388,10 +391,7 @@ export function RemoteChatPage() {
     // - Error screen (error or missing agent after init)
     // - Chat UI (isAuthenticated && agent && agentId)
     const hasContentToShow =
-      requiresTwoFactor ||
-      showLoginDialog ||
-      error ||
-      (isAuthenticated && agent && agentId);
+      requiresTwoFactor || showLoginDialog || error || (isAuthenticated && agent && agentId);
 
     const isReady = !isInitializing && hasContentToShow;
 
@@ -429,6 +429,7 @@ export function RemoteChatPage() {
     if (typeof window === 'undefined') {
       return;
     }
+    // Remote chat should always bypass agent list loading and other desktop-only behaviors
     (window as any).__PUBLIC_CHAT_MODE__ = true;
     return () => {
       delete (window as any).__PUBLIC_CHAT_MODE__;
@@ -853,61 +854,55 @@ export function RemoteChatPage() {
     sessionIdParamRef.current = sessionIdParam;
   }, [sessionIdParam]);
 
-  const handleSessionIdChange = useCallback(
-    (nextSessionId: string | null) => {
-      if (typeof nextSessionId !== 'string') {
+  const handleSessionIdChange = useCallback((nextSessionId: string | null) => {
+    if (typeof nextSessionId !== 'string') {
+      return;
+    }
+    const trimmed = nextSessionId.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    let didUpdate = false;
+    setSessionIdParam(prev => {
+      const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
+      if (normalizedPrev && normalizedPrev.length > 0 && normalizedPrev !== trimmed) {
+        return prev;
+      }
+      if (normalizedPrev !== trimmed) {
+        didUpdate = true;
+      }
+      return trimmed;
+    });
+
+    // Note: Do NOT update forkSessionId here. forkSessionId is only for forking FROM
+    // an existing session. Setting it to the current session ID would cause every
+    // follow-up message to create a new session (because handleStream checks if
+    // existingSessionId === forkedFromSessionId and creates a new session if true).
+
+    if (!didUpdate) {
+      return;
+    }
+
+    sessionIdParamRef.current = trimmed;
+
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    try {
+      const currentUrl = new URL(window.location.href);
+      const existing = currentUrl.searchParams.get('sessionId');
+      if (existing === trimmed) {
         return;
       }
-      const trimmed = nextSessionId.trim();
-      if (!trimmed) {
-        return;
-      }
-
-      let didUpdate = false;
-      setSessionIdParam(prev => {
-        const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
-        if (normalizedPrev && normalizedPrev.length > 0 && normalizedPrev !== trimmed) {
-          return prev;
-        }
-        if (normalizedPrev !== trimmed) {
-          didUpdate = true;
-        }
-        return trimmed;
-      });
-
-      setForkSessionId(prev => {
-        const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
-        if (normalizedPrev && normalizedPrev.length > 0 && normalizedPrev !== trimmed) {
-          return prev;
-        }
-        return trimmed;
-      });
-
-      if (!didUpdate) {
-        return;
-      }
-
-      sessionIdParamRef.current = trimmed;
-
-      if (typeof window === 'undefined') {
-        return;
-      }
-
-      try {
-        const currentUrl = new URL(window.location.href);
-        const existing = currentUrl.searchParams.get('sessionId');
-        if (existing === trimmed) {
-          return;
-        }
-        currentUrl.searchParams.set('sessionId', trimmed);
-        const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
-        window.history.replaceState({}, '', nextUrl);
-      } catch (error) {
-        console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
-      }
-    },
-    []
-  );
+      currentUrl.searchParams.set('sessionId', trimmed);
+      const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    } catch (error) {
+      console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
+    }
+  }, []);
 
   const hasActiveRemoteSession = useMemo(() => {
     if (!activeSessions || Object.keys(activeSessions).length === 0) {
@@ -1190,9 +1185,10 @@ export function RemoteChatPage() {
           return;
         }
 
-        const payload = (await response.json().catch(() => null)) as
-          | { success?: boolean; conversation?: SessionConversation }
-          | null;
+        const payload = (await response.json().catch(() => null)) as {
+          success?: boolean;
+          conversation?: SessionConversation;
+        } | null;
         if (payload?.conversation) {
           setInitialSessionSnapshot(payload.conversation);
           return;
@@ -1210,13 +1206,7 @@ export function RemoteChatPage() {
     void fetchConversation();
 
     return () => controller.abort();
-  }, [
-    sessionIdParam,
-    agentId,
-    isAuthenticated,
-    allowLocalBypass,
-    remoteChatApiBasePath,
-  ]);
+  }, [sessionIdParam, agentId, isAuthenticated, allowLocalBypass, remoteChatApiBasePath]);
 
   useEffect(() => {
     const bridge = (window as any).ReactNativeWebView;

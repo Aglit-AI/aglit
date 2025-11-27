@@ -19,9 +19,19 @@ export class LiveStreamEventStore {
 
     const shouldTrimFrame =
       typeof event?.frame === 'string' && event.frame.length > 0 && /_frame$/.test(event.type);
+    // Drop heavy snapshot payloads and inline preview paths from events; state.json tracks current state.
+    const { metadata, ...rest } = event as LiveStreamEvent & { metadata?: Record<string, unknown> };
+    const sanitizedMetadata =
+      metadata && typeof metadata === 'object'
+        ? (() => {
+            const { snapshot, previewFramePath, previewFrameLocalPath, ...metaRest } = metadata;
+            return metaRest;
+          })()
+        : metadata;
+
     const eventToPersist: LiveStreamEvent = shouldTrimFrame
-      ? ({ ...event, frame: undefined } as LiveStreamEvent)
-      : event;
+      ? ({ ...rest, metadata: sanitizedMetadata, frame: undefined } as LiveStreamEvent)
+      : ({ ...rest, metadata: sanitizedMetadata } as LiveStreamEvent);
 
     const events = this.eventCache.get(key) ?? [];
     events.push(eventToPersist);

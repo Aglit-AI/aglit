@@ -56,6 +56,11 @@ export class CloseBrowserTool extends BaseBrowserTool {
           description: 'Whether to close all browser sessions',
           default: false,
         },
+        sessionId: {
+          type: 'string',
+          description:
+            'Optional session ID filter. When closeAll is true, only closes browsers for this session.',
+        },
         saveFinalCapture: {
           type: 'boolean',
           description: 'Whether to save a final page capture before closing',
@@ -80,7 +85,13 @@ export class CloseBrowserTool extends BaseBrowserTool {
       if (args.closeAll) {
         console.log(`🔄 [CloseBrowser] Closing all browser sessions`);
 
-        const activeSessions = this.browserService.listSessions();
+        const activeSessions = this.browserService.listSessions().filter(session => {
+          if (!args.sessionId || typeof args.sessionId !== 'string') {
+            return true;
+          }
+          const trimmed = args.sessionId.trim();
+          return !trimmed || session.sessionId === trimmed;
+        });
         const sessionIds = activeSessions.map(session => session.sessionId);
         const browserIds = activeSessions.map(session => session.browserId);
         const captureUrls = activeSessions.map(session => {

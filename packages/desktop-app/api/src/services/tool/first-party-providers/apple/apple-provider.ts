@@ -6,15 +6,14 @@ import {
   SetupStatus,
 } from '@aglit-ai/types';
 import { singleton } from 'tsyringe';
+import * as logger from '../../../../utils/mcp-logger';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { AppleTool } from './types';
-import * as logger from '../../../../utils/mcp-logger';
 // import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
-import { ExecuteAppleScriptTool } from './tools/execute-applescript';
 import { PhotosTool } from './tools/photos';
 
 // Modular Messages Tools
@@ -79,7 +78,7 @@ export class AppleProvider {
       ListPhoneCallsTool,
       GetMyNumberTool,
       // MakeCallTool, // HIDDEN FOR NOW
-      ExecuteAppleScriptTool,
+      // ExecuteAppleScriptTool, // Not really useful. Terminal type is better.
       PhotosTool,
       // Modular Maps Tools - HIDDEN FOR NOW
       // SearchMapsTool,

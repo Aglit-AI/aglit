@@ -346,7 +346,7 @@ def main() -> None:
             metadata,
             detections,
             ocr_entries,
-            fallback=nonlocal_detector is None and nonlocal_ocr_reader is None,
+            fallback=detector is None and ocr_reader is None,
         )
 
         index_path = output_dir / "index.json"
@@ -363,6 +363,8 @@ def main() -> None:
     ocr_reader = load_ocr(args.ocr_lang)
 
     if args.server:
+        # Signal that the server is ready and models are loaded
+        print(json.dumps({"status": "ready", "detector_loaded": detector is not None, "ocr_loaded": ocr_reader is not None}), flush=True)
         for line in sys.stdin:
             line = line.strip()
             if not line:

@@ -62,26 +62,59 @@ const execFileAsync = promisify(execFile);
 @singleton()
 export class ScreenVisionService {
   private cache = new Map<string, ScreenVisionPayload>();
-  private worker:
-    | {
-        process: import('child_process').ChildProcessWithoutNullStreams;
-        reader: readline.Interface;
-        pending: Map<
-          string,
-          {
-            resolve: (value: ScreenVisionPayload) => void;
-            reject: (error: Error) => void;
-            timeout: NodeJS.Timeout;
-          }
-        >;
+  private worker: {
+    process: import('child_process').ChildProcessWithoutNullStreams;
+    reader: readline.Interface;
+    pending: Map<
+      string,
+      {
+        resolve: (value: ScreenVisionPayload) => void;
+        reject: (error: Error) => void;
+        timeout: NodeJS.Timeout;
       }
-    | null = null;
+    >;
+  } | null = null;
+
+  /**
+   * Downscale very large screenshots before vision to reduce latency.
+   * Falls back to the original image if resizing fails.
+   */
+  private async prepareVisionImage(imagePath: string): Promise<string> {
+    try {
+      const stat = await fs.promises.stat(imagePath);
+      // Skip resize for small images (<1MB) to avoid extra work
+      if (stat.size < 1_000_000) {
+        return imagePath;
+      }
+
+      const resizedPath = path.join(
+        os.tmpdir(),
+        `aglit-vision-${Date.now()}-${path.basename(imagePath)}`
+      );
+
+      // Use macOS `sips` if available for a quick downscale to max 1000px
+      await execFileAsync('sips', ['-Z', '1000', imagePath, '--out', resizedPath], {
+        timeout: 5_000,
+      });
+
+      const resizedStat = await fs.promises.stat(resizedPath).catch(() => null);
+      if (resizedStat && resizedStat.size > 0) {
+        return resizedPath;
+      }
+    } catch (error) {
+      console.warn('⚠️ [ScreenVision] Image resizing failed, falling back to original:', error);
+      // fall back to original
+    }
+    return imagePath;
+  }
 
   async analyzeScreenshot(params: {
     imagePath: string;
     outputDir: string;
     metadata?: Record<string, unknown>;
   }): Promise<ScreenVisionResult> {
+    const sourceImagePath = await this.prepareVisionImage(params.imagePath);
+
     try {
       await fs.promises.mkdir(params.outputDir, { recursive: true });
     } catch (error) {
@@ -90,7 +123,7 @@ export class ScreenVisionService {
       );
     }
 
-    const buffer = await fs.promises.readFile(params.imagePath);
+    const buffer = await fs.promises.readFile(sourceImagePath);
     const hash = crypto.createHash('sha256').update(buffer).digest('hex');
 
     const cached = this.cache.get(hash);
@@ -102,7 +135,7 @@ export class ScreenVisionService {
     }
 
     const detectorPayload = await this.runVisionWorker({
-      imagePath: params.imagePath,
+      imagePath: sourceImagePath,
       outputDir: params.outputDir,
       metadata: params.metadata,
     });
@@ -183,20 +216,24 @@ export class ScreenVisionService {
       metadataPath,
     ];
 
-    // Check for UI-specific YOLO model (deki-yolo) in venv
-    const venvModelPath = path.join(
-      os.homedir(),
-      '.aglit-ai',
-      'python-venvs',
-      'vision',
-      'models',
-      'deki-yolo.pt'
-    );
+    // Prefer the trained UI detector model packaged with the vision venv
+    const venvModelsDir = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'vision', 'models');
     const modelOverride = process.env.AGLIT_VISION_MODEL;
+    let modelPath: string | undefined;
     if (modelOverride) {
-      args.push('--model', modelOverride);
-    } else if (fs.existsSync(venvModelPath)) {
-      args.push('--model', venvModelPath);
+      modelPath = modelOverride;
+    } else {
+      // Look for deki-yolo.pt first (trained UI detector), then fallback to yolov8n.pt
+      const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
+      const yoloModelPath = path.join(venvModelsDir, 'yolov8n.pt');
+      if (fs.existsSync(dekiModelPath)) {
+        modelPath = dekiModelPath;
+      } else if (fs.existsSync(yoloModelPath)) {
+        modelPath = yoloModelPath;
+      }
+    }
+    if (modelPath) {
+      args.push('--model', modelPath);
     }
 
     const ocrLang = process.env.AGLIT_VISION_OCR_LANG;
@@ -288,7 +325,26 @@ export class ScreenVisionService {
     );
     const pythonExec = process.env.AGLIT_VISION_PYTHON ?? venvPythonPath;
 
-    const child = spawn(pythonExec, [scriptPath, '--server'], {
+    // Determine model path for the server startup
+    let modelArgs: string[] = [];
+    const modelOverride = process.env.AGLIT_VISION_MODEL;
+    if (modelOverride) {
+      modelArgs = ['--model', modelOverride];
+    } else {
+      const venvModelsDir = path.join(
+        os.homedir(),
+        '.aglit-ai',
+        'python-venvs',
+        'vision',
+        'models'
+      );
+      const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
+      if (fs.existsSync(dekiModelPath)) {
+        modelArgs = ['--model', dekiModelPath];
+      }
+    }
+
+    const child = spawn(pythonExec, [scriptPath, '--server', ...modelArgs], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -302,40 +358,69 @@ export class ScreenVisionService {
       }
     >();
 
-    rl.on('line', line => {
-      try {
-        const parsed = JSON.parse(line);
-        const requestId = parsed.id as string | undefined;
-        if (!requestId || !pending.has(requestId)) {
-          return;
+    // Wait for the "ready" signal before considering the worker available
+    const readyPromise = new Promise<void>((resolve, reject) => {
+      const readyTimeout = setTimeout(() => {
+        reject(new Error('Vision worker startup timeout (models failed to load)'));
+      }, 60_000); // 60s timeout for model loading
+
+      const onLine = (line: string) => {
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed.status === 'ready') {
+            clearTimeout(readyTimeout);
+            rl.off('line', onLine);
+            resolve();
+          }
+        } catch {
+          // Ignore non-JSON lines during startup
         }
-        const entry = pending.get(requestId)!;
-        pending.delete(requestId);
-        clearTimeout(entry.timeout);
-        if (parsed.status === 'error') {
-          entry.reject(new Error(parsed.error || 'Vision worker error'));
-          return;
-        }
-        const indexPath = parsed.indexPath as string | undefined;
-        if (!indexPath) {
-          entry.reject(new Error('Vision worker response missing indexPath'));
-          return;
-        }
-        fs.readFile(indexPath, 'utf8', (err, data) => {
-          if (err) {
-            entry.reject(err);
+      };
+      rl.on('line', onLine);
+
+      child.on('exit', code => {
+        clearTimeout(readyTimeout);
+        reject(new Error(`Vision worker exited during startup with code ${code}`));
+      });
+    });
+
+    // After ready, set up the normal line handler for requests
+    readyPromise.then(() => {
+      rl.on('line', line => {
+        try {
+          const parsed = JSON.parse(line);
+          const requestId = parsed.id as string | undefined;
+          if (!requestId || !pending.has(requestId)) {
             return;
           }
-          try {
-            const payload = JSON.parse(data) as ScreenVisionPayload;
-            entry.resolve(payload);
-          } catch (parseErr: any) {
-            entry.reject(parseErr);
+          const entry = pending.get(requestId)!;
+          pending.delete(requestId);
+          clearTimeout(entry.timeout);
+          if (parsed.status === 'error') {
+            entry.reject(new Error(parsed.error || 'Vision worker error'));
+            return;
           }
-        });
-      } catch (error) {
-        // Ignore malformed lines
-      }
+          const indexPath = parsed.indexPath as string | undefined;
+          if (!indexPath) {
+            entry.reject(new Error('Vision worker response missing indexPath'));
+            return;
+          }
+          fs.readFile(indexPath, 'utf8', (err, data) => {
+            if (err) {
+              entry.reject(err);
+              return;
+            }
+            try {
+              const payload = JSON.parse(data) as ScreenVisionPayload;
+              entry.resolve(payload);
+            } catch (parseErr: any) {
+              entry.reject(parseErr);
+            }
+          });
+        } catch {
+          // Ignore malformed lines
+        }
+      });
     });
 
     child.on('exit', () => {
@@ -346,6 +431,9 @@ export class ScreenVisionService {
       pending.clear();
       this.worker = null;
     });
+
+    // Wait for the worker to be ready before returning
+    await readyPromise;
 
     this.worker = { process: child, reader: rl, pending };
     return this.worker;
@@ -360,6 +448,22 @@ export class ScreenVisionService {
       const worker = await this.ensureWorker();
       const requestId = crypto.randomUUID();
 
+      // Determine model path - prefer deki-yolo.pt if available
+      let modelPath = process.env.AGLIT_VISION_MODEL;
+      if (!modelPath) {
+        const venvModelsDir = path.join(
+          os.homedir(),
+          '.aglit-ai',
+          'python-venvs',
+          'vision',
+          'models'
+        );
+        const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
+        if (fs.existsSync(dekiModelPath)) {
+          modelPath = dekiModelPath;
+        }
+      }
+
       const request = {
         id: requestId,
         image: params.imagePath,
@@ -367,7 +471,7 @@ export class ScreenVisionService {
         metadata: params.metadata ?? {},
         confidence: process.env.AGLIT_VISION_CONFIDENCE,
         ocr_lang: process.env.AGLIT_VISION_OCR_LANG,
-        model: process.env.AGLIT_VISION_MODEL,
+        model: modelPath,
       };
 
       await fs.promises.mkdir(params.outputDir, { recursive: true });

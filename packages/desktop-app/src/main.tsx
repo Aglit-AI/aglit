@@ -10,7 +10,14 @@ import './index.css';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { useThemeStore } from './stores/themeStore';
 
-const MIN_STARTUP_SCREEN_MS = 0;
+// Check if we're in remote chat mode early (before splash timing)
+const isRemoteChatMode =
+  (window as any).__PUBLIC_CHAT_MODE__ ||
+  window.location.pathname.startsWith('/public-') ||
+  window.location.pathname.includes('/remote-access');
+
+// Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
+const MIN_STARTUP_SCREEN_MS = isRemoteChatMode ? 0 : 3500;
 const splashShownAt = performance.now();
 
 const hideInitialStartupScreen = () => {
@@ -51,16 +58,11 @@ const queryClient = new QueryClient({
 // Ensure theme preference applied on startup
 useThemeStore.getState();
 
-// Check if we're in remote chat mode or public pages mode
-const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
-const currentPath = window.location.pathname;
-const isPublicPage = currentPath.startsWith('/public-');
-
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 
 root.render(
   <QueryClientProvider client={queryClient}>
-    {isPublicChatMode || isPublicPage ? (
+    {isRemoteChatMode ? (
       <BrowserRouter>
         <Routes>
           <Route path="*" element={<RemoteChatPage />} />
@@ -74,8 +76,12 @@ root.render(
   </QueryClientProvider>
 );
 
-window.requestAnimationFrame(() => {
+// For remote chat mode, hide splash immediately after React mounts
+// For desktop app, App.tsx controls when splash hides (after APIs load)
+if (isRemoteChatMode) {
   window.requestAnimationFrame(() => {
-    scheduleInitialSplashHide();
+    window.requestAnimationFrame(() => {
+      scheduleInitialSplashHide();
+    });
   });
-});
+}
