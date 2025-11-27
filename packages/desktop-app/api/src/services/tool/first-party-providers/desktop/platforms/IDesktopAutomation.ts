@@ -115,8 +115,10 @@ export interface IDesktopAutomation {
 
   /**
    * Optional: request the automation backend to close an application gracefully
+   * @param bundleId - The bundle ID of the application to close
+   * @param force - If true, force quit the application (SIGKILL) if graceful quit fails
    */
-  closeApplication?(bundleId: string): Promise<void>;
+  closeApplication?(bundleId: string, force?: boolean): Promise<void>;
 
   /**
    * Optional: list applications via native automation (preferred over AppleScript)

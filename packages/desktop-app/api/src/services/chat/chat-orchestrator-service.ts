@@ -1301,6 +1301,18 @@ export class ChatOrchestratorService {
       },
     });
 
+    handle.onExit((code, signal) => {
+      console.log(
+        `[ChatOrchestratorService] Process for session ${sessionId} exited (code=${code}, signal=${signal})`
+      );
+      // Ensure the session is removed from the active registry so the frontend updates (hides stop button)
+      for (const [streamId, entry] of activeProviderInvocations.entries()) {
+        if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
+          unregisterProviderInvocation(streamId);
+        }
+      }
+    });
+
     if (interactiveSystemPrefill && handle.write) {
       const payload = `${interactiveSystemPrefill.trimEnd()}\n\n`;
       try {

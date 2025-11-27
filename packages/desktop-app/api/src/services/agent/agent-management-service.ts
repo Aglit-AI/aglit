@@ -2134,11 +2134,12 @@ export class AgentManagementService {
           // Result should already be in MCP format
           const mcpResult: CallToolResult = result;
           const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
+          const resultWithReason = this.ensureToolReasonInResult(sanitizedResult, normalizedToolReason);
 
           const finalResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
-            result: sanitizedResult,
+            result: resultWithReason,
           };
 
           // Send final JSON-RPC response in SSE format
@@ -2427,10 +2428,11 @@ export class AgentManagementService {
         // updatedContext handling removed - no longer needed in _meta response
 
         const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
+        const resultWithReason = this.ensureToolReasonInResult(sanitizedResult, normalizedToolReason);
         const response: JSONRPCResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
-          result: sanitizedResult,
+          result: resultWithReason,
         };
 
         res.json(response);
@@ -2648,6 +2650,27 @@ export class AgentManagementService {
         agentToolError: true,
       },
     };
+  }
+
+  private ensureToolReasonInResult(result: CallToolResult, reason: string | null): CallToolResult {
+    if (!reason) {
+      return result;
+    }
+    const normalizedReason = reason.trim();
+    if (!normalizedReason) {
+      return result;
+    }
+    const metaRecord =
+      result._meta && typeof result._meta === 'object'
+        ? ({ ...(result._meta as Record<string, unknown>) } as Record<string, unknown>)
+        : ({} as Record<string, unknown>);
+    const existingToolReason =
+      typeof metaRecord['toolReason'] === 'string' && metaRecord['toolReason'].trim().length > 0;
+    if (existingToolReason) {
+      return { ...result, _meta: metaRecord };
+    }
+    metaRecord['toolReason'] = normalizedReason;
+    return { ...result, _meta: metaRecord };
   }
 
   private isApprovalBypassed(meta: Record<string, any> | undefined): boolean {

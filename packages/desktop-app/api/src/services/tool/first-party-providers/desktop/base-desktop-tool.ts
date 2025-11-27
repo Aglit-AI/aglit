@@ -289,6 +289,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       }
     }
 
+    const captureStart = performance.now();
     await this.desktopService.desktopCapturerService.captureWindowScreenshot(
       {
         id: `window:${window.id}:0`,
@@ -312,6 +313,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         allowFocus,
       }
     );
+    console.log(`[Perf] Native window capture took ${(performance.now() - captureStart).toFixed(2)}ms`);
 
     const screenshotPath = await this.persistScreenshotAsset(
       outputPath,
@@ -823,11 +825,13 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
     const analyze = async (): Promise<ScreenVisionAttachment | null> => {
       try {
+        const visionStart = performance.now();
         const result = await service.analyzeScreenshot({
           imagePath: params.screenshotPath,
           outputDir: params.artifactPath,
           metadata: params.metadata,
         });
+        console.log(`[Perf] Vision analysis (total) took ${(performance.now() - visionStart).toFixed(2)}ms`);
         if (!result) {
           return null;
         }

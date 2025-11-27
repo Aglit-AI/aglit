@@ -315,7 +315,6 @@ export function useTerminalStream({
           source: 'user',
           action: 'terminal_type',
           toolName: 'p1_terminal_terminal_type',
-          streamType: 'terminal',
           streamId,
           terminalSessionId: resolvedTerminalSessionId,
           rawInput,

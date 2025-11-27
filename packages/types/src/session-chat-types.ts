@@ -1,4 +1,4 @@
-import type { FileStreamHistoryEntry } from './live-stream-types';
+import type { LiveStreamEvent } from './live-stream-types';
 
 /**
  * Session-based chat types for reconstructing conversation history
@@ -85,7 +85,7 @@ export interface SessionConversation {
       terminalProfileId?: string;
     };
   };
-  liveStreamSnapshots?: Record<string, SessionLiveStreamSnapshot>;
+  liveStreamSnapshots?: Record<string, LiveStreamEvent>;
 }
 
 /**
@@ -135,51 +135,6 @@ export interface ToolExecutionRecord {
   requiresApproval?: boolean; // Whether this tool requires user approval before execution
   approvalStatus?: 'pending' | 'approved' | 'rejected'; // Approval state
   provider?: string; // Provider that emitted this tool execution (claude, mcp, etc.)
-}
-
-export type SessionLiveStreamMediaSnapshot =
-  | {
-      kind: 'text';
-      text: string;
-      format?: string;
-      metadata?: Record<string, any> | null;
-    }
-  | {
-      kind: 'image' | 'video';
-      path: string;
-      localPath?: string;
-      mimeType?: string;
-      metadata?: Record<string, any> | null;
-    };
-
-// LiveStreamType is exported from live-stream-types.ts
-import type { LiveStreamType } from './live-stream-types';
-
-export interface SessionLiveStreamSnapshot {
-  streamId: string;
-  streamType: LiveStreamType;
-  toolName?: string | null;
-  status?: 'running' | 'ended' | 'error';
-  updatedAt?: string;
-  recordingPath?: string | null;
-  thumbnailPath?: string | null;
-  media: SessionLiveStreamMediaSnapshot;
-  recording?: {
-    current?: {
-      src: string;
-      thumbnail?: string | null;
-      updatedAt?: number;
-      durationMs?: number;
-    } | null;
-    history?: Array<{
-      src: string;
-      thumbnail?: string | null;
-      updatedAt?: number;
-      durationMs?: number;
-    }>;
-    pending?: boolean;
-  } | null;
-  fileHistory?: FileStreamHistoryEntry[];
 }
 
 /**

@@ -514,6 +514,31 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     const timeoutMs = options.timeoutMs ?? 5000;
     const deadline = Date.now() + timeoutMs;
 
+    // Remove quarantine attribute to bypass Gatekeeper "downloaded from Internet" prompts
+    try {
+      if (bundleId) {
+        const { stdout: appPath } = await execAsync(
+          `mdfind "kMDItemCFBundleIdentifier == '${bundleId.replace(/'/g, "'\\''")}'" | head -1`,
+          { timeout: 3000 }
+        );
+        const trimmedPath = appPath.trim();
+        if (trimmedPath && trimmedPath.endsWith('.app')) {
+          await execAsync(`xattr -d com.apple.quarantine "${trimmedPath}" 2>/dev/null || true`);
+        }
+      } else if (appName) {
+        const { stdout: appPath } = await execAsync(
+          `mdfind "kMDItemKind == 'Application'" -name "${appName.replace(/"/g, '\\"')}" | head -1`,
+          { timeout: 3000 }
+        );
+        const trimmedPath = appPath.trim();
+        if (trimmedPath && trimmedPath.endsWith('.app')) {
+          await execAsync(`xattr -d com.apple.quarantine "${trimmedPath}" 2>/dev/null || true`);
+        }
+      }
+    } catch {
+      // Ignore errors - quarantine removal is best-effort
+    }
+
     try {
       if (bundleId) {
         await execAsync(`open -b "${bundleId}"`, { timeout: 5000 });
@@ -614,7 +639,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     };
   }
 
-  async closeApplication(bundleId: string): Promise<void> {
+  async closeApplication(bundleId: string, force?: boolean): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarm();
 
@@ -623,6 +648,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       throw new Error('bundleId is required to close an application');
     }
 
+    // First try graceful quit via AppleScript
     const script = [
       `tell application id "${escapeAppleScriptString(normalized)}"`,
       '  if it is running then quit',
@@ -633,7 +659,31 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     try {
       await this.executeAppleScript(script, 4000);
     } catch (error) {
-      console.warn('⚠️  [MacOSAutomation] Failed to close application:', error);
+      console.warn('⚠️  [MacOSAutomation] Failed to close application gracefully:', error);
+    }
+
+    // If force is requested, check if app is still running and kill it
+    if (force) {
+      // Wait a moment for graceful quit to take effect
+      await new Promise(resolve => setTimeout(resolve, 1000));
+
+      // Check if still running and force kill if needed
+      const { execSync } = await import('child_process');
+      try {
+        // Get PIDs for the bundle ID
+        const pidsOutput = execSync(
+          `pgrep -f "${normalized}" 2>/dev/null || true`,
+          { encoding: 'utf-8', timeout: 5000 }
+        ).trim();
+
+        if (pidsOutput) {
+          console.log(`🔪 [MacOSAutomation] Force killing application ${normalized}`);
+          // Use pkill with SIGKILL (-9) to force terminate
+          execSync(`pkill -9 -f "${normalized}" 2>/dev/null || true`, { timeout: 5000 });
+        }
+      } catch (killError) {
+        console.warn('⚠️  [MacOSAutomation] Failed to force kill application:', killError);
+      }
     }
   }
 

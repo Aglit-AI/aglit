@@ -196,6 +196,7 @@ export class AppViewTool extends BaseDesktopTool {
             allowFocus: true,
             generateVision: !skipVision,
             deferVision,
+            dimensions: { width: 1280 },
           });
           console.log(
             `[Perf] Screenshot capture took ${(performance.now() - screenshotStart).toFixed(2)}ms for window ${window.id} (vision: ${

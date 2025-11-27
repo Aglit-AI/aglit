@@ -34,7 +34,44 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 
 type DesktopStreamCaptureTarget =
   | { type: 'display'; displayId: number | string }
-  | { type: 'app'; bundleId: string; windowId: number | string; appName?: string };
+  | { type: 'app'; bundleId: string; windowId: number | string; appName?: string; windowTitle?: string };
+
+/**
+ * Derive stream identity fields from capture target
+ */
+const deriveStreamIdentity = (
+  target: DesktopStreamCaptureTarget | undefined,
+  streamType: 'desktop' | 'app',
+  label?: string
+): { appId: string; appName: string; windowId: string; windowName: string } => {
+  if (!target) {
+    // Fallback when no target specified
+    return {
+      appId: streamType === 'app' ? 'unknown-app' : 'desktop',
+      appName: streamType === 'app' ? (label || 'App') : 'Desktop',
+      windowId: 'unknown',
+      windowName: label || (streamType === 'app' ? 'App' : 'Desktop'),
+    };
+  }
+
+  if (target.type === 'display') {
+    const displayNum = typeof target.displayId === 'number' ? target.displayId : parseInt(String(target.displayId), 10);
+    return {
+      appId: 'desktop',
+      appName: 'Desktop',
+      windowId: String(target.displayId),
+      windowName: `#${displayNum || 1}`,
+    };
+  }
+
+  // App target
+  return {
+    appId: target.bundleId,
+    appName: target.appName || target.bundleId.split('.').pop() || 'App',
+    windowId: String(target.windowId),
+    windowName: target.windowTitle || target.appName || label || 'Window',
+  };
+};
 
 /**
  * Desktop Service - Manages desktop automation state and utilities
@@ -175,11 +212,18 @@ export class DesktopService {
     if (!wasActive) {
       this.activeDesktopStreams.add(key);
 
+      const identity = deriveStreamIdentity(params.captureTarget, streamType, params.label);
+
+      // Publish event without frame text - the UI will show a loading spinner
       await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
-        type: streamType,
         streamId: params.streamId,
-        frame: `${streamType} stream starting…`,
+        appId: identity.appId,
+        appName: identity.appName,
+        windowId: identity.windowId,
+        windowName: identity.windowName,
         timestamp: Date.now(),
+        status: 'running',
+        type: streamType, // deprecated
       });
 
       await this.liveStreamControllerService.persistStreamSnapshot({
@@ -266,9 +310,20 @@ export class DesktopService {
             : 'image/png';
     const timestamp = Date.now();
 
+    // Get capture target to derive identity
+    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    const captureTarget = this.desktopStreamCaptureTargets.get(key);
+    const identity = deriveStreamIdentity(captureTarget, streamType, label);
+
+    // Update windowName from metadata if we have more specific info
+    const windowName = (metadata?.windowTitle as string) || (metadata?.appName as string) || identity.windowName;
+
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      type: streamType,
       streamId,
+      appId: identity.appId,
+      appName: identity.appName,
+      windowId: identity.windowId,
+      windowName,
       frame: framePath,
       timestamp,
       media: {
@@ -281,6 +336,7 @@ export class DesktopService {
           capturedAt: timestamp,
         },
       },
+      type: streamType, // deprecated
     });
 
     // Note: Don't update media or paths here - continuous persistence manages everything
@@ -293,6 +349,7 @@ export class DesktopService {
       snapshot: {
         status: 'running',
         updatedAt: timestamp,
+        metadata: metadata ? { ...metadata } : undefined,
         // Don't pass media/recordingPath/thumbnailPath/recording - managed by continuous persistence
       },
     });
@@ -310,22 +367,27 @@ export class DesktopService {
       return;
     }
     const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    const captureTarget = this.desktopStreamCaptureTargets.get(key);
+    const label = this.desktopStreamLabels.get(key);
+    const identity = deriveStreamIdentity(captureTarget, streamType, label);
+
     this.activeDesktopStreams.delete(key);
     this.desktopStreamCaptureTargets.delete(key);
     this.streamLastActivity.delete(key); // Cleanup activity tracking
     this.desktopStreamLabels.delete(key);
     await this.stopDesktopCaptureForStream(key);
 
-    const endMessage =
-      reason === 'error'
-        ? `${streamType} stream ended due to an error.`
-        : `${streamType} stream ended.`;
-
+    // Publish event without frame text - the status 'ended' is enough
+    // The UI will show the last captured frame instead of "stream ended" text
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      type: streamType,
       streamId,
-      frame: endMessage,
+      appId: identity.appId,
+      appName: identity.appName,
+      windowId: identity.windowId,
+      windowName: identity.windowName,
       timestamp: Date.now(),
+      status: reason === 'error' ? 'error' : 'ended',
+      type: streamType, // deprecated
     });
 
     await this.liveStreamControllerService.persistStreamSnapshot({
@@ -336,6 +398,7 @@ export class DesktopService {
       snapshot: {
         status: reason === 'error' ? 'error' : 'ended',
         updatedAt: Date.now(),
+        metadata: this.buildMetadataFromTarget(captureTarget),
       },
     });
   }
@@ -512,6 +575,23 @@ export class DesktopService {
     return false;
   }
 
+  private buildMetadataFromTarget(target?: DesktopStreamCaptureTarget | null): Record<string, unknown> | undefined {
+    if (!target) {
+      return undefined;
+    }
+    if (target.type === 'display') {
+      return { displayId: target.displayId };
+    }
+    const metadata: Record<string, unknown> = {
+      bundleId: target.bundleId,
+      windowId: target.windowId,
+    };
+    if (target.appName) {
+      metadata.appName = target.appName;
+    }
+    return metadata;
+  }
+
   private buildWindowSessionId(windowId: number | string): string {
     if (typeof windowId === 'string') {
       return windowId.startsWith('window:') ? windowId : `window:${windowId}`;
@@ -676,6 +756,7 @@ export class DesktopService {
         console.log(
           `🛑 [DesktopService] Auto-stopping ${params.streamType} stream ${params.streamId} due to ${inactiveMs}ms of inactivity`
         );
+        // Ensure we break the loop by returning after stop
         await this.stopDesktopStream(
           params.agentId,
           params.sessionId,
@@ -755,6 +836,7 @@ export class DesktopService {
     const timestamp = Date.now();
     const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.webp`;
     const hostPath = path.join(framesDir, filename);
+    let windowInfoForMetadata: { title?: string; appName?: string } | null = null;
 
     if (params.captureTarget.type === 'display') {
       await this.desktopCapturerService.captureDisplayScreenshot(
@@ -771,11 +853,27 @@ export class DesktopService {
         console.warn('⚠️  [DesktopService] Unable to resolve window info for capture');
         return null;
       }
+      windowInfoForMetadata = windowInfo;
       await this.desktopCapturerService.captureWindowScreenshot(windowInfo, hostPath, {
         format: 'webp',
         quality: 60,
         allowFocus: false,
       });
+    }
+
+    const metadataForPublish: Record<string, unknown> = {
+      ...(params.metadata ?? {}),
+    };
+    if (params.captureTarget.type === 'app') {
+      if (!metadataForPublish.appName && params.captureTarget.appName) {
+        metadataForPublish.appName = params.captureTarget.appName;
+      }
+      if (windowInfoForMetadata?.appName && !metadataForPublish.appName) {
+        metadataForPublish.appName = windowInfoForMetadata.appName;
+      }
+      if (windowInfoForMetadata?.title) {
+        metadataForPublish.windowTitle = windowInfoForMetadata.title;
+      }
     }
 
     await this.publishDesktopFrame({
@@ -785,10 +883,7 @@ export class DesktopService {
       label: params.label,
       hostPath,
       streamType: params.streamType,
-      metadata: {
-        ...(params.metadata ?? {}),
-        captureTarget: params.captureTarget.type,
-      },
+      metadata: metadataForPublish,
     });
 
     console.log(
@@ -1153,10 +1248,10 @@ export class DesktopService {
     return null;
   }
 
-  async closeApplication(bundleId: string): Promise<void> {
+  async closeApplication(bundleId: string, force?: boolean): Promise<void> {
     const macAutomation = this.getMacAutomation();
     if (macAutomation && typeof macAutomation.closeApplication === 'function') {
-      return await macAutomation.closeApplication(bundleId);
+      return await macAutomation.closeApplication(bundleId, force);
     }
     throw new Error('closeApplication is only supported on macOS');
   }

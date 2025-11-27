@@ -617,23 +617,6 @@ export function createProviderInvocationRouter(
           const stopTimestamp = Date.now();
           const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
 
-          if (resolvedStopAgentId) {
-            const stopEvent: LiveStreamEvent = {
-              type: 'session_stop',
-              streamId: sessionId,
-              status: 'ended',
-              timestamp: stopTimestamp,
-            };
-            void liveStreamEventStore
-              .appendEvent(resolvedStopAgentId, sessionId, stopEvent)
-              .catch(error => {
-                console.warn(
-                  `⚠️ [ProviderInvocationRouter] Failed to record session_stop event for ${sessionId}:`,
-                  error
-                );
-              });
-          }
-
           emitEventToSession(sessionId, {
             type: 'session_stop',
             status: killed ? 'stopped' : 'not_running',

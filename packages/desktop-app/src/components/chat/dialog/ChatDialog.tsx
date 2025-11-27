@@ -2325,7 +2325,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const streamCards = useMemo(() => {
     chatDialogStreamLog('[ChatDialog] Building streamCards', {
       liveStreamsCount: liveStreams.length,
-      liveStreamTypes: liveStreams.map(s => ({ id: s.streamId, streamType: s.streamType })),
+      liveStreamTypes: liveStreams.map(s => ({ id: s.streamId, streamType: s.appId })),
     });
     const cards = liveStreams
       .map(mapLiveStreamEntryToScreenCard)

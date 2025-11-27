@@ -1,19 +1,51 @@
 /**
  * Live Stream Types
  *
- * Stream metadata types are discriminated by stream type.
- * Titles/labels are derived dynamically based on stream type:
- * - terminal: "Terminal #N" (ordinal by creation time)
- * - browser: "Browser #N" (ordinal by creation time)
- * - desktop: "Desktop #N" (from displayId in metadata or streamId)
- * - app: "AppName: WindowTitle" (from appName + windowTitle in metadata)
- * - file: filename from filePath in metadata
+ * All streams use a unified app/window model:
+ * - appId: unique app identifier (bundleId for native apps, or well-known IDs)
+ * - appName: human-readable app name
+ * - windowId: unique window identifier within the app
+ * - windowName: human-readable window name/title
+ *
+ * Well-known appIds:
+ * - "browser": web browser (windowId = browserId, windowName = page title)
+ * - "terminal": terminal/shell (windowId = terminalSessionId, windowName = shell/cwd)
+ * - "file": file editor (windowId = filePath, windowName = filename)
+ * - "desktop": full screen capture (windowId = displayId, windowName = "Display #N")
+ * - Any bundleId: native macOS app (windowId = windowId, windowName = window title)
+ *
+ * Display title is derived as: "AppName: WindowName" (or just AppName if same)
  */
 
 // ============================================================================
-// Stream Types
+// Well-Known App IDs
 // ============================================================================
 
+/** Well-known app IDs for system-level streams */
+export const WELL_KNOWN_APP_IDS = {
+  BROWSER: 'browser',
+  TERMINAL: 'terminal',
+  FILE: 'file',
+  DESKTOP: 'desktop',
+} as const;
+
+export type WellKnownAppId = (typeof WELL_KNOWN_APP_IDS)[keyof typeof WELL_KNOWN_APP_IDS];
+
+const WELL_KNOWN_APP_ID_SET = new Set<string>(Object.values(WELL_KNOWN_APP_IDS));
+
+/** Check if appId is a well-known system type */
+export const isWellKnownAppId = (appId: string): appId is WellKnownAppId =>
+  WELL_KNOWN_APP_ID_SET.has(appId);
+
+/** Check if appId is a native app (bundle ID, not a well-known type) */
+export const isNativeAppId = (appId: string): boolean =>
+  !WELL_KNOWN_APP_ID_SET.has(appId);
+
+// ============================================================================
+// Stream Types (deprecated - use appId instead)
+// ============================================================================
+
+/** @deprecated Use appId-based discrimination instead */
 export type LiveStreamType =
   | 'terminal'
   | 'browser'
@@ -22,6 +54,74 @@ export type LiveStreamType =
   | 'file'
   | 'image'
   | 'video';
+
+/**
+ * Derive legacy stream type from appId for backwards compatibility
+ */
+export const getStreamTypeFromAppId = (appId: string): LiveStreamType => {
+  switch (appId) {
+    case WELL_KNOWN_APP_IDS.BROWSER:
+      return 'browser';
+    case WELL_KNOWN_APP_IDS.TERMINAL:
+      return 'terminal';
+    case WELL_KNOWN_APP_IDS.FILE:
+      return 'file';
+    case WELL_KNOWN_APP_IDS.DESKTOP:
+      return 'desktop';
+    default:
+      return 'app'; // Any bundleId is an app
+  }
+};
+
+/**
+ * Derive display title from appName and windowName.
+ * Returns "AppName: WindowName" or just one if they're the same or one is missing.
+ */
+export const deriveStreamTitle = (appName?: string | null, windowName?: string | null): string => {
+  const app = appName?.trim() || null;
+  const window = windowName?.trim() || null;
+
+  if (!app && !window) {
+    return 'Stream';
+  }
+
+  if (!window || app?.toLowerCase() === window?.toLowerCase()) {
+    return app || 'Stream';
+  }
+
+  if (!app) {
+    return window;
+  }
+
+  // Avoid "Finder: Finder - Documents" - if windowName starts with appName, just use windowName
+  if (window.toLowerCase().startsWith(app.toLowerCase())) {
+    return window;
+  }
+
+  return `${app}: ${window}`;
+};
+
+/**
+ * Get default app name for well-known app IDs
+ */
+export const getDefaultAppName = (appId: string): string => {
+  switch (appId) {
+    case WELL_KNOWN_APP_IDS.BROWSER:
+      return 'Browser';
+    case WELL_KNOWN_APP_IDS.TERMINAL:
+      return 'Terminal';
+    case WELL_KNOWN_APP_IDS.FILE:
+      return 'File';
+    case WELL_KNOWN_APP_IDS.DESKTOP:
+      return 'Desktop';
+    default:
+      // For bundle IDs, extract app name from the ID if possible
+      // e.g., "com.apple.finder" -> "finder" -> "Finder"
+      const parts = appId.split('.');
+      const lastPart = parts[parts.length - 1];
+      return lastPart ? lastPart.charAt(0).toUpperCase() + lastPart.slice(1) : 'App';
+  }
+};
 
 // ============================================================================
 // Tool Action Annotation Types
@@ -76,31 +176,104 @@ export interface StreamAnnotationLabel {
 /**
  * Represents a single tool action for annotation history
  */
-export interface StreamActionEntry {
+export type StreamActionEntry = {
   type: string;
   timestamp: number;
   description?: string;
-  reason?: string;
+  /** Human-readable description of the action */
+  toolReason?: string;
   coordinates?: StreamAnnotationClick;
   toolId?: string | null;
   executionId?: string | null;
-}
+};
 
 /**
- * Common annotation fields shared across visual stream types (browser, desktop, app)
+ * Base annotation fields shared across all stream types.
  */
-export interface StreamAnnotationFields {
+export type BaseAnnotationFields = {
+  /** Human-readable description of the tool action (e.g., "Open Blender", "Click submit") */
+  toolReason: string;
+  /** Timestamp (ms since epoch) of the last tool use that annotated this stream */
+  lastToolUseTime?: number;
   /** Brief status message describing current action */
   statusMessage?: string;
   /** Most recent action performed */
   lastAction?: StreamActionEntry;
   /** History of recent actions (max 100) */
   actionHistory?: StreamActionEntry[];
-  /** Tool reason from x_aglit_ai_tool_reason param */
-  toolReason?: string;
   /** Element annotation with bounding box */
   annotation?: StreamAnnotationLabel;
-}
+};
+
+/**
+ * Browser stream annotation fields
+ */
+export type BrowserAnnotationFields = BaseAnnotationFields & {
+  type: 'browser';
+  /** Browser context/profile ID */
+  browserId?: string;
+  /** Current page URL */
+  url?: string;
+  /** Page title */
+  pageTitle?: string;
+};
+
+/**
+ * App stream annotation fields
+ */
+export type AppAnnotationFields = BaseAnnotationFields & {
+  type: 'app';
+  /** Application identifier (bundle ID for native apps) */
+  appId?: string;
+  /** Application name */
+  appName?: string;
+  /** Window identifier */
+  windowId?: string;
+  /** Window title */
+  windowTitle?: string;
+  /** @deprecated Use appId instead */
+  bundleId?: string;
+};
+
+/**
+ * Desktop stream annotation fields
+ */
+export type DesktopAnnotationFields = BaseAnnotationFields & {
+  type: 'desktop';
+  /** Display identifier */
+  displayId?: number | string;
+};
+
+/**
+ * Terminal stream annotation fields
+ */
+export type TerminalAnnotationFields = BaseAnnotationFields & {
+  type: 'terminal';
+  /** Terminal session ID */
+  terminalSessionId?: string;
+};
+
+/**
+ * File stream annotation fields
+ */
+export type FileAnnotationFields = BaseAnnotationFields & {
+  type: 'file';
+  /** File path */
+  filePath?: string;
+  /** File name */
+  fileName?: string;
+};
+
+/**
+ * Discriminated union for stream annotation metadata.
+ * Use the `type` field to narrow to specific stream types.
+ */
+export type StreamAnnotationFields =
+  | BrowserAnnotationFields
+  | AppAnnotationFields
+  | DesktopAnnotationFields
+  | TerminalAnnotationFields
+  | FileAnnotationFields;
 
 // ============================================================================
 // Stream-Specific Metadata Types
@@ -129,7 +302,7 @@ export interface TerminalStreamMetadata {
  * Metadata for browser streams.
  * Label derived as: "Browser #N" (ordinal by creation time)
  */
-export interface BrowserStreamMetadata extends StreamAnnotationFields {
+export interface BrowserStreamMetadata extends Partial<BaseAnnotationFields> {
   /** Index signature for compatibility with Record<string, unknown> */
   [key: string]: unknown;
   /** Current page URL */
@@ -162,7 +335,7 @@ export interface BrowserStreamMetadata extends StreamAnnotationFields {
  * Metadata for desktop streams (full screen capture).
  * Label derived as: "Desktop #N" (from displayId or streamId pattern)
  */
-export interface DesktopStreamMetadata extends StreamAnnotationFields {
+export interface DesktopStreamMetadata extends Partial<BaseAnnotationFields> {
   /** Index signature for compatibility with Record<string, unknown> */
   [key: string]: unknown;
   /** Display identifier - used to derive "Desktop #N" label */
@@ -191,26 +364,17 @@ export interface DesktopStreamMetadata extends StreamAnnotationFields {
 
 /**
  * Metadata for app streams (window-specific capture).
- * Label derived as: "AppName: WindowTitle" or just "AppName" if same
+ * Note: Core identity fields (appId, appName, windowId, windowName) are now
+ * top-level on the stream event, not in metadata.
  */
-export interface AppStreamMetadata extends StreamAnnotationFields {
+export interface AppStreamMetadata extends Partial<BaseAnnotationFields> {
   /** Index signature for compatibility with Record<string, unknown> */
   [key: string]: unknown;
-  /** Application name - used to derive label */
-  appName?: string;
-  /** Window title - combined with appName for label */
-  windowTitle?: string;
-  /** Bundle identifier */
-  bundleId?: string;
-  appBundleId?: string;
   /** Process ID */
   pid?: number;
   /** Window number/index */
   windowNumber?: number;
   windowIndex?: number;
-  /** Stream mode indicator */
-  streamMode?: 'app';
-  streamKind?: 'app';
   /** Screenshot/recording paths */
   screenshotPath?: string;
   recordingPath?: string;
@@ -336,8 +500,13 @@ export type LiveStreamMedia =
       kind: 'image' | 'video';
       path?: string | null;
       mimeType?: string | null;
-      metadata?: StreamMetadata | null;
-    };
+    metadata?: StreamMetadata | null;
+  };
+
+export interface LiveStreamFrameEntry {
+  path: string;
+  timestamp: number;
+}
 
 // ============================================================================
 // Live Stream Event
@@ -346,30 +515,92 @@ export type LiveStreamMedia =
 /**
  * Live stream event emitted from backend to frontend.
  *
- * Note: streamName, title, and label fields have been removed.
- * The frontend derives display labels from:
- * - streamType + metadata for type-specific labels
- * - streamId for fallback/ordinal-based labels
+ * All streams use a unified app/window identity model:
+ * - appId + appName identify the application
+ * - windowId + windowName identify the specific window
+ *
+ * Display title is derived as: "AppName: WindowName" (or just AppName if same)
  */
 export interface LiveStreamEvent {
-  /** Stream type (terminal, browser, desktop, app, file, image, video) */
-  type: LiveStreamType | string;
   /** Unique stream identifier */
   streamId: string;
+
+  // ---- Unified App/Window Identity ----
+
+  /**
+   * Unique app identifier.
+   * - For native macOS apps: bundle ID (e.g., "com.apple.finder")
+   * - Well-known IDs: "browser", "terminal", "file", "desktop"
+   */
+  appId: string;
+
+  /**
+   * Human-readable app name (e.g., "Browser", "Terminal", "Finder", "Blender")
+   */
+  appName: string;
+
+  /**
+   * Unique window identifier within the app.
+   * - For native apps: window ID (number as string)
+   * - For browser: browserId
+   * - For terminal: terminalSessionId
+   * - For file: filePath
+   * - For desktop: displayId (as string)
+   */
+  windowId: string;
+
+  /**
+   * Human-readable window name/title.
+   * - For native apps: window title
+   * - For browser: page title or URL
+   * - For terminal: shell name or current directory
+   * - For file: filename
+   * - For desktop: "Display #N"
+   */
+  windowName: string;
+
+  // ---- Timestamps ----
+
+  /** Event timestamp (ms since epoch) */
+  timestamp: number;
+  /** Stream creation timestamp (ms since epoch) */
+  createdAt?: number;
+  /** Stream update timestamp (ms since epoch) */
+  updatedAt?: number;
+
+  // ---- Content ----
+
   /** Raw frame data (for terminal: text chunk, for visual: base64 image) */
   frame?: string;
   /** Structured media content */
   media?: LiveStreamMedia | null;
+  /** Sequence of frame assets for frame playback */
+  frames?: LiveStreamFrameEntry[];
+
+  // ---- Status ----
+
   /** Stream status */
   status?: 'running' | 'ended' | 'error';
-  /** Event timestamp */
-  timestamp: number;
-  /** Stream-specific metadata (type depends on stream type) */
+
+  // ---- Additional Metadata ----
+
+  /**
+   * Additional stream-specific metadata (URL, bounds, recording paths, etc.)
+   * Core identity fields (appId, appName, windowId, windowName) should NOT be here.
+   */
   metadata?: StreamMetadata | null;
-  /** Optional stream creation timestamp (ms since epoch) */
-  createdAt?: number;
-  /** Optional stream update timestamp (ms since epoch) */
-  updatedAt?: number;
+
+  // ---- Context (optional, from envelope) ----
+
+  /** Session ID (populated from envelope context) */
+  sessionId?: string;
+  /** Agent ID (populated from envelope context) */
+  agentId?: string;
+
+  // ---- Deprecated (for backwards compatibility) ----
+
+  /** @deprecated Use appId instead. Will be removed in future version. */
+  type?: LiveStreamType | string;
 }
 
 export interface LiveStreamEventEnvelope {
@@ -408,31 +639,61 @@ export interface FileStreamHistoryEntry {
 }
 
 // ============================================================================
-// Label Derivation Utilities (for reference - implemented in consumers)
+// Metadata Accessor Helpers
 // ============================================================================
 
 /**
- * How labels are derived by stream type:
+ * Get URL from stream event metadata (for browser streams)
+ */
+export const getStreamUrl = (event: LiveStreamEvent): string | undefined => {
+  const meta = event.metadata as BrowserStreamMetadata | undefined;
+  return meta?.url ?? meta?.pageUrl ?? meta?.currentUrl;
+};
+
+/**
+ * Get file history from stream event metadata (for file streams)
+ */
+export const getStreamFileHistory = (event: LiveStreamEvent): FileStreamHistoryEntry[] | undefined => {
+  const meta = event.metadata as FileStreamMetadata | undefined;
+  return meta?.fileHistory;
+};
+
+/**
+ * Get recording path from stream event metadata
+ */
+export const getStreamRecordingPath = (event: LiveStreamEvent): string | undefined => {
+  const meta = event.metadata as
+    | BrowserStreamMetadata
+    | DesktopStreamMetadata
+    | AppStreamMetadata
+    | undefined;
+  return meta?.recordingPath;
+};
+
+/**
+ * Get thumbnail path from stream event metadata
+ */
+export const getStreamThumbnailPath = (event: LiveStreamEvent): string | undefined => {
+  const meta = event.metadata as
+    | BrowserStreamMetadata
+    | DesktopStreamMetadata
+    | AppStreamMetadata
+    | undefined;
+  return meta?.thumbnailPath;
+};
+
+// ============================================================================
+// Label Derivation
+// ============================================================================
+
+/**
+ * Stream titles are now derived from top-level appName and windowName fields
+ * using the deriveStreamTitle() function exported above.
  *
- * Terminal:
- *   - "Terminal #N" where N is ordinal based on creation time
- *
- * Browser:
- *   - "Browser #N" where N is ordinal based on creation time
- *
- * Desktop:
- *   - metadata.desktopStreamLabel if set
- *   - "Desktop #N" from metadata.displayId/display/screenId
- *   - "Desktop #N" from streamId pattern (e.g., "desktop-1")
- *   - "Desktop" as fallback
- *
- * App:
- *   - "AppName: WindowTitle" if both exist and differ
- *   - "AppName" or "WindowTitle" if only one exists
- *   - metadata.bundleId as fallback
- *   - "App" as final fallback
- *
- * File:
- *   - Filename extracted from metadata.filePath
- *   - "File" as fallback
+ * Example titles:
+ * - Browser: "Browser: Google Search" or just "Browser"
+ * - Terminal: "Terminal: ~/projects" or just "Terminal"
+ * - Desktop: "Desktop: Display #1" or just "Desktop"
+ * - App: "Finder: Documents" or "Blender: untitled.blend"
+ * - File: "File: config.json"
  */

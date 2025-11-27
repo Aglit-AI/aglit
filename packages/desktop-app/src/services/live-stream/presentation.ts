@@ -89,10 +89,9 @@ const statusToScreenStatus = (
   }
 };
 
-import type { LiveStreamType } from '@aglit-ai/types';
-
-// Exhaustive list - TypeScript will error if we miss any LiveStreamType values
-const ALLOWED_STREAM_TYPES = new Set<LiveStreamType>([
+// Well-known app IDs that are allowed in the stream display
+// Any appId is valid (including native bundle IDs like com.apple.finder)
+const ALLOWED_STREAM_TYPES = new Set<string>([
   'browser',
   'app',
   'desktop',
@@ -100,7 +99,7 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamType>([
   'file',
   'image',
   'video',
-] as const satisfies readonly LiveStreamType[]);
+]);
 
 const SCREEN_CAPTURE_ERROR_PATTERNS = [
   'screenshot capture failed',
@@ -121,7 +120,7 @@ const isCaptureFailureMessage = (value?: string | null): boolean => {
   return SCREEN_CAPTURE_ERROR_PATTERNS.some(pattern => normalized.includes(pattern));
 };
 
-const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
+const DEFAULT_TITLE_BY_APP_ID: Record<string, string> = {
   browser: 'Browser',
   app: 'App',
   desktop: 'Desktop',
@@ -297,10 +296,10 @@ const FILE_TITLE_MAX_SEGMENTS = 1;
 
 const formatStreamTitle = (
   title: string,
-  streamType: LiveStreamEntry['streamType'],
+  appId: string,
   metadata: Record<string, unknown> | null
 ): string => {
-  if (streamType !== 'file') {
+  if (appId !== 'file') {
     return title;
   }
   const filePath = extractFilePathFromMetadata(metadata) ?? title;
@@ -343,43 +342,6 @@ const shortenFileDisplayPath = (value: string): string => {
 
   const tail = segments.slice(-FILE_TITLE_MAX_SEGMENTS);
   return tail.length === 1 ? `…/${tail[0]}` : `…/${tail.join('/')}`;
-};
-
-const extractLatestAnnotationTimestampFromMetadata = (
-  metadata: Record<string, unknown> | null | undefined
-): number | null => {
-  if (!metadata) {
-    return null;
-  }
-
-  const isNumericTimestamp = (value: unknown): value is number =>
-    typeof value === 'number' && Number.isFinite(value);
-
-  const candidates: number[] = [];
-
-  const lastAction =
-    metadata && typeof metadata.lastAction === 'object' && metadata.lastAction !== null
-      ? (metadata.lastAction as Record<string, unknown>)
-      : null;
-  const lastActionTimestamp = lastAction?.timestamp;
-  if (isNumericTimestamp(lastActionTimestamp)) {
-    candidates.push(lastActionTimestamp);
-  }
-
-  if (Array.isArray(metadata.actionHistory)) {
-    for (const action of metadata.actionHistory as Array<Record<string, unknown>>) {
-      const candidate = action?.timestamp;
-      if (isNumericTimestamp(candidate)) {
-        candidates.push(candidate);
-      }
-    }
-  }
-
-  if (candidates.length === 0) {
-    return null;
-  }
-
-  return Math.max(...candidates);
 };
 
 export const mapLiveStreamEntryToScreenCard = (
@@ -431,7 +393,7 @@ export const mapLiveStreamEntryToScreenCard = (
     return null;
   }
 
-  if (!ALLOWED_STREAM_TYPES.has(entry.streamType)) {
+  if (!ALLOWED_STREAM_TYPES.has(entry.appId)) {
     return null;
   }
 
@@ -452,7 +414,7 @@ export const mapLiveStreamEntryToScreenCard = (
   );
 
   const isBrowserLikeStream =
-    entry.streamType === 'browser' || entry.streamType === 'desktop' || entry.streamType === 'app';
+    entry.appId === 'browser' || entry.appId === 'desktop' || entry.appId === 'app';
 
   if (isBrowserLikeStream && entry.status !== 'running') {
     const hasNonTextMedia = Boolean(entry.media && mediaKind && mediaKind !== 'text');
@@ -548,7 +510,7 @@ export const mapLiveStreamEntryToScreenCard = (
       ? currentRecording.thumbnail
       : (fallbackThumbnailFromMedia ?? entry.thumbnailPath ?? undefined);
 
-  const baseTitle = DEFAULT_TITLE_BY_TYPE[entry.streamType] ?? 'Session';
+  const baseTitle = DEFAULT_TITLE_BY_APP_ID[entry.appId] ?? 'Session';
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
   const rawTitleLooksLikeFrame =
     rawTitle && (FRAME_FILENAME_PATTERN.test(rawTitle) || IMAGE_TITLE_PATTERN.test(rawTitle));
@@ -562,12 +524,12 @@ export const mapLiveStreamEntryToScreenCard = (
   const hasCustomTitle = Boolean(rawTitle || metadataStreamLabel);
   const formattedTitle = formatStreamTitle(
     effectiveTitle,
-    entry.streamType,
+    entry.appId,
     effectiveMediaMetadataRecord
   );
 
   const terminalTurnLabel =
-    entry.streamType === 'terminal' && effectiveMediaMetadataRecord && !hasCustomTitle
+    entry.appId === 'terminal' && effectiveMediaMetadataRecord && !hasCustomTitle
       ? (() => {
           const rawTurnLabel = effectiveMediaMetadataRecord.turnLabel;
           return typeof rawTurnLabel === 'string' && rawTurnLabel.trim().length > 0
@@ -582,12 +544,12 @@ export const mapLiveStreamEntryToScreenCard = (
   // - browser/terminal: use ordinal title from entry.title (already derived by store)
   // - file: filename from metadata
   const desktopMetadataLabel =
-    entry.streamType === 'desktop'
+    entry.appId === 'desktop'
       ? deriveDesktopLabelFromMetadata(effectiveMediaMetadataRecord, entry.streamId)
       : null;
 
   const appMetadataLabel =
-    entry.streamType === 'app' ? deriveAppLabelFromMetadata(effectiveMediaMetadataRecord) : null;
+    entry.appId === 'app' ? deriveAppLabelFromMetadata(effectiveMediaMetadataRecord) : null;
 
   if (effectiveMedia && (effectiveMedia.kind === 'image' || effectiveMedia.kind === 'video')) {
     lastWorkingMediaByStream.set(entry.streamId, effectiveMedia);
@@ -595,7 +557,7 @@ export const mapLiveStreamEntryToScreenCard = (
 
   // Derive title based on stream type
   let resolvedTitle: string;
-  if (entry.streamType === 'desktop') {
+  if (entry.appId === 'desktop') {
     // Desktop: use display number from metadata or streamId
     resolvedTitle = desktopMetadataLabel || formattedTitle;
     if (desktopMetadataLabel) {
@@ -609,10 +571,10 @@ export const mapLiveStreamEntryToScreenCard = (
     if (!lastDesktopLabelByStream.has(entry.streamId) && resolvedTitle) {
       lastDesktopLabelByStream.set(entry.streamId, resolvedTitle);
     }
-  } else if (entry.streamType === 'app') {
+  } else if (entry.appId === 'app') {
     // App: use "App Name: Window Title" format
     resolvedTitle = appMetadataLabel || formattedTitle;
-  } else if (entry.streamType === 'terminal') {
+  } else if (entry.appId === 'terminal') {
     // Terminal: use turn label if available, otherwise ordinal from store
     resolvedTitle = terminalTurnLabel || formattedTitle;
   } else {
@@ -621,7 +583,7 @@ export const mapLiveStreamEntryToScreenCard = (
   }
 
   const canUseThumbnailAsMedia =
-    entry.streamType !== 'terminal' &&
+    entry.appId !== 'terminal' &&
     (!effectiveMedia || effectiveMedia.kind === 'text') &&
     resolvedThumbnailSrc;
 
@@ -646,23 +608,23 @@ export const mapLiveStreamEntryToScreenCard = (
   }
 
   const screenStatus = statusToScreenStatus(entry.status);
-  const annotationTimestamp = extractLatestAnnotationTimestampFromMetadata(
-    effectiveMediaMetadataRecord
-  );
-  const activityTimestamp =
-    typeof entry.activityUpdatedAt === 'number' && Number.isFinite(entry.activityUpdatedAt)
-      ? entry.activityUpdatedAt
+
+  // Use lastToolUseTime from metadata if available (set by backend on tool annotation)
+  const lastToolUseTime =
+    effectiveMediaMetadataRecord &&
+    typeof effectiveMediaMetadataRecord.lastToolUseTime === 'number' &&
+    Number.isFinite(effectiveMediaMetadataRecord.lastToolUseTime)
+      ? effectiveMediaMetadataRecord.lastToolUseTime
       : null;
+
   const updatedTimestamp =
     typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
       ? entry.updatedAt
       : null;
-  const annotationCandidates = [annotationTimestamp, activityTimestamp].filter(
-    (value): value is number => typeof value === 'number'
-  );
-  const resolvedAnnotationTimestamp =
-    annotationCandidates.length > 0 ? Math.max(...annotationCandidates) : null;
-  const resolvedLastUpdatedAt = resolvedAnnotationTimestamp ?? updatedTimestamp ?? undefined;
+
+  // lastToolUseTime is authoritative for when the last tool annotated this stream
+  // updatedAt tracks when the last frame came in
+  const resolvedLastUpdatedAt = lastToolUseTime ?? updatedTimestamp ?? undefined;
 
   return {
     id: entry.streamId,
@@ -670,7 +632,7 @@ export const mapLiveStreamEntryToScreenCard = (
     sessionId: entry.sessionId,
     agentId: entry.agentId,
     title: resolvedTitle,
-    kind: entry.streamType, // All valid types are now in SessionStreamType
+    kind: entry.appId, // All valid types are now in SessionStreamType
     status: screenStatus,
     timestamp,
     ...(statusMessage ? { description: statusMessage } : {}),
@@ -686,5 +648,6 @@ export const mapLiveStreamEntryToScreenCard = (
         ? entry.fileHistory
         : undefined,
     url: typeof entry.url === 'string' ? entry.url : undefined,
+    frames: entry.frames,
   };
 };

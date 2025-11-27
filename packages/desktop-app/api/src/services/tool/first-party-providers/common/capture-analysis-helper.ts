@@ -5,6 +5,7 @@ import * as path from 'path';
 import sharp from 'sharp';
 import { container } from 'tsyringe';
 
+import { AgentConfig } from '@aglit-ai/types';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
   ProviderInvocationHandle,
@@ -13,6 +14,7 @@ import {
 } from '../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../utils/path-manager';
 import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
+import { readSessionConfig } from '../../../chat/chat-history-service';
 
 export const TARGET_IMAGE_BYTES = 50 * 1024;
 
@@ -38,6 +40,28 @@ interface AnalyzeParams {
   sessionId: string;
   query: string;
   imagePath: string;
+}
+
+export function resolveModelForSession(
+  agentConfig: AgentConfig | null | undefined,
+  sessionPath: string
+): string | null {
+  const sessionConfig = readSessionConfig(sessionPath);
+  const sessionModel =
+    typeof sessionConfig?.model === 'string' && sessionConfig.model.trim().length > 0
+      ? sessionConfig.model.trim()
+      : null;
+
+  if (sessionModel) {
+    return sessionModel;
+  }
+
+  const agentModel =
+    typeof agentConfig?.model === 'string' && agentConfig.model.trim().length > 0
+      ? agentConfig.model.trim()
+      : null;
+
+  return agentModel;
 }
 
 export async function prepareImageAttachment(
@@ -122,6 +146,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
   const provider = (agentConfig?.provider as ProviderIdentifier | undefined) || 'claude';
   const sessionPath = await ensureSessionDirectory(params.agentId, params.sessionId);
   const mimeType = inferMimeTypeFromPath(params.imagePath) || 'image/png';
+  const model = resolveModelForSession(agentConfig, sessionPath);
 
   const imageAttachment = {
     path: params.imagePath,
@@ -132,6 +157,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
     provider,
     query: params.query,
     imageAttachment,
+    model,
   });
 
   try {
@@ -143,6 +169,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
       prompt: params.query,
       workingDirectory: sessionPath,
       agentConfig,
+      model: model ?? null,
       imageAttachment,
     });
 

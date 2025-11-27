@@ -414,6 +414,9 @@ export class BrowserSessionManager {
           headless: false, // Always run in headed (visible) mode
           args: commonArgs,
           viewport: { width: 1280, height: 720 },
+          // Disable SwiftShader software rendering - use real GPU to reduce CPU usage
+          // SwiftShader causes 60%+ CPU on idle pages with animations
+          ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
         });
         console.log(
           `🌐 [BrowserSessionManager] Launched persistent context in headed (visible) mode`
@@ -428,6 +431,8 @@ export class BrowserSessionManager {
           executablePath: chromePath,
           headless: false, // Always run in headed (visible) mode
           args: commonArgs,
+          // Disable SwiftShader software rendering - use real GPU to reduce CPU usage
+          ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
         });
         console.log(
           `🌐 [BrowserSessionManager] Launched isolated browser in headed (visible) mode`

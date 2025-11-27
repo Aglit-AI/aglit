@@ -115,6 +115,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         return { result, skipAutomaticCapture: true };
       }
 
+      // Update last activity timestamp to prevent idle suspension
+      session.lastActivity = Date.now();
+
       sessionId = session.sessionId;
 
       const { code, context: userContext = {}, timeout = 10000 } = params;

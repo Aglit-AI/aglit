@@ -2767,6 +2767,25 @@ export const ChatTimeline = memo(function ChatTimeline({
     };
   }, []);
 
+  const renderedItems = useMemo(() => {
+    return items.map((item, index) => {
+      const timestampKey =
+        item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
+      const keyPrefix = item.type === 'message' ? 'message' : 'tool';
+      const key = `${keyPrefix}-${session.id}-${index}-${timestampKey}`;
+
+      return (
+        <div key={key} className="pb-4 last:pb-0">
+          {renderTimelineItem(item, index)}
+        </div>
+      );
+    });
+  }, [
+    items,
+    session.id,
+    renderTimelineItem,
+  ]);
+
   if (items.length === 0) {
     const trimmedDescription = (() => {
       if (agentShortDescription && agentShortDescription.trim()) {
@@ -2933,18 +2952,7 @@ export const ChatTimeline = memo(function ChatTimeline({
         className="session-timeline-virtuoso h-full w-full overflow-y-auto"
       >
         <div className="flex flex-col">
-          {items.map((item, index) => {
-            const timestampKey =
-              item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
-            const keyPrefix = item.type === 'message' ? 'message' : 'tool';
-            const key = `${keyPrefix}-${session.id}-${index}-${timestampKey}`;
-
-            return (
-              <div key={key} className="pb-4 last:pb-0">
-                {renderTimelineItem(item, index)}
-              </div>
-            );
-          })}
+          {renderedItems}
         </div>
       </div>
 
