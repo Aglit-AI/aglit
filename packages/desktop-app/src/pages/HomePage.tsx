@@ -7,7 +7,6 @@ import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { normalizeExamplePhrase } from '@/utils/examplePhraseUtils';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
@@ -15,11 +14,12 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { normalizeExamplePhrase } from '@aglit-ai/types';
 import type {
-    AgentExamplePhrase,
-    Provider,
-    RootAgentContextId,
-    SessionConversation,
+  AgentExamplePhrase,
+  Provider,
+  RootAgentContextId,
+  SessionConversation,
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY, HOME_PAGE_COPY } from '@aglit-ai/types';
 import { Bot, ChevronRight, Globe, Smartphone, Sparkles, Wrench } from 'lucide-react';

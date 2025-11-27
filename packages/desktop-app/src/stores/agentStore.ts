@@ -4,13 +4,13 @@ import {
   AgentExamplePhrase,
   AgentSecurityConfig,
   AgentToolContext,
+  normalizeExamplePhraseList,
   ToolName,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import api from '../hooks/api';
 import { ensureAgentName } from '../utils/agentName';
-import { normalizeExamplePhraseList } from '../utils/examplePhraseUtils';
 
 // Default contexts for each tool
 const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {

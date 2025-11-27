@@ -3,6 +3,7 @@ import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, Provider, SessionConversation } from '@aglit-ai/types';
+import { normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   BookOpen,
   Copy,
@@ -36,7 +37,6 @@ import { useToast } from '../../hooks/useToast';
 import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
-import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { PasswordsTab } from './components/tabs/PasswordsTab';

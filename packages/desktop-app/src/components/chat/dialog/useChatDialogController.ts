@@ -48,7 +48,7 @@ import {
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
   examplePhrasesToStrings,
-} from '../../../utils/examplePhraseUtils';
+} from '@aglit-ai/types';
 import { resolveSessionAssetSrc, buildSessionAssetUrl } from '../../../utils/sessionAssetUtils';
 import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
 import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
@@ -1108,8 +1108,7 @@ const snapshotToLiveStreamEntry = (
   const snapshotUrl = resolveSnapshotUrl(snapshot, mediaMetadata);
 
   // Derive title from appName and windowName (unified model)
-  const title =
-    windowName && windowName.trim().length > 0 ? `${appName}: ${windowName}` : appName;
+  const title = windowName && windowName.trim().length > 0 ? `${appName}: ${windowName}` : appName;
 
   const baseStreamId =
     typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
@@ -1135,11 +1134,7 @@ const snapshotToLiveStreamEntry = (
 
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
   let normalizedStatus: LiveStreamEntry['status'] =
-    rawStatus === 'running'
-      ? 'running'
-      : rawStatus === 'error'
-        ? 'error'
-        : 'ended';
+    rawStatus === 'running' ? 'running' : rawStatus === 'error' ? 'error' : 'ended';
   if (options?.assumeFinalized && normalizedStatus === 'running') {
     normalizedStatus = 'ended';
   }
@@ -1193,7 +1188,10 @@ const snapshotToLiveStreamEntry = (
   // Also check media metadata for paths
   if (mediaMetadata) {
     pushCandidate((mediaMetadata as Record<string, unknown>).recordingPath, recordingCandidates);
-    pushCandidate((mediaMetadata as Record<string, unknown>).hostRecordingPath, recordingCandidates);
+    pushCandidate(
+      (mediaMetadata as Record<string, unknown>).hostRecordingPath,
+      recordingCandidates
+    );
     pushCandidate((mediaMetadata as Record<string, unknown>).thumbnailPath, thumbnailCandidates);
   }
 
@@ -1207,7 +1205,8 @@ const snapshotToLiveStreamEntry = (
       : null;
 
   // Update media with recording path for replayable streams
-  const isReplayableStream = appId === 'browser' || appId === 'desktop' || appId !== 'terminal' && appId !== 'file';
+  const isReplayableStream =
+    appId === 'browser' || appId === 'desktop' || (appId !== 'terminal' && appId !== 'file');
   if (resolvedRecordingPath && isReplayableStream) {
     const currentMetadata =
       finalMedia && typeof finalMedia === 'object' && 'metadata' in finalMedia
@@ -1233,7 +1232,10 @@ const snapshotToLiveStreamEntry = (
         metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
       };
     } else {
-      finalMedia = { ...finalMedia, metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null };
+      finalMedia = {
+        ...finalMedia,
+        metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
+      };
     }
   }
 
@@ -3859,8 +3861,7 @@ export function useChatDialogController({
             (typeof metadata?.appBundleId === 'string' && metadata.appBundleId) ||
             null;
           const appNameFromMeta =
-            (typeof metadata?.appName === 'string' && metadata.appName) ||
-            null;
+            (typeof metadata?.appName === 'string' && metadata.appName) || null;
           entries.push({
             streamId,
             // Core identity
@@ -4111,10 +4112,25 @@ export function useChatDialogController({
   }, [resolvedAgent?.examplePhrases]);
 
   const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
+    console.log('[useChatDialogController] Example phrase filtering:', {
+      examplePhraseTagFilter,
+      normalizedCount: normalizedExamplePhrases.length,
+      samplePhrases: normalizedExamplePhrases
+        .slice(0, 3)
+        .map(p => ({ phrase: p.phrase.slice(0, 50), tags: p.tags })),
+    });
     if (!examplePhraseTagFilter) {
+      console.log('[useChatDialogController] No filter, returning all phrases');
       return normalizedExamplePhrases;
     }
-    return filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
+    const filtered = filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
+    console.log('[useChatDialogController] Filtered result:', {
+      filteredCount: filtered.length,
+      sampleFiltered: filtered
+        .slice(0, 3)
+        .map(p => ({ phrase: p.phrase.slice(0, 50), tags: p.tags })),
+    });
+    return filtered;
   }, [normalizedExamplePhrases, examplePhraseTagFilter]);
 
   const examplePhrases = useMemo(

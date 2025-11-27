@@ -38,6 +38,10 @@ import {
 } from '../../utils/sessionAssetUtils';
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
+import {
+  FormattedToolRequestAndResponse,
+  hasFormattedView,
+} from './FormattedToolRequestAndResponse';
 
 const resolveToolExecutionKey = (execution: ToolExecutionRecord, fallback: string): string => {
   if (execution && typeof execution.id === 'string' && execution.id.trim().length > 0) {
@@ -667,7 +671,7 @@ const ExamplePhraseButton = memo(
     <button
       type="button"
       onClick={() => onSelect(phrase)}
-      className="shrink-0 w-[calc(100%-1rem)] rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-xs sm:text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+      className="shrink-0 w-[calc(33.333%-0.5rem)] min-w-[120px] snap-start rounded-lg border border-sky-400/40 bg-slate-900/80 px-3 py-2 text-xs sm:text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
     >
       "{phrase}"
     </button>
@@ -704,7 +708,15 @@ const MessageItem = memo(
         ? message.timestamp.toISOString()
         : String(message.timestamp);
     const messageKey = `${timestamp}-${index}`;
-    const messageText = typeof message.content === 'string' ? message.content : '';
+    const messageText =
+      typeof message.content === 'string'
+        ? message.content
+        : Array.isArray(message.content)
+          ? message.content
+              .filter((item: any) => item && item.type === 'text' && typeof item.text === 'string')
+              .map((item: any) => item.text)
+              .join('\n')
+          : '';
     const messageHasRenderableContent = hasRenderableContent((message as any)?.content);
     const isSyntheticAssistant =
       isAssistantMessage &&
@@ -714,7 +726,7 @@ const MessageItem = memo(
       isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
     const totalUserLines = userLines.length;
     const shouldScrollUser = isUserMessage && totalUserLines > 5;
-    const renderedContent = typeof message.content === 'string' ? messageText : message.content;
+    const renderedContent = messageText;
     const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
 
     const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
@@ -992,7 +1004,36 @@ export const ChatTimeline = memo(function ChatTimeline({
   const [expandedGroupTools, setExpandedGroupTools] = useState<Record<string, number | null>>({});
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
+  const [toolDialogTab, setToolDialogTab] = useState<'formatted' | 'json'>('formatted');
   const previousStreamingRef = useRef<boolean>(false);
+  const previousPendingApprovalIdRef = useRef<string | null>(null);
+
+  // Auto-open dialog when there's a pending tool approval
+  useEffect(() => {
+    if (
+      pendingToolApproval?.status === 'pending' &&
+      pendingToolApproval.id &&
+      pendingToolApproval.id !== previousPendingApprovalIdRef.current
+    ) {
+      // Find the matching tool execution
+      const toolExecutions = session.toolExecutions ?? [];
+      const matchingTool = toolExecutions.find(
+        execution =>
+          execution.id === pendingToolApproval.id ||
+          execution.id.endsWith(pendingToolApproval.id) ||
+          pendingToolApproval.id.endsWith(execution.id)
+      );
+
+      if (matchingTool) {
+        setSelectedTool(matchingTool);
+        setToolDialogTab('formatted');
+      }
+
+      previousPendingApprovalIdRef.current = pendingToolApproval.id;
+    } else if (!pendingToolApproval || pendingToolApproval.status !== 'pending') {
+      previousPendingApprovalIdRef.current = null;
+    }
+  }, [pendingToolApproval, session.toolExecutions]);
 
   const derivedAgentName = useMemo(() => {
     const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
@@ -1028,6 +1069,27 @@ export const ChatTimeline = memo(function ChatTimeline({
   );
   const [exampleOffset, setExampleOffset] = useState(0);
   const carouselIndexRef = useRef(0);
+
+  // Track container width to switch to swipeable mode when narrow
+  const exampleCarouselContainerRef = useRef<HTMLDivElement | null>(null);
+  const [isNarrowWidth, setIsNarrowWidth] = useState(false);
+
+  useEffect(() => {
+    const container = exampleCarouselContainerRef.current;
+    if (!container) return;
+
+    const checkWidth = () => {
+      // Switch to swipeable mode when container is less than 400px
+      setIsNarrowWidth(container.offsetWidth < 400);
+    };
+
+    checkWidth();
+
+    const resizeObserver = new ResizeObserver(checkWidth);
+    resizeObserver.observe(container);
+
+    return () => resizeObserver.disconnect();
+  }, []);
 
   useEffect(() => {
     setExampleOffset(0);
@@ -1079,6 +1141,39 @@ export const ChatTimeline = memo(function ChatTimeline({
   const canStepNext = examplePhraseCount > visibleExampleCount && exampleOffset < maxExampleOffset;
 
   const compactCarouselRef = useRef<HTMLDivElement | null>(null);
+  const [compactCarouselPageIndex, setCompactCarouselPageIndex] = useState(0);
+
+  // Calculate number of pages (groups of 3)
+  const swipeablePageCount = Math.ceil(trimmedExamplePhrases.length / 3);
+
+  // Track scroll position to update dot indicator (page-based)
+  useEffect(() => {
+    const node = compactCarouselRef.current;
+    if (!node || trimmedExamplePhrases.length <= 3) {
+      return;
+    }
+    const handleScroll = () => {
+      // Calculate current page based on scroll position
+      const scrollLeft = node.scrollLeft;
+      const scrollWidth = node.scrollWidth - node.clientWidth;
+
+      if (scrollWidth <= 0) {
+        setCompactCarouselPageIndex(0);
+        return;
+      }
+
+      // Calculate which page we're on based on scroll percentage
+      const scrollPercent = scrollLeft / scrollWidth;
+      const pageIndex = Math.round(scrollPercent * (swipeablePageCount - 1));
+      setCompactCarouselPageIndex(Math.min(pageIndex, swipeablePageCount - 1));
+    };
+
+    // Also run once on mount to set initial state
+    handleScroll();
+
+    node.addEventListener('scroll', handleScroll, { passive: true });
+    return () => node.removeEventListener('scroll', handleScroll);
+  }, [trimmedExamplePhrases.length, swipeablePageCount, isNarrowWidth]);
 
   // Memoize the select handler to prevent re-renders of child buttons
   const handlePhraseSelect = useCallback(
@@ -1941,10 +2036,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     );
   };
 
-  const renderTimelineItem = (
-    item: ChatTimelineItem,
-    index: number
-  ): React.JSX.Element | null => {
+  const renderTimelineItem = (item: ChatTimelineItem, index: number): React.JSX.Element | null => {
     if (item.type === 'message') {
       return (
         <MessageItem
@@ -2780,11 +2872,7 @@ export const ChatTimeline = memo(function ChatTimeline({
         </div>
       );
     });
-  }, [
-    items,
-    session.id,
-    renderTimelineItem,
-  ]);
+  }, [items, session.id, renderTimelineItem]);
 
   if (items.length === 0) {
     const trimmedDescription = (() => {
@@ -2839,53 +2927,76 @@ export const ChatTimeline = memo(function ChatTimeline({
       </div>
     ) : null;
 
+    // Use swipeable mode when narrow OR when compact variant is explicitly set
+    const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
+
     return (
       <div className="flex flex-1 min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain px-4 py-6 text-center text-slate-300 sm:px-6">
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
-          isCompactExampleCarousel ? (
-            <div className="mt-4 w-full max-w-2xl px-2 sm:px-0 mx-auto">
-              <div className="relative flex w-full items-center justify-center gap-2">
-                {trimmedExamplePhrases.length > 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => scrollCompactCarousel('prev')}
-                    className="hidden sm:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
-                    aria-label="Previous example phrase"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                ) : null}
-
+          <div
+            ref={exampleCarouselContainerRef}
+            className="mt-4 w-full max-w-2xl px-2 sm:px-0 mx-auto"
+          >
+            {useSwipeableCarousel ? (
+              /* Swipeable horizontal carousel with dots - used when narrow or compact */
+              /* Each "page" shows 3 phrases stacked vertically (rows) */
+              <>
                 <div
                   ref={compactCarouselRef}
-                  className="flex w-full items-stretch gap-3 overflow-x-auto px-1 py-1 [contain:content]"
-                  style={{ height: 'auto', minHeight: '60px' }}
+                  className="flex w-full gap-4 overflow-x-auto px-1 py-1 [contain:content] snap-x snap-mandatory scroll-smooth scrollbar-hide"
                   role="group"
                   aria-label="Example phrases carousel"
                 >
-                  {trimmedExamplePhrases.map((phrase, index) => (
-                    <ExamplePhraseButton
-                      key={`${index}-${phrase}`}
-                      phrase={phrase}
-                      onSelect={handlePhraseSelect}
-                    />
-                  ))}
+                  {Array.from({ length: swipeablePageCount }, (_, pageIndex) => {
+                    const startIdx = pageIndex * 3;
+                    const pageItems = trimmedExamplePhrases.slice(startIdx, startIdx + 3);
+                    return (
+                      <div
+                        key={pageIndex}
+                        className="flex w-full shrink-0 snap-center flex-col gap-2"
+                      >
+                        {pageItems.map((phrase, idx) => (
+                          <button
+                            key={`${startIdx + idx}-${phrase}`}
+                            type="button"
+                            onClick={() => handlePhraseSelect(phrase)}
+                            className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
+                          >
+                            "{phrase}"
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
                 </div>
 
-                {trimmedExamplePhrases.length > 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => scrollCompactCarousel('next')}
-                    className="hidden sm:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
-                    aria-label="Next example phrase"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
+                {/* Dot indicators and swipe hint - only show when more than 3 phrases (more than 1 page) */}
+                {swipeablePageCount > 1 ? (
+                  <div className="mt-3 flex flex-col items-center gap-1.5">
+                    <div
+                      className="flex items-center gap-1.5"
+                      role="tablist"
+                      aria-label="Carousel indicators"
+                    >
+                      {Array.from({ length: swipeablePageCount }, (_, index) => (
+                        <span
+                          key={index}
+                          role="tab"
+                          aria-selected={index === compactCarouselPageIndex}
+                          className={`h-2 w-2 rounded-full transition-all duration-200 ${
+                            index === compactCarouselPageIndex
+                              ? 'bg-sky-400 w-2.5 h-2.5'
+                              : 'bg-slate-600'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-xs text-slate-500">Swipe to view more</span>
+                  </div>
                 ) : null}
-              </div>
-            </div>
-          ) : (
-            <div className="mt-4 w-full max-w-2xl px-4 sm:px-0 mx-auto">
+              </>
+            ) : (
+              /* Default vertical layout with arrow buttons - used when wide enough */
               <div className="flex w-full items-center justify-center gap-3">
                 {trimmedExamplePhrases.length > visibleExampleCount ? (
                   <button
@@ -2937,8 +3048,8 @@ export const ChatTimeline = memo(function ChatTimeline({
                   </button>
                 ) : null}
               </div>
-            </div>
-          )
+            )}
+          </div>
         ) : null}
         {thinkingBanner}
       </div>
@@ -2951,26 +3062,125 @@ export const ChatTimeline = memo(function ChatTimeline({
         ref={attachScrollContainer}
         className="session-timeline-virtuoso h-full w-full overflow-y-auto"
       >
-        <div className="flex flex-col">
-          {renderedItems}
-        </div>
+        <div className="flex flex-col">{renderedItems}</div>
       </div>
 
       {/* Tool Detail Dialog */}
-      {selectedTool && (
-        <Dialog
-          isOpen={true}
-          onClose={() => {
-            setSelectedTool(null);
-            setShowRawResponse(false);
-          }}
-          title={formatToolName(selectedTool.toolName || 'Tool Execution')}
-          maxWidth="3xl"
-          showCloseButton={true}
-        >
-          {renderSingleTool(selectedTool, 'dialog-tool', true, true)}
-        </Dialog>
-      )}
+      {selectedTool &&
+        (() => {
+          const showFormattedTab = hasFormattedView(selectedTool);
+          const effectiveTab = showFormattedTab ? toolDialogTab : 'json';
+
+          const isPending =
+            (pendingToolApproval?.id === selectedTool.id ||
+              selectedTool.id.endsWith(pendingToolApproval?.id ?? '') ||
+              pendingToolApproval?.id?.endsWith(selectedTool.id)) &&
+            pendingToolApproval?.status === 'pending';
+          const showApprovalControls = isPending && onApproveTool && onRejectTool;
+
+          return (
+            <Dialog
+              isOpen={true}
+              onClose={() => {
+                setSelectedTool(null);
+                setShowRawResponse(false);
+                setToolDialogTab('formatted');
+              }}
+              title={formatToolName(selectedTool.toolName || 'Tool Execution')}
+              maxWidth="3xl"
+              showCloseButton={true}
+            >
+              <div className="flex flex-col h-full">
+                {/* Tab Header - only show if formatted view is available */}
+                {showFormattedTab && (
+                  <div className="flex gap-1 border-b border-slate-700/60 mb-4">
+                    <button
+                      type="button"
+                      onClick={() => setToolDialogTab('formatted')}
+                      className={`px-4 py-2 text-sm font-medium transition-colors ${
+                        effectiveTab === 'formatted'
+                          ? 'text-sky-300 border-b-2 border-sky-400'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Formatted
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setToolDialogTab('json')}
+                      className={`px-4 py-2 text-sm font-medium transition-colors ${
+                        effectiveTab === 'json'
+                          ? 'text-sky-300 border-b-2 border-sky-400'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      JSON
+                    </button>
+                  </div>
+                )}
+
+                {/* Tab Content */}
+                <div className="flex-1 min-h-0 overflow-y-auto">
+                  {effectiveTab === 'formatted' ? (
+                    <>
+                      <FormattedToolRequestAndResponse
+                        execution={selectedTool}
+                        showResponse={true}
+                      />
+                      {/* Show approval controls if pending */}
+                      {showApprovalControls && (
+                        <div className="mt-4 flex gap-2 pt-4 border-t border-slate-700/60">
+                          <button
+                            onClick={() => onApproveTool?.(selectedTool.id)}
+                            disabled={approvingToolId === selectedTool.id}
+                            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500/80 px-4 py-2.5 text-sm font-semibold text-emerald-950 shadow hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {approvingToolId === selectedTool.id ? (
+                              <>
+                                <svg
+                                  className="animate-spin h-4 w-4"
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  fill="none"
+                                  viewBox="0 0 24 24"
+                                >
+                                  <circle
+                                    className="opacity-25"
+                                    cx="12"
+                                    cy="12"
+                                    r="10"
+                                    stroke="currentColor"
+                                    strokeWidth="4"
+                                  />
+                                  <path
+                                    className="opacity-75"
+                                    fill="currentColor"
+                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                                  />
+                                </svg>
+                                Approving...
+                              </>
+                            ) : (
+                              'Approve'
+                            )}
+                          </button>
+                          <button
+                            onClick={() => onRejectTool?.(selectedTool.id)}
+                            disabled={approvingToolId === selectedTool.id}
+                            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-500/80 px-4 py-2.5 text-sm font-semibold text-rose-50 shadow hover:bg-rose-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    renderSingleTool(selectedTool, 'dialog-tool', true, true)
+                  )}
+                </div>
+              </div>
+            </Dialog>
+          );
+        })()}
     </Fragment>
   );
 });
