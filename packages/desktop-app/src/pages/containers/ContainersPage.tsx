@@ -8,6 +8,7 @@ import type {
   Provider as SessionProvider,
 } from '@aglit-ai/types';
 import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
+import { normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   BookOpen,
   Container as ContainerIcon,
@@ -42,7 +43,6 @@ import { useToast } from '../../hooks/useToast';
 import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
-import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';

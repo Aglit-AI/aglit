@@ -361,12 +361,20 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   const params = new URLSearchParams();
   params.set('agentId', agentId);
   const options = normalizeChatOptions(sessionIdOrOptions);
+  console.log('[buildRemoteChatPath] options:', {
+    agentId,
+    sessionId: options.sessionId,
+    context: options.context?.slice(0, 50),
+    examplePhraseFilter: options.examplePhraseFilter,
+  });
   if (options.sessionId && options.sessionId.trim().length > 0) {
     params.set('sessionId', options.sessionId.trim());
   }
   appendContextParams(params, options);
   params.set('client', 'mobile');
-  return `/remote-access/user?${params.toString()}`;
+  const path = `/remote-access/user?${params.toString()}`;
+  console.log('[buildRemoteChatPath] result:', path);
+  return path;
 };
 
 const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
@@ -1204,13 +1212,25 @@ true;
     ): ActiveChatTarget => {
       const extraSegments = options?.extraContext ? [options.extraContext] : [];
       const session = buildRootAgentSession(contextId, extraSegments);
-      return {
+      console.log('[createRootAgentChatTarget] session:', {
+        contextId,
+        sessionContext: session.sessionContext?.slice(0, 50),
+        examplePhraseTagFilter: session.examplePhraseTagFilter,
+        definition: session.definition?.id,
+      });
+      const target: ActiveChatTarget = {
         agentId: ROOT_AGENT_ID,
         title,
         sessionId: options?.sessionId ?? undefined,
         context: session.sessionContext ?? null,
         examplePhraseFilter: session.examplePhraseTagFilter ?? null,
       };
+      console.log('[createRootAgentChatTarget] target:', {
+        agentId: target.agentId,
+        title: target.title,
+        examplePhraseFilter: target.examplePhraseFilter,
+      });
+      return target;
     },
     []
   );
@@ -1224,10 +1244,9 @@ true;
       console.log('[chat] queue target', {
         agentId: target.agentId,
         sessionId: target.sessionId,
+        examplePhraseFilter: target.examplePhraseFilter,
+        context: target.context?.slice(0, 50),
         hadOverlay,
-        showNavDrawer,
-        showToolBuilderModal,
-        showAccountDrawer,
       });
       if (!hadOverlay) {
         cancelPendingChatSchedule();
@@ -2177,19 +2196,24 @@ true;
 
   const openAgentChat = useCallback(
     (agent: AgentSummary) => {
+      console.log('[openAgentChat] opening agent:', agent.id, agent.name);
+      // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
+      const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
       queueActiveChat({
         agentId: agent.id,
         title: agent.name,
+        examplePhraseFilter,
       });
     },
     [queueActiveChat]
   );
 
   const openRootAgentChat = useCallback(() => {
+    console.log('[openRootAgentChat] opening root agent with hero filter');
     queueActiveChat({
       agentId: ROOT_AGENT_ID,
       title: ROOT_AGENT_NAME,
-      examplePhraseFilter: 'help',
+      examplePhraseFilter: 'hero',
     });
   }, [queueActiveChat]);
 
@@ -2516,83 +2540,83 @@ true;
           {chatSource ? (
             <>
               <WebView
-              key={`chat-webview-${webViewReloadKey}`}
-              source={chatSource}
-              startInLoadingState={false}
-              style={styles.chatWebView}
-              injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
-              injectedJavaScript={webViewBridgeScript}
-              javaScriptEnabled
-              domStorageEnabled
-              allowsInlineMediaPlayback
-              sharedCookiesEnabled
-              scrollEnabled
-              bounces={false}
-              originWhitelist={['https://*', 'http://*', 'about:blank']}
-              setSupportMultipleWindows={false}
-              overScrollMode="never"
-              contentInsetAdjustmentBehavior="never"
-              automaticallyAdjustContentInsets={false}
-              showsHorizontalScrollIndicator={false}
-              showsVerticalScrollIndicator={false}
-              textZoom={100}
-              pullToRefreshEnabled={false}
-              allowsBackForwardNavigationGestures={false}
-              onShouldStartLoadWithRequest={request => {
-                const url = request?.url ?? '';
-                if (!url) {
+                key={`chat-webview-${webViewReloadKey}`}
+                source={chatSource}
+                startInLoadingState={false}
+                style={styles.chatWebView}
+                injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
+                injectedJavaScript={webViewBridgeScript}
+                javaScriptEnabled
+                domStorageEnabled
+                allowsInlineMediaPlayback
+                sharedCookiesEnabled
+                scrollEnabled
+                bounces={false}
+                originWhitelist={['https://*', 'http://*', 'about:blank']}
+                setSupportMultipleWindows={false}
+                overScrollMode="never"
+                contentInsetAdjustmentBehavior="never"
+                automaticallyAdjustContentInsets={false}
+                showsHorizontalScrollIndicator={false}
+                showsVerticalScrollIndicator={false}
+                textZoom={100}
+                pullToRefreshEnabled={false}
+                allowsBackForwardNavigationGestures={false}
+                onShouldStartLoadWithRequest={request => {
+                  const url = request?.url ?? '';
+                  if (!url) {
+                    return true;
+                  }
+                  if (shouldInterceptWebBackNavigation(url)) {
+                    closeChatModal();
+                    return false;
+                  }
+                  if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
+                    console.log('[chatWebView] blocked navigation to unsupported scheme', url);
+                    return false;
+                  }
+                  if (Platform.OS === 'android' && url.startsWith('intent://')) {
+                    console.log('[chatWebView] blocked intent:// navigation', url);
+                    return false;
+                  }
+                  if (url.startsWith('about:blank')) {
+                    return true;
+                  }
+                  if (!/^https?:/i.test(url)) {
+                    console.log('[chatWebView] allowing custom scheme navigation', url);
+                    return true;
+                  }
                   return true;
-                }
-                if (shouldInterceptWebBackNavigation(url)) {
-                  closeChatModal();
-                  return false;
-                }
-                if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
-                  console.log('[chatWebView] blocked navigation to unsupported scheme', url);
-                  return false;
-                }
-                if (Platform.OS === 'android' && url.startsWith('intent://')) {
-                  console.log('[chatWebView] blocked intent:// navigation', url);
-                  return false;
-                }
-                if (url.startsWith('about:blank')) {
-                  return true;
-                }
-                if (!/^https?:/i.test(url)) {
-                  console.log('[chatWebView] allowing custom scheme navigation', url);
-                  return true;
-                }
-                return true;
-              }}
-              onMessage={handleWebViewMessage}
-              onError={syntheticEvent => {
-                const { nativeEvent } = syntheticEvent;
-                console.error('WebView error:', nativeEvent);
-                handleTransientWebViewError(
-                  nativeEvent?.code ? Number(nativeEvent.code) : undefined
-                );
-                setChatReady(true);
-              }}
-              onHttpError={syntheticEvent => {
-                const { nativeEvent } = syntheticEvent;
-                console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
-                handleTransientWebViewError(nativeEvent.statusCode);
-                setChatReady(true);
-              }}
-              onLoadEnd={syntheticEvent => {
-                const { nativeEvent } = syntheticEvent;
-                if (webViewRetryTimeoutRef.current) {
-                  clearTimeout(webViewRetryTimeoutRef.current);
-                  webViewRetryTimeoutRef.current = null;
-                }
-                console.log(
-                  'WebView loaded:',
-                  nativeEvent.url,
-                  'success:',
-                  nativeEvent.loading === false
-                );
-              }}
-            />
+                }}
+                onMessage={handleWebViewMessage}
+                onError={syntheticEvent => {
+                  const { nativeEvent } = syntheticEvent;
+                  console.error('WebView error:', nativeEvent);
+                  handleTransientWebViewError(
+                    nativeEvent?.code ? Number(nativeEvent.code) : undefined
+                  );
+                  setChatReady(true);
+                }}
+                onHttpError={syntheticEvent => {
+                  const { nativeEvent } = syntheticEvent;
+                  console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
+                  handleTransientWebViewError(nativeEvent.statusCode);
+                  setChatReady(true);
+                }}
+                onLoadEnd={syntheticEvent => {
+                  const { nativeEvent } = syntheticEvent;
+                  if (webViewRetryTimeoutRef.current) {
+                    clearTimeout(webViewRetryTimeoutRef.current);
+                    webViewRetryTimeoutRef.current = null;
+                  }
+                  console.log(
+                    'WebView loaded:',
+                    nativeEvent.url,
+                    'success:',
+                    nativeEvent.loading === false
+                  );
+                }}
+              />
               {!chatReady && renderChatLoadingScreen()}
             </>
           ) : (

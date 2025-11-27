@@ -18,6 +18,11 @@ import {
   normalizeProviderInput,
 } from '@aglit-ai/types';
 import {
+  filterExamplePhrasesByTags,
+  normalizeExamplePhrase,
+  normalizeExamplePhraseList,
+} from '@aglit-ai/types';
+import {
   BookOpen,
   Bot,
   Clock,
@@ -68,11 +73,6 @@ import { useAgentStore } from '../../stores/agentStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
-import {
-  filterExamplePhrasesByTags,
-  normalizeExamplePhrase,
-  normalizeExamplePhraseList,
-} from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';

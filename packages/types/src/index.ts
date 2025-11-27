@@ -94,6 +94,7 @@ export * from './defaults/container-profiles';
 export * from './defaults/terminal-profiles';
 export * from './defaults/builder-copy';
 export * from './root-agent-contexts';
+export * from './example-phrase-filterer';
 
 // Worker-safe exports (no Node.js dependencies)
 export {
