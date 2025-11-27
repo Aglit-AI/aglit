@@ -1,16 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, singleton, delay } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
-import { FileStorageManager } from '../../../core/file-storage-manager';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { BaseDesktopTool } from './base-desktop-tool';
 import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from './types';
-import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 
@@ -295,7 +292,6 @@ export class DesktopProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     providerLog(`🖥️  [DesktopProvider] executeTool called: ${toolName}`);

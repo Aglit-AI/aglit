@@ -47,7 +47,7 @@ export class GetDisplaysTool extends BaseDesktopTool {
     };
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(_args: any): Promise<CallToolResult> {
     try {
       // Check macOS compatibility
       this.checkMacOS();

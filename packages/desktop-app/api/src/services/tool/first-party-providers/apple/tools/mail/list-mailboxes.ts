@@ -29,7 +29,7 @@ export class ListMailboxesTool extends BaseMailTool {
     };
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(_args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();
 

@@ -2,17 +2,8 @@
 
 import http from 'http';
 
-const gatewayPort = parseInt(
-  process.env.REMOTE_TUNNEL_PUBLIC_PORT || process.env.REMOTE_ACCESS_PORT || '49118',
-  10
-);
-const targetPort = parseInt(
-  process.env.REMOTE_TUNNEL_TARGET_PORT ||
-    process.env.REMOTE_ACCESS_BACKEND_PORT ||
-    process.env.REMOTE_ACCESS_TARGET_PORT ||
-    '0',
-  10
-);
+const gatewayPort = parseInt(process.env.REMOTE_TUNNEL_PUBLIC_PORT || '49118', 10);
+const targetPort = parseInt(process.env.REMOTE_TUNNEL_TARGET_PORT || '51118', 10);
 // Default to localhost so Node can resolve whichever loopback interface is available (IPv4 or IPv6).
 const targetHost = process.env.REMOTE_TUNNEL_TARGET_HOST || 'localhost';
 const proxyName = process.env.REMOTE_TUNNEL_NAME || 'remote-access-gateway';

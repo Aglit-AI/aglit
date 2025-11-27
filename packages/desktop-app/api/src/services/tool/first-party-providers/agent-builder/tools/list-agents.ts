@@ -78,7 +78,7 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
 
   async execute(
     args: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const { includeUserCreated = true } = args;

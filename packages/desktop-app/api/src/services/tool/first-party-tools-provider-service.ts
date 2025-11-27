@@ -1,14 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
-import { FileStorageManager } from '../core/file-storage-manager';
-import { OAuthManager } from './auth/oauth-manager';
 import {
-    ProviderDescriptor,
-    ProviderTool,
-    ToolExecutionContext,
-    ToolProviderAdapter,
-    deriveProviderMetadata,
-    normalizeProviderId,
+  ProviderDescriptor,
+  ProviderTool,
+  ToolExecutionContext,
+  ToolProviderAdapter,
+  deriveProviderMetadata,
+  normalizeProviderId,
 } from './tool-provider-types';
 type ProviderCtor = new (...args: any[]) => FirstPartyToolProvider;
 type ProviderLoader = () => Promise<ProviderCtor>;
@@ -64,11 +62,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     mobile: 'App',
   };
 
-  constructor(
-    @inject('OAuthManager') private readonly oauthManager?: OAuthManager,
-    @inject('AgentManagementService') private readonly agentManagementService?: any,
-    @inject('StorageManager') private readonly storageManager?: FileStorageManager
-  ) {}
+  constructor(@inject('AgentManagementService') private readonly agentManagementService?: any) {}
 
   private async ensureInitialized(): Promise<void> {
     if (this.initialized) {
@@ -333,10 +327,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     return map[providerId] || map[normalized] || undefined;
   }
 
-  private deriveDisplayName(toolId: string, providerName: string): string {
+  private deriveDisplayName(toolId: string, _providerName: string): string {
     const parts = toolId.split('_');
     if (parts.length >= 3 && parts[0] === 'p1') {
-      const providerPart = parts[1];
       const toolPart = parts.slice(2).join('_');
       return `${this.titleCase(toolPart)}`;
     }

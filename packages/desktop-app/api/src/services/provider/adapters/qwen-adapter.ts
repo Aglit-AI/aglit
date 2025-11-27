@@ -492,7 +492,7 @@ export class QwenAdapter implements ProviderAdapter {
       return null;
     }
 
-    const { safeWrite, logAssistantMessage, appendAssistantOutput } = context;
+    const { appendAssistantOutput } = context;
 
     // Handle various Qwen-specific events
     if (event.type === 'message_start') {

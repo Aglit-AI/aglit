@@ -132,22 +132,23 @@ export class MockCloudflareWorkersService extends EventEmitter {
         registeredAt: existing?.registeredAt || new Date().toISOString(),
         accessCount: existing?.accessCount || 0,
         status: 'active',
-        verificationMethod: 'rsa-sha256'
+        verificationMethod: 'rsa-sha256',
       };
 
       // Store registration
       this.registrations.set(data.subdomain, registration);
 
       this.emit('subdomain-registered', registration);
-      console.log(`✅ [MOCK-CF-WORKERS] ${isUpdate ? 'Updated' : 'Registered'}: ${data.subdomain}.aglit.ai`);
+      console.log(
+        `✅ [MOCK-CF-WORKERS] ${isUpdate ? 'Updated' : 'Registered'}: ${data.subdomain}.aglit.ai`
+      );
 
       return this.createSuccessResponse({
         registrationId: data.subdomain,
         subdomain: `${data.subdomain}.aglit.ai`,
         status: isUpdate ? 'updated' : 'registered',
-        allowedAgents: registration.allowedAgents
+        allowedAgents: registration.allowedAgents,
       });
-
     } catch (error) {
       console.error('❌ [MOCK-CF-WORKERS] Registration error:', error);
       return this.createErrorResponse('Registration failed', 500);
@@ -186,7 +187,7 @@ export class MockCloudflareWorkersService extends EventEmitter {
         subdomainHash: data.subdomain,
         challengeData,
         expiresAt: new Date(Date.now() + CHALLENGE_EXPIRY_MINUTES * 60 * 1000).toISOString(),
-        algorithm: SIGNATURE_ALGORITHM
+        algorithm: SIGNATURE_ALGORITHM,
       };
 
       // Store challenge temporarily
@@ -199,9 +200,8 @@ export class MockCloudflareWorkersService extends EventEmitter {
         nonce,
         challengeData,
         algorithm: SIGNATURE_ALGORITHM,
-        expiresAt: challenge.expiresAt
+        expiresAt: challenge.expiresAt,
       });
-
     } catch (error) {
       console.error('❌ [MOCK-CF-WORKERS] Challenge generation error:', error);
       return this.createErrorResponse('Challenge generation failed', 500);
@@ -257,7 +257,7 @@ export class MockCloudflareWorkersService extends EventEmitter {
 
         this.emit('signature-verified', {
           subdomainHash: challenge.subdomainHash,
-          userId: registration.userId
+          userId: registration.userId,
         });
         console.log(`✅ [MOCK-CF-WORKERS] Verified: ${challenge.subdomainHash}.aglit.ai`);
 
@@ -266,21 +266,21 @@ export class MockCloudflareWorkersService extends EventEmitter {
           subdomain: `${challenge.subdomainHash}.aglit.ai`,
           userId: registration.userId,
           allowedAgents: registration.allowedAgents,
-          verifiedAt: registration.lastVerified
+          verifiedAt: registration.lastVerified,
         });
-
       } else {
         this.emit('signature-verification-failed', {
-          subdomainHash: challenge.subdomainHash
+          subdomainHash: challenge.subdomainHash,
         });
-        console.log(`❌ [MOCK-CF-WORKERS] Verification failed: ${challenge.subdomainHash}.aglit.ai`);
+        console.log(
+          `❌ [MOCK-CF-WORKERS] Verification failed: ${challenge.subdomainHash}.aglit.ai`
+        );
 
         return this.createSuccessResponse({
           verified: false,
-          error: 'Invalid signature'
+          error: 'Invalid signature',
         });
       }
-
     } catch (error) {
       console.error('❌ [MOCK-CF-WORKERS] Verification error:', error);
       return this.createErrorResponse('Verification failed', 500);
@@ -312,9 +312,8 @@ export class MockCloudflareWorkersService extends EventEmitter {
         lastVerified: registration.lastVerified,
         accessCount: registration.accessCount,
         allowedAgents: registration.allowedAgents.length,
-        verificationMethod: registration.verificationMethod
+        verificationMethod: registration.verificationMethod,
       });
-
     } catch (error) {
       console.error('❌ [MOCK-CF-WORKERS] Status check error:', error);
       return this.createErrorResponse('Status check failed', 500);
@@ -324,7 +323,11 @@ export class MockCloudflareWorkersService extends EventEmitter {
   /**
    * Revoke subdomain
    */
-  async revoke(data: { subdomain: string; reason: string; apiKey?: string }): Promise<MockAPIResponse> {
+  async revoke(data: {
+    subdomain: string;
+    reason: string;
+    apiKey?: string;
+  }): Promise<MockAPIResponse> {
     try {
       if (!this.isRunning) {
         return this.createErrorResponse('Service not running', 503);
@@ -349,7 +352,7 @@ export class MockCloudflareWorkersService extends EventEmitter {
 
       this.emit('subdomain-revoked', {
         subdomainHash: data.subdomain,
-        reason: data.reason
+        reason: data.reason,
       });
       console.log(`🚨 [MOCK-CF-WORKERS] Revoked: ${data.subdomain}.aglit.ai - ${data.reason}`);
 
@@ -357,9 +360,8 @@ export class MockCloudflareWorkersService extends EventEmitter {
         subdomain: `${data.subdomain}.aglit.ai`,
         status: 'revoked',
         reason: data.reason,
-        revokedAt: new Date().toISOString()
+        revokedAt: new Date().toISOString(),
       });
-
     } catch (error) {
       console.error('❌ [MOCK-CF-WORKERS] Revocation error:', error);
       return this.createErrorResponse('Revocation failed', 500);
@@ -373,7 +375,7 @@ export class MockCloudflareWorkersService extends EventEmitter {
     try {
       const key = clientIP;
       const now = Date.now();
-      const windowStart = now - (RATE_LIMIT_WINDOW_MINUTES * 60 * 1000);
+      const windowStart = now - RATE_LIMIT_WINDOW_MINUTES * 60 * 1000;
 
       // Get current count
       const currentData = this.rateLimits.get(key);
@@ -390,14 +392,13 @@ export class MockCloudflareWorkersService extends EventEmitter {
       // Update count
       this.rateLimits.set(key, {
         count: requestCount + 1,
-        windowStart: currentData ? currentData.windowStart : now
+        windowStart: currentData ? currentData.windowStart : now,
       });
 
       return {
         allowed: true,
-        remaining: RATE_LIMIT_MAX_REQUESTS - requestCount - 1
+        remaining: RATE_LIMIT_MAX_REQUESTS - requestCount - 1,
       };
-
     } catch (error) {
       console.error('❌ [MOCK-CF-WORKERS] Rate limit check error:', error);
       return { allowed: true }; // Fail open
@@ -417,7 +418,7 @@ export class MockCloudflareWorkersService extends EventEmitter {
       registrations: this.registrations.size,
       activeChallenges: this.challenges.size,
       rateLimitEntries: this.rateLimits.size,
-      isRunning: this.isRunning
+      isRunning: this.isRunning,
     };
   }
 
@@ -435,14 +436,16 @@ export class MockCloudflareWorkersService extends EventEmitter {
 
   private async generateSubdomainHash(publicKey: string): Promise<string> {
     const keyBody = publicKey.trim().split(/\r?\n/).slice(1, -1).join('\n');
-    const hash = crypto.createHash('sha256')
-      .update(keyBody, 'utf8')
-      .digest('hex');
+    const hash = crypto.createHash('sha256').update(keyBody, 'utf8').digest('hex');
 
     return hash.substring(0, 16); // Short hash for subdomain format
   }
 
-  private async verifyRSASignature(data: string, signature: string, publicKeyPem: string): Promise<boolean> {
+  private async verifyRSASignature(
+    data: string,
+    signature: string,
+    publicKeyPem: string
+  ): Promise<boolean> {
     try {
       // Use Node.js crypto to simulate Web Crypto API verification
       return crypto.verify(
@@ -451,7 +454,7 @@ export class MockCloudflareWorkersService extends EventEmitter {
         {
           key: publicKeyPem,
           padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST,
         },
         Buffer.from(signature, 'hex')
       );
@@ -470,16 +473,16 @@ export class MockCloudflareWorkersService extends EventEmitter {
       success: true,
       data,
       timestamp: new Date().toISOString(),
-      version: API_VERSION
+      version: API_VERSION,
     };
   }
 
-  private createErrorResponse(error: string, statusCode?: number): MockAPIResponse {
+  private createErrorResponse(error: string, _statusCode?: number): MockAPIResponse {
     return {
       success: false,
       error,
       timestamp: new Date().toISOString(),
-      version: API_VERSION
+      version: API_VERSION,
     };
   }
 
@@ -509,7 +512,7 @@ export class MockCloudflareWorkersService extends EventEmitter {
 
   private cleanupOldRateLimits(): void {
     const now = Date.now();
-    const windowStart = now - (RATE_LIMIT_WINDOW_MINUTES * 60 * 1000);
+    const windowStart = now - RATE_LIMIT_WINDOW_MINUTES * 60 * 1000;
     let cleanedCount = 0;
 
     for (const [key, data] of this.rateLimits.entries()) {
@@ -543,5 +546,4 @@ export class MockCloudflareWorkersService extends EventEmitter {
   addRegistration(registration: MockSubdomainRegistration): void {
     this.registrations.set(registration.subdomainHash, registration);
   }
-
 }

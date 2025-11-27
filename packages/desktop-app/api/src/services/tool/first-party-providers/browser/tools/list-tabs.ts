@@ -52,7 +52,7 @@ export class ListTabsTool extends BaseBrowserTool {
     };
   }
 
-  validateArgs(args: any): void {
+  validateArgs(_args: any): void {
     // No arguments to validate
   }
 

@@ -1,6 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
-import * as path from 'path';
 import { container } from 'tsyringe';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
@@ -8,15 +7,6 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-
-const FORMAT_MIME_TYPE: Record<string, string> = {
-  webp: 'image/webp',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-};
-
-const DEFAULT_MIME_TYPE = 'image/webp';
 
 type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
 
@@ -39,22 +29,6 @@ const resolveFocusSettleDelay = (): number => {
   return clamped;
 };
 const APP_VIEW_FOCUS_SETTLE_DELAY_MS = resolveFocusSettleDelay();
-
-const inferMimeType = (format?: string | null, filePath?: string): string => {
-  if (format) {
-    const normalized = format.toLowerCase();
-    if (FORMAT_MIME_TYPE[normalized]) {
-      return FORMAT_MIME_TYPE[normalized];
-    }
-  }
-  if (filePath) {
-    const ext = path.extname(filePath).replace('.', '').toLowerCase();
-    if (FORMAT_MIME_TYPE[ext]) {
-      return FORMAT_MIME_TYPE[ext];
-    }
-  }
-  return DEFAULT_MIME_TYPE;
-};
 
 export class AppViewTool extends BaseDesktopTool {
   get id(): string {

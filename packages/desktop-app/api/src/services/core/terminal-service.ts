@@ -29,7 +29,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
-
 type PtyProcess = {
   write: (data: string) => void;
   resize: (cols: number, rows: number) => void;
@@ -203,7 +202,6 @@ export class TerminalService {
   private static readonly MAX_COMMAND_HISTORY = 1000;
   private static readonly MAX_EVENT_HISTORY = 4000;
   private static readonly MAX_RAW_PTY_BACKLOG_CHARS = 200000;
-
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
   private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
@@ -575,7 +573,6 @@ export class TerminalService {
     }
   }
 
-
   private async wrapCommandInSandbox(command: string, _session: TerminalSession): Promise<string> {
     if (process.platform !== 'darwin') {
       return command;
@@ -612,7 +609,6 @@ export class TerminalService {
   generateSessionId(): string {
     return `terminal-session-${randomUUID()}`;
   }
-
 
   /**
    * Clean up session sandbox directory
@@ -728,7 +724,6 @@ export class TerminalService {
       };
     }
   }
-
 
   /**
    * Get default shell for the platform
@@ -1014,7 +1009,7 @@ export class TerminalService {
         backlogPersistTimer: null,
         backlogDirty: false,
         activeCommandEntryId: undefined,
-        streamParser: new TerminalStreamParser(sessionId, terminalId),
+        streamParser: new TerminalStreamParser(),
         lastDeliveredEventIndex: 0,
         lastDeliveredCommandIndex: 0,
         lastViewTimestamp: undefined,
@@ -1448,7 +1443,7 @@ export class TerminalService {
       backlogPersistTimer: null,
       backlogDirty: false,
       activeCommandEntryId: undefined,
-      streamParser: new TerminalStreamParser(pseudoSessionId, pseudoSessionId),
+      streamParser: new TerminalStreamParser(),
       lastDeliveredEventIndex: 0,
       lastDeliveredCommandIndex: 0,
       lastViewTimestamp: undefined,
@@ -1569,7 +1564,6 @@ export class TerminalService {
       });
     });
   }
-
 
   private async executeWithStreaming(
     command: string,
@@ -2328,7 +2322,7 @@ This README is generated once per session and provides guidance for analyzing te
       rawPtyBacklog: '',
       streamSubscribers: new Map(),
       pendingOperations: 0,
-      streamParser: new TerminalStreamParser(sessionId, terminalId),
+      streamParser: new TerminalStreamParser(),
       privacyMode: 'private', // Don't persist standalone terminal sessions
       terminalSequence: 0,
     };
@@ -2709,7 +2703,6 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
-
   /**
    * Add input/output to terminal buffer and save to files
    */
@@ -3080,7 +3073,6 @@ This README is generated once per session and provides guidance for analyzing te
       );
     }
   }
-
 
   private async restoreCommandHistory(session: TerminalSession): Promise<void> {
     if (session.privacyMode === 'private') {
@@ -4392,7 +4384,7 @@ This README is generated once per session and provides guidance for analyzing te
                     ? 'private'
                     : (metadata?.privacyMode ?? 'standard'),
                 activeCommandEntryId: undefined,
-                streamParser: new TerminalStreamParser(sessionId, terminalId),
+                streamParser: new TerminalStreamParser(),
                 lastDeliveredEventIndex:
                   typeof metadata?.lastDeliveredEventIndex === 'number'
                     ? metadata.lastDeliveredEventIndex

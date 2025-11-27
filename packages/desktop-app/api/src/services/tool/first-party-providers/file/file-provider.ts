@@ -1,7 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
-import { FileStorageManager } from '../../../core/file-storage-manager';
 import { TerminalService } from '../../../core/terminal-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
@@ -46,7 +45,6 @@ export class FileProvider implements FirstPartyToolProvider {
   private tools: Map<string, FileTool> = new Map();
 
   constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager,
     @inject('TerminalService') private terminalService: TerminalService,
     @inject(LiveStreamControllerService)
     private liveStreamControllerService: LiveStreamControllerService
@@ -134,7 +132,7 @@ export class FileProvider implements FirstPartyToolProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
+    _userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const tool = this.tools.get(toolName);

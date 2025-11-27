@@ -697,7 +697,7 @@ export class TaskSchedulerService {
   }
 
   private async executeToolNode(
-    task: Task,
+    _task: Task,
     node: Extract<TaskActionNode, { type: 'call-tool' }>,
     context: WorkflowContext
   ): Promise<NodeExecutionResult> {
@@ -749,7 +749,7 @@ export class TaskSchedulerService {
   }
 
   private executeConditionNode(
-    task: Task,
+    _task: Task,
     node: Extract<TaskActionNode, { type: 'condition' }>,
     context: WorkflowContext
   ): NodeExecutionResult {

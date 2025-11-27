@@ -14,10 +14,7 @@ type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
 /**
  * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
  */
-export function extractReasonFromArgs(
-  args: Record<string, unknown>,
-  defaultReason = ''
-): string {
+export function extractReasonFromArgs(args: Record<string, unknown>, defaultReason = ''): string {
   const candidates = [args?.reason, args?.x_aglit_ai_tool_reason];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
@@ -154,16 +151,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     detailLines?: string[];
     reasonText?: string | null;
   }): { message: string; resources: BrowserResourceSummary } {
-    const {
-      actionLabel,
-      browserId,
-      metadata,
-      url,
-      title,
-      metadataPreview,
-      detailLines,
-      reasonText,
-    } = params;
+    const { actionLabel, browserId, metadata, url, title, detailLines, reasonText } = params;
     const resources = this.collectResourceSummary(metadata);
 
     const lines: string[] = [
@@ -319,7 +307,6 @@ export abstract class BaseBrowserTool extends BaseTool {
       return;
     }
 
-    const browserId = this.getBrowserId(args, context);
     const sessionIds = Array.isArray(sessionIdentifier)
       ? sessionIdentifier.filter(Boolean)
       : sessionIdentifier
@@ -467,7 +454,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     result: CallToolResult,
     captureData: BrowserToolCaptureData | undefined,
     originalContent: ToolContentItem[],
-    sessionIdentifier?: string | string[]
+    _sessionIdentifier?: string | string[]
   ): Promise<CallToolResult> {
     let updatedResult = result;
 
@@ -489,18 +476,6 @@ export abstract class BaseBrowserTool extends BaseTool {
       ...updatedResult,
       content: originalContent,
     };
-  }
-
-  private resolveSessionId(result: CallToolResult): string | undefined {
-    const meta = (result._meta as any) || {};
-    if (typeof meta.sessionId === 'string') {
-      return meta.sessionId;
-    }
-    const metadata = (result.metadata as any) || {};
-    if (typeof metadata.sessionId === 'string') {
-      return metadata.sessionId;
-    }
-    return undefined;
   }
 
   private formatCaptureMeta(captureData: BrowserToolCaptureData) {

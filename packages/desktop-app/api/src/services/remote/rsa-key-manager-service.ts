@@ -50,8 +50,6 @@ export interface LoadPrivateKeyResult {
 
 @singleton()
 export class RSAKeyManagerService {
-  private currentKeypair: RSAKeypair | null = null;
-
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
     // No directory creation needed - StorageManager handles everything
   }
@@ -87,8 +85,6 @@ export class RSAKeyManagerService {
         createdAt: new Date().toISOString(),
         keySize: RSA_KEY_SIZE,
       };
-
-      this.currentKeypair = keypair;
 
       console.log(
         `✅ [RSA-KEY-MANAGER] Generated app-level RSA keypair with fingerprint: ${fingerprint.substring(0, 16)}...`
@@ -347,7 +343,7 @@ export class RSAKeyManagerService {
   /**
    * Locate key metadata by subdomain hash.
    */
-  private async findKeyBySubdomain(subdomainHash: string): Promise<StoredKeyInfo | null> {
+  private async findKeyBySubdomain(_subdomainHash: string): Promise<StoredKeyInfo | null> {
     // Note: This method is deprecated in the new app-level RSA key architecture
     // For now, return null as we no longer store per-subdomain keys
     return null;

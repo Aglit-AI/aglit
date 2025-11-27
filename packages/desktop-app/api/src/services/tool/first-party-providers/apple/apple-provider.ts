@@ -166,7 +166,7 @@ export class AppleProvider {
   async callTool(
     toolName: string,
     args: any,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       // Check macOS compatibility at the provider level
@@ -261,7 +261,6 @@ export class AppleProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     return await this.callTool(toolName, args, context);
@@ -357,7 +356,7 @@ Some tools may require user permissions on first use:
     };
   }
 
-  async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
+  async checkSetupStatus(_context?: SetupContext): Promise<SetupStatus> {
     try {
       // Check if running on macOS
       const isMacOS = process.platform === 'darwin';
@@ -402,7 +401,7 @@ Some tools may require user permissions on first use:
     }
   }
 
-  async initiateSetup(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async initiateSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       const status = await this.checkSetupStatus(context);
 
@@ -437,7 +436,7 @@ Some tools may require user permissions on first use:
     }
   }
 
-  async completeSetup(params: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async completeSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       // Test Apple Script execution with a simple system info command
       const testTool = this.tools.get('execute_applescript');

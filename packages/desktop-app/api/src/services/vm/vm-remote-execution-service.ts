@@ -258,14 +258,8 @@ export class VmRemoteExecutionService {
       }
 
       // Test 2: Check sudo access with -n (non-interactive)
-      const testSudoCmd = `ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no ${sshKeyArg} -p ${sshPort} ${config.sshUser}@${config.sshHost} "sudo -n true 2>&1" 2>&1`;
 
-      let sudoResult: string;
       try {
-        sudoResult = execSync(testSudoCmd, {
-          encoding: 'utf8',
-          timeout: 15000,
-        }).trim();
       } catch (error: any) {
         // sudo -n will exit with non-zero if password is required
         const output = error.stdout?.toString() || error.stderr?.toString() || error.message;

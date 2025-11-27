@@ -286,7 +286,6 @@ export class TestAgentTool extends BaseAgentBuilderTool {
 
     const resolvedProvider: ProviderOption = provider === 'claude' ? 'claude' : 'codex';
     let cleanupEphemeral = false;
-    let resolvedAgentId = agentId;
     let resolvedConfig: AgentConfig | null = null;
 
     if (agentConfig) {
@@ -296,7 +295,6 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       }
       this.agentManagementService!.registerEphemeralAgent(resolvedConfig, { ttlMs: 10 * 60_000 });
       cleanupEphemeral = true;
-      resolvedAgentId = resolvedConfig.id;
     } else if (agentId) {
       const baseAgent = await this.agentManagementService!.getAgent(agentId);
       if (!baseAgent) {
@@ -413,7 +411,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     provider: ProviderOption,
     prompt: string,
     requestedSessionId: string | undefined,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<{
     sessionId: string | null;
     exitCode?: number;

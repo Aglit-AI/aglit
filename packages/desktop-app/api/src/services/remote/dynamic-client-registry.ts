@@ -421,29 +421,6 @@ export class DynamicClientRegistry {
   }
 
   /**
-   * Validate redirect URIs
-   */
-  private validateRedirectUris(redirectUris: string[]): void {
-    for (const uri of redirectUris) {
-      try {
-        const url = new URL(uri);
-
-        // Must be absolute URI
-        if (!url.protocol || !url.host) {
-          throw new Error(`Invalid redirect URI: ${uri}`);
-        }
-
-        // Security: Disallow localhost for production (except specific cases)
-        if (url.hostname === 'localhost' && process.env.NODE_ENV === 'production') {
-          throw new Error(`Localhost redirect URIs not allowed in production: ${uri}`);
-        }
-      } catch (error) {
-        throw new Error(`Invalid redirect URI format: ${uri}`);
-      }
-    }
-  }
-
-  /**
    * Generate unique client ID
    */
   private generateClientId(agentId: string): string {

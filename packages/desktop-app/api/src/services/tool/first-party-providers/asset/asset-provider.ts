@@ -10,9 +10,9 @@ import { inject, singleton } from 'tsyringe';
 
 import { BoundingBox, ImageAnnotator } from '../../../../utils/image-annotator';
 import {
-    findAssetInAgent,
-    getAssetCacheDirectory,
-    resolveAssetUri,
+  findAssetInAgent,
+  getAssetCacheDirectory,
+  resolveAssetUri,
 } from '../../../agent/agent-asset-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { PdfConversionService } from '../../../asset/pdf-conversion-service';
@@ -208,7 +208,6 @@ export class AssetProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {

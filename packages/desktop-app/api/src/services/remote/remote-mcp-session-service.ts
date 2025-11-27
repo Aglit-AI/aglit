@@ -33,12 +33,6 @@ export class RemoteMcpSessionService {
     private readonly liveStreamController: LiveStreamControllerService
   ) {}
 
-  private getSessionPath(agentId: string, sessionId: string): string {
-    return this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
-      ensureDirectory: true,
-    });
-  }
-
   private async ensureConversationLog(sessionPath: string): Promise<void> {
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     if (!fs.existsSync(conversationLogPath)) {
@@ -52,7 +46,7 @@ export class RemoteMcpSessionService {
     sessionId: string;
     sessionPath: string;
   }): Promise<void> {
-    const { agentId, agentName, sessionId, sessionPath } = options;
+    const { agentId, sessionId, sessionPath } = options;
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
     try {

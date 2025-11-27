@@ -121,14 +121,6 @@ export class BrowserProvider {
     );
   }
 
-  private normalizeBrowserId(browserId?: string): string {
-    const value = typeof browserId === 'string' ? browserId.trim() : '';
-    if (value.length > 0) {
-      return value;
-    }
-    return this.browserService.generateBrowserId();
-  }
-
   /**
    * Get browser profile from agent security configuration
    */
@@ -449,7 +441,6 @@ export class BrowserProvider {
   async executeTool(
     toolName: string,
     args: Record<string, any>,
-    userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     return await this.callTool(toolName, args, context);
@@ -545,7 +536,7 @@ export class BrowserProvider {
     };
   }
 
-  async checkSetupStatus(context?: SetupContext): Promise<SetupStatus> {
+  async checkSetupStatus(_context?: SetupContext): Promise<SetupStatus> {
     try {
       // Browser tools don't require external setup, so we check internal capabilities
       const activeSessions = this.browserService.listSessions().length;
@@ -592,7 +583,7 @@ export class BrowserProvider {
     }
   }
 
-  async initiateSetup(params?: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async initiateSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       const status = await this.checkSetupStatus(context);
 
@@ -619,20 +610,12 @@ export class BrowserProvider {
     }
   }
 
-  async completeSetup(params: Record<string, any>, context?: SetupContext): Promise<SetupResult> {
+  async completeSetup(context?: SetupContext): Promise<SetupResult> {
     try {
       // Test the browser automation by creating a temporary session
       const testSessionId = 'setup-verification-' + Date.now();
 
       try {
-        const testSession = await this.browserService.getOrCreateSession(
-          testSessionId,
-          {
-            /* headless: true - always use headed mode */
-          },
-          'browser-provider-setup'
-        );
-
         // Clean up test session
         await this.browserService.closeSession(testSessionId, 'browser-provider-setup');
 

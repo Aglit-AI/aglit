@@ -52,7 +52,7 @@ export class ListCalendarsTool extends BaseAppleTool {
     };
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(_args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();
 
@@ -112,7 +112,6 @@ export class ListCalendarsTool extends BaseAppleTool {
 
     const results: Array<{ name: string; store?: string; eventCount: number }> = [];
     const seen = new Set<string>();
-    const execPlist = promisify(execFile);
 
     for (const root of candidateRoots) {
       try {

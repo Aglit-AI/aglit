@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 
 import { BaseDesktopTool, extractReasonFromArgs } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-service';
-import { ClickType, ClickActionType, DisplayInfo } from '../types';
+import { ClickActionType, DisplayInfo } from '../types';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';

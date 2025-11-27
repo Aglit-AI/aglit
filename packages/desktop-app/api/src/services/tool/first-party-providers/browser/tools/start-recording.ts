@@ -52,7 +52,7 @@ export class StartRecordingTool extends BaseBrowserTool {
     };
   }
 
-  validateArgs(args: any): void {
+  validateArgs(_args: any): void {
     // sessionId is optional, will use default if not provided
   }
 

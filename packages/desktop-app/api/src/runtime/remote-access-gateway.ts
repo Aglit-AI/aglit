@@ -5,7 +5,8 @@ import http from 'http';
 const gatewayPort = parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
 
 const targetHost = process.env.REMOTE_TUNNEL_TARGET_HOST || 'localhost';
-const targetPort = process.env.REMOTE_ACCESS_TARGET_PORT || '51118';
+const targetPort =
+  process.env.REMOTE_ACCESS_TARGET_PORT || process.env.REMOTE_ACCESS_BACKEND_PORT || '51118';
 const targetOrigin = `http://${targetHost}:${targetPort}`;
 const targetUrl = new URL(targetOrigin);
 
@@ -20,11 +21,7 @@ const hopByHopHeaders = new Set([
   'upgrade',
 ]);
 
-const respond = (
-  res: http.ServerResponse,
-  status: number,
-  body: Record<string, unknown>
-): void => {
+const respond = (res: http.ServerResponse, status: number, body: Record<string, unknown>): void => {
   if (!res.headersSent) {
     res.statusCode = status;
     res.setHeader('Content-Type', 'application/json');
@@ -145,7 +142,5 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 server.listen(gatewayPort, '0.0.0.0', () => {
-  console.log(
-    `🌉 [RemoteAccessGateway] Listening on port ${gatewayPort} → ${targetOrigin}`
-  );
+  console.log(`🌉 [RemoteAccessGateway] Listening on port ${gatewayPort} → ${targetOrigin}`);
 });

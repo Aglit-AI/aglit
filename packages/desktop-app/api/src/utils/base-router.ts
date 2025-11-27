@@ -151,20 +151,6 @@ export class BaseRouter {
     }
   }
 
-  /**
-   * Convert REST path and method to IPC channel name
-   */
-  private pathToIPCChannel(path: string, method: string): string {
-    // Use simple method:path format for IPC channel names
-    // Examples: GET:/, POST:/, GET:/:chatId, PUT:/:chatId/messages/:messageIndex
-    return `${method}:${path}`;
-  }
-
-  private capitalize(str: string): string {
-    if (!str) return str;
-    return str.charAt(0).toUpperCase() + str.slice(1);
-  }
-
   private applyCorsHeaders(req: Request, res: Response): void {
     const origin = req.get('Origin');
     if (origin) {
@@ -179,77 +165,6 @@ export class BaseRouter {
       'Cache-Control, Content-Type, Authorization, X-Requested-With'
     );
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
-  }
-
-  private createMockRequest(args: any, path: string): Request {
-    // Extract path parameters based on common patterns
-    const params: Record<string, string> = {};
-
-    if (args.chatId) params.chatId = args.chatId;
-    if (args.messageIndex !== undefined) params.messageIndex = args.messageIndex.toString();
-    if (args.agentId) params.agentId = args.agentId;
-    if (args.modelName) params.modelName = args.modelName;
-    if (args.userId) params.userId = args.userId;
-
-    return {
-      params,
-      body: args,
-      query: args.query || {},
-      headers: args.headers || {},
-      method: 'POST', // Default for IPC calls
-    } as Request;
-  }
-
-  private createMockResponse(event: any, streaming: boolean): Response {
-    let result: any = null;
-    let statusCode = 200;
-    const headersSent = false;
-
-    const mockResponse = {
-      json: (data: any) => {
-        result = data;
-        return mockResponse;
-      },
-      status: (code: number) => {
-        statusCode = code;
-        return mockResponse;
-      },
-      setHeader: (name: string, value: string) => {
-        // Headers are set but don't need to be stored for IPC
-        return mockResponse;
-      },
-      write: (data: string) => {
-        if (streaming && event && event.sender) {
-          // Parse SSE data and send via IPC streaming
-          const lines = data.split('\n');
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              try {
-                const jsonData = JSON.parse(line.slice(6));
-                event.sender.send('chat-stream', jsonData);
-              } catch (e) {
-                console.warn('Failed to parse SSE data for IPC:', line, e);
-              }
-            }
-          }
-        }
-        return mockResponse;
-      },
-      end: () => {
-        return mockResponse;
-      },
-      getResult: () => {
-        if (statusCode >= 400) {
-          throw new Error(`HTTP ${statusCode}: ${result?.error || 'Unknown error'}`);
-        }
-        return result;
-      },
-      get headersSent() {
-        return headersSent;
-      },
-    };
-
-    return mockResponse as any;
   }
 
   /**
@@ -408,23 +323,6 @@ export class BaseRouter {
   }
 
   /**
-   * Create mock request from generic API call
-   */
-  private createMockRequestFromGeneric(request: any, resolvedPath: string): Request {
-    // Extract path parameters based on resolved path
-    const params: Record<string, string> = request.params || {};
-
-    return {
-      params,
-      body: request.body || {},
-      query: {},
-      headers: {},
-      method: request.method,
-      path: resolvedPath,
-    } as Request;
-  }
-
-  /**
    * Static helper methods for global IPC handler
    */
   static createStaticMockRequest(
@@ -474,7 +372,7 @@ export class BaseRouter {
     } as Request;
   }
 
-  static createStaticMockResponse(event: any, streaming: boolean = false): any {
+  static createStaticMockResponse(_event: any, streaming: boolean = false): any {
     let result: any = null;
     let statusCode = 200;
     let headersSent = false;
@@ -620,8 +518,8 @@ export class BaseRouter {
             'content-type' in outgoingHeaders
               ? 'content-type'
               : 'Content-Type' in outgoingHeaders
-              ? 'Content-Type'
-              : undefined;
+                ? 'Content-Type'
+                : undefined;
           const declaredContentType = headerKey ? outgoingHeaders[headerKey] : undefined;
           const fallbackContentType =
             declaredContentType || (typeof request.body === 'object' ? 'application/json' : '');
@@ -631,7 +529,9 @@ export class BaseRouter {
           }
 
           const activeContentType =
-            declaredContentType || outgoingHeaders['content-type'] || outgoingHeaders['Content-Type'];
+            declaredContentType ||
+            outgoingHeaders['content-type'] ||
+            outgoingHeaders['Content-Type'];
 
           if (
             activeContentType &&
@@ -659,8 +559,7 @@ export class BaseRouter {
       if (contentType.includes('application/json')) {
         const json = await response.json();
         if (response.status >= 400) {
-          const errorMessage =
-            json?.error || json?.message || json?.reason || JSON.stringify(json);
+          const errorMessage = json?.error || json?.message || json?.reason || JSON.stringify(json);
           throw new Error(`HTTP ${response.status}: ${errorMessage}`);
         }
         return { handled: true, result: json };

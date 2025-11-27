@@ -170,7 +170,6 @@ Terminal-specific tips:
         waitForOutput,
         resolvedSessionId
       );
-      const refreshedSession = terminalService.getSession(resolvedTerminalId);
       const normalizedOutput =
         waitForOutput && typeof sendResult.output === 'string'
           ? stripAnsi(sendResult.output).trimEnd()

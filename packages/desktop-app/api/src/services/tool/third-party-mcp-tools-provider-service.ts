@@ -8,7 +8,6 @@ import { OAuthClientInformation, OAuthTokens } from '@modelcontextprotocol/sdk/s
 import { inject, singleton } from 'tsyringe';
 // Dynamic import for BrowserOAuthClientProvider - imported in method where needed
 import { FileStorageManager } from '../core/file-storage-manager';
-import { OAuthCredentialService } from '../remote/oauth-credential-service';
 import {
   ProviderDescriptor,
   ProviderTool,
@@ -73,10 +72,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   private pendingOAuthCallbacks?: Map<string, { resolve: Function; reject: Function }>;
   private toolExecutionMap = new Map<string, { providerId: string; providerToolName: string }>();
 
-  constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject('OAuthCredentialService') private oauthService: OAuthCredentialService
-  ) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     this.loadProviders();
   }
 
@@ -458,7 +454,6 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
       // Verify storage worked
       try {
-        const storedTokens = await oauthProvider.tokens();
         console.log(
           `✅ [ToolsProviderService] Verified tokens stored successfully for ${providerId}`
         );
@@ -673,9 +668,6 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         const displayName = String(tool.name ?? tool.id ?? '');
         const normalizedName = normalizeToolName(displayName);
         const canonicalName = `${providerDescriptorId}:${normalizedName}`;
-
-        const autoExecuteFlag =
-          typeof (tool as any).autoExecute === 'boolean' ? (tool as any).autoExecute : true;
 
         const toolId = buildToolId(providerDescriptorId, normalizedName);
         const providerMeta = deriveProviderMetadata(toolId);
@@ -1067,7 +1059,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   /**
    * Handle auth requirement detection and initiation for MCP servers using MCP SDK
    */
-  private async handleAuthRequirement(providerId: string, error: any): Promise<void> {
+  private async handleAuthRequirement(providerId: string, _error: any): Promise<void> {
     const provider = this.providers.get(providerId);
     if (!provider) return;
 
@@ -1276,7 +1268,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   /**
    * Create OAuth provider for 3rd party MCP servers
    */
-  private create3PMCPOAuthProvider(providerId: string, serverUrl: string): OAuthClientProvider {
+  private create3PMCPOAuthProvider(providerId: string, _serverUrl: string): OAuthClientProvider {
     const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
     const storageManager = this.storageManager;
     const self = this; // Capture 'this' reference for use in methods
@@ -1411,107 +1403,6 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   }
 
   /**
-   * Detect auth type from provider URL or error response
-   */
-  private detectAuthType(provider: MCPServerConfig, error: any): 'oauth' | 'api_key' | 'basic' {
-    // Auto-detect based on common patterns
-    const url = (provider.url || '').toLowerCase();
-    const message = error.message?.toLowerCase() || '';
-
-    // Check for OAuth indicators
-    if (
-      url.includes('oauth') ||
-      message.includes('oauth') ||
-      url.includes('github.com') ||
-      url.includes('notion.com') ||
-      url.includes('google.com') ||
-      url.includes('microsoft.com')
-    ) {
-      return 'oauth';
-    }
-
-    // Check for API key indicators
-    if (
-      message.includes('api key') ||
-      message.includes('api_key') ||
-      message.includes('x-api-key') ||
-      url.includes('api.')
-    ) {
-      return 'api_key';
-    }
-
-    // Default to OAuth for unknown cases
-    return 'oauth';
-  }
-
-  /**
-   * Auto-configure OAuth settings with discovery and fallback
-   */
-  private async autoConfigureOAuth(provider: MCPServerConfig): Promise<void> {
-    if (!provider.url) {
-      throw new Error('Cannot auto-configure OAuth without a provider URL');
-    }
-
-    const providerUrl = provider.url as string;
-
-    try {
-      console.log(`🔍 [ToolsProviderService] Auto-configuring OAuth for ${providerUrl}`);
-
-      // First try discovery from MCP server
-      let oauthConfig = await this.discoverOAuthConfig(providerUrl);
-
-      // If discovery fails, try known provider fallbacks
-      if (!oauthConfig) {
-        oauthConfig = this.getKnownProviderConfig(providerUrl);
-      }
-
-      if (oauthConfig) {
-        provider.authConfig = oauthConfig;
-        console.log(`⚙️ [ToolsProviderService] Auto-configured OAuth for ${provider.id}:`, {
-          authUrl: oauthConfig.authUrl,
-          scopes: oauthConfig.scopes,
-          method: oauthConfig.clientId.startsWith('PLACEHOLDER_') ? 'fallback' : 'discovery',
-        });
-      } else {
-        // No configuration available
-        provider.status = 'disconnected';
-        provider.errorMessage =
-          'OAuth configuration required - please provide client ID, secret, and endpoints';
-        console.log(
-          `⚠️ [ToolsProviderService] Could not configure OAuth for ${provider.url}, manual configuration required`
-        );
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [ToolsProviderService] OAuth configuration failed for ${provider.url}:`,
-        error
-      );
-      provider.status = 'disconnected';
-      provider.errorMessage = 'OAuth configuration failed - manual setup required';
-    }
-  }
-
-  /**
-   * Get known OAuth configuration for well-known MCP providers
-   * Note: Most hosted MCP servers handle their own OAuth, so this should return null
-   */
-  private getKnownProviderConfig(serverUrl: string): {
-    clientId: string;
-    clientSecret: string;
-    authUrl: string;
-    tokenUrl: string;
-    scopes: string[];
-  } | null {
-    // For hosted MCP servers, let them handle their own OAuth
-    // Only return configurations for self-hosted servers that require our OAuth app
-
-    console.log(
-      `ℹ️ [ToolsProviderService] No hardcoded OAuth configuration for ${serverUrl} - will use MCP server's own auth`
-    );
-    return null;
-  }
-
-  /**
    * Discover OAuth configuration specifically for MCP servers
    */
   private async discoverMCPOAuthConfig(serverUrl: string): Promise<{
@@ -1579,103 +1470,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   }
 
   /**
-   * Fetch OAuth configuration from resource metadata URL
-   */
-  private async fetchOAuthResourceMetadata(resourceUrl: string): Promise<{
-    clientId: string;
-    clientSecret: string;
-    authUrl: string;
-    tokenUrl: string;
-    scopes: string[];
-  } | null> {
-    try {
-      console.log(
-        `🔗 [ToolsProviderService] Fetching OAuth resource metadata from: ${resourceUrl}`
-      );
-
-      const response = await fetch(resourceUrl, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'Aglit-MCP-Client/1.0',
-        },
-      });
-
-      if (!response.ok) {
-        console.log(
-          `❌ [ToolsProviderService] Failed to fetch resource metadata: ${response.status}`
-        );
-        return null;
-      }
-
-      const metadata = await response.json();
-      console.log(`✅ [ToolsProviderService] Got resource metadata:`, metadata);
-
-      // Parse resource metadata to get authorization servers
-      if (metadata.authorization_servers && metadata.authorization_servers.length > 0) {
-        const authServerUrl = metadata.authorization_servers[0];
-        console.log(`🔍 [ToolsProviderService] Found auth server: ${authServerUrl}`);
-
-        // Try to get OAuth config from the authorization server
-        const authServerConfig = await this.fetchAuthServerMetadata(authServerUrl);
-        if (authServerConfig) {
-          return authServerConfig;
-        }
-      }
-
-      return null;
-    } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] Failed to fetch resource metadata:`, error);
-      return null;
-    }
-  }
-
-  /**
-   * Fetch OAuth configuration from authorization server metadata
-   */
-  private async fetchAuthServerMetadata(authServerUrl: string): Promise<{
-    clientId: string;
-    clientSecret: string;
-    authUrl: string;
-    tokenUrl: string;
-    scopes: string[];
-  } | null> {
-    try {
-      // Try the standard OAuth discovery endpoint
-      const discoveryUrl = `${authServerUrl}/.well-known/oauth-authorization-server`;
-      console.log(`🔍 [ToolsProviderService] Fetching auth server metadata from: ${discoveryUrl}`);
-
-      const response = await fetch(discoveryUrl, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'Aglit-MCP-Client/1.0',
-        },
-      });
-
-      if (!response.ok) {
-        console.log(
-          `❌ [ToolsProviderService] Failed to fetch auth server metadata: ${response.status}`
-        );
-        return null;
-      }
-
-      const config = await response.json();
-      console.log(`✅ [ToolsProviderService] Got auth server config:`, config);
-
-      return this.parseMCPOAuthDiscoveryResponse(config, authServerUrl);
-    } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] Failed to fetch auth server metadata:`, error);
-      return null;
-    }
-  }
-
-  /**
    * Parse MCP OAuth discovery response and extract configuration
    */
   private parseMCPOAuthDiscoveryResponse(
     config: any,
-    serverUrl: string
+    _serverUrl: string
   ): {
     clientId: string;
     clientSecret: string;
@@ -1711,65 +1510,6 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         `⚠️ [ToolsProviderService] Failed to parse MCP OAuth discovery response:`,
         error
       );
-      return null;
-    }
-  }
-
-  /**
-   * Attempt to discover OAuth configuration from MCP server using the compatibility probe.
-   */
-  private async discoverOAuthConfig(serverUrl: string): Promise<{
-    clientId: string;
-    clientSecret: string;
-    authUrl: string;
-    tokenUrl: string;
-    scopes: string[];
-  } | null> {
-    // Redirect to the new MCP-specific discovery method
-    return this.discoverMCPOAuthConfig(serverUrl);
-  }
-
-  /**
-   * Parse OAuth discovery response and extract configuration
-   */
-  private parseOAuthDiscoveryResponse(config: any): {
-    clientId: string;
-    clientSecret: string;
-    authUrl: string;
-    tokenUrl: string;
-    scopes: string[];
-  } | null {
-    try {
-      // Handle different response formats
-      const authUrl = config.authorization_endpoint || config.authUrl || config.auth_url;
-      const tokenUrl = config.token_endpoint || config.tokenUrl || config.token_url;
-      const scopes = config.scopes_supported || config.scopes || [];
-      const clientId = config.client_id || config.clientId;
-      const clientSecret = config.client_secret || config.clientSecret;
-
-      // If no client credentials in discovery, this means the MCP server
-      // expects the client to provide its own OAuth app credentials
-      if (!clientId || !clientSecret) {
-        console.log(
-          `ℹ️ [ToolsProviderService] OAuth discovery found endpoints but no client credentials - manual setup required`
-        );
-        return null;
-      }
-
-      if (authUrl && tokenUrl) {
-        return {
-          clientId,
-          clientSecret,
-          authUrl,
-          tokenUrl,
-          scopes: Array.isArray(scopes) ? scopes : [],
-        };
-      }
-
-      console.log(`⚠️ [ToolsProviderService] Incomplete OAuth configuration in discovery response`);
-      return null;
-    } catch (error) {
-      console.warn(`⚠️ [ToolsProviderService] Failed to parse OAuth discovery response:`, error);
       return null;
     }
   }
@@ -2029,29 +1769,6 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     } finally {
       await client.close().catch(() => {});
     }
-  }
-
-  /**
-   * Get auth headers for authenticated requests
-   */
-  private async getAuthHeaders(providerId: string): Promise<Record<string, string>> {
-    try {
-      const credentials = (await this.storageManager.get(
-        `3p-oauth/${providerId}`,
-        'credentials'
-      )) as any;
-      if (credentials?.accessToken) {
-        return {
-          Authorization: `${credentials.tokenType || 'Bearer'} ${credentials.accessToken}`,
-        };
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [ToolsProviderService] Failed to get auth headers for ${providerId}:`,
-        error
-      );
-    }
-    return {};
   }
 
   /**

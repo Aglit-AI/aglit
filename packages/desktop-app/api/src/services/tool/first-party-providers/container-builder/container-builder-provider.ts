@@ -8,7 +8,6 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { BaseContainerBuilderTool } from './base-container-builder-tool';
-import * as logger from '../../../../utils/mcp-logger';
 import { GetContainerProfileTool } from './tools/get-container-profile';
 import { UpdateContainerProfileTool } from './tools/update-container-profile';
 import { CreateContainerProfileTool } from './tools/create-container-profile';

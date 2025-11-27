@@ -711,70 +711,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return cliParts.join(' ');
   }
 
-  private async executeCustomTool(
-    customTool: CustomToolApiModel,
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const providerTool = this.toProviderTool(customTool);
-
-    const execution: ToolExecutionParams = {
-      name: providerTool.name,
-      arguments: args || {},
-      context,
-    };
-
-    const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
-    const resolvedDirectory = resolveToolDirectory(customTool.id, context?.sessionId);
-    const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
-    const normalizedToolDir = path.normalize(toolDirectory);
-    const metadataPath = path.join(toolDirectory, 'metadata.json');
-    let toolMetadata: Record<string, any> = {};
-
-    if (fs.existsSync(metadataPath)) {
-      try {
-        toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
-      } catch (metadataError) {
-        console.warn(
-          `⚠️ [USER-TOOLS] Failed to parse metadata for custom tool ${customTool.tool.name}:`,
-          metadataError
-        );
-      }
-    }
-
-    const toolType = (customTool.tool.type || '').toString().toLowerCase();
-
-    if (toolType === 'code' || toolType === 'script') {
-      return this.executeCodeCustomTool(
-        customTool,
-        execution,
-        toolDirectory,
-        normalizedToolDir,
-        toolMetadata
-      );
-    }
-
-    if (toolType === 'browser') {
-      return this.executeBrowserCustomTool(
-        customTool,
-        execution,
-        toolDirectory,
-        normalizedToolDir,
-        toolMetadata
-      );
-    }
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Unknown custom tool type: ${customTool.tool.type}`,
-        },
-      ],
-      isError: true,
-    };
-  }
-
   private async executeCodeCustomTool(
     customTool: CustomToolApiModel,
     execution: ToolExecutionParams,
@@ -903,8 +839,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     customTool: CustomToolApiModel,
     execution: ToolExecutionParams,
     toolDirectory: string,
-    normalizedToolDir: string,
-    toolMetadata: Record<string, any>
+    _normalizedToolDir: string,
+    _toolMetadata: Record<string, any>
   ): Promise<CallToolResult> {
     const browserBody = customTool.tool.body as any;
 

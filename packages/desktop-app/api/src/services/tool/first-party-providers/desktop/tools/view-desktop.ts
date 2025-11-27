@@ -70,8 +70,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       return this.formatErrorResult('Session context is required to capture desktop screens.');
     }
 
-    const activeContext = context as ToolExecutionContext & { agentId: string; sessionId: string };
-
     const reason: string = extractReasonFromArgs(args, 'Desktop screenshot requested');
 
     const reusedFrames = await this.collectLiveStreamFrames(context);

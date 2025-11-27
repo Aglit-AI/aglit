@@ -90,7 +90,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     this.checkMacOS();
     this.validateArgs(args);
     const windowId = this.normalizeWindowId(args.windowId)!;

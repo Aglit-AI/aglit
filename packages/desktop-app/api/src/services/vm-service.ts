@@ -1,12 +1,5 @@
 import { singleton, container } from 'tsyringe';
-import {
-  VBoxVM,
-  VMProfile,
-  VMInstance,
-  VMStatus,
-  VBoxCommandResult,
-  VBoxSnapshot,
-} from '@aglit-ai/types';
+import { VMProfile, VMInstance, VMStatus, VBoxCommandResult, VBoxSnapshot } from '@aglit-ai/types';
 import { PathManager } from '../utils/path-manager';
 import { execAsync } from './utils/exec-async';
 import * as fs from 'fs';
@@ -60,28 +53,6 @@ export class VMService {
         output: '',
         error: error.message,
       };
-    }
-  }
-
-  /**
-   * Hide UTM GUI using AppleScript
-   */
-  private async hideUTMGUI(): Promise<void> {
-    try {
-      const hideScript = `
-        tell application "System Events"
-          if exists (process "UTM") then
-            tell process "UTM"
-              set visible to false
-            end tell
-          end if
-        end tell
-      `;
-
-      await execAsync(`osascript -e '${hideScript.replace(/'/g, "\\'")}'`);
-    } catch (error) {
-      // Silently ignore errors - GUI hiding is best effort
-      console.log('[UTM] Note: Could not hide GUI (this is okay if UTM was not running)');
     }
   }
 
@@ -276,7 +247,7 @@ export class VMService {
     await this.startVM(vmId);
   }
 
-  async deleteVM(vmId: string, deleteFiles: boolean = true): Promise<void> {
+  async deleteVM(vmId: string, _deleteFiles: boolean = true): Promise<void> {
     console.log(`[VMService] Deleting VM: ${vmId}`);
     const vmName = this.getVMNameFromId(vmId);
 
@@ -368,7 +339,6 @@ export class VMService {
 
   async showVMInfo(vmId: string): Promise<any> {
     console.log(`[VMService] Getting VM info: ${vmId}`);
-    const vmName = this.getVMNameFromId(vmId);
 
     // UTM doesn't have a direct equivalent to showvminfo
     // We'll return basic information from the list command
@@ -406,7 +376,7 @@ export class VMService {
   }
 
   // Snapshot Management
-  async takeSnapshot(vmId: string, snapshotName: string, description?: string): Promise<void> {
+  async takeSnapshot(vmId: string, snapshotName: string, _description?: string): Promise<void> {
     console.log(`[VMService] Taking snapshot: ${vmId} -> ${snapshotName}`);
     throw new Error('Snapshots not supported in UTM backend');
   }
@@ -430,10 +400,10 @@ export class VMService {
   // Guest Control
   async executeInGuest(
     vmId: string,
-    username: string,
-    password: string,
+    _username: string,
+    _password: string,
     command: string,
-    args: string[] = []
+    _args: string[] = []
   ): Promise<string> {
     console.log(`[VMService] Executing in guest: ${vmId} -> ${command}`);
     throw new Error('Guest control not supported in UTM backend');
@@ -441,8 +411,8 @@ export class VMService {
 
   async copyToGuest(
     vmId: string,
-    username: string,
-    password: string,
+    _username: string,
+    _password: string,
     hostPath: string,
     guestPath: string
   ): Promise<void> {
@@ -452,8 +422,8 @@ export class VMService {
 
   async copyFromGuest(
     vmId: string,
-    username: string,
-    password: string,
+    _username: string,
+    _password: string,
     guestPath: string,
     hostPath: string
   ): Promise<void> {
@@ -465,8 +435,8 @@ export class VMService {
   async deployAgentToVM(
     agentId: string,
     vmId: string,
-    username: string,
-    password: string
+    _username: string,
+    _password: string
   ): Promise<void> {
     console.log(`[VMService] Deploying agent to VM: ${agentId} -> ${vmId}`);
     throw new Error('Agent deployment not supported in UTM backend');
@@ -626,33 +596,6 @@ export class VMService {
   };
 
   /**
-   * Generate a random MAC address for VM networking
-   */
-  private generateMacAddress(): string {
-    const hexDigits = '0123456789abcdef';
-    let mac = '';
-    for (let i = 0; i < 6; i++) {
-      if (i > 0) mac += ':';
-      mac += hexDigits[Math.floor(Math.random() * 16)];
-      mac += hexDigits[Math.floor(Math.random() * 16)];
-    }
-    // Ensure it's a locally administered address
-    mac = '1e' + mac.substring(2);
-    return mac;
-  }
-
-  /**
-   * Generate a UUID for VM identification
-   */
-  private generateUUID(): string {
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-      const r = (Math.random() * 16) | 0;
-      const v = c === 'x' ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
-    });
-  }
-
-  /**
    * Open the UTM application so the user can continue the VM setup
    */
   async openUTMApp(): Promise<void> {
@@ -699,43 +642,6 @@ export class VMService {
 
     console.warn(`[VMService] VM "${vmName}" not detected in UTM within ${timeoutMs}ms`);
     return null;
-  }
-
-  /**
-   * Generate a plist file content from configuration object
-   */
-  private generatePlist(config: any): string {
-    // Simple plist generator for basic types
-    const plistHeader = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">`;
-
-    const plistFooter = `\n</plist>`;
-
-    const objectToXml = (obj: any, indent = ''): string => {
-      if (typeof obj === 'string') {
-        return `${indent}<string>${obj}</string>`;
-      } else if (typeof obj === 'number') {
-        return Number.isInteger(obj)
-          ? `${indent}<integer>${obj}</integer>`
-          : `${indent}<real>${obj}</real>`;
-      } else if (typeof obj === 'boolean') {
-        return `${indent}<${obj ? 'true' : 'false'}/>`;
-      } else if (Array.isArray(obj)) {
-        const items = obj.map(item => objectToXml(item, indent + '  ')).join('\n');
-        return `${indent}<array>\n${items}\n${indent}</array>`;
-      } else if (typeof obj === 'object' && obj !== null) {
-        const entries = Object.entries(obj)
-          .map(([key, value]) => {
-            return `${indent}  <key>${key}</key>\n${objectToXml(value, indent + '  ')}`;
-          })
-          .join('\n');
-        return `${indent}<dict>\n${entries}\n${indent}</dict>`;
-      }
-      return '';
-    };
-
-    return plistHeader + '\n' + objectToXml(config) + plistFooter;
   }
 
   /**
@@ -1447,10 +1353,8 @@ export class VMService {
    * Setup automatic bidirectional sync using fswatch
    * Watches for changes on host and syncs to VM in real-time
    */
-  async setupAutoSync(vmId: string, vmIP: string, username: string): Promise<void> {
+  async setupAutoSync(vmId: string): Promise<void> {
     console.log(`[VMService] Setting up automatic sync for VM: ${vmId}`);
-
-    const hostAglitPath = path.join(process.env.HOME || '', '.aglit-ai');
 
     try {
       // Check if fswatch is installed
@@ -1466,16 +1370,6 @@ export class VMService {
       }
 
       // Create a background process that watches for changes and syncs
-      const watchScript = `
-        fswatch -o "${hostAglitPath}" | while read f; do
-          echo "Detected changes in .aglit-ai, syncing to VM..."
-          rsync -az --delete \
-            --exclude='browser-sessions/*/trace-data' \
-            --exclude='python-venvs/*/lib' \
-            --exclude='*.log' \
-            "${hostAglitPath}/" "${username}@${vmIP}:~/.aglit-ai/"
-        done
-      `;
 
       console.log('[VMService] Auto-sync enabled. Changes will be synced automatically.');
       console.log('[VMService] To disable, kill the fswatch process');

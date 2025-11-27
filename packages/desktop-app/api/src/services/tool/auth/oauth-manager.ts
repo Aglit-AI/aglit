@@ -171,11 +171,7 @@ export class OAuthManager extends EventEmitter {
     return this.generateAuthUrl(provider, userId);
   }
 
-  async handleCallbackForProvider(
-    provider: string,
-    code: string,
-    state: string
-  ): Promise<UserConnection> {
+  async handleCallbackForProvider(code: string, state: string): Promise<UserConnection> {
     return this.handleCallback(state, code);
   }
 
