@@ -17,12 +17,23 @@ import type {
   AppStreamMetadata,
   DesktopStreamMetadata,
   FileStreamMetadata,
+  LiveStreamFrameEntry,
+  BrowserStreamMetadata,
+} from '@aglit-ai/types/dist/live-stream-types';
+import {
+  deriveStreamTitle,
+  getStreamUrl,
+  getStreamFileHistory,
+  getStreamRecordingPath,
+  getStreamThumbnailPath,
+  WELL_KNOWN_APP_IDS,
+  isNativeAppId,
 } from '@aglit-ai/types/dist/live-stream-types';
 import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { sseSubscriptionManager, ActiveSession } from '../hooks/internal/sseSubscriptionManager';
-import { SessionStreamType, StreamMedia } from '../types/sessionStreamTypes';
+import { StreamMedia } from '../types/sessionStreamTypes';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 
 interface ActivePausedAction {
@@ -276,23 +287,35 @@ interface SessionViewSnapshot {
 
 type LiveStreamMedia = StreamMedia;
 
-export interface LiveStreamEntry {
-  streamId: string;
-  sessionId?: string;
-  agentId?: string;
+/**
+ * UI-extended live stream entry.
+ * Extends LiveStreamEvent with UI-specific computed/cached state.
+ *
+ * Use appId for stream type discrimination:
+ * - appId === 'terminal' for terminal streams
+ * - appId === 'browser' for browser streams
+ * - appId === 'desktop' for desktop capture
+ * - appId === 'file' for file streams
+ * - isNativeAppId(appId) for native app streams (bundle IDs)
+ */
+export interface LiveStreamEntry extends Omit<LiveStreamEvent, 'media'> {
+  /** Display title (cache of deriveStreamTitle(appName, windowName)) */
   title: string;
-  streamType: SessionStreamType;
-  status: 'running' | 'ended' | 'error';
-  createdAt: number;
-  updatedAt: number;
-  activityUpdatedAt?: number;
-  recordingPath?: string | null;
-  thumbnailPath?: string | null;
-  recording?: LiveStreamRecordingInfo | null;
-  interaction?: StreamInteractionDefinition | null;
+  /** Media with label support */
   media: LiveStreamMedia;
-  metadata?: StreamMetadata | null;
+  /** Recording state for video playback UI */
+  recording?: LiveStreamRecordingInfo | null;
+  /** Interaction definition (derived from appId) */
+  interaction?: StreamInteractionDefinition | null;
+  /** Activity update timestamp (for ordering) */
+  activityUpdatedAt?: number;
+  /** Recording path (cached from metadata) */
+  recordingPath?: string | null;
+  /** Thumbnail path (cached from metadata) */
+  thumbnailPath?: string | null;
+  /** File history (cached from metadata for file streams) */
   fileHistory?: FileStreamHistoryEntry[];
+  /** Browser URL (cached from metadata for browser streams) */
   url?: string;
 }
 
@@ -330,7 +353,7 @@ interface SessionStreamingState {
     options?: { broadcast?: boolean }
   ) => void;
   ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent, agentId?: string) => void;
-  hydrateLiveStreams: (sessionId: string, entries: LiveStreamEntry[]) => void;
+  hydrateLiveStreams: (sessionId: string, entries: (LiveStreamEntry | LiveStreamEvent)[]) => void;
   markSessionEnded: (sessionId: string) => void;
 
   // Utility methods
@@ -350,274 +373,46 @@ interface SessionStreamingState {
 const MAX_TERMINAL_TEXT_LENGTH = 10000000; // 10MB
 const DATA_URL_REGEX = /^data:([^;]+);base64,/i;
 
-const defaultTitleForType = (type: SessionStreamType): string => {
-  switch (type) {
-    case 'browser':
-      return 'Browser';
-    case 'desktop':
-      return 'Desktop';
-    case 'app':
-      return 'App';
-    case 'terminal':
-      return 'Terminal';
-    case 'file':
-      return 'File';
-    case 'image':
-      return 'Image';
-    case 'video':
-      return 'Video';
-    default:
-      return 'Live Stream';
-  }
-};
-
 /**
- * Format a stream label for app streams in the format "App Name: Window Title"
- * - If appName and windowTitle are different: "App Name: Window Title"
- * - If they're the same or only one exists: use just the available name
- * - Falls back to bundleId if nothing else available
+ * Get default interaction definition for an appId.
+ * Uses appId to determine what interactions are available.
  */
-const formatAppStreamLabel = (
-  appName?: string | null,
-  windowTitle?: string | null,
-  bundleId?: string | null
-): string => {
-  const app = appName?.trim() || null;
-  const window = windowTitle?.trim() || null;
-
-  // If we have both and they're different, use "App: Window" format
-  if (app && window && app.toLowerCase() !== window.toLowerCase()) {
-    return `${app}: ${window}`;
-  }
-
-  // Otherwise use whichever is available
-  return app || window || bundleId || 'App';
-};
-
-/**
- * Shorten a file path for display, showing just the filename or last path segment
- */
-const shortenFileDisplayPath = (value: string): string => {
-  if (!value) {
-    return 'File';
-  }
-  const normalized = value.replace(/\\/g, '/');
-  const segments = normalized.split('/').filter(Boolean);
-  if (segments.length === 0) {
-    return normalized || 'File';
-  }
-  // Return just the filename
-  return segments[segments.length - 1];
-};
-
-/**
- * Derive desktop label from metadata (display ID/number).
- * Uses DesktopStreamMetadata fields: displayId, display, screenId, desktopStreamDisplayIds
- */
-const deriveDesktopLabelFromMetadata = (
-  metadata: DesktopStreamMetadata | null,
-  streamId: string
-): string => {
-  if (metadata) {
-    // Check for explicit label first
-    const label = metadata.desktopStreamLabel;
-    if (typeof label === 'string' && label.trim()) {
-      return label.trim();
-    }
-
-    // Try to extract display ID from typed fields
-    const displayIds = metadata.desktopStreamDisplayIds;
-    const displayId =
-      metadata.displayId ??
-      metadata.display ??
-      metadata.screenId ??
-      (Array.isArray(displayIds) && displayIds.length > 0 ? displayIds[0] : undefined);
-
-    if (displayId !== undefined && displayId !== null) {
-      const numericId =
-        typeof displayId === 'number'
-          ? displayId
-          : typeof displayId === 'string'
-            ? parseInt(displayId, 10)
-            : null;
-      if (numericId !== null && !isNaN(numericId) && numericId > 0) {
-        return `Desktop #${numericId}`;
-      }
-    }
-  }
-
-  // Try to extract display number from streamId (e.g., "desktop-1" or "display:1")
-  const displayMatch = streamId.match(/(?:desktop|display)[:\-_]?(\d+)/i);
-  if (displayMatch && displayMatch[1]) {
-    const num = parseInt(displayMatch[1], 10);
-    if (!isNaN(num) && num > 0) {
-      return `Desktop #${num}`;
-    }
-  }
-
-  return 'Desktop';
-};
-
-/**
- * Build ordinal-based title (e.g., "Browser #1", "Terminal #2")
- * Used for browser and terminal streams
- */
-const buildOrdinalTitle = (
-  type: SessionStreamType,
-  streamId: string,
-  sessionStreams: Record<string, LiveStreamEntry>,
-  createdAtHint: number,
-  existingEntry: LiveStreamEntry | null
-): string => {
-  // For browser/terminal, recalculate ordinal based on creation order
-  const baseTitle = defaultTitleForType(type);
-  const candidates: Array<{ id: string; createdAt: number }> = [];
-
-  Object.values(sessionStreams).forEach(entry => {
-    if (entry.streamType !== type) return;
-    candidates.push({
-      id: entry.streamId,
-      createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : createdAtHint,
-    });
-  });
-
-  // Include current stream in ordering if not already present
-  if (!candidates.some(c => c.id === streamId)) {
-    candidates.push({
-      id: streamId,
-      createdAt: existingEntry?.createdAt ?? createdAtHint,
-    });
-  }
-
-  candidates.sort((a, b) => {
-    if (a.createdAt !== b.createdAt) {
-      return a.createdAt - b.createdAt;
-    }
-    return a.id.localeCompare(b.id);
-  });
-
-  const ordinal = candidates.findIndex(c => c.id === streamId) + 1;
-  return ordinal > 0 ? `${baseTitle} #${ordinal}` : baseTitle;
-};
-
-/**
- * Derive stream title based on stream type and metadata.
- * Titles are derived dynamically, not stored:
- * - file: filename from metadata.filePath
- * - browser/terminal: ordinal based on creation order (Browser #1, Terminal #2)
- * - desktop: display number from metadata.displayId or streamId pattern
- * - app: "AppName: WindowTitle" from metadata.appName + metadata.windowTitle
- */
-const deriveStreamTitle = (
-  type: SessionStreamType,
-  streamId: string,
-  sessionStreams: Record<string, LiveStreamEntry>,
-  createdAtHint: number,
-  existingEntry: LiveStreamEntry | null,
-  metadata: StreamMetadata | null
-): string => {
-  switch (type) {
-    case 'file': {
-      const fileMetadata = metadata as FileStreamMetadata | null;
-      const filePath = fileMetadata?.filePath ?? fileMetadata?.fileName ?? null;
-      if (filePath) {
-        return shortenFileDisplayPath(filePath);
-      }
-      return 'File';
-    }
-
-    case 'desktop': {
-      const desktopMetadata = metadata as DesktopStreamMetadata | null;
-      return deriveDesktopLabelFromMetadata(desktopMetadata, streamId);
-    }
-
-    case 'app': {
-      const appMetadata = metadata as AppStreamMetadata | null;
-      return formatAppStreamLabel(
-        appMetadata?.appName,
-        appMetadata?.windowTitle,
-        appMetadata?.bundleId ?? appMetadata?.appBundleId
-      );
-    }
-
-    case 'browser':
-    case 'terminal': {
-      return buildOrdinalTitle(type, streamId, sessionStreams, createdAtHint, existingEntry);
-    }
-
-    case 'image':
-    case 'video':
-    default: {
-      return defaultTitleForType(type);
-    }
-  }
-};
-
-const defaultInteractionForType = (type: SessionStreamType): StreamInteractionDefinition | null => {
-  switch (type) {
-    case 'browser':
+const defaultInteractionForAppId = (appId: string): StreamInteractionDefinition | null => {
+  switch (appId) {
+    case WELL_KNOWN_APP_IDS.BROWSER:
       return {
         actions: ['click', 'scroll', 'type'],
         target: 'browser',
         requiresFocus: true,
       };
-    case 'desktop':
-    case 'app':
+    case WELL_KNOWN_APP_IDS.DESKTOP:
       return {
         actions: ['click', 'scroll', 'type'],
         target: 'desktop',
         requiresFocus: true,
       };
-    case 'terminal':
+    case WELL_KNOWN_APP_IDS.TERMINAL:
       return {
         actions: ['type'],
         target: 'terminal',
         requiresFocus: true,
       };
-    case 'file':
-    case 'image':
-    case 'video':
+    case WELL_KNOWN_APP_IDS.FILE:
       return null;
     default:
-      return null;
+      // Any other appId is a native app (bundle ID)
+      return {
+        actions: ['click', 'scroll', 'type'],
+        target: 'desktop',
+        requiresFocus: true,
+      };
   }
-};
-
-const VALID_STREAM_TYPES: SessionStreamType[] = [
-  'browser',
-  'desktop',
-  'app',
-  'terminal',
-  'file',
-  'image',
-  'video',
-];
-const VALID_STREAM_TYPE_SET = new Set<SessionStreamType>(VALID_STREAM_TYPES);
-
-const deriveStreamType = (
-  eventType: string,
-  fallback?: SessionStreamType
-): SessionStreamType | undefined => {
-  if (typeof eventType !== 'string') {
-    return fallback;
-  }
-
-  const normalized = eventType.trim().toLowerCase();
-  if (!normalized) {
-    return fallback;
-  }
-
-  if (VALID_STREAM_TYPE_SET.has(normalized as SessionStreamType)) {
-    return normalized as SessionStreamType;
-  }
-
-  return fallback;
 };
 
 const deriveStreamStatus = (
   eventType: string,
   frame: string | undefined,
-  existing?: LiveStreamEntry | null,
+  existing?: LiveStreamEvent | null,
   explicitStatus?: 'running' | 'ended' | 'error'
 ): 'running' | 'ended' | 'error' => {
   if (explicitStatus) {
@@ -761,7 +556,6 @@ const liveStreamMediaEqual = (a: LiveStreamMedia, b: LiveStreamMedia): boolean =
     return (
       a.text === b.text &&
       a.format === b.format &&
-      a.label === b.label &&
       metadataShallowEqual(a.metadata ?? null, b.metadata ?? null)
     );
   }
@@ -769,7 +563,6 @@ const liveStreamMediaEqual = (a: LiveStreamMedia, b: LiveStreamMedia): boolean =
     return (
       a.path === b.path &&
       a.mimeType === b.mimeType &&
-      a.label === b.label &&
       metadataShallowEqual(a.metadata ?? null, b.metadata ?? null)
     );
   }
@@ -871,10 +664,14 @@ const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean
     return true;
   })();
 
+  // Simple length check - frames are immutable so length change indicates update
+  const framesEqual =
+    (a.frames?.length ?? 0) === (b.frames?.length ?? 0);
+
   return (
     a.streamId === b.streamId &&
     a.sessionId === b.sessionId &&
-    a.streamType === b.streamType &&
+    a.appId === b.appId &&
     a.title === b.title &&
     a.status === b.status &&
     a.createdAt === b.createdAt &&
@@ -884,13 +681,14 @@ const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean
     recordingEqual &&
     fileHistoryEntriesEqual(a.fileHistory, b.fileHistory) &&
     liveStreamMediaEqual(a.media, b.media) &&
+    framesEqual &&
     ((a.interaction === undefined && b.interaction === undefined) ||
       JSON.stringify(a.interaction ?? null) === JSON.stringify(b.interaction ?? null))
   );
 };
 
 const buildMediaFromEvent = (
-  streamType: SessionStreamType,
+  appId: string,
   title: string,
   event: LiveStreamEvent,
   existing: LiveStreamEntry | null,
@@ -909,7 +707,7 @@ const buildMediaFromEvent = (
       ? ((existing.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
       : null;
 
-  if (streamType === 'terminal') {
+  if (appId === 'terminal') {
     const previousText = existing?.media?.kind === 'text' ? (existing.media.text ?? '') : '';
     const previousTerminalMetadata =
       existing?.media?.kind === 'text' ? (existing.media.metadata ?? null) : null;
@@ -1003,7 +801,6 @@ const buildMediaFromEvent = (
     return {
       kind: 'text',
       text: nextText,
-      label: existing?.media?.kind === 'text' ? (existing.media.label ?? null) : title,
       format: 'ansi',
       metadata: metadataToUse,
     };
@@ -1018,7 +815,6 @@ const buildMediaFromEvent = (
         path: mediaPayload.path ?? null,
         mimeType:
           mediaPayload.mimeType ?? (mediaPayload.kind === 'video' ? 'video/mp4' : 'image/png'),
-        label: mediaPayload.label ?? title,
         metadata: metadataCandidate,
       };
     }
@@ -1028,7 +824,6 @@ const buildMediaFromEvent = (
       return {
         kind: 'text',
         text: mediaPayload.text ?? '',
-        label: mediaPayload.label ?? title,
         format: mediaPayload.format ?? 'plain',
         metadata: metadataCandidate,
       };
@@ -1065,20 +860,14 @@ const buildMediaFromEvent = (
     }
   }
 
-  // If we have no frame/media yet, emit a placeholder so the stream appears immediately.
+  // If we have no frame/media yet, keep existing media if available
+  // The UI will show a loading spinner for streams without media
   if (!frame && !event.media) {
     if (existing?.media) {
       return existing.media;
     }
-    if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app') {
-      return {
-        kind: 'text',
-        text: '(stream starting…)',
-        label: title,
-        format: 'plain',
-        metadata: previousMetadata ?? null,
-      };
-    }
+    // Return null - the UI will handle showing a loading spinner
+    return null;
   }
 
   if (frame) {
@@ -1207,15 +996,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
             ? ((normalizedEntry.media as { metadata?: Record<string, unknown> | null }).metadata ??
               null)
             : null;
-        const derivedTitle = deriveStreamTitle(
-          normalizedEntry.streamType,
-          streamId,
-          sessionStreams,
-          normalizedCreatedAt,
-          existing,
-          combinedExistingMetadata
-        );
-        normalizedEntry.title = derivedTitle;
+        // Use title from event directly - backend is responsible for setting it
+        // Keep existing title if new one is empty
+        if (!normalizedEntry.title && existing?.title) {
+          normalizedEntry.title = existing.title;
+        }
 
         if (entry.fileHistory === undefined && existing?.fileHistory) {
           normalizedEntry.fileHistory = existing.fileHistory;
@@ -1229,7 +1014,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         nextStreams[sessionId] = sessionStreams;
 
         if (
-          normalizedEntry.streamType === 'terminal' &&
+          normalizedEntry.appId === 'terminal' &&
           normalizedEntry.media?.kind === 'text' &&
           typeof normalizedEntry.media.text === 'string' &&
           normalizedEntry.media.text.trim().length > 0
@@ -1303,44 +1088,22 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       }
 
       const streamId = event.streamId.trim();
-      let streamType = deriveStreamType(event.type);
-      if (streamType === 'desktop') {
-        const eventExtras = event as unknown as {
-          streamMode?: unknown;
-          data?: { streamMode?: unknown };
-          metadata?: Record<string, unknown>;
-        };
-        const primitiveStreamModeRaw = eventExtras.streamMode ?? eventExtras.data?.streamMode;
-        const primitiveStreamMode =
-          typeof primitiveStreamModeRaw === 'string' ? primitiveStreamModeRaw : undefined;
-        const metadata = eventExtras.metadata;
-        const metadataStreamMode =
-          metadata && typeof metadata.streamMode === 'string' ? metadata.streamMode : undefined;
-        const metadataStreamKind =
-          metadata && typeof metadata.streamKind === 'string' ? metadata.streamKind : undefined;
-        const normalizedMode = (metadataStreamMode ?? primitiveStreamMode)?.toLowerCase();
-        const normalizedKind = metadataStreamKind?.toLowerCase();
-        if (normalizedMode === 'app' || normalizedKind === 'app') {
-          streamType = 'app';
-        }
-      }
       if (!streamId) {
+        return;
+      }
+
+      // Use appId directly - the unified identity model guarantees it's set
+      const appId = event.appId;
+      if (!appId) {
+        console.warn(
+          `[sessionStreamingStore] Skipping event with missing appId for ${streamId}`
+        );
         return;
       }
 
       const currentStreams = get().liveStreams;
       const existingSessionStreams = currentStreams[sessionId] ?? {};
       const existingEntry = existingSessionStreams[streamId] ?? null;
-      const resolvedStreamType =
-        deriveStreamType(event.type, existingEntry?.streamType) ?? streamType;
-
-      // Skip events with unknown stream types
-      if (!resolvedStreamType) {
-        console.warn(
-          `[sessionStreamingStore] Skipping event with unknown streamType: ${event.type} for ${streamId}`
-        );
-        return;
-      }
 
       const eventTimestamp =
         typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
@@ -1365,34 +1128,26 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       const rawFrameChunk = extractRawTerminalChunk(eventMetadata);
       const terminalChunk = rawFrameChunk ?? baseFrame;
 
-      if (resolvedStreamType === 'terminal' && terminalChunk.length > 0) {
+      if (appId === 'terminal' && terminalChunk.length > 0) {
         get().recordTerminalChunk(sessionId, streamId, terminalChunk, metadataSequence);
       }
 
-      // Derive title dynamically based on stream type and metadata
-      // No explicit labels needed - titles are always computed from stream characteristics
-      const title = deriveStreamTitle(
-        resolvedStreamType,
-        streamId,
-        existingSessionStreams,
-        eventTimestamp,
-        existingEntry,
-        eventMetadata
-      );
+      // Derive title from appName and windowName (now required on events)
+      const title = deriveStreamTitle(event.appName, event.windowName);
 
-      const media = buildMediaFromEvent(resolvedStreamType, title, event, existingEntry, streamId);
+      const media = buildMediaFromEvent(appId, title, event, existingEntry, streamId);
       if (!media) {
         return;
       }
 
       const status = deriveStreamStatus(
-        event.type,
+        event.type ?? event.appId ?? '',
         event.frame,
         existingEntry,
         event.status as any
       );
-      let interaction = existingEntry?.interaction ?? defaultInteractionForType(resolvedStreamType);
-      if (resolvedStreamType === 'browser' && streamId.includes('browser_console')) {
+      let interaction = existingEntry?.interaction ?? defaultInteractionForAppId(appId);
+      if (appId === 'browser' && streamId.includes('browser_console')) {
         interaction = null;
       }
 
@@ -1536,11 +1291,18 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         : (existingEntry?.activityUpdatedAt ?? existingEntry?.updatedAt ?? eventTimestamp);
 
       const entry: LiveStreamEntry = {
+        // Core identity from event
         streamId,
+        appId: event.appId,
+        appName: event.appName,
+        windowId: event.windowId,
+        windowName: event.windowName,
+        timestamp: eventTimestamp,
+        // Context
         sessionId,
         agentId: agentId ?? existingEntry?.agentId,
+        // UI fields
         title,
-        streamType: resolvedStreamType,
         status,
         createdAt: existingEntry?.createdAt ?? eventTimestamp,
         updatedAt: eventTimestamp,
@@ -1550,7 +1312,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         recording: recordingInfo,
         interaction,
         media,
-        metadata: eventMetadataRecord ?? rawMediaMetadataRecord ?? null,
+        metadata: eventMetadataRecord ?? null,
+        frames: event.frames ?? existingEntry?.frames,
         fileHistory:
           metadataFileHistory.length > 0
             ? metadataFileHistory
@@ -1568,14 +1331,21 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       set({ liveStreams: nextStreams });
     },
 
-    hydrateLiveStreams: (sessionId: string, entries: LiveStreamEntry[]) => {
+    hydrateLiveStreams: (sessionId: string, entries: (LiveStreamEntry | LiveStreamEvent)[]) => {
       if (!sessionId || !Array.isArray(entries) || entries.length === 0) {
         return;
       }
-      entries.forEach(entry => {
-        if (!entry || typeof entry.streamId !== 'string' || entry.streamId.trim().length === 0) {
+      entries.forEach(rawEntry => {
+        if (!rawEntry || typeof rawEntry.streamId !== 'string' || rawEntry.streamId.trim().length === 0) {
           return;
         }
+        // Convert LiveStreamEvent to LiveStreamEntry if needed
+        const entry: LiveStreamEntry = {
+          ...rawEntry,
+          title: 'title' in rawEntry ? rawEntry.title : deriveStreamTitle(rawEntry.appName, rawEntry.windowName),
+          media: rawEntry.media as LiveStreamMedia,
+          timestamp: rawEntry.timestamp ?? Date.now(),
+        };
         get().updateLiveStream(sessionId, entry);
       });
     },

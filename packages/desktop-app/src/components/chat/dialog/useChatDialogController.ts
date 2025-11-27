@@ -14,7 +14,6 @@ import type {
   AgentExamplePhrase,
   Provider,
   SessionConversation,
-  SessionLiveStreamSnapshot,
   SessionMessage,
   SessionMessageAttachment,
   SessionPausedAction,
@@ -22,8 +21,12 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
-import { SessionStreamType } from '../../../types/sessionStreamTypes';
+import type { LiveStreamEvent, LiveStreamType } from '@aglit-ai/types/dist/live-stream-types';
+import {
+  getStreamRecordingPath,
+  getStreamThumbnailPath,
+  getStreamFileHistory,
+} from '@aglit-ai/types/dist/live-stream-types';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
@@ -173,7 +176,7 @@ const extractUrlFromSnapshotRecord = (record?: Record<string, unknown> | null): 
 };
 
 const resolveSnapshotUrl = (
-  snapshot: SessionLiveStreamSnapshot,
+  snapshot: LiveStreamEvent,
   mediaMetadata?: Record<string, unknown> | null
 ): string | null => {
   const snapshotRecord = snapshot as unknown as Record<string, unknown>;
@@ -231,45 +234,9 @@ type ToolStreamPayload = {
   [key: string]: unknown;
 };
 
-type LiveStreamRecordingAsset = {
-  src: string;
-  thumbnail?: string | null;
-  updatedAt?: number;
-  durationMs?: number;
-};
-
-type LiveStreamRecordingInfo = {
-  current?: LiveStreamRecordingAsset | null;
-  history?: LiveStreamRecordingAsset[];
-  pending?: boolean;
-};
-
-type LiveStreamEntryWithRecording = LiveStreamEntry & {
-  recording?: LiveStreamRecordingInfo | null;
-};
-
-const STREAM_TYPES_REQUIRING_RECORDINGS = new Set<SessionStreamType>(['browser', 'desktop', 'app']);
-
-const streamNeedsRecordingHydration = (entry?: LiveStreamEntry | null): boolean => {
-  if (!entry) {
-    return false;
-  }
-  if (!STREAM_TYPES_REQUIRING_RECORDINGS.has(entry.streamType)) {
-    return false;
-  }
-  if (entry.status === 'error') {
-    return false;
-  }
-  // Stream needs recording if it only has text media (no video yet)
-  return entry.media.kind === 'text';
-};
-
-const sessionHasPendingRecordings = (streams?: SessionLiveStreamMap | null): boolean => {
-  if (!streams) {
-    return false;
-  }
-  return Object.values(streams).some(streamNeedsRecordingHydration);
-};
+// Recording hydration is sunset - browser/desktop no longer use recordings
+// Only file streams show video replays via media field
+const sessionHasPendingRecordings = (_streams?: SessionLiveStreamMap | null): boolean => false;
 
 const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgentSummary | null => {
   if (!input) {
@@ -429,7 +396,7 @@ type SessionEvent =
   | {
       kind: 'stream';
       timestamp: Date;
-      streamType: SessionStreamType;
+      appId: string;
       eventType: string;
       data: any;
     };
@@ -442,7 +409,7 @@ type SessionContextSnapshot = {
   startTime: Date;
   metadata: SessionConversation['metadata'];
   title?: string;
-  liveStreamSnapshots?: Record<string, SessionLiveStreamSnapshot>;
+  liveStreamSnapshots?: Record<string, LiveStreamEvent>;
 };
 
 const ensureDate = (value: Date | string | number): Date => {
@@ -1030,7 +997,7 @@ const resolveImageMediaFromMetadata = (
 };
 
 const snapshotMediaToLiveStreamMedia = (
-  snapshot: SessionLiveStreamSnapshot['media']
+  snapshot: LiveStreamEvent['media']
 ): LiveStreamEntry['media'] | null => {
   if (!snapshot) {
     return null;
@@ -1039,7 +1006,7 @@ const snapshotMediaToLiveStreamMedia = (
   if (snapshot.kind === 'text') {
     return {
       kind: 'text',
-      text: snapshot.text,
+      text: snapshot.text ?? '',
       format:
         snapshot.format === 'ansi' || snapshot.format === 'markdown' ? snapshot.format : 'plain',
       metadata: snapshot.metadata ?? null,
@@ -1048,9 +1015,7 @@ const snapshotMediaToLiveStreamMedia = (
 
   if (snapshot.kind === 'image' || snapshot.kind === 'video') {
     const candidates: string[] = [];
-    if (typeof snapshot.localPath === 'string' && snapshot.localPath.trim().length > 0) {
-      candidates.push(snapshot.localPath.trim());
-    }
+    // path is the primary location for media assets
     if (typeof snapshot.path === 'string' && snapshot.path.trim().length > 0) {
       candidates.push(snapshot.path.trim());
     }
@@ -1078,102 +1043,25 @@ const snapshotMediaToLiveStreamMedia = (
   return null;
 };
 
-type RecordingAsset = NonNullable<LiveStreamRecordingInfo['current']>;
-
-const normalizeSnapshotRecordingAsset = (value: unknown): RecordingAsset | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  const src =
-    typeof record.src === 'string'
-      ? record.src.trim()
-      : typeof record.recordingPath === 'string'
-        ? record.recordingPath.trim()
-        : '';
-  if (!src) {
-    return null;
-  }
-  const asset: RecordingAsset = {
-    src,
-    thumbnail:
-      typeof record.thumbnail === 'string'
-        ? record.thumbnail
-        : typeof record.thumbnailPath === 'string'
-          ? record.thumbnailPath
-          : null,
-    updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : undefined,
-    durationMs:
-      typeof record.durationMs === 'number'
-        ? record.durationMs
-        : typeof record.durationSeconds === 'number'
-          ? (record.durationSeconds as number) * 1000
-          : undefined,
-  };
-  return asset;
-};
-
-const dedupeRecordingAssets = (assets: RecordingAsset[]): RecordingAsset[] => {
-  const seen = new Set<string>();
-  const results: RecordingAsset[] = [];
-  for (const asset of assets) {
-    if (!asset || seen.has(asset.src)) {
-      continue;
-    }
-    seen.add(asset.src);
-    results.push(asset);
-  }
-  return results;
-};
-
-const snapshotRecordingToLiveRecording = (
-  recording: SessionLiveStreamSnapshot['recording'] | null | undefined
-): LiveStreamRecordingInfo | null => {
-  if (!recording || typeof recording !== 'object') {
-    return null;
-  }
-  const current = normalizeSnapshotRecordingAsset(
-    'current' in recording ? (recording.current ?? null) : recording
-  );
-  const historySource =
-    'history' in recording && Array.isArray(recording.history) ? recording.history : [];
-  const historyAssets = dedupeRecordingAssets(
-    historySource
-      .map(asset => normalizeSnapshotRecordingAsset(asset))
-      .filter((asset): asset is RecordingAsset => Boolean(asset))
-  ).filter(asset => !current || asset.src !== current.src);
-  const pendingValue =
-    'pending' in recording ? (recording as Record<string, unknown>).pending : undefined;
-  const pending =
-    pendingValue === true ||
-    (typeof pendingValue === 'string' && pendingValue.toLowerCase() === 'true');
-  if (!current && historyAssets.length === 0 && !pending) {
-    return null;
-  }
-  return {
-    current: current ?? null,
-    history: historyAssets.length > 0 ? historyAssets : undefined,
-    pending: pending ? true : undefined,
-  };
-};
-
 const snapshotToLiveStreamEntry = (
-  snapshot: SessionLiveStreamSnapshot,
+  snapshot: LiveStreamEvent,
   sessionId?: string | null,
   options?: { assumeFinalized?: boolean }
 ): LiveStreamEntry | null => {
+  // Validate required fields from unified identity model
+  if (!snapshot.appId || !snapshot.appName) {
+    console.error(
+      `[snapshotToLiveStreamEntry] Missing required fields (appId=${snapshot.appId}, appName=${snapshot.appName}) for stream ${snapshot.streamId} - skipping`
+    );
+    return null;
+  }
+
   let media = snapshotMediaToLiveStreamMedia(snapshot.media);
   if (!media) {
-    const snapshotRecord = snapshot as unknown as Record<string, unknown>;
-    const fallbackCandidates: Array<string | null | undefined> = [
-      snapshotRecord?.previewFramePath as string | null | undefined,
-      snapshotRecord?.thumbnailPath as string | null | undefined,
-      (snapshotRecord?.recording as { current?: { src?: string | null } } | null | undefined)
-        ?.current?.src,
-    ];
-    const fallbackPath = fallbackCandidates.find(
-      value => typeof value === 'string' && value.trim().length > 0
-    ) as string | undefined;
+    // Try fallback from metadata
+    const snapshotRecordingPath = getStreamRecordingPath(snapshot);
+    const snapshotThumbnailPath = getStreamThumbnailPath(snapshot);
+    const fallbackPath = snapshotRecordingPath ?? snapshotThumbnailPath;
     if (fallbackPath) {
       const mimeType =
         fallbackPath.toLowerCase().endsWith('.webm') || fallbackPath.toLowerCase().endsWith('.mp4')
@@ -1191,11 +1079,27 @@ const snapshotToLiveStreamEntry = (
     return null;
   }
 
+  // Use unified identity fields
+  const appId = snapshot.appId;
+  const appName = snapshot.appName;
+  const windowId = snapshot.windowId ?? '';
+  const windowName = snapshot.windowName ?? '';
+
+  // Use timestamp from event, fall back to updatedAt or now
+  const timestamp =
+    typeof snapshot.timestamp === 'number' && Number.isFinite(snapshot.timestamp)
+      ? snapshot.timestamp
+      : typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
+        ? snapshot.updatedAt
+        : Date.now();
   const updatedAt =
-    typeof snapshot.updatedAt === 'string' && snapshot.updatedAt
-      ? new Date(snapshot.updatedAt).getTime()
-      : Date.now();
-  const createdAt = updatedAt;
+    typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
+      ? snapshot.updatedAt
+      : timestamp;
+  const createdAt =
+    typeof snapshot.createdAt === 'number' && Number.isFinite(snapshot.createdAt)
+      ? snapshot.createdAt
+      : timestamp;
 
   const mediaMetadata =
     media && typeof media === 'object' && 'metadata' in media
@@ -1203,36 +1107,18 @@ const snapshotToLiveStreamEntry = (
       : null;
   const snapshotUrl = resolveSnapshotUrl(snapshot, mediaMetadata);
 
-  const metadataRecord = mediaMetadata as
-    | (Record<string, unknown> & {
-        isTerminalStream?: unknown;
-        streamSubtype?: unknown;
-      })
-    | null;
-  const metadataStreamSubtype =
-    metadataRecord && typeof metadataRecord?.streamSubtype === 'string'
-      ? (metadataRecord.streamSubtype as string)
-      : null;
-  const metadataIndicatesTerminal =
-    Boolean(metadataRecord && metadataRecord?.isTerminalStream === true) ||
-    Boolean(metadataStreamSubtype && metadataStreamSubtype.toLowerCase().includes('terminal'));
+  // Derive title from appName and windowName (unified model)
+  const title =
+    windowName && windowName.trim().length > 0 ? `${appName}: ${windowName}` : appName;
 
   const baseStreamId =
     typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
       ? snapshot.streamId.trim()
       : '';
-  const normalizedStreamType =
-    typeof snapshot.streamType === 'string' ? snapshot.streamType.toLowerCase() : '';
-  const streamIdSegments = baseStreamId.toLowerCase().split(':').filter(Boolean);
-  const streamIdIndicatesTerminal = streamIdSegments.some(
-    segment =>
-      segment === 'terminal' || segment.startsWith('terminal_') || segment.startsWith('terminal-')
-  );
-  const looksTerminal =
-    normalizedStreamType === 'terminal' || streamIdIndicatesTerminal || metadataIndicatesTerminal;
-  const canonicalTerminalSuffix = looksTerminal ? canonicalTerminalId(baseStreamId) : null;
   let resolvedStreamId = baseStreamId;
 
+  // Terminal-specific handling
+  const looksTerminal = appId === 'terminal';
   let terminalMetadata: Record<string, unknown> | null = null;
 
   if (looksTerminal) {
@@ -1240,82 +1126,12 @@ const snapshotToLiveStreamEntry = (
       mediaMetadata && typeof mediaMetadata === 'object'
         ? { ...(mediaMetadata as Record<string, unknown>) }
         : {};
-
     if (typeof baseMetadata.streamSubtype !== 'string') {
       baseMetadata.streamSubtype = 'terminal_log';
     }
-
     baseMetadata.isTerminalStream = true;
-
     terminalMetadata = Object.keys(baseMetadata).length > 0 ? baseMetadata : null;
   }
-
-  // streamType should always be set by backend - if missing, this is a bug
-  if (!snapshot.streamType) {
-    console.error(
-      `[snapshotToLiveStreamEntry] Missing streamType for stream ${snapshot.streamId} - skipping`
-    );
-    return null;
-  }
-
-  let streamType = snapshot.streamType as SessionStreamType;
-
-  if (looksTerminal && streamType !== 'terminal') {
-    // Override to terminal if strong indicators
-    streamType = 'terminal';
-  }
-
-  const terminalTitle = resolveTerminalTitle(
-    canonicalTerminalSuffix,
-    typeof terminalMetadata?.terminalStreamId === 'string'
-      ? (terminalMetadata.terminalStreamId as string)
-      : null
-  );
-
-  // Derive title from stream type and metadata
-  const deriveStreamTitle = (): string => {
-    if (looksTerminal || streamType === 'terminal') {
-      return terminalTitle;
-    }
-    if (streamType === 'browser') {
-      return 'Browser';
-    }
-    if (streamType === 'app') {
-      const appName =
-        mediaMetadata && typeof (mediaMetadata as Record<string, unknown>).appName === 'string'
-          ? ((mediaMetadata as Record<string, unknown>).appName as string)
-          : null;
-      const windowTitle =
-        mediaMetadata && typeof (mediaMetadata as Record<string, unknown>).windowTitle === 'string'
-          ? ((mediaMetadata as Record<string, unknown>).windowTitle as string)
-          : null;
-      if (appName && windowTitle) {
-        return `${appName}: ${windowTitle}`;
-      }
-      return appName ?? windowTitle ?? 'App';
-    }
-    if (streamType === 'desktop') {
-      const displayId =
-        mediaMetadata && typeof (mediaMetadata as Record<string, unknown>).displayId === 'string'
-          ? ((mediaMetadata as Record<string, unknown>).displayId as string)
-          : null;
-      return displayId ? `Desktop (${displayId})` : 'Desktop';
-    }
-    if (streamType === 'file') {
-      const filePath =
-        mediaMetadata && typeof (mediaMetadata as Record<string, unknown>).filePath === 'string'
-          ? ((mediaMetadata as Record<string, unknown>).filePath as string)
-          : null;
-      if (filePath) {
-        const parts = filePath.split('/');
-        return parts[parts.length - 1] || 'File';
-      }
-      return 'File';
-    }
-    return 'Live Stream';
-  };
-
-  const title = deriveStreamTitle();
 
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
   let normalizedStatus: LiveStreamEntry['status'] =
@@ -1323,9 +1139,7 @@ const snapshotToLiveStreamEntry = (
       ? 'running'
       : rawStatus === 'error'
         ? 'error'
-        : rawStatus === 'ended'
-          ? 'ended'
-          : 'ended';
+        : 'ended';
   if (options?.assumeFinalized && normalizedStatus === 'running') {
     normalizedStatus = 'ended';
   }
@@ -1334,140 +1148,77 @@ const snapshotToLiveStreamEntry = (
     looksTerminal && media.kind === 'text'
       ? {
           ...media,
-          label: media.label && media.label.trim().length > 0 ? media.label : terminalTitle,
           format: 'ansi' as const,
           text: typeof media.text === 'string' ? media.text : '',
           metadata: terminalMetadata ?? media.metadata ?? null,
         }
       : looksTerminal && terminalMetadata
-        ? {
-            ...media,
-            metadata: terminalMetadata,
-          }
+        ? { ...media, metadata: terminalMetadata }
         : media;
 
   const isComplete = normalizedStatus === 'ended';
-  const isIncomplete = !isComplete;
-  const streamLabel = title; // Use the derived title
-
-  let finalMedia: LiveStreamEntry['media'] =
-    streamType === 'browser' && normalizedMedia.kind === 'image' && isIncomplete
-      ? {
-          kind: 'text',
-          text: 'Connecting to browser stream…',
-          label: streamLabel,
-          format: 'plain',
-          metadata: normalizedMedia.metadata ?? null,
-        }
-      : (streamType === 'app' || streamType === 'desktop') &&
-          normalizedMedia.kind === 'image' &&
-          isIncomplete
-        ? {
-            kind: 'text',
-            text: 'Connecting to app stream…',
-            label: streamLabel,
-            format: 'plain',
-            metadata: normalizedMedia.metadata ?? null,
-          }
-        : normalizedMedia;
+  let finalMedia: LiveStreamEntry['media'] = normalizedMedia;
 
   const errorMedia: LiveStreamEntry['media'] = {
     kind: 'text',
     text:
-      streamType === 'browser'
+      appId === 'browser'
         ? 'Browser recording unavailable. Screen recording may have failed or permissions are missing.'
         : 'App recording unavailable. Screen recording may have failed or permissions are missing.',
-    label: streamLabel,
     format: 'plain',
-    metadata: {
-      ...(finalMedia.metadata ?? null),
-      recordingMissing: true,
-    },
+    metadata: { ...(finalMedia.metadata ?? null), recordingMissing: true },
   };
+
+  // Use metadata accessors for recording/thumbnail paths
+  const snapshotRecordingPath = getStreamRecordingPath(snapshot);
+  const snapshotThumbnailPath = getStreamThumbnailPath(snapshot);
+  const snapshotFileHistory = getStreamFileHistory(snapshot);
 
   const recordingCandidates: string[] = [];
   const thumbnailCandidates: string[] = [];
-  const recordingInfo = snapshotRecordingToLiveRecording(snapshot.recording);
 
   const pushCandidate = (value: unknown, target: string[]) => {
-    if (typeof value !== 'string') {
-      return;
-    }
-    const trimmed = value.trim();
-    if (trimmed.length > 0) {
-      target.push(trimmed);
+    if (typeof value === 'string' && value.trim().length > 0) {
+      target.push(value.trim());
     }
   };
 
-  if (snapshot.media.kind === 'video') {
-    pushCandidate(snapshot.media.localPath, recordingCandidates);
+  if (snapshot.media?.kind === 'video') {
     pushCandidate(snapshot.media.path, recordingCandidates);
   }
 
-  if (recordingInfo?.current?.src) {
-    pushCandidate(recordingInfo.current.src, recordingCandidates);
-  }
-  if (recordingInfo?.current?.thumbnail) {
-    pushCandidate(recordingInfo.current.thumbnail, thumbnailCandidates);
-  }
-  if (recordingInfo?.history) {
-    for (const asset of recordingInfo.history) {
-      pushCandidate(asset.src, recordingCandidates);
-      if (asset.thumbnail) {
-        pushCandidate(asset.thumbnail, thumbnailCandidates);
-      }
-    }
+  pushCandidate(snapshotRecordingPath, recordingCandidates);
+  pushCandidate(snapshotThumbnailPath, thumbnailCandidates);
+
+  // Also check media metadata for paths
+  if (mediaMetadata) {
+    pushCandidate((mediaMetadata as Record<string, unknown>).recordingPath, recordingCandidates);
+    pushCandidate((mediaMetadata as Record<string, unknown>).hostRecordingPath, recordingCandidates);
+    pushCandidate((mediaMetadata as Record<string, unknown>).thumbnailPath, thumbnailCandidates);
   }
 
-  pushCandidate(snapshot.recordingPath, recordingCandidates);
-  pushCandidate(snapshot.thumbnailPath, thumbnailCandidates);
-
-  const metadataRecordingPath =
-    mediaMetadata && typeof mediaMetadata === 'object' && mediaMetadata
-      ? typeof (mediaMetadata as Record<string, unknown>).recordingPath === 'string'
-        ? ((mediaMetadata as Record<string, unknown>).recordingPath as string)
-        : typeof (mediaMetadata as Record<string, unknown>).hostRecordingPath === 'string'
-          ? ((mediaMetadata as Record<string, unknown>).hostRecordingPath as string)
-          : null
-      : null;
-
-  pushCandidate(metadataRecordingPath, recordingCandidates);
-  const metadataThumbnailPath =
-    mediaMetadata && typeof mediaMetadata === 'object' && mediaMetadata
-      ? typeof (mediaMetadata as Record<string, unknown>).thumbnailPath === 'string'
-        ? ((mediaMetadata as Record<string, unknown>).thumbnailPath as string)
-        : typeof (mediaMetadata as Record<string, unknown>).thumbnail === 'string'
-          ? ((mediaMetadata as Record<string, unknown>).thumbnail as string)
-          : null
-      : null;
-  pushCandidate(metadataThumbnailPath, thumbnailCandidates);
-
-  const resolvedRecordingSrc =
+  const resolvedRecordingPath =
     recordingCandidates.length > 0
       ? (resolveSessionAssetSrc(recordingCandidates) ?? recordingCandidates[0])
       : null;
-  const resolvedThumbnailSrc =
+  const resolvedThumbnailPath =
     thumbnailCandidates.length > 0
       ? (resolveSessionAssetSrc(thumbnailCandidates) ?? thumbnailCandidates[0])
       : null;
 
-  const resolvedRecordingPath: string | null = recordingInfo?.current?.src ?? resolvedRecordingSrc;
-  const resolvedThumbnailPath: string | null =
-    recordingInfo?.current?.thumbnail ?? resolvedThumbnailSrc;
-
-  if (
-    resolvedRecordingPath &&
-    (streamType === 'browser' || streamType === 'app' || streamType === 'desktop')
-  ) {
+  // Update media with recording path for replayable streams
+  const isReplayableStream = appId === 'browser' || appId === 'desktop' || appId !== 'terminal' && appId !== 'file';
+  if (resolvedRecordingPath && isReplayableStream) {
     const currentMetadata =
       finalMedia && typeof finalMedia === 'object' && 'metadata' in finalMedia
         ? ((finalMedia as { metadata?: Record<string, unknown> | null }).metadata ?? null)
         : null;
     const mergedMetadata = currentMetadata ? { ...currentMetadata } : {};
     mergedMetadata.recordingPath = resolvedRecordingPath;
-    if (resolvedThumbnailPath && !mergedMetadata.thumbnailPath) {
+    if (resolvedThumbnailPath) {
       mergedMetadata.thumbnailPath = resolvedThumbnailPath;
     }
+
     const isVideoRecording = VIDEO_ASSET_REGEX.test(resolvedRecordingPath.toLowerCase());
     const targetKind: StreamMedia['kind'] = isVideoRecording ? 'video' : 'image';
     const targetMime = isVideoRecording
@@ -1479,19 +1230,13 @@ const snapshotToLiveStreamEntry = (
         kind: targetKind,
         path: resolvedRecordingPath,
         mimeType: targetMime,
-        label: finalMedia.label ?? streamLabel,
         metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
       };
     } else {
-      finalMedia = {
-        ...finalMedia,
-        metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
-      };
+      finalMedia = { ...finalMedia, metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null };
     }
   }
 
-  const isReplayableStream =
-    streamType === 'browser' || streamType === 'app' || streamType === 'desktop';
   const replayMissing =
     isReplayableStream &&
     isComplete &&
@@ -1500,34 +1245,35 @@ const snapshotToLiveStreamEntry = (
     finalMedia.kind !== 'text';
 
   if (!resolvedStreamId) {
-    const snapshotKind =
-      typeof snapshot.media?.kind === 'string' && snapshot.media.kind.trim().length > 0
-        ? snapshot.media.kind.trim()
-        : 'stream';
-    resolvedStreamId = `${streamType}:${snapshotKind}:${Date.now()}:${Math.random()
-      .toString(36)
-      .slice(2, 8)}`;
+    const snapshotKind = snapshot.media?.kind ?? 'stream';
+    resolvedStreamId = `${appId}:${snapshotKind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
   }
 
   return {
+    // Required LiveStreamEvent fields (unified identity)
     streamId: resolvedStreamId,
-    sessionId: sessionId ?? undefined,
-    title,
-    media: replayMissing ? errorMedia : finalMedia,
-    streamType,
+    appId,
+    appName,
+    windowId,
+    windowName,
+    timestamp,
+
+    // Optional LiveStreamEvent fields
+    sessionId: sessionId ?? snapshot.sessionId,
     createdAt,
     updatedAt,
-    activityUpdatedAt: updatedAt,
     status: replayMissing && normalizedStatus === 'ended' ? 'error' : normalizedStatus,
+    metadata: snapshot.metadata,
+
+    // LiveStreamEntry UI-specific fields
+    title,
+    media: replayMissing ? errorMedia : finalMedia,
+    activityUpdatedAt: updatedAt,
     recordingPath: resolvedRecordingPath ?? undefined,
     thumbnailPath: resolvedThumbnailPath ?? undefined,
-    recording: recordingInfo ?? undefined,
-    fileHistory:
-      Array.isArray(snapshot.fileHistory) && snapshot.fileHistory.length > 0
-        ? snapshot.fileHistory
-        : undefined,
+    fileHistory: snapshotFileHistory,
     url: snapshotUrl ?? undefined,
-  } as LiveStreamEntryWithRecording | LiveStreamEntry;
+  };
 };
 
 const inferVideoMimeType = (value: string): string => {
@@ -2229,9 +1975,15 @@ const appendToolStreamUpdate = ({
           const appToolEventTimestamp = Date.now();
           const imageEntry: LiveStreamEntry = {
             streamId,
+            // Core identity - derive from existing entry or metadata
+            appId: existing?.appId ?? bundleId ?? 'app',
+            appName: existing?.appName ?? appName ?? streamTitle,
+            windowId: existing?.windowId ?? streamId,
+            windowName: existing?.windowName ?? streamTitle,
+            timestamp: appToolEventTimestamp,
+            // UI fields
             title: streamTitle,
             media: imageMedia.media,
-            streamType: 'app',
             createdAt: existing?.createdAt ?? appToolEventTimestamp,
             updatedAt: appToolEventTimestamp,
             // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
@@ -2445,7 +2197,7 @@ const appendToolStreamUpdate = ({
         });
       } else {
         const firstTerminalStream = Object.values(sessionStreams).find(
-          entry => entry?.streamType === 'terminal'
+          entry => entry?.appId === 'terminal'
         );
         if (firstTerminalStream) {
           streamId = firstTerminalStream.streamId;
@@ -2549,9 +2301,15 @@ const appendToolStreamUpdate = ({
     const toolEventTimestamp = Date.now();
     const entry: LiveStreamEntry = {
       streamId,
+      // Core identity from existing entry
+      appId: existing.appId ?? 'terminal',
+      appName: existing.appName ?? 'Terminal',
+      windowId: existing.windowId ?? streamId,
+      windowName: existing.windowName ?? streamTitle,
+      timestamp: toolEventTimestamp,
+      // UI fields
       title: existing.title ?? streamTitle,
       media: existing.media,
-      streamType: 'terminal',
       createdAt: existing.createdAt,
       updatedAt: toolEventTimestamp,
       // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
@@ -2734,6 +2492,13 @@ const appendToolStreamUpdate = ({
   const toolEventTimestampNonInteractive = Date.now();
   const entry: LiveStreamEntry = {
     streamId,
+    // Core identity
+    appId: existing?.appId ?? 'terminal',
+    appName: existing?.appName ?? 'Terminal',
+    windowId: existing?.windowId ?? streamId,
+    windowName: existing?.windowName ?? streamTitle,
+    timestamp: toolEventTimestampNonInteractive,
+    // UI fields
     title: streamTitle,
     media: {
       kind: 'text',
@@ -2742,7 +2507,6 @@ const appendToolStreamUpdate = ({
       format: 'ansi',
       metadata: hasMediaMetadata ? mediaMetadata : null,
     },
-    streamType: 'terminal',
     createdAt: existing?.createdAt ?? toolEventTimestampNonInteractive,
     updatedAt: toolEventTimestampNonInteractive,
     // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
@@ -3242,7 +3006,7 @@ export function useChatDialogController({
   const applySnapshotsToLiveStreamStore = useCallback(
     (
       targetSessionId: string | null | undefined,
-      snapshots?: Record<string, SessionLiveStreamSnapshot> | null,
+      snapshots?: Record<string, LiveStreamEvent> | null,
       options: { force?: boolean; assumeFinalized?: boolean } = {}
     ) => {
       if (!targetSessionId || !snapshots || Object.keys(snapshots).length === 0) {
@@ -3271,7 +3035,7 @@ export function useChatDialogController({
       snapshotEntries.forEach(entry => {
         let mergedEntry = entry;
         const storeEntry = sessionStreams[entry.streamId];
-        if (entry.streamType === 'terminal' && entry.streamId) {
+        if (entry.appId === 'terminal' && entry.streamId) {
           const existing = sessionStreams[entry.streamId];
 
           if (existing) {
@@ -3732,7 +3496,7 @@ export function useChatDialogController({
         const response = await api.call<{
           success: boolean;
           events?: LiveStreamEvent[];
-          snapshots?: Record<string, SessionLiveStreamSnapshot>;
+          snapshots?: Record<string, LiveStreamEvent>;
         }>({
           method: 'GET',
           path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
@@ -3749,7 +3513,7 @@ export function useChatDialogController({
         const events = Array.isArray(response?.events) ? [...response.events] : [];
         let snapshotValues =
           response?.snapshots && typeof response.snapshots === 'object'
-            ? Object.values(response.snapshots as Record<string, SessionLiveStreamSnapshot>)
+            ? Object.values(response.snapshots as Record<string, LiveStreamEvent>)
             : [];
 
         if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -3779,7 +3543,7 @@ export function useChatDialogController({
             { credentials: 'include' }
           );
           if (response.ok) {
-            const json = (await response.json()) as Record<string, SessionLiveStreamSnapshot>;
+            const json = (await response.json()) as Record<string, LiveStreamEvent>;
             const fallbackSnapshots = Object.values(json ?? {});
             if (fallbackSnapshots.length > 0) {
               const fallbackEntries = fallbackSnapshots
@@ -3832,7 +3596,7 @@ export function useChatDialogController({
               { credentials: 'include' }
             );
             if (response.ok) {
-              const json = (await response.json()) as Record<string, SessionLiveStreamSnapshot>;
+              const json = (await response.json()) as Record<string, LiveStreamEvent>;
               const fallbackSnapshots = Object.values(json ?? {});
               if (fallbackSnapshots.length > 0) {
                 snapshotValues = fallbackSnapshots;
@@ -3874,7 +3638,7 @@ export function useChatDialogController({
           if (snapshotEntries.length > 0) {
             console.log(
               `📋 [ChatDialog] Stream entries:`,
-              snapshotEntries.map(e => ({ id: e.streamId, type: e.streamType, status: e.status }))
+              snapshotEntries.map(e => ({ id: e.streamId, type: e.appId, status: e.status }))
             );
           }
         }
@@ -4088,11 +3852,26 @@ export function useChatDialogController({
           const streamId = explicitStreamId || buildToolStreamId(sourceSessionId, payload);
 
           const timestampMs = coerceTimestamp(execution.timestamp);
+          const entryTitle = imageMedia.title || execution.toolName || 'App Capture';
+          const bundleId =
+            (typeof metadata?.desktopAppleBundleId === 'string' && metadata.desktopAppleBundleId) ||
+            (typeof metadata?.bundleId === 'string' && metadata.bundleId) ||
+            (typeof metadata?.appBundleId === 'string' && metadata.appBundleId) ||
+            null;
+          const appNameFromMeta =
+            (typeof metadata?.appName === 'string' && metadata.appName) ||
+            null;
           entries.push({
             streamId,
-            title: imageMedia.title || execution.toolName || 'App Capture',
+            // Core identity
+            appId: bundleId ?? 'app',
+            appName: appNameFromMeta ?? entryTitle,
+            windowId: streamId,
+            windowName: entryTitle,
+            timestamp: timestampMs,
+            // UI fields
+            title: entryTitle,
             media: storedMedia,
-            streamType: 'app',
             createdAt: timestampMs,
             updatedAt: timestampMs,
             status: 'ended',
@@ -4964,7 +4743,7 @@ export function useChatDialogController({
                 toolExecutionId,
                 resolvedStatus,
                 hasResult: !!(resolvedAction as any).result,
-                hasReason: !!(resolvedAction as any).reason,
+                hasToolReason: !!(resolvedAction as any).toolReason,
               },
             ]);
           }
@@ -5524,6 +5303,9 @@ export function useChatDialogController({
     };
 
     const getEntryMetadata = (entry: LiveStreamEntry): Record<string, unknown> | null => {
+      if (entry.metadata && typeof entry.metadata === 'object') {
+        return entry.metadata as Record<string, unknown>;
+      }
       if (entry.media && typeof entry.media === 'object' && 'metadata' in entry.media) {
         const metadata = (entry.media as { metadata?: Record<string, unknown> | null }).metadata;
         return metadata && typeof metadata === 'object'
@@ -5617,7 +5399,7 @@ export function useChatDialogController({
     const deriveStreamKey = (entry: LiveStreamEntry): string => {
       const metadata = getEntryMetadata(entry);
       // For terminal streams, use terminalSessionId from metadata as the canonical key
-      if (entry.streamType === 'terminal') {
+      if (entry.appId === 'terminal') {
         if (metadata && typeof metadata === 'object') {
           const terminalId =
             typeof metadata.terminalSessionId === 'string' && metadata.terminalSessionId.trim()
@@ -5629,18 +5411,28 @@ export function useChatDialogController({
         }
       }
 
-      if (entry.streamType === 'desktop') {
+      if (entry.appId === 'desktop') {
         const desktopKey = deriveDesktopKey(metadata);
         if (desktopKey) {
           return desktopKey;
         }
       }
 
-      if (entry.streamType === 'app') {
+      if (entry.appId === 'app') {
         const appKey =
           deriveAppKey(metadata) ?? (entry.title ? `app:${entry.title.toLowerCase()}` : null);
         if (appKey) {
           return appKey;
+        }
+      }
+
+      if (entry.appId === 'browser') {
+        const browserId =
+          metadata && typeof metadata.browserId === 'string' && metadata.browserId.trim()
+            ? metadata.browserId.trim()
+            : null;
+        if (browserId) {
+          return `browser:${browserId}`;
         }
       }
 
@@ -5651,7 +5443,7 @@ export function useChatDialogController({
       existing: LiveStreamEntry,
       incoming: LiveStreamEntry
     ): boolean => {
-      if (existing.streamType === 'terminal' && incoming.streamType === 'terminal') {
+      if (existing.appId === 'terminal' && incoming.appId === 'terminal') {
         const existingText = getTextLength(existing);
         const incomingText = getTextLength(incoming);
         if (incomingText > existingText + 50) {
@@ -5687,7 +5479,7 @@ export function useChatDialogController({
 
       // For terminals, preserve media with more content
       let mergedMedia = incoming.media?.kind ? incoming.media : existing.media;
-      if (existing.streamType === 'terminal' && incoming.streamType === 'terminal') {
+      if (existing.appId === 'terminal' && incoming.appId === 'terminal') {
         const existingTextLen = getTextLength(existing);
         const incomingTextLen = getTextLength(incoming);
         // Keep the media with more content

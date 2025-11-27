@@ -4,13 +4,13 @@ import {
   SessionConversation,
   SessionHistoryQuery,
   SessionHistoryResponse,
-  SessionLiveStreamSnapshot,
   SessionMessage,
   SessionMessageAttachment,
   SessionMetadata,
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
@@ -79,18 +79,6 @@ type ExtractedLLMInfo = {
     terminalProfileId?: string;
   };
 };
-
-interface FileStreamHistoryEntry {
-  id: string;
-  summary: string;
-  operation?: string | null;
-  updatedAt: number;
-  snapshotText: string;
-  snapshotFormat?: string | null;
-  diffText?: string | null;
-  diffFormat?: string | null;
-  metadata?: Record<string, unknown> | null;
-}
 
 /**
  * Service for scanning filesystem session directories and reconstructing
@@ -706,136 +694,32 @@ ${toolsList}
     sessionPath: string,
     agentId: string,
     sessionId: string
-  ): Record<string, SessionLiveStreamSnapshot> {
+  ): Record<string, LiveStreamEvent> {
     try {
-      // Use LiveStreamControllerService to get in-memory state instead of reading file directly
-      // This ensures we get the latest state even if not yet flushed to disk
+      // Use LiveStreamControllerService to get in-memory state
+      // Events are already LiveStreamEvent type with required fields
       const parsed = this.liveStreamController.getStreamState(agentId, sessionId);
-      const result: Record<string, SessionLiveStreamSnapshot> = {};
+      const result: Record<string, LiveStreamEvent> = {};
 
       for (const [streamId, entry] of Object.entries(parsed)) {
         if (!entry || typeof entry !== 'object') {
           continue;
         }
 
-        const media = entry.media;
-        if (!media || typeof media !== 'object') {
+        // Validate required LiveStreamEvent fields
+        if (
+          typeof entry.streamId !== 'string' ||
+          typeof entry.appId !== 'string' ||
+          typeof entry.appName !== 'string'
+        ) {
           continue;
         }
 
-        if (media.kind === 'image' || media.kind === 'video') {
-          if (typeof media.path !== 'string' || media.path.length === 0) {
-            continue;
-          }
-        } else if (media.kind === 'text') {
-          if (typeof media.text !== 'string') {
-            continue;
-          }
-        } else {
-          continue;
-        }
-
-        const normalized: SessionLiveStreamSnapshot = {
-          streamId,
-          streamType:
-            entry.streamType === 'browser' ||
-            entry.streamType === 'app' ||
-            entry.streamType === 'desktop' ||
-            entry.streamType === 'terminal' ||
-            entry.streamType === 'file' ||
-            entry.streamType === 'image' ||
-            entry.streamType === 'video'
-              ? entry.streamType
-              : 'other',
-          toolName: typeof entry.toolName === 'string' ? entry.toolName : null,
-          status:
-            entry.status === 'running' || entry.status === 'ended' || entry.status === 'error'
-              ? entry.status
-              : 'ended',
-          updatedAt:
-            typeof entry.updatedAt === 'number'
-              ? new Date(entry.updatedAt).toISOString()
-              : typeof entry.updatedAt === 'string'
-                ? entry.updatedAt
-                : undefined,
-          media:
-            media.kind === 'text'
-              ? {
-                  kind: 'text',
-                  text: media.text,
-                  format: typeof media.format === 'string' ? media.format : undefined,
-                  metadata:
-                    media.metadata && typeof media.metadata === 'object' ? media.metadata : null,
-                }
-              : {
-                  kind: media.kind,
-                  path: typeof media.path === 'string' ? media.path : '',
-                  mimeType: typeof media.mimeType === 'string' ? media.mimeType : undefined,
-                  metadata:
-                    media.metadata && typeof media.metadata === 'object' ? media.metadata : null,
-                },
-        };
-
-        if (normalized.media.kind === 'image' || normalized.media.kind === 'video') {
-          if (!normalized.media.path) {
-            continue;
-          }
-
-          const rawPath = typeof media.path === 'string' ? media.path : '';
-          let localPath: string | null =
-            typeof media.localPath === 'string' && media.localPath.length > 0
-              ? media.localPath
-              : null;
-
-          if (!localPath) {
-            if (rawPath.startsWith('aglit-session://')) {
-              const relative = rawPath.replace('aglit-session://', '').split('/').filter(Boolean);
-              if (relative.length >= 4) {
-                const assetSegments = relative.slice(4);
-                localPath = path.join(sessionPath, ...assetSegments);
-              }
-            } else if (rawPath.startsWith('/session-assets/')) {
-              const assetSegments = rawPath.split('/').slice(4);
-              if (assetSegments.length > 0) {
-                localPath = path.join(sessionPath, ...assetSegments);
-              }
-            } else if (rawPath.startsWith('/')) {
-              localPath = rawPath;
-            }
-          }
-
-          if (localPath && fs.existsSync(localPath)) {
-            if (!normalized.media.metadata || typeof normalized.media.metadata !== 'object') {
-              normalized.media.metadata = {};
-            }
-            normalized.media.metadata.localPath = localPath;
-
-            const preferredPath = rawPath || localPath;
-            if (
-              preferredPath &&
-              (!normalized.media.path || normalized.media.path.startsWith('data:'))
-            ) {
-              normalized.media.path = preferredPath;
-            }
-
-            if (!normalized.media.mimeType) {
-              normalized.media.mimeType =
-                localPath.endsWith('.mp4') || localPath.endsWith('.mov')
-                  ? 'video/mp4'
-                  : 'image/png';
-            }
-          }
-        }
-
-        const historyEntries = normalizeSnapshotFileHistory(entry.fileHistory);
-        if (historyEntries.length > 0) {
-          normalized.fileHistory = historyEntries;
-        }
-
-        result[streamId] = normalized;
+        // Entry is already a LiveStreamEvent - pass through with minimal normalization
+        const event = entry as LiveStreamEvent;
+        result[streamId] = event;
       }
 
-      this.mergeFileStreamSnapshots(result, sessionPath);
       return result;
     } catch (error) {
       console.warn(
@@ -844,122 +728,6 @@ ${toolsList}
       );
       return {};
     }
-  }
-
-  private mergeFileStreamSnapshots(
-    target: Record<string, SessionLiveStreamSnapshot>,
-    sessionPath: string
-  ): void {
-    const candidatePaths = [
-      path.join(sessionPath, 'live-streams', 'events.jsonl'),
-      path.join(sessionPath, 'live-stream', 'events.jsonl'),
-    ];
-    const eventsPath = candidatePaths.find(p => fs.existsSync(p));
-    if (!eventsPath) {
-      return;
-    }
-
-    let content = '';
-    try {
-      content = fs.readFileSync(eventsPath, 'utf-8');
-    } catch (error) {
-      console.warn('⚠️  [ChatHistoryService] Failed to read live stream events:', error);
-      return;
-    }
-
-    if (!content.trim()) {
-      return;
-    }
-
-    const latest = new Map<string, { event: Record<string, any>; timestamp: number }>();
-    for (const line of content.split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        continue;
-      }
-      let parsed: Record<string, any> | null = null;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        continue;
-      }
-      if (!parsed) {
-        continue;
-      }
-      const eventTypeValue =
-        typeof parsed.type === 'string' ? parsed.type.toLowerCase().trim() : '';
-      if (eventTypeValue !== 'file') {
-        continue;
-      }
-      const streamId = typeof parsed.streamId === 'string' ? parsed.streamId : null;
-      if (!streamId) {
-        continue;
-      }
-      const ts = parsed.timestamp;
-      const timestamp =
-        typeof ts === 'number' ? ts : typeof ts === 'string' ? Date.parse(ts) : Date.now();
-      latest.set(streamId, {
-        event: parsed,
-        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
-      });
-    }
-
-    latest.forEach(({ event, timestamp }, streamId) => {
-      if (target[streamId]) {
-        return;
-      }
-      const status =
-        event.status === 'running' || event.status === 'ended' || event.status === 'error'
-          ? event.status
-          : 'ended';
-      const mediaPayload = event.media ?? null;
-      let snapshotMedia: SessionLiveStreamSnapshot['media'];
-      if (mediaPayload && typeof mediaPayload === 'object') {
-        if (mediaPayload.kind === 'text') {
-          snapshotMedia = {
-            kind: 'text',
-            text: mediaPayload.text ?? event.frame ?? '',
-            format: mediaPayload.format,
-            metadata:
-              mediaPayload.metadata && typeof mediaPayload.metadata === 'object'
-                ? mediaPayload.metadata
-                : null,
-          };
-        } else if (mediaPayload.kind === 'image' || mediaPayload.kind === 'video') {
-          snapshotMedia = {
-            kind: mediaPayload.kind,
-            path: typeof mediaPayload.path === 'string' ? mediaPayload.path : '',
-            mimeType: typeof mediaPayload.mimeType === 'string' ? mediaPayload.mimeType : undefined,
-            metadata:
-              mediaPayload.metadata && typeof mediaPayload.metadata === 'object'
-                ? mediaPayload.metadata
-                : null,
-          };
-        } else {
-          snapshotMedia = {
-            kind: 'text',
-            text: event.frame ?? '',
-            format: 'plain',
-            metadata: null,
-          };
-        }
-      } else {
-        snapshotMedia = {
-          kind: 'text',
-          text: event.frame ?? '',
-          format: 'plain',
-          metadata: null,
-        };
-      }
-
-      target[streamId] = {
-        streamId,
-        streamType: 'file',
-        status,
-        updatedAt: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined,
-        media: snapshotMedia,
-      };
-    });
   }
 
   /**
@@ -1712,49 +1480,3 @@ export function readSessionConfig(sessionPath: string): SessionConfigPayload | n
   }
 }
 
-const normalizeSnapshotFileHistory = (value: unknown): FileStreamHistoryEntry[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const entries: FileStreamHistoryEntry[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-    const record = item as Record<string, unknown>;
-    const id =
-      typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : null;
-    const summary =
-      typeof record.summary === 'string' && record.summary.trim().length > 0
-        ? record.summary.trim()
-        : null;
-    const snapshotText = typeof record.snapshotText === 'string' ? record.snapshotText : null;
-    if (!id || !summary || snapshotText === null) {
-      continue;
-    }
-    entries.push({
-      id,
-      summary,
-      operation:
-        typeof record.operation === 'string' && record.operation.trim().length > 0
-          ? record.operation.trim()
-          : null,
-      updatedAt:
-        typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
-          ? (record.updatedAt as number)
-          : Date.now(),
-      snapshotText,
-      snapshotFormat: typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
-      diffText: typeof record.diffText === 'string' ? (record.diffText as string) : null,
-      diffFormat: typeof record.diffFormat === 'string' ? (record.diffFormat as string) : null,
-      metadata:
-        record.metadata && typeof record.metadata === 'object'
-          ? (record.metadata as Record<string, unknown>)
-          : null,
-    });
-    if (entries.length >= 50) {
-      break;
-    }
-  }
-  return entries;
-};

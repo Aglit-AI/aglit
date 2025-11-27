@@ -81,21 +81,17 @@ export class ScreenVisionService {
    */
   private async prepareVisionImage(imagePath: string): Promise<string> {
     try {
-      const stat = await fs.promises.stat(imagePath);
-      // Skip resize for small images (<1MB) to avoid extra work
-      if (stat.size < 1_000_000) {
-        return imagePath;
-      }
-
       const resizedPath = path.join(
         os.tmpdir(),
         `aglit-vision-${Date.now()}-${path.basename(imagePath)}`
       );
 
-      // Use macOS `sips` if available for a quick downscale to max 1000px
-      await execFileAsync('sips', ['-Z', '1000', imagePath, '--out', resizedPath], {
+      // Use macOS `sips` if available for a quick downscale to max 512px
+      const resizeStart = performance.now();
+      await execFileAsync('sips', ['-Z', '512', imagePath, '--out', resizedPath], {
         timeout: 5_000,
       });
+      console.log(`[Perf] Vision image resizing took ${(performance.now() - resizeStart).toFixed(2)}ms`);
 
       const resizedStat = await fs.promises.stat(resizedPath).catch(() => null);
       if (resizedStat && resizedStat.size > 0) {
@@ -113,7 +109,9 @@ export class ScreenVisionService {
     outputDir: string;
     metadata?: Record<string, unknown>;
   }): Promise<ScreenVisionResult> {
+    const originalSize = await this.getImageSize(params.imagePath);
     const sourceImagePath = await this.prepareVisionImage(params.imagePath);
+    const resizedSize = await this.getImageSize(sourceImagePath);
 
     try {
       await fs.promises.mkdir(params.outputDir, { recursive: true });
@@ -128,24 +126,81 @@ export class ScreenVisionService {
 
     const cached = this.cache.get(hash);
     if (cached) {
+      console.log(`[Perf] Vision cache hit for hash ${hash.substring(0, 8)}`);
       const merged = this.mergeMetadata(cached, params.metadata);
+      // If cached payload has bboxes in resized coordinates (which it should, as cache key is resized image hash),
+      // we might need to rescaling again if we want correct output?
+      // Actually, if we cache the RESIZED payload, we should rescale it before returning every time,
+      // OR we cache the rescaled payload if the hash key included the original dimensions (it doesn't).
+      // The hash is of the RESIZED image. So the cached payload matches the RESIZED image.
+      // So we MUST rescale it to match the ORIGINAL image requested in this call.
+      if (originalSize && resizedSize && originalSize.width !== resizedSize.width) {
+        this.rescalePayload(merged, originalSize, resizedSize);
+      }
       const indexPath = path.join(params.outputDir, 'index.json');
       await fs.promises.writeFile(indexPath, JSON.stringify(merged, null, 2), 'utf8');
       return { indexPath, payload: merged };
     }
 
+    const detectorStart = performance.now();
     const detectorPayload = await this.runVisionWorker({
       imagePath: sourceImagePath,
       outputDir: params.outputDir,
       metadata: params.metadata,
     });
+    console.log(`[Perf] Vision detector took ${(performance.now() - detectorStart).toFixed(2)}ms`);
 
     const payloadForCache = this.stripMetadata(detectorPayload);
-    this.cache.set(hash, payloadForCache);
+    // Cache the raw (unscaled) payload for the resized image
+    this.cache.set(hash, JSON.parse(JSON.stringify(payloadForCache))); 
+
     const merged = this.mergeMetadata(payloadForCache, params.metadata);
+    
+    if (originalSize && resizedSize && originalSize.width !== resizedSize.width) {
+      this.rescalePayload(merged, originalSize, resizedSize);
+    }
+
     const detectorIndexPath = path.join(params.outputDir, 'index.json');
     await fs.promises.writeFile(detectorIndexPath, JSON.stringify(merged, null, 2), 'utf8');
     return { indexPath: detectorIndexPath, payload: merged };
+  }
+
+  private async getImageSize(imagePath: string): Promise<{ width: number; height: number } | null> {
+    try {
+      const { stdout } = await execFileAsync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', imagePath]);
+      const widthMatch = stdout.match(/pixelWidth: (\d+)/);
+      const heightMatch = stdout.match(/pixelHeight: (\d+)/);
+      if (widthMatch && heightMatch) {
+        return {
+          width: parseInt(widthMatch[1], 10),
+          height: parseInt(heightMatch[1], 10),
+        };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private rescalePayload(
+    payload: ScreenVisionPayload,
+    original: { width: number; height: number },
+    resized: { width: number; height: number }
+  ): void {
+    if (resized.width === 0 || resized.height === 0) return;
+    const scaleX = original.width / resized.width;
+    const scaleY = original.height / resized.height;
+
+    payload.imageSize = { width: original.width, height: original.height };
+    for (const element of payload.elements) {
+      if (element.bbox) {
+        element.bbox.x = Math.round(element.bbox.x * scaleX);
+        element.bbox.y = Math.round(element.bbox.y * scaleY);
+        element.bbox.width = Math.round(element.bbox.width * scaleX);
+        element.bbox.height = Math.round(element.bbox.height * scaleY);
+      }
+      // normalizedBBox should be resolution-independent, so no change needed
+    }
   }
 
   private async runVisionWorker(params: {
@@ -154,10 +209,15 @@ export class ScreenVisionService {
     metadata?: Record<string, unknown>;
   }): Promise<ScreenVisionPayload> {
     // Prefer persistent worker to avoid cold-start latency
-    const workerPayload = await this.runWithPersistentWorker(params).catch(() => null);
+    const workerPayload = await this.runWithPersistentWorker(params).catch(err => {
+      console.warn('[ScreenVision] Persistent worker failed, falling back to CLI:', err);
+      return null;
+    });
     if (workerPayload) {
+      console.log('[Perf] Used persistent vision worker');
       return workerPayload;
     }
+    console.log('[Perf] Falling back to CLI vision execution (slow)');
 
     const scriptOverride = process.env.AGLIT_VISION_SCRIPT;
     let scriptPath: string;

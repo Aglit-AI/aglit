@@ -2168,7 +2168,7 @@ This README is generated once per session and provides guidance for analyzing te
           sessionId: streamContext.sessionId,
           streamId: streamContext.streamId,
           streamType: 'terminal',
-          snapshot: {
+        snapshot: {
             status: 'ended',
             updatedAt: Date.now(),
             media: {
@@ -2177,6 +2177,7 @@ This README is generated once per session and provides guidance for analyzing te
               format: 'ansi',
               metadata: {
                 statusMessage: 'Terminal terminated',
+                ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
               },
             },
           },
@@ -3421,13 +3422,23 @@ This README is generated once per session and provides guidance for analyzing te
           ? this.buildTerminalBacklogPath(context.agentId, context.sessionId, context.streamId)
           : undefined,
     };
+    if (session.terminalId) {
+      metadata.terminalSessionId = session.terminalId;
+    }
+
+    // Use terminal session ID as windowId, cwd or shell as windowName
+    const windowName = session.workingDirectory || session.shell || 'Terminal';
 
     const payload: LiveStreamEvent = {
-      type: event.type,
       streamId: context.streamId,
+      appId: 'terminal',
+      appName: 'Terminal',
+      windowId: session.terminalId || context.streamId,
+      windowName,
       frame: event.frame,
       timestamp: event.timestamp ?? Date.now(),
       metadata,
+      type: event.type, // deprecated
     };
 
     await this.liveStreamControllerService.publishEvent(
@@ -3470,19 +3481,20 @@ This README is generated once per session and provides guidance for analyzing te
           sessionId: context.sessionId,
           streamId: context.streamId,
           streamType: 'terminal',
-          snapshot: {
-            status: 'running',
-            updatedAt: Date.now(),
-            metadata: {
-              isTerminalStream: true,
-              streamSubtype: 'terminal_log',
+            snapshot: {
+              status: 'running',
+              updatedAt: Date.now(),
+              metadata: {
+                isTerminalStream: true,
+                streamSubtype: 'terminal_log',
+                ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
+              },
+              media: {
+                kind: 'text',
+                text: chunk,
+                format: 'ansi',
+              },
             },
-            media: {
-              kind: 'text',
-              text: chunk,
-              format: 'ansi',
-            },
-          },
         });
       }
     }

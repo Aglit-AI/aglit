@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { DesktopService } from '../../../../core/desktop-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseDesktopTool } from '../base-desktop-tool';
+import { BaseDesktopTool, extractReasonFromArgs } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
 
 interface InstalledApplication {
@@ -59,76 +59,51 @@ export class ListApplicationsTool extends BaseDesktopTool {
     };
   }
 
-  async execute(
-    _args: Record<string, any>,
-    _context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       this.checkMacOS();
-
+      const normalizedReason = extractReasonFromArgs(args);
       const installedApps = await this.getInstalledApplications();
-      if (installedApps.length === 0) {
-        const metadata: Record<string, unknown> = {
-          streamKind: 'desktop',
-          desktopStreamMode: 'desktop',
-          displayId: 1, // Primary display for desktop stream
-          desktopStreamLabel: 'Desktop',
-        };
-
-        return this.formatSuccessResult(
-          [
-            'No applications were found in the default installation folders.',
-            'Schedule a manual review of your installation directories or confirm the tool has the right permissions.',
-          ].join('\n\n'),
-          {
-            applications: [],
-            timestamp: new Date().toISOString(),
-          },
-          metadata
-        );
-      }
-
       installedApps.sort((a, b) => a.name.localeCompare(b.name));
 
-      const summaryLines = installedApps.slice(0, 40).map(app => {
-        const bundle = app.bundleId ? ` (${app.bundleId})` : '';
-        const version = app.version ? ` – v${app.version}` : '';
-        const sourceTag =
-          app.source === 'user' ? ' (user)' : app.source === 'system-extra' ? ' (system)' : '';
-        return `• **${app.name}**${bundle}${version}${sourceTag}\n  \`${app.path}\``;
-      });
-
-      const trimmedMessage =
-        installedApps.length > summaryLines.length
-          ? summaryLines.concat([
-              `…and ${installedApps.length - summaryLines.length} more applications.`,
-            ])
-          : summaryLines;
-
-      const message = [
-        '### Installed Applications',
-        `Total detected: **${installedApps.length}**`,
-        '',
-        ...trimmedMessage,
-        '',
-        'Tip: use `p1_app_open` with a bundle ID to launch or focus one of these apps.',
-      ].join('\n');
+      const timestamp = new Date().toISOString();
+      const payload = {
+        totalCount: installedApps.length,
+        timestamp,
+        reason: normalizedReason ?? undefined,
+        applications: installedApps.map(app => ({
+          name: app.name,
+          bundleId: app.bundleId ?? null,
+          version: app.version ?? null,
+          path: app.path,
+          source: app.source,
+        })),
+      };
 
       const metadata: Record<string, unknown> = {
         streamKind: 'desktop',
         desktopStreamMode: 'desktop',
         displayId: 1, // Primary display for desktop stream
         desktopStreamLabel: 'Desktop',
+        ...(normalizedReason ? { reason: normalizedReason } : {}),
       };
 
-      return this.formatSuccessResult(
-        message,
-        {
-          applications: installedApps,
-          timestamp: new Date().toISOString(),
+      const message = `Discovered ${payload.totalCount} installed application${payload.totalCount === 1 ? '' : 's'}.`;
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: message,
+          },
+        ],
+        isError: false,
+        metadata,
+        _meta: {
+          data: payload,
         },
-        metadata
-      );
+      };
+
+      return result;
     } catch (error: any) {
       console.error('❌ [ListApplications] Error:', error);
       return this.formatErrorResult(error.message || 'Failed to list applications');

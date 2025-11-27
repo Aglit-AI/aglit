@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -236,6 +237,14 @@ function ChatLiveStreamWindowComponent({
 
   const mediaElementRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
+  const [annotationLayout, setAnnotationLayout] = useState({
+    containerWidth: 0,
+    containerHeight: 0,
+    imageWidth: 0,
+    imageHeight: 0,
+    offsetX: 0,
+    offsetY: 0,
+  });
   const highFpsStateRef = useRef<{ browser: boolean; desktop: boolean }>({
     browser: false,
     desktop: false,
@@ -247,6 +256,27 @@ function ChatLiveStreamWindowComponent({
   const setMediaElementRef = useCallback((node: HTMLVideoElement | HTMLImageElement | null) => {
     mediaElementRef.current = node;
   }, []);
+
+  const measureAnnotationLayout = useCallback(() => {
+    const container = mediaContainerRef.current;
+    const image = mediaElementRef.current;
+    if (!container || !image) {
+      setAnnotationLayout(prev => ({ ...prev }));
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const imageRect = image.getBoundingClientRect();
+    setAnnotationLayout({
+      containerWidth: containerRect.width,
+      containerHeight: containerRect.height,
+      imageWidth: imageRect.width,
+      imageHeight: imageRect.height,
+      offsetX: imageRect.left - containerRect.left,
+      offsetY: imageRect.top - containerRect.top,
+    });
+  }, []);
+
+  // Placeholder; actual effect declared after streamMedia is defined.
 
   useEffect(() => {
     latestSessionIdRef.current = owningSessionId ?? null;
@@ -341,6 +371,26 @@ function ChatLiveStreamWindowComponent({
 
   const streamMedia = stream.media ?? fallbackMedia ?? null;
   const streamMediaFormat = streamMedia && streamMedia.kind === 'text' ? streamMedia.format : null;
+  const annotationImageSrc =
+    streamMedia && (streamMedia.kind === 'image' || streamMedia.kind === 'video')
+      ? streamMedia.src
+      : undefined;
+
+  useLayoutEffect(() => {
+    measureAnnotationLayout();
+    const observer = new ResizeObserver(() => {
+      measureAnnotationLayout();
+    });
+    if (mediaContainerRef.current) {
+      observer.observe(mediaContainerRef.current);
+    }
+    if (mediaElementRef.current) {
+      observer.observe(mediaElementRef.current);
+    }
+    return () => {
+      observer.disconnect();
+    };
+  }, [measureAnnotationLayout, streamKey, annotationImageSrc]);
   const mediaMetadata = streamMedia?.metadata ?? null;
   const liveMediaMetadata = useMemo(() => {
     if (!liveEntry || !liveEntry.media || typeof liveEntry.media !== 'object') {
@@ -400,8 +450,8 @@ function ChatLiveStreamWindowComponent({
         ? (assetMetadata['format'] as string)
         : inferFormatFromPath(assetFilePath);
   const interaction = stream.interaction ?? null;
-  const liveStreamType: LiveStreamEntry['streamType'] =
-    liveEntry?.streamType ??
+  const liveStreamType: string =
+    liveEntry?.appId ??
     (stream.kind === 'browser'
       ? ('browser' as const)
       : stream.kind === 'desktop'
@@ -519,65 +569,29 @@ function ChatLiveStreamWindowComponent({
     stream.kind === 'desktop' || stream.kind === 'app' || stream.kind === 'browser';
   const isFramePlayback = isDesktopOrAppStream;
 
-  // Load frame timestamps from snapshot metadata (in-memory, no file fetch)
-  const frameTimestamps = useMemo(() => {
-    if (!isFramePlayback || !mediaMetadata || typeof mediaMetadata !== 'object') {
-      return {};
-    }
-
-    const rawTimestamps = (mediaMetadata as Record<string, unknown>).frameTimestamps;
-    if (!rawTimestamps || typeof rawTimestamps !== 'object') {
-      return {};
-    }
-
-    // Convert string keys to numbers (timestamps are already in milliseconds)
-    const timestamps: Record<number, number> = {};
-    Object.entries(rawTimestamps as Record<string, unknown>).forEach(([key, value]) => {
-      const frameIndex = parseInt(key, 10);
-      if (!isNaN(frameIndex) && typeof value === 'number') {
-        // Timestamps are already in milliseconds to match action timestamps
-        timestamps[frameIndex] = Math.floor(value);
-      }
-    });
-
-    return timestamps;
-  }, [isFramePlayback, mediaMetadata]);
-
-  let frames: Array<{ path: string; index: number; timestamp: number }> = [];
-
   // Generate frames from metadata
-  if (isFramePlayback && owningSessionId && streamId) {
-    const sanitizedStreamId = streamId.replace(/:/g, '_');
-    const previewFramePath =
-      mediaMetadata && typeof mediaMetadata === 'object'
-        ? (mediaMetadata as Record<string, unknown>).previewFramePath ||
-          (mediaMetadata as Record<string, unknown>).previewFrameLocalPath
-        : null;
-
-    if (typeof previewFramePath === 'string' && previewFramePath.includes('/frames/')) {
-      // Extract agentId from previewFramePath
-      let agentIdForFrames: string | null = null;
-      if (previewFramePath.includes('aglit-session://agents/')) {
-        const agentMatch = previewFramePath.match(/aglit-session:\/\/agents\/([^/]+)\//);
-        if (agentMatch) {
-          agentIdForFrames = agentMatch[1];
-        }
-      }
-
-      if (agentIdForFrames) {
-        const match = previewFramePath.match(/frame-(\d+)\./);
-        if (match) {
-          const lastFrameNum = parseInt(match[1], 10);
-          frames = Array.from({ length: lastFrameNum + 1 }, (_, i) => ({
-            path: `aglit-session://agents/${agentIdForFrames}/sessions/${owningSessionId}/live-streams/${sanitizedStreamId}/frames/frame-${String(i).padStart(6, '0')}.jpg`,
-            index: i,
-            // Use real timestamp from metadata.json if available, otherwise use synthetic timestamp
-            timestamp: frameTimestamps[i] ?? Date.now() + i * 1000,
-          }));
-        }
-      }
+  const frames = useMemo(() => {
+    if (!isFramePlayback || !owningSessionId || !streamId) {
+      return [];
     }
-  }
+    const entries = stream.frames ?? [];
+    if (entries.length === 0) {
+      return [];
+    }
+    const sanitizedStreamId = streamId.replace(/:/g, '_');
+    return entries.map((frameEntry, index) => {
+      const path = frameEntry.path;
+      const timestamp =
+        typeof frameEntry.timestamp === 'number' && Number.isFinite(frameEntry.timestamp)
+          ? frameEntry.timestamp
+          : Date.now() + index * 1000;
+      return {
+        path,
+        index,
+        timestamp,
+      };
+    });
+  }, [isFramePlayback, owningSessionId, streamId, stream.frames]);
 
   const actionHistoryRaw =
     mediaMetadata && typeof mediaMetadata === 'object'
@@ -605,6 +619,33 @@ function ChatLiveStreamWindowComponent({
   // Each action maps to exactly ONE frame (the closest)
   const frameToActionMap = useMemo(() => {
     const map = new Map<number, Record<string, unknown>>();
+    if (frames.length === 0) return map;
+
+    // Helper to find closest frame index using binary search
+    const findClosestFrameIndex = (targetTimestamp: number): number => {
+      let low = 0;
+      let high = frames.length - 1;
+
+      if (frames.length === 0) return -1;
+      if (targetTimestamp <= frames[0].timestamp) return 0;
+      if (targetTimestamp >= frames[frames.length - 1].timestamp) return frames.length - 1;
+
+      while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        if (frames[mid].timestamp === targetTimestamp) return mid;
+        if (frames[mid].timestamp < targetTimestamp) low = mid + 1;
+        else high = mid - 1;
+      }
+
+      // Check neighbors
+      const lower = Math.max(0, high);
+      const upper = Math.min(frames.length - 1, low);
+
+      const diffLower = Math.abs(targetTimestamp - frames[lower].timestamp);
+      const diffUpper = Math.abs(targetTimestamp - frames[upper].timestamp);
+
+      return diffLower <= diffUpper ? lower : upper;
+    };
 
     actions.forEach(action => {
       if (!action || typeof action !== 'object') return;
@@ -612,18 +653,9 @@ function ChatLiveStreamWindowComponent({
       const actionTimestamp = Number(actionObj.timestamp);
       if (!Number.isFinite(actionTimestamp)) return;
 
-      // Find the closest frame to this action
-      let closestFrameIndex = -1;
-      let minTimeDiff = Infinity;
-
-      frames.forEach((frame, index) => {
-        if (!frame || typeof frame.timestamp !== 'number') return;
-        const timeDiff = Math.abs(actionTimestamp - frame.timestamp);
-        if (timeDiff < minTimeDiff) {
-          minTimeDiff = timeDiff;
-          closestFrameIndex = index;
-        }
-      });
+      const closestFrameIndex = findClosestFrameIndex(actionTimestamp);
+      const frame = frames[closestFrameIndex];
+      const minTimeDiff = Math.abs(actionTimestamp - frame.timestamp);
 
       // Only map if within reasonable tolerance (10s)
       if (closestFrameIndex >= 0 && minTimeDiff < 10000) {
@@ -3290,13 +3322,6 @@ function ChatLiveStreamWindowComponent({
                 aria-label="Browser address bar"
                 disabled={isNavigateActionDisabled}
               />
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-sky-600/50"
-                disabled={isNavigateActionDisabled}
-              >
-                {isNavigating ? 'Navigating…' : 'Go'}
-              </button>
             </form>
           </div>
         ) : null}
@@ -3513,19 +3538,38 @@ function ChatLiveStreamWindowComponent({
                   draggable={false}
                   onClick={handleExpandFromMedia}
                 />
-                <div
-                  className="pointer-events-none absolute border-[4px] border-amber-400/90 bg-amber-200/15 shadow-[0_0_25px_rgba(245,179,66,0.45)]"
-                  style={{
-                    left: `${annotationBox.minX * 100}%`,
-                    top: `${annotationBox.minY * 100}%`,
-                    width: `${annotationBox.width * 100}%`,
-                    height: `${annotationBox.height * 100}%`,
-                  }}
-                >
-                  <span className="absolute -top-8 left-0 rounded bg-amber-400 px-3 py-1 text-[12px] font-semibold uppercase tracking-wide text-slate-900 shadow-lg">
-                    {annotationLabel}
-                  </span>
-                </div>
+                {(() => {
+                  const layout = annotationLayout;
+                  const hasValidLayout = layout.imageWidth > 0 && layout.imageHeight > 0;
+                  const box = annotationBox as NonNullable<typeof annotationBox>;
+                  const defaultStyle = {
+                    left: `${box.minX * 100}%`,
+                    top: `${box.minY * 100}%`,
+                    width: `${box.width * 100}%`,
+                    height: `${box.height * 100}%`,
+                  };
+                  const computedStyle = hasValidLayout
+                    ? {
+                        left: `${layout.offsetX + box.minX * layout.imageWidth}px`,
+                        top: `${layout.offsetY + box.minY * layout.imageHeight}px`,
+                        width: `${box.width * layout.imageWidth}px`,
+                        height: `${box.height * layout.imageHeight}px`,
+                      }
+                    : defaultStyle;
+                  return (
+                    <div
+                      className="pointer-events-none absolute border-[4px] border-amber-400/90 bg-amber-200/15 shadow-[0_0_25px_rgba(245,179,66,0.45)]"
+                      style={{
+                        ...computedStyle,
+                        zIndex: 30,
+                      }}
+                    >
+                      <span className="absolute -top-8 left-0 rounded bg-amber-400 px-3 py-1 text-[12px] font-semibold uppercase tracking-wide text-slate-900 shadow-lg">
+                        {annotationLabel}
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             ) : (
               <div className="flex h-full w-full items-center justify-center p-4">
@@ -3539,33 +3583,67 @@ function ChatLiveStreamWindowComponent({
                     onClick={handleExpandFromMedia}
                   />
                   {/* Click location marker for main preview */}
-                  {currentAction &&
-                  currentAction.coordinates?.x !== undefined &&
-                  currentAction.coordinates?.y !== undefined ? (
-                    <div
-                      className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2"
-                      style={{
-                        left: `${(currentAction.coordinates.x / (currentAction.coordinates.windowBounds?.width || 1280)) * 100}%`,
-                        top: `${(currentAction.coordinates.y / (currentAction.coordinates.windowBounds?.height || 720)) * 100}%`,
-                      }}
-                    >
-                      {/* Pulsing outer ring */}
-                      <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
-                      {/* Static ring */}
-                      <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
-                      {/* Center crosshair */}
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="h-5 w-0.5 bg-red-600" />
+                  {(() => {
+                    const layout = annotationLayout;
+                    const hasValidLayout = layout.imageWidth > 0 && layout.imageHeight > 0;
+                    const coords = currentAction?.coordinates;
+                    const bounds = coords?.windowBounds ?? coords?.bounds;
+                    const normalizedFromAction =
+                      coords &&
+                      bounds &&
+                      typeof coords.x === 'number' &&
+                      typeof coords.y === 'number' &&
+                      typeof bounds.width === 'number' &&
+                      typeof bounds.height === 'number' &&
+                      bounds.width > 0 &&
+                      bounds.height > 0
+                        ? {
+                            x: Math.min(Math.max(coords.x / bounds.width, 0), 1),
+                            y: Math.min(Math.max(coords.y / bounds.height, 0), 1),
+                          }
+                        : null;
+                    const markerFromAnnotation = null;
+                    const markerFromAction =
+                      normalizedFromAction && hasValidLayout
+                        ? {
+                            left: layout.offsetX + normalizedFromAction.x * layout.imageWidth,
+                            top: layout.offsetY + normalizedFromAction.y * layout.imageHeight,
+                            unit: 'px' as const,
+                          }
+                        : normalizedFromAction
+                          ? {
+                              left: normalizedFromAction.x * 100,
+                              top: normalizedFromAction.y * 100,
+                              unit: '%' as const,
+                            }
+                          : null;
+                    const marker = markerFromAnnotation ?? markerFromAction;
+                    if (!marker) {
+                      return null;
+                    }
+                    const style =
+                      marker.unit === 'px'
+                        ? { left: `${marker.left}px`, top: `${marker.top}px` }
+                        : { left: `${marker.left}%`, top: `${marker.top}%` };
+                    return (
+                      <div
+                        className="pointer-events-none absolute h-8 w-8 -translate-x-1/2 -translate-y-1/2"
+                        style={style}
+                      >
+                        <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
+                        <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="h-5 w-0.5 bg-red-600" />
+                        </div>
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="h-0.5 w-5 bg-red-600" />
+                        </div>
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="h-2 w-2 rounded-full bg-red-600 ring-2 ring-white shadow-lg" />
+                        </div>
                       </div>
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="h-0.5 w-5 bg-red-600" />
-                      </div>
-                      {/* Center dot */}
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="h-2 w-2 rounded-full bg-red-600 ring-2 ring-white shadow-lg" />
-                      </div>
-                    </div>
-                  ) : null}
+                    );
+                  })()}
                 </div>
               </div>
             )
@@ -3676,12 +3754,25 @@ function ChatLiveStreamWindowComponent({
                 )}
               </div>
             ) : streamMedia?.format === 'plain' ? (
-              // Render plain text status messages (like "Desktop stream starting…") as centered text
-              <div className="flex h-full w-full items-center justify-center p-4 text-center">
-                <span className="text-sm font-medium text-slate-200">
-                  {stripTruncationNotice(streamMedia.text ?? '')}
-                </span>
-              </div>
+              // For plain text streams that are running (loading), show a loading spinner instead of text
+              isStreamActive ? (
+                <div className="flex h-full w-full items-center justify-center">
+                  <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
+                </div>
+              ) : (
+                // For ended streams, render terminal view for any content
+                <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                  <TerminalStreamView
+                    content={stripTruncationNotice(streamMedia.text ?? '')}
+                    className="h-full"
+                    variant="full"
+                    title={stream.title ?? 'Terminal'}
+                    showHeader={false}
+                    streamId={streamId}
+                    interactive={false}
+                  />
+                </div>
+              )
             ) : (
               <div className="flex h-full min-h-0 flex-col overflow-hidden">
                 <TerminalStreamView
@@ -3695,6 +3786,11 @@ function ChatLiveStreamWindowComponent({
                 />
               </div>
             )
+          ) : isStreamActive ? (
+            // Show loading spinner for active streams without media
+            <div className="flex h-full w-full items-center justify-center">
+              <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
+            </div>
           ) : (
             <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm font-semibold text-slate-200">
               {liveModeAvailable

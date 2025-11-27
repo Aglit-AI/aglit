@@ -551,10 +551,10 @@ export abstract class BaseBrowserTool extends BaseTool {
           : undefined) ??
         'default';
 
-      // Inject x_aglit_ai_tool_reason into _meta.reason if not already set
+      // Inject x_aglit_ai_tool_reason into _meta.toolReason if not already set
       const baseMeta = (result._meta as Record<string, unknown> | undefined) ?? {};
       const injectedReason =
-        baseMeta.reason ?? args?.x_aglit_ai_tool_reason ?? args?.reason ?? undefined;
+        baseMeta.toolReason ?? args?.x_aglit_ai_tool_reason ?? undefined;
 
       const annotatedResult: CallToolResult = {
         ...result,
@@ -562,7 +562,7 @@ export abstract class BaseBrowserTool extends BaseTool {
           ...baseMeta,
           action: actionType,
           browserId,
-          ...(injectedReason ? { reason: injectedReason } : {}),
+          ...(injectedReason ? { toolReason: injectedReason } : {}),
         },
       };
 

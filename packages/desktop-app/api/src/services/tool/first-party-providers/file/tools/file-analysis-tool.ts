@@ -24,7 +24,11 @@ import {
   normalizeInputPath,
   resolveAbsoluteFilePath,
 } from '../file-tool-service';
-import { prepareImageAttachment, TARGET_IMAGE_BYTES } from '../../common/capture-analysis-helper';
+import {
+  prepareImageAttachment,
+  resolveModelForSession,
+  TARGET_IMAGE_BYTES,
+} from '../../common/capture-analysis-helper';
 
 interface ImageAnalysisArgs {
   file_path: string;
@@ -213,6 +217,7 @@ export class ImageAnalysisTool {
 
       const provider = (agentConfig.provider as Provider | undefined) ?? 'claude';
       const sessionPath = this.ensureSessionPath(agentId, sessionId);
+      const model = resolveModelForSession(agentConfig, sessionPath);
 
       // Prepare and compress the image to fit within TARGET_IMAGE_BYTES (50KB)
       const preparedImage = await prepareImageAttachment(filePath);
@@ -250,6 +255,7 @@ export class ImageAnalysisTool {
         sessionPath,
         prompt,
         agentConfig,
+        model,
         imageAttachment: {
           path: imageAttachmentPath,
           mimeType,
@@ -400,6 +406,7 @@ export class ImageAnalysisTool {
     sessionPath: string;
     prompt: string;
     agentConfig: AgentConfig;
+    model?: string | null;
     imageAttachment?: { path: string; mimeType?: string };
   }): Promise<string> {
     const orchestrator = this.getChatOrchestratorService();
@@ -411,6 +418,7 @@ export class ImageAnalysisTool {
       prompt: options.prompt,
       workingDirectory: options.sessionPath,
       agentConfig: options.agentConfig,
+      model: options.model ?? null,
       imageAttachment: options.imageAttachment
         ? {
             path: options.imageAttachment.path,

@@ -17,14 +17,15 @@ export class LiveStreamEventStore {
   async appendEvent(agentId: string, sessionId: string, event: LiveStreamEvent): Promise<void> {
     const key = this.cacheKey(agentId, sessionId);
 
+    const eventType = event.type ?? event.appId ?? '';
     const shouldTrimFrame =
-      typeof event?.frame === 'string' && event.frame.length > 0 && /_frame$/.test(event.type);
+      typeof event?.frame === 'string' && event.frame.length > 0 && /_frame$/.test(eventType);
     // Drop heavy snapshot payloads and inline preview paths from events; state.json tracks current state.
     const { metadata, ...rest } = event as LiveStreamEvent & { metadata?: Record<string, unknown> };
     const sanitizedMetadata =
       metadata && typeof metadata === 'object'
         ? (() => {
-            const { snapshot, previewFramePath, previewFrameLocalPath, ...metaRest } = metadata;
+            const { snapshot, ...metaRest } = metadata;
             return metaRest;
           })()
         : metadata;

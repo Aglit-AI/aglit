@@ -1,7 +1,10 @@
 import { useMemo } from 'react';
 
 import type { ToolExecutionRecord } from '@aglit-ai/types';
-import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
+import type {
+  FileStreamHistoryEntry,
+  LiveStreamFrameEntry,
+} from '@aglit-ai/types/dist/live-stream-types';
 import { Play, ScreenShare, Sparkles, TerminalSquare, Wrench, X } from 'lucide-react';
 
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
@@ -9,17 +12,8 @@ import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
 
 type ScreenStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed' | 'ended' | 'stopped';
-type ScreenKind =
-  | 'browser'
-  | 'desktop'
-  | 'app'
-  | 'terminal'
-  | 'file'
-  | 'image'
-  | 'video'
-  | 'builder-tool'
-  | 'builder-agent'
-  | 'other';
+// ScreenKind is now string to support any appId (including native bundle IDs)
+type ScreenKind = string;
 
 type LiveStreamRecordingAsset = {
   src: string;
@@ -80,6 +74,7 @@ export interface SessionScreenCard {
   recording?: LiveStreamRecordingInfo | null;
   fileHistory?: FileStreamHistoryEntry[];
   url?: string; // Current URL (for browser streams)
+  frames?: LiveStreamFrameEntry[];
 }
 
 interface ToolActivityPanelProps {

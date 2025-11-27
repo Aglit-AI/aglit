@@ -246,19 +246,22 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
 
   if (!hasVisualExisting && recordingPath) {
     // Create new media from recordingPath
+    // Preserve existing metadata (e.g. appName, windowTitle) even if upgrading from text to video
+    const baseMetadata = normalizedExisting?.metadata ?? null;
+
     if (isVideoRecordingPath(recordingPath)) {
       media = {
         kind: 'video',
         path: recordingPath,
         mimeType: inferVideoMimeTypeFromPath(recordingPath),
-        metadata: null,
+        metadata: baseMetadata,
       };
     } else if (isImageRecordingPath(recordingPath)) {
       media = {
         kind: 'image',
         path: recordingPath,
         mimeType: inferImageMimeTypeFromPath(recordingPath),
-        metadata: null,
+        metadata: baseMetadata,
       };
     }
   }

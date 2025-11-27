@@ -332,7 +332,6 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       if (!successResult._meta) {
         successResult._meta = {};
       }
-      (successResult._meta as Record<string, unknown>).reason = reason;
       (successResult._meta as Record<string, unknown>).toolReason = reason;
       (successResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
 

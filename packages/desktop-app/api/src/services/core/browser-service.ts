@@ -58,6 +58,46 @@ const safePageUrl = (page?: Page | null): string | undefined => {
   }
 };
 
+const safePageTitle = async (page?: Page | null): Promise<string | null> => {
+  if (!page) {
+    return null;
+  }
+  try {
+    return await page.title();
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Determine the best windowName for a browser stream event.
+ * Prefers new page title, then falls back to existing title, then 'Untitled'.
+ * Never uses URL to avoid flickering.
+ */
+const resolveBrowserWindowName = (
+  pageTitle: string | null,
+  pageUrl: string | undefined,
+  existingWindowName?: string | null
+): string => {
+  const normalizedUrl =
+    typeof pageUrl === 'string' && pageUrl.trim().length > 0 ? pageUrl.trim() : null;
+  if (normalizedUrl) {
+    return normalizedUrl;
+  }
+  const normalizedExisting =
+    typeof existingWindowName === 'string' && existingWindowName.trim().length > 0
+      ? existingWindowName.trim()
+      : null;
+  if (normalizedExisting) {
+    return normalizedExisting;
+  }
+  const normalizedTitle = pageTitle && pageTitle.trim().length > 0 ? pageTitle.trim() : null;
+  if (normalizedTitle) {
+    return normalizedTitle;
+  }
+  return 'Browser';
+};
+
 type BrowserRuntime = 'chrome' | 'electron' | 'aglit-self';
 
 export interface BrowserSecurityOptions {
@@ -129,6 +169,7 @@ export interface BrowserSession {
     capturedAt: number;
   };
   selfAutomationAppId?: string;
+  lastActivity: number;
 }
 
 export interface ManualCaptureArtifacts {
@@ -365,6 +406,9 @@ export class BrowserService {
   private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
   private static readonly activeDebuggingPorts: Set<number> = new Set();
   private static portLock: Promise<void> = Promise.resolve();
+  private static readonly IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+  private idleCheckInterval: NodeJS.Timeout;
+
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
   private agentActiveSessions: Map<string, Map<string, string>> = new Map();
@@ -398,6 +442,33 @@ export class BrowserService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
+    this.idleCheckInterval = setInterval(() => this.checkIdleSessions(), 60_000);
+    this.idleCheckInterval.unref();
+  }
+
+  private checkIdleSessions(): void {
+    const now = Date.now();
+    for (const session of this.sessions.values()) {
+      if (now - session.lastActivity > BrowserService.IDLE_TIMEOUT_MS) {
+        this.suspendSession(session);
+      }
+    }
+  }
+
+  private suspendSession(session: BrowserSession): void {
+    if (session.liveStream) {
+      console.log(`zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping live stream)`);
+      // Don't await - this is a background check
+      this.stopLiveStream(session, 'Session suspended due to inactivity').catch(console.warn);
+    }
+    
+    if (session.recording) {
+      console.log(`zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping recording)`);
+      this.stopScreenRecording(session.sessionId, session.agentId).catch(console.warn);
+    }
+
+    // If tracing is active, we could stop it too, but tracing is usually per-action or short-lived.
+    // If we implemented continuous tracing, we should stop it here.
   }
 
   private normalizeBrowserId(browserId: string | undefined): string {
@@ -1861,6 +1932,7 @@ export class BrowserService {
         profileSourcePath: sourceProfilePath,
         networkBlockingEnabled: false,
         networkBlockingAllowedOrigins: null,
+        lastActivity: Date.now(),
       };
 
       this.registerSessionInstance(session);
@@ -2169,6 +2241,7 @@ export class BrowserService {
       networkBlockingEnabled: false,
       networkBlockingAllowedOrigins: null,
       selfAutomationAppId: params.appId,
+      lastActivity: Date.now(),
     };
 
     this.registerSessionInstance(session);
@@ -2464,6 +2537,7 @@ app.on('window-all-closed', () => {
         agentId,
         normalizedBrowserId
       );
+      session.lastActivity = Date.now();
       lastKnownAgentId = session.agentId;
 
       await this.prepareWarmupFocus(session);
@@ -5306,6 +5380,25 @@ Remember: This data persists until the browser session is closed. Use it to unde
         await session.context.close();
       }
 
+      // Aggressively ensure Chrome is dead if we launched it
+      if (session.runtime === 'chrome' && session.browserPid) {
+        try {
+          process.kill(session.browserPid, 'SIGTERM');
+          // Wait briefly then force kill
+          setTimeout(() => {
+            try {
+              process.kill(session.browserPid!, 0);
+              console.warn(`⚠️ [BrowserService] Chrome process ${session.browserPid} still alive after close, sending SIGKILL`);
+              process.kill(session.browserPid!, 'SIGKILL');
+            } catch {
+              // Process gone
+            }
+          }, 2000);
+        } catch {
+          // Process likely gone
+        }
+      }
+
       await this.ensureChromeTerminated(session);
 
       if (!recordingPath || !thumbnailPath) {
@@ -5989,6 +6082,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     options?: { implicitWaitMs?: number }
   ): Promise<any> {
     const session = this.requireSession(sessionId);
+    session.lastActivity = Date.now();
 
     try {
       await this.syncToTrulyActivePage(session);
@@ -6080,6 +6174,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   async movePointer(sessionId: string, x: number, y: number): Promise<void> {
     const session = this.requireSession(sessionId);
+    session.lastActivity = Date.now();
 
     try {
       await this.syncToTrulyActivePage(session);
@@ -6121,6 +6216,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     } = {}
   ): Promise<any> {
     const session = this.requireSession(sessionId);
+    session.lastActivity = Date.now();
 
     try {
       // Sync to truly active page before typing
@@ -6479,7 +6575,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       await this.syncToTrulyActivePage(session).catch(() => undefined);
-      if (session.startInFocus || options?.force) {
+      if (session.startInFocus) {
         try {
           await session.page.bringToFront();
         } catch {
@@ -8139,12 +8235,22 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const streamId = deriveBrowserStreamId(session.sessionId, { browserId: session.browserId });
 
     try {
-      await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
-        type: 'browser',
-        streamId,
-        frame: 'Browser stream starting…',
-        timestamp: Date.now(),
-      });
+    const pageTitle = await safePageTitle(session.page);
+    const pageUrl = safePageUrl(session.page);
+
+    const windowName = resolveBrowserWindowName(pageTitle, pageUrl, null);
+
+    // Publish event without frame text - the UI will show a loading spinner
+    await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
+      streamId,
+      appId: 'browser',
+      appName: 'Browser',
+      windowId: session.browserId,
+      windowName,
+      timestamp: Date.now(),
+      status: 'running',
+      type: 'browser', // deprecated
+    });
 
       await this.liveStreamControllerService.persistStreamSnapshot({
         agentId: session.agentId,
@@ -8205,14 +8311,26 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const timestamp = Date.now();
-    const message =
-      reason === 'error' ? 'Browser stream ended due to an error.' : 'Browser stream ended.';
+    const pageTitle = await safePageTitle(session.page).catch(() => null);
+    const pageUrl = safePageUrl(session.page);
 
+    // Preserve existing windowName if we don't have a page title
+    const streamStateRepository = container.resolve<any>('StreamStateRepository');
+    const existingState = streamStateRepository.loadState(session.agentId, session.sessionId);
+    const existingStream = existingState[streamId];
+    const windowName = resolveBrowserWindowName(pageTitle, pageUrl, existingStream?.windowName);
+
+    // Publish event without frame text - the status 'ended' is enough
+    // The UI will show the last captured frame instead of "stream ended" text
     await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
-      type: 'browser',
       streamId,
-      frame: message,
+      appId: 'browser',
+      appName: 'Browser',
+      windowId: session.browserId,
+      windowName,
       timestamp,
+      status: reason === 'error' ? 'error' : 'ended',
+      type: 'browser', // deprecated
     });
 
     await this.liveStreamControllerService.persistStreamSnapshot({
@@ -8315,10 +8433,17 @@ Remember: This data persists until the browser session is closed. Use it to unde
         }
       : undefined;
 
-    // Update stream state with the frame
+    // Fetch page title and get current stream state for windowName preservation
+    const pageTitle = await safePageTitle(session.page).catch(() => null);
+    const existingState = streamStateRepository.loadState(session.agentId, session.sessionId);
+    const existingStream = existingState[streamId];
+    const windowName = resolveBrowserWindowName(pageTitle, currentUrl, existingStream?.windowName);
+
+    // Update stream state with the frame and windowName
     streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
       updatedAt: timestamp,
       url: currentUrl,
+      windowName,
       media: frameMedia ?? {
         metadata: {
           url: currentUrl,
@@ -8330,9 +8455,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // This avoids the race condition where an empty-frame event arrives before the media update
     const state = streamStateRepository.loadState(session.agentId, session.sessionId);
     const currentStream = state[streamId];
+
     const liveEvent = {
-      type: 'browser' as const,
       streamId,
+      appId: 'browser',
+      appName: 'Browser',
+      windowId: session.browserId,
+      windowName,
       frame: '', // Empty - media object carries the actual frame path
       timestamp,
       status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
@@ -8342,6 +8471,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         url: currentUrl,
         snapshot: currentStream,
       },
+      type: 'browser' as const, // deprecated
     };
 
     await this.liveStreamControllerService.publishEvent(

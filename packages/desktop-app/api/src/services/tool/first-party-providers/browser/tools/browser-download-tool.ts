@@ -141,7 +141,22 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       throw new Error('Browser download requires a session context.');
     }
 
-    const downloadUrl = args.url.trim();
+    const normalizeDownloadUrl = (value: string): string => {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return trimmed;
+      }
+      try {
+        const parsed = new URL(trimmed);
+        const strippedPath = parsed.pathname.replace(/\/+$/, '');
+        parsed.pathname = strippedPath || '/';
+        return parsed.toString();
+      } catch {
+        return trimmed.replace(/\/+$/, '');
+      }
+    };
+
+    const downloadUrl = normalizeDownloadUrl(args.url);
     const target = this.buildTargetPath({
       agentId,
       sessionId,
@@ -172,12 +187,17 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       (contentType && contentType.split(';')[0]) || inferMimeTypeFromPath(target.absolutePath);
     const isImage = (mimeType || '').startsWith('image/');
     const streamId = this.buildStreamId(target.fileName, target.absolutePath);
+    const downloadReason = extractReasonFromArgs(args);
+    const reasonSuffix = downloadReason ? `: ${downloadReason}` : '';
+    // Browser annotations happen after this tool completes; bump the timestamp so the file stream
+    // sorts ahead of the browser stream update in the UI.
+    const streamTimestamp = Date.now() + 1000;
 
     const assetEvent = isImage
       ? {
           title: target.fileName,
           status: 'ended' as const,
-          message: `Downloaded image (${sizeLabel})`,
+          message: `Downloaded image (${sizeLabel})${reasonSuffix}`,
           media: {
             kind: 'image' as const,
             path: target.sessionAssetUri,
@@ -187,7 +207,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
               filePath: target.absolutePath,
               sharedPath: target.sharedPath,
               fileSize: stats.size,
-              statusMessage: `Downloaded image (${sizeLabel})`,
+              statusMessage: `Downloaded image (${sizeLabel})${reasonSuffix}`,
               sessionAssetUri: target.sessionAssetUri,
               fileName: target.fileName,
               mimeType,
@@ -198,8 +218,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         }
       : createTextAssetEventMetadata({
           filePath: target.absolutePath,
-          message: `Downloaded file (${sizeLabel})`,
-          content: `Downloaded ${target.fileName} (${sizeLabel})`,
+          message: `Downloaded file (${sizeLabel})${reasonSuffix}`,
+          content: `Downloaded ${target.fileName} (${sizeLabel})${reasonSuffix}`,
           format: 'plain',
           metadata: {
             operation: 'browser_download',
@@ -214,7 +234,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       content: [
         {
           type: 'text',
-          text: `✅ Downloaded to ${target.sharedPath} (${sizeLabel})`,
+          text: `✅ Downloaded to ${target.sharedPath} (${sizeLabel})${reasonSuffix}`,
         },
       ],
       isError: false,
@@ -230,7 +250,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         url: downloadUrl,
         sessionAssetUri: target.sessionAssetUri,
         streamLabel: target.fileName,
-        reason: extractReasonFromArgs(args),
+        reason: downloadReason,
         fileName: target.fileName,
         assetEvent,
       },
@@ -238,18 +258,24 @@ export class BrowserDownloadTool extends BaseBrowserTool {
 
     // Publish file stream event so UI shows the download (image previews included)
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      type: 'file',
       streamId,
+      appId: 'file',
+      appName: 'File',
+      windowId: target.absolutePath,
+      windowName: target.fileName,
       media: assetEvent.media,
       status: 'ended',
-      timestamp: Date.now(),
+      timestamp: streamTimestamp,
+      createdAt: streamTimestamp,
+      updatedAt: streamTimestamp,
       metadata: {
         filePath: target.absolutePath,
         sharedPath: target.sharedPath,
         url: downloadUrl,
         fileSize: stats.size,
-        reason: extractReasonFromArgs(args),
+        reason: downloadReason,
       },
+      type: 'file', // deprecated
     });
 
     await this.liveStreamControllerService.persistStreamSnapshot({
@@ -260,7 +286,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       snapshot: {
         title: target.fileName,
         status: 'ended',
-        updatedAt: Date.now(),
+        updatedAt: streamTimestamp,
         media: assetEvent.media,
       },
     });

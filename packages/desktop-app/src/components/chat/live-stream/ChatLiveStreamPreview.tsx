@@ -5,12 +5,16 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 
-import type { StreamAnnotationLabel } from '@aglit-ai/types/dist/live-stream-types';
+import type {
+  StreamAnnotationBoundingBox,
+  StreamAnnotationLabel,
+} from '@aglit-ai/types/dist/live-stream-types';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
@@ -176,7 +180,7 @@ export function ChatLiveStreamPreview({
 
   const fallbackCard: SessionScreenCard = useMemo(() => {
     const status = streamStatusToCardStatus(deferredLiveEntry?.status ?? 'running');
-    const kind = streamTypeToKind(deferredLiveEntry?.streamType ?? null);
+    const kind = streamTypeToKind(deferredLiveEntry?.appId ?? null);
 
     if (initialCard) {
       // Use initialCard as base but update status and other live fields
@@ -319,8 +323,8 @@ export function ChatLiveStreamPreview({
       ? lastActionMetadata.description
       : null;
   const lastActionReason =
-    lastActionMetadata && typeof lastActionMetadata.reason === 'string'
-      ? lastActionMetadata.reason
+    lastActionMetadata && typeof lastActionMetadata.toolReason === 'string'
+      ? lastActionMetadata.toolReason
       : null;
   const normalizedTargetStreamId =
     typeof streamId === 'string' && streamId.trim().length > 0 ? streamId.trim() : null;
@@ -734,8 +738,23 @@ export function ChatLiveStreamPreview({
   const hasAnnotationOverlay = Boolean(annotationMetadata && annotationBox);
 
   const clickPoint = useMemo(() => {
+    if (annotationMetadata && typeof annotationMetadata === 'object') {
+      const bbox =
+        (annotationMetadata as Partial<{ normalizedBoundingBox?: StreamAnnotationBoundingBox }>)
+          .normalizedBoundingBox ??
+        (annotationMetadata as Partial<{ boundingBox?: StreamAnnotationBoundingBox }>).boundingBox;
+      if (bbox) {
+        const centerX =
+          (bbox.topLeft.x + bbox.topRight.x + bbox.bottomLeft.x + bbox.bottomRight.x) / 4;
+        const centerY =
+          (bbox.topLeft.y + bbox.topRight.y + bbox.bottomLeft.y + bbox.bottomRight.y) / 4;
+        return {
+          x: Math.min(Math.max(centerX, 0), 1),
+          y: Math.min(Math.max(centerY, 0), 1),
+        };
+      }
+    }
     const sources: Array<Record<string, any> | null | undefined> = [
-      annotationMetadata as any,
       mediaMetadata as any,
       (imageMedia?.metadata as any) ?? null,
     ];
@@ -761,6 +780,57 @@ export function ChatLiveStreamPreview({
     }
     return null;
   }, [annotationMetadata, imageMedia?.metadata, mediaMetadata]);
+
+  const annotationWrapperRef = useRef<HTMLDivElement | null>(null);
+  const annotationImageRef = useRef<HTMLImageElement | null>(null);
+  const [annotationLayout, setAnnotationLayout] = useState<{
+    containerWidth: number;
+    containerHeight: number;
+    imageWidth: number;
+    imageHeight: number;
+    offsetX: number;
+    offsetY: number;
+  }>({
+    containerWidth: 0,
+    containerHeight: 0,
+    imageWidth: 0,
+    imageHeight: 0,
+    offsetX: 0,
+    offsetY: 0,
+  });
+
+  const measureAnnotationLayout = useCallback(() => {
+    const container = annotationWrapperRef.current;
+    const image = annotationImageRef.current;
+    if (!container || !image) {
+      setAnnotationLayout(prev => ({ ...prev }));
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const imageRect = image.getBoundingClientRect();
+    setAnnotationLayout({
+      containerWidth: containerRect.width,
+      containerHeight: containerRect.height,
+      imageWidth: imageRect.width,
+      imageHeight: imageRect.height,
+      offsetX: imageRect.left - containerRect.left,
+      offsetY: imageRect.top - containerRect.top,
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    measureAnnotationLayout();
+    const observer = new ResizeObserver(() => {
+      measureAnnotationLayout();
+    });
+    if (annotationWrapperRef.current) {
+      observer.observe(annotationWrapperRef.current);
+    }
+    if (annotationImageRef.current) {
+      observer.observe(annotationImageRef.current);
+    }
+    return () => observer.disconnect();
+  }, [measureAnnotationLayout, imageMedia?.src, annotationMetadata]);
 
   const annotationId = useMemo(() => {
     if (!annotationMetadata) {
@@ -936,8 +1006,8 @@ export function ChatLiveStreamPreview({
       if (typeof metadata.statusMessage === 'string' && metadata.statusMessage.trim()) {
         return metadata.statusMessage.trim();
       }
-      if (typeof metadata.reason === 'string' && metadata.reason.trim()) {
-        return metadata.reason.trim();
+      if (typeof metadata.toolReason === 'string' && metadata.toolReason.trim()) {
+        return metadata.toolReason.trim();
       }
     }
     return null;
@@ -1255,6 +1325,25 @@ export function ChatLiveStreamPreview({
     if (!annotationBox || !hasAnnotationOverlay) {
       return null;
     }
+    const layout = annotationLayout;
+    const hasValidLayout = layout.imageWidth > 0 && layout.imageHeight > 0;
+    const containerWidth = layout.containerWidth || 0;
+    const containerHeight = layout.containerHeight || 0;
+    const defaultStyle = {
+      left: `${annotationBox.minX * 100}%`,
+      top: `${annotationBox.minY * 100}%`,
+      width: `${annotationBox.width * 100}%`,
+      height: `${annotationBox.height * 100}%`,
+    };
+    const layoutStyle =
+      hasValidLayout && containerWidth > 0 && containerHeight > 0
+        ? {
+            left: `${layout.offsetX + annotationBox.minX * layout.imageWidth}px`,
+            top: `${layout.offsetY + annotationBox.minY * layout.imageHeight}px`,
+            width: `${annotationBox.width * layout.imageWidth}px`,
+            height: `${annotationBox.height * layout.imageHeight}px`,
+          }
+        : defaultStyle;
     return (
       <button
         type="button"
@@ -1268,10 +1357,8 @@ export function ChatLiveStreamPreview({
           shouldFlash ? 'animate-pulse' : ''
         } focus:outline-none focus:ring-2 focus:ring-amber-400/60`}
         style={{
-          left: `${annotationBox.minX * 100}%`,
-          top: `${annotationBox.minY * 100}%`,
-          width: `${annotationBox.width * 100}%`,
-          height: `${annotationBox.height * 100}%`,
+          ...layoutStyle,
+          zIndex: 30,
         }}
       >
         <span className="pointer-events-none absolute -top-7 left-0 rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-slate-900 shadow-lg">
@@ -1288,13 +1375,21 @@ export function ChatLiveStreamPreview({
     if (centerX === undefined || centerY === undefined || centerX === null || centerY === null) {
       return null;
     }
+    const layout = annotationLayout;
+    const hasValidLayout = layout.imageWidth > 0 && layout.imageHeight > 0;
+    const markerStyle = hasValidLayout
+      ? {
+          left: `${layout.offsetX + centerX * layout.imageWidth}px`,
+          top: `${layout.offsetY + centerY * layout.imageHeight}px`,
+        }
+      : {
+          left: `${centerX * 100}%`,
+          top: `${centerY * 100}%`,
+        };
     return (
       <div
         className="pointer-events-none absolute w-4 h-4 -translate-x-1/2 -translate-y-1/2"
-        style={{
-          left: `${centerX * 100}%`,
-          top: `${centerY * 100}%`,
-        }}
+        style={markerStyle}
       >
         <div className="absolute inset-0 animate-ping rounded-full bg-sky-400/80" />
         <div className="absolute inset-0 rounded-full bg-sky-500/60 ring-2 ring-white/80" />
@@ -1335,13 +1430,17 @@ export function ChatLiveStreamPreview({
               {(() => {
                 const resolvedSrc =
                   resolveSessionAssetSrc([imageMedia.src]) ?? imageMedia.src ?? '';
-                return (
-                  <div className="flex h-full w-full items-center justify-center">
+                return renderMediaShell(
+                  <div
+                    className="relative flex h-full w-full items-center justify-center"
+                    ref={annotationWrapperRef}
+                  >
                     <img
                       key={mediaKey}
                       src={resolvedSrc}
                       alt={annotationLabel}
                       className="max-h-full max-w-full object-contain"
+                      ref={annotationImageRef}
                     />
                     {renderClickMarker()}
                   </div>
@@ -1451,12 +1550,22 @@ export function ChatLiveStreamPreview({
                 if (displayCard.kind === 'file' && filePreviewUri && preferFilePreviewEmbed) {
                   const normalizedMime = (filePreviewMimeType || '').toLowerCase();
                   if (normalizedMime.startsWith('image/')) {
+                    // Use checkered background for images that may have transparency (PNG, WebP, GIF)
+                    const mayHaveTransparency =
+                      normalizedMime === 'image/png' ||
+                      normalizedMime === 'image/webp' ||
+                      normalizedMime === 'image/gif';
+                    const checkeredBg = mayHaveTransparency
+                      ? 'bg-[length:20px_20px] bg-[linear-gradient(45deg,#1e293b_25%,transparent_25%),linear-gradient(-45deg,#1e293b_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#1e293b_75%),linear-gradient(-45deg,transparent_75%,#1e293b_75%)] bg-[position:0_0,0_10px,10px_-10px,-10px_0px]'
+                      : '';
                     return renderMediaShell(
-                      <div className="relative flex h-full w-full items-center justify-center">
+                      <div
+                        className={`relative flex h-full w-full items-center justify-center rounded-lg ${checkeredBg}`}
+                      >
                         <img
                           src={filePreviewUri}
                           alt={filePreviewDisplayName}
-                          className="h-full w-full rounded-lg object-contain transition-opacity duration-150"
+                          className="max-h-full max-w-full rounded-lg object-contain transition-opacity duration-150"
                           onError={handleImageError}
                           onLoad={() => handleImageLoad(filePreviewUri)}
                         />
@@ -1520,7 +1629,10 @@ export function ChatLiveStreamPreview({
                 if (imageSrcToShow || lastGoodImageSrc) {
                   const srcToDisplay = imageSrcToShow || lastGoodImageSrc;
                   return renderMediaShell(
-                    <div className="relative flex h-full w-full items-center justify-center">
+                    <div
+                      className="relative flex h-full w-full items-center justify-center"
+                      ref={annotationWrapperRef}
+                    >
                       <img
                         key={streamKey}
                         src={srcToDisplay!}
@@ -1528,8 +1640,9 @@ export function ChatLiveStreamPreview({
                         className="max-h-full max-w-full rounded-lg object-contain"
                         onError={handleImageError}
                         onLoad={() => handleImageLoad(srcToDisplay!)}
+                        ref={annotationImageRef}
                       />
-                      {renderAnnotationButton()}
+                      {renderClickMarker()}
                     </div>
                   );
                 }

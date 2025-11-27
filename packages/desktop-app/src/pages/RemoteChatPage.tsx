@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { AgentConfig, Provider, REMOTE_ACCESS_ROUTES, SessionConversation } from '@aglit-ai/types';
-import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
@@ -18,24 +18,10 @@ import api from '../hooks/api';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 
-interface PersistedStreamSnapshot {
-  kind: 'image' | 'video' | 'text';
-  src?: string | null;
-  path?: string | null;
-  mimeType?: string | null;
-  text?: string | null;
-  format?: 'plain' | 'ansi' | 'markdown';
-  label?: string | null;
-  updatedAt?: number | null;
-  streamId?: string | null;
-  sessionId?: string | null;
-  metadata?: Record<string, unknown> | null;
-  interaction?: StreamInteractionDefinition | null;
-  fileHistory?: FileStreamHistoryEntry[];
-}
+// Use LiveStreamEvent directly - unified type with required identity fields
+type PersistedStreamSnapshot = LiveStreamEvent;
 
 type PersistedSnapshotCollection =
   | PersistedStreamSnapshot[]
@@ -64,15 +50,15 @@ const normalizeSnapshotCollection = (
   if (!collection) {
     return [];
   }
+  // Filter to valid LiveStreamEvents with required fields
+  const isValidSnapshot = (snapshot: unknown): snapshot is PersistedStreamSnapshot =>
+    Boolean(snapshot && typeof snapshot === 'object' && 'appId' in snapshot && 'appName' in snapshot);
+
   if (Array.isArray(collection)) {
-    return collection.filter((snapshot): snapshot is PersistedStreamSnapshot =>
-      Boolean(snapshot && snapshot.kind)
-    );
+    return collection.filter(isValidSnapshot);
   }
   if (typeof collection === 'object') {
-    return Object.values(collection).filter((snapshot): snapshot is PersistedStreamSnapshot =>
-      Boolean(snapshot && snapshot.kind)
-    );
+    return Object.values(collection).filter(isValidSnapshot);
   }
   return [];
 };
@@ -107,108 +93,53 @@ const inferVideoMimeType = (value: string | null | undefined): string => {
   return 'video/mp4';
 };
 
+/**
+ * Convert a LiveStreamEvent snapshot to LiveStreamEntry for UI display.
+ * Since LiveStreamEvent now has all required identity fields, this is mostly passthrough.
+ */
 const snapshotToLiveStreamEntry = (
   sessionId: string,
-  snapshot: PersistedStreamSnapshot,
-  streamType: LiveStreamEntry['streamType']
+  snapshot: PersistedStreamSnapshot
 ): LiveStreamEntry | null => {
-  if (!snapshot || !snapshot.kind) {
+  // Validate required fields
+  if (!snapshot || !snapshot.appId || !snapshot.appName || !snapshot.media) {
     return null;
   }
-  const streamId =
-    (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
-      ? snapshot.streamId.trim()
-      : null) ??
-    `${streamType}:${snapshot.kind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
-  const timestamp =
-    typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
-      ? snapshot.updatedAt
-      : Date.now();
-  const metadata =
-    snapshot.metadata && typeof snapshot.metadata === 'object'
-      ? (snapshot.metadata as Record<string, unknown>)
-      : null;
-  const metadataStreamType =
-    metadata && typeof metadata.streamType === 'string'
-      ? metadata.streamType.trim().toLowerCase()
-      : null;
-  const resolvedStreamType =
-    metadataStreamType &&
-    ['browser', 'desktop', 'app', 'terminal', 'file', 'image', 'video'].includes(metadataStreamType)
-      ? (metadataStreamType as LiveStreamEntry['streamType'])
-      : streamType;
+
+  // Derive title from appName and windowName
   const title =
-    (typeof snapshot.label === 'string' && snapshot.label.trim().length > 0
-      ? snapshot.label.trim()
-      : null) ?? (resolvedStreamType === 'terminal' ? 'Terminal' : 'Live Stream');
+    snapshot.windowName && snapshot.windowName.trim().length > 0
+      ? `${snapshot.appName}: ${snapshot.windowName}`
+      : snapshot.appName;
 
-  if (snapshot.kind === 'text') {
-    const textContent =
-      typeof snapshot.text === 'string' && snapshot.text.length > 0
-        ? snapshot.text
-        : '(no output captured)';
-    return {
-      streamId,
-      sessionId,
-      title,
-      streamType: resolvedStreamType,
-      status: 'running',
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      interaction: snapshot.interaction ?? null,
-      media: {
-        kind: 'text',
-        text: textContent,
-        format: snapshot.format ?? 'plain',
-        metadata,
-      },
-      fileHistory:
-        Array.isArray(snapshot.fileHistory) && snapshot.fileHistory.length > 0
-          ? snapshot.fileHistory
-          : undefined,
+  // Normalize media to match StreamMedia requirements
+  const rawMedia = snapshot.media;
+  let media: LiveStreamEntry['media'];
+  if (rawMedia.kind === 'text') {
+    media = {
+      kind: 'text',
+      text: rawMedia.text ?? '',
+      format: rawMedia.format === 'ansi' || rawMedia.format === 'markdown' ? rawMedia.format : 'plain',
+      metadata: rawMedia.metadata ?? null,
     };
-  }
-
-  const assetPath = snapshot.path ?? snapshot.src ?? null;
-  if (!assetPath) {
+  } else if (rawMedia.kind === 'image' || rawMedia.kind === 'video') {
+    media = {
+      kind: rawMedia.kind,
+      path: rawMedia.path ?? '',
+      mimeType: rawMedia.mimeType ?? (rawMedia.kind === 'video' ? 'video/mp4' : 'image/png'),
+      metadata: rawMedia.metadata ?? null,
+    };
+  } else {
     return null;
   }
-  const resolvedPath = resolveSessionAssetSrc([assetPath]);
-  if (!resolvedPath) {
-    return null;
-  }
-
-  const mimeType =
-    snapshot.mimeType ??
-    (snapshot.kind === 'video' ? inferVideoMimeType(assetPath) : inferImageMimeType(assetPath));
 
   return {
-    streamId,
+    // Pass through LiveStreamEvent fields
+    ...snapshot,
     sessionId,
+    media,
+    // Add UI-specific fields
     title,
-    streamType: resolvedStreamType,
-    status: 'running',
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    interaction: snapshot.interaction ?? null,
-    media:
-      snapshot.kind === 'video'
-        ? {
-            kind: 'video',
-            path: resolvedPath,
-            mimeType,
-            metadata,
-          }
-        : {
-            kind: 'image',
-            path: resolvedPath,
-            mimeType,
-            metadata,
-          },
-    fileHistory:
-      Array.isArray(snapshot.fileHistory) && snapshot.fileHistory.length > 0
-        ? snapshot.fileHistory
-        : undefined,
   };
 };
 
@@ -926,8 +857,7 @@ export function RemoteChatPage() {
       return;
     }
     const hydrateCategory = (
-      mapping: Record<string, PersistedSnapshotCollection> | undefined,
-      fallbackType: LiveStreamEntry['streamType']
+      mapping: Record<string, PersistedSnapshotCollection> | undefined
     ) => {
       if (!mapping) {
         return;
@@ -942,7 +872,7 @@ export function RemoteChatPage() {
         const snapshots = normalizeSnapshotCollection(collection);
         const entries: LiveStreamEntry[] = [];
         snapshots.forEach(snapshot => {
-          const entry = snapshotToLiveStreamEntry(normalizedSessionId, snapshot, fallbackType);
+          const entry = snapshotToLiveStreamEntry(normalizedSessionId, snapshot);
           if (entry) {
             entries.push(entry);
           }
@@ -953,8 +883,8 @@ export function RemoteChatPage() {
       });
     };
 
-    hydrateCategory(persistedSnapshotConfig.browserSnapshotsBySession, 'desktop');
-    hydrateCategory(persistedSnapshotConfig.terminalSnapshotsBySession, 'terminal');
+    hydrateCategory(persistedSnapshotConfig.browserSnapshotsBySession);
+    hydrateCategory(persistedSnapshotConfig.terminalSnapshotsBySession);
   }, [persistedSnapshotConfig]);
 
   // Check for injected config first (always available, even without auth)

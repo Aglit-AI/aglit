@@ -4,8 +4,13 @@ import { container, inject, singleton } from 'tsyringe';
 
 import type {
   LiveStreamEvent,
+  LiveStreamFrameEntry,
   LiveStreamMedia,
   StreamMetadata,
+} from '@aglit-ai/types/dist/live-stream-types';
+import {
+  WELL_KNOWN_APP_IDS,
+  getDefaultAppName,
 } from '@aglit-ai/types/dist/live-stream-types';
 
 import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
@@ -32,6 +37,70 @@ type StreamStatus = 'running' | 'ended' | 'error';
 import type { LiveStreamType } from '@aglit-ai/types';
 
 export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
+
+/**
+ * Derive stream identity from streamType and metadata for backwards compatibility
+ */
+const deriveStreamIdentityFromMetadata = (
+  streamType: string,
+  streamId: string,
+  metadata?: Record<string, unknown> | null
+): { appId: string; appName: string; windowId: string; windowName: string } => {
+  const meta = metadata || {};
+
+  switch (streamType) {
+    case 'browser':
+      return {
+        appId: WELL_KNOWN_APP_IDS.BROWSER,
+        appName: 'Browser',
+        windowId: (meta.browserId as string) || (meta.contextId as string) || streamId,
+        windowName: (meta.pageTitle as string) || (meta.url as string) || 'Browser',
+      };
+
+    case 'terminal':
+      return {
+        appId: WELL_KNOWN_APP_IDS.TERMINAL,
+        appName: 'Terminal',
+        windowId: (meta.terminalSessionId as string) || streamId,
+        windowName: (meta.cwd as string) || (meta.shell as string) || 'Terminal',
+      };
+
+    case 'file':
+      const filePath = (meta.filePath as string) || '';
+      const fileName = filePath.split('/').pop() || 'File';
+      return {
+        appId: WELL_KNOWN_APP_IDS.FILE,
+        appName: 'File',
+        windowId: filePath || streamId,
+        windowName: fileName,
+      };
+
+    case 'desktop': {
+      const displayId = meta.displayId ?? meta.display ?? meta.screenId ?? '1';
+      const displayNum = typeof displayId === 'number' ? displayId : parseInt(String(displayId), 10) || 1;
+      return {
+        appId: WELL_KNOWN_APP_IDS.DESKTOP,
+        appName: 'Desktop',
+        windowId: String(displayId),
+        windowName: `Display #${displayNum}`,
+      };
+    }
+
+    case 'app':
+    default: {
+      const bundleId = (meta.bundleId as string) || (meta.appBundleId as string) || 'unknown-app';
+      const appName = (meta.appName as string) || getDefaultAppName(bundleId);
+      const windowId = String(meta.windowId ?? meta.windowNumber ?? streamId);
+      const windowName = (meta.windowTitle as string) || appName;
+      return {
+        appId: bundleId,
+        appName,
+        windowId,
+        windowName,
+      };
+    }
+  }
+};
 export type ReplayStreamType = LiveStreamType;
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -437,16 +506,11 @@ export class LiveStreamControllerService {
         ? ((toolResult as { metadata?: Record<string, unknown> }).metadata ?? null)
         : null;
 
+    // Only check toolReason - this is the standardized field name
     const reasonCandidates: Array<unknown> = [
-      metaRecord.reason,
       metaRecord.toolReason,
-      metaRecord.x_aglit_ai_tool_reason,
       (metaRecord.metadata as Record<string, unknown> | undefined)?.toolReason,
-      (metaRecord.metadata as Record<string, unknown> | undefined)?.reason,
-      (metaRecord.metadata as Record<string, unknown> | undefined)?.x_aglit_ai_tool_reason,
       metadataRecord && metadataRecord.toolReason,
-      metadataRecord && metadataRecord.reason,
-      metadataRecord && metadataRecord.x_aglit_ai_tool_reason,
     ];
 
     for (const candidate of reasonCandidates) {
@@ -776,9 +840,14 @@ export class LiveStreamControllerService {
       const updatedStream = updatedState[streamId];
 
       if (updatedStream) {
+        const frameEntries = this.collectFrameEntries(agentId, sessionId, streamId);
+        const identity = deriveStreamIdentityFromMetadata(streamType, streamId, updatedStream.media?.metadata as Record<string, unknown>);
         const updateEvent: LiveStreamEvent = {
-          type: streamType,
           streamId,
+          appId: identity.appId,
+          appName: identity.appName,
+          windowId: identity.windowId,
+          windowName: identity.windowName,
           timestamp: now,
           status: updatedStream.status as 'running' | 'ended' | 'error',
           media: updatedStream.media,
@@ -787,6 +856,8 @@ export class LiveStreamControllerService {
             snapshot: updatedStream,
             frameUpdate: true,
           },
+          frames: frameEntries.length > 0 ? frameEntries : undefined,
+          type: streamType, // deprecated
         };
 
         // Don't await - fire-and-forget to prevent blocking
@@ -803,6 +874,14 @@ export class LiveStreamControllerService {
         error
       );
     }
+  }
+
+  private collectFrameEntries(agentId: string, sessionId: string, streamId: string): LiveStreamFrameEntry[] {
+    const collected = this.streamStateRepository.collectFrameMetadata(agentId, sessionId, streamId);
+    return collected.map(frame => ({
+      path: frame.path,
+      timestamp: frame.timestamp,
+    }));
   }
 
   /**
@@ -1089,7 +1168,7 @@ export class LiveStreamControllerService {
       description: actionDescription,
       toolId: toolResult._meta?.toolId || toolResult._meta?.toolName || null,
       executionId: toolResult._meta?.executionId || null,
-      ...(actionReason ? { reason: actionReason } : {}),
+      ...(actionReason ? { toolReason: actionReason } : {}),
     };
 
     const existingActions = Array.isArray(currentStream.media?.metadata?.actionHistory)
@@ -1101,6 +1180,7 @@ export class LiveStreamControllerService {
     // This prevents noisy scroll actions from hiding meaningful actions (click, navigate, etc.)
     const metadataUpdate: Record<string, unknown> = {
       actionHistory,
+      lastToolUseTime: now,
       ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
       ...(actionReason ? { toolReason: actionReason } : {}),
     };
@@ -1557,12 +1637,17 @@ export class LiveStreamControllerService {
     metadata: Record<string, unknown>
   ): Promise<void> {
     try {
+      const identity = deriveStreamIdentityFromMetadata(streamType, streamId, metadata);
       const event: LiveStreamEvent = {
-        type: streamType,
         streamId,
+        appId: identity.appId,
+        appName: identity.appName,
+        windowId: identity.windowId,
+        windowName: identity.windowName,
         timestamp: Date.now(),
         status: (streamSnapshot.status as 'running' | 'ended' | 'error') ?? 'running',
         metadata,
+        type: streamType, // deprecated
       };
       await this.publishEvent(agentId, sessionId, event);
     } catch (error) {
@@ -1590,13 +1675,18 @@ export class LiveStreamControllerService {
     const timestamp = update.updatedAt ?? Date.now();
 
     const frame = this.buildStatusFrame(streamType, update.status, statusMessage);
+    const identity = deriveStreamIdentityFromMetadata(streamType, streamId, update.media?.metadata as Record<string, unknown>);
 
     const event: LiveStreamEvent = {
-      type: eventType,
       streamId,
+      appId: identity.appId,
+      appName: identity.appName,
+      windowId: identity.windowId,
+      windowName: identity.windowName,
       frame,
       media,
       timestamp,
+      type: eventType, // deprecated
     };
 
     await this.publishEvent(agentId, sessionId, event);
@@ -2089,6 +2179,29 @@ export class LiveStreamControllerService {
           backlogLength: terminalBacklogs.get(terminalId)?.length ?? 0,
         });
 
+        // Check if terminal is effectively empty (ghost stream)
+        const hasHistory =
+          (entry.recording?.history && entry.recording.history.length > 0) ||
+          (entry.fileHistory && entry.fileHistory.length > 0);
+        const currentText =
+          entry.media && typeof entry.media === 'object'
+            ? ((entry.media as Record<string, unknown>).text as string)
+            : '';
+        // Check for meaningful content (more than just whitespace/prompts)
+        // Simple check: is it longer than a typical empty prompt?
+        const hasContent = currentText && currentText.replace(/\s/g, '').length > 5;
+
+        if (!hasHistory && !hasContent && !terminalBacklogs.has(terminalId)) {
+          verboseLog(
+            `👻 [LiveStreamControllerService] treating ${streamId} as ghost terminal (empty) - marking ended without snapshot`
+          );
+          this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+            status: 'ended',
+            updatedAt: Date.now(),
+          });
+          continue;
+        }
+
         const backlog = terminalId ? terminalBacklogs.get(terminalId) : undefined;
         await this.finalizeTerminalStream(agentId, sessionId, streamId, entry, backlog);
         continue;
@@ -2135,7 +2248,9 @@ export class LiveStreamControllerService {
         const hasMeaningfulContent =
           hasExistingMedia &&
           ((typeof existingMedia.text === 'string' && existingMedia.text.trim().length > 0) ||
-            (typeof existingMedia.label === 'string' && existingMedia.label.trim().length > 0));
+            (typeof existingMedia.label === 'string' && existingMedia.label.trim().length > 0) ||
+            existingMedia.kind === 'video' ||
+            existingMedia.kind === 'image');
 
         let sanitizedExistingMedia: Record<string, unknown> | undefined;
         if (existingMedia && typeof existingMedia === 'object' && hasMeaningfulContent) {

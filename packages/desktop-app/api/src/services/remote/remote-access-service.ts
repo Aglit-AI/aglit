@@ -4658,10 +4658,12 @@ export class RemoteAccessService extends EventEmitter {
       return true;
     } catch (error: any) {
       clearTimeout(timeoutId);
+      // Node's native fetch puts the underlying error code in error.cause.code
+      const errorCode = error.cause?.code;
       // Only fail on NXDOMAIN or connection refused errors - these indicate the tunnel is actually down
       if (
-        error.code === 'ENOTFOUND' ||
-        error.code === 'ECONNREFUSED' ||
+        errorCode === 'ENOTFOUND' ||
+        errorCode === 'ECONNREFUSED' ||
         error.message?.includes('NXDOMAIN') ||
         error.message?.includes('not found')
       ) {
@@ -4670,7 +4672,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       // For timeouts and other network errors, also treat as unreachable
-      if (error.name === 'AbortError' || error.code === 'ETIMEDOUT') {
+      if (error.name === 'AbortError' || errorCode === 'ETIMEDOUT') {
         verboseLog(`❌ [Reachability] Tunnel ${tunnelUrl} timed out`);
         return false;
       }

@@ -162,15 +162,20 @@ export class FileProvider implements FirstPartyToolProvider {
           const streamId = this.generateFileStreamId(meta.filePath);
 
           // Publish file stream event
+          const fileName = (meta.filePath as string).split('/').pop() || 'File';
           await this.liveStreamControllerService.publishEvent(context.agentId, context.sessionId, {
-            type: 'file',
             streamId,
+            appId: 'file',
+            appName: 'File',
+            windowId: meta.filePath,
+            windowName: fileName,
             media: meta.assetEvent.media,
             timestamp: Date.now(),
             metadata: {
               filePath: meta.filePath,
               action: meta.action,
             },
+            type: 'file', // deprecated
           });
 
           // Persist the snapshot to state

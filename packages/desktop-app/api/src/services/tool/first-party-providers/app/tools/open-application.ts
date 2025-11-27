@@ -218,6 +218,35 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       openArgs.push('-a', resolvedAppName);
     }
 
+    // Remove quarantine attribute to bypass Gatekeeper "downloaded from Internet" prompts
+    if (resolvedAppName) {
+      try {
+        // Try to find the app path and remove quarantine
+        const { stdout: appPath } = await execAsync(
+          `mdfind "kMDItemKind == 'Application'" -name "${this.escapeForAppleScript(resolvedAppName)}" | head -1`
+        );
+        const trimmedPath = appPath.trim();
+        if (trimmedPath && trimmedPath.endsWith('.app')) {
+          await execAsync(`xattr -d com.apple.quarantine "${trimmedPath}" 2>/dev/null || true`);
+        }
+      } catch {
+        // Ignore errors - quarantine removal is best-effort
+      }
+    } else if (resolvedBundleId) {
+      try {
+        // Find app by bundle ID and remove quarantine
+        const { stdout: appPath } = await execAsync(
+          `mdfind "kMDItemCFBundleIdentifier == '${this.escapeForAppleScript(resolvedBundleId)}'" | head -1`
+        );
+        const trimmedPath = appPath.trim();
+        if (trimmedPath && trimmedPath.endsWith('.app')) {
+          await execAsync(`xattr -d com.apple.quarantine "${trimmedPath}" 2>/dev/null || true`);
+        }
+      } catch {
+        // Ignore errors - quarantine removal is best-effort
+      }
+    }
+
     try {
       await execFileAsync('open', openArgs, { timeout: timeoutMs });
     } catch (error: any) {
@@ -286,9 +315,11 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     );
 
     // Add action field for live stream annotation
+    const openAppName = resolvedAppName ?? resolvedBundleId ?? 'app';
     result._meta = {
       ...result._meta,
-      action: 'view_app', // open_app would annotate as "Opened app"
+      action: 'open_app',
+      toolReason: `Open ${openAppName}`,
     };
     (result._meta as Record<string, unknown>).skipAutoAnnotation = true;
 

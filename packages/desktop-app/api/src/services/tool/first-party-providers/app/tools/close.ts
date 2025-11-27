@@ -76,8 +76,8 @@ export class AppCloseTool extends BaseDesktopTool {
       // Wait a moment to ensure any pending captures complete
       await new Promise(resolve => setTimeout(resolve, 500));
 
-      // Close the application
-      await this.desktopService.closeApplication(bundleId);
+      // Close the application (force quit to ensure it closes even during downloads etc.)
+      await this.desktopService.closeApplication(bundleId, true);
 
       // Wait for the app to fully quit and stream finalization to complete
       await new Promise(resolve => setTimeout(resolve, 2000));
