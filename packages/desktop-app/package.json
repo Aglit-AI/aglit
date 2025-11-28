@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.343",
+  "version": "0.4.345",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -79,7 +79,10 @@
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/types": "workspace:*",
+    "@google/gemini-cli": "^0.18.4",
+    "@google/gemini-cli-core": "^0.18.4",
     "@headlessui/react": "^2.2.9",
+    "@img/colour": "^1.0.0",
     "@img/sharp-darwin-arm64": "^0.34.5",
     "@img/sharp-libvips-darwin-arm64": "^1.2.4",
     "@modelcontextprotocol/sdk": "^1.22.0",
@@ -97,6 +100,7 @@
     "cloudflared": "^0.7.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
+    "detect-libc": "^2.1.2",
     "dotenv": "^16.6.1",
     "electron-log": "^5.4.3",
     "electron-updater": "^6.3.4",
@@ -128,13 +132,11 @@
     "remark-footnotes": "^4.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "semver": "^7.7.3",
     "sharp": "^0.34.5",
     "strip-json-comments": "^5.0.3",
     "tsyringe": "^4.10.0",
-    "zustand": "^5.0.8",
-    "semver": "^7.7.3",
-    "detect-libc": "^2.1.2",
-    "@img/colour": "^1.0.0"
+    "zustand": "^5.0.8"
   },
   "devDependencies": {
     "7zip-bin": "^5.2.0",

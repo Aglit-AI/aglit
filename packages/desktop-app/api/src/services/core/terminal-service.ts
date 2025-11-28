@@ -8,7 +8,7 @@ import { ChildProcess, exec, spawn } from 'child_process';
 import { promises as fs, existsSync, readdirSync, statSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { container, inject, singleton } from 'tsyringe';
+import { container, delay, inject, singleton } from 'tsyringe';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -237,7 +237,7 @@ export class TerminalService {
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject('ContainerBackendManager') private containerManager: ContainerBackendManager,
     @inject('WarmSessionManager') private warmSessionManager: WarmSessionManager,
-    @inject(LiveStreamControllerService)
+    @inject(delay(() => LiveStreamControllerService))
     private readonly liveStreamControllerService: LiveStreamControllerService
   ) {
     this.storageManager = storageManager;

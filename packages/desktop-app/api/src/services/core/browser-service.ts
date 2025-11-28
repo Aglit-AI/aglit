@@ -14,7 +14,7 @@ import type {
   Page,
   Video,
 } from 'playwright';
-import { container, inject, singleton } from 'tsyringe';
+import { container, delay, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -437,7 +437,7 @@ export class BrowserService {
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject(LiveStreamControllerService)
+    @inject(delay(() => LiveStreamControllerService))
     private readonly liveStreamControllerService: LiveStreamControllerService
   ) {
     this.storageManager = storageManager;

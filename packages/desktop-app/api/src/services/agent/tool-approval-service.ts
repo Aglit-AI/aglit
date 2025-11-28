@@ -60,55 +60,6 @@ export class ToolApprovalService {
     }
   }
 
-  public async waitForApprovalResolution(
-    toolExecutionId: string,
-    options: { timeoutMs: number; agentId: string; toolName: string; args: Record<string, any>; sessionPath?: string; sessionId?: string; }
-  ): Promise<PendingApprovalEntry> {
-    const existingEntry = this.getPendingApproval(toolExecutionId);
-    if (existingEntry && existingEntry.status !== 'pending') {
-      return existingEntry; // Already resolved
-    }
-
-    return new Promise<PendingApprovalEntry>((resolve, reject) => {
-      // Store the resolver functions
-      this.approvalResolvers.set(toolExecutionId, { resolve, reject });
-
-      const timeout = setTimeout(() => {
-        this.approvalResolvers.delete(toolExecutionId);
-        const timeoutEntry: PendingApprovalEntry = {
-          toolExecutionId,
-          agentId: options.agentId,
-          toolName: options.toolName,
-          resolvedToolId: options.toolName, // Fallback
-          arguments: options.args,
-          sessionId: options.sessionId,
-          sessionPath: options.sessionPath,
-          requestedAt: existingEntry?.requestedAt ?? new Date().toISOString(),
-          status: 'rejected',
-          resolvedAt: new Date().toISOString(),
-          message: `Approval timed out after ${options.timeoutMs}ms`,
-        };
-        this.pendingApprovals.set(toolExecutionId, timeoutEntry);
-        this.saveToStorage(timeoutEntry);
-        reject(new Error(`Approval for tool '${options.toolName}' timed out.`));
-      }, options.timeoutMs);
-
-      // Override resolve/reject to clear timeout
-      const originalResolve = resolve;
-      const originalReject = reject;
-      this.approvalResolvers.set(toolExecutionId, {
-        resolve: (value: PendingApprovalEntry) => {
-          clearTimeout(timeout);
-          originalResolve(value);
-        },
-        reject: (reason?: any) => {
-          clearTimeout(timeout);
-          originalReject(reason);
-        },
-      });
-    });
-  }
-
   private async loadFromStorage(): Promise<void> {
     try {
       // Clear all stale approvals from storage on startup
