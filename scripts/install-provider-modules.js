@@ -144,6 +144,43 @@ class ProviderModuleInstaller {
       }
     }
 
+    // If the standard approach didn't work, try looking in pnpm .pnpm directory
+    // This handles cases where pnpm symlinks might not resolve properly through require.resolve
+    this.log('Standard search failed, checking pnpm .pnpm directory...');
+    const pnpmCandidates = [
+      path.join(__dirname, '..', 'node_modules', '.pnpm'),
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules', '.pnpm')
+    ];
+
+    for (const pnpmDir of pnpmCandidates) {
+      if (fs.existsSync(pnpmDir)) {
+        this.log(`  Checking pnpm directory: ${pnpmDir}`);
+        const allPnpmDirs = fs.readdirSync(pnpmDir);
+
+        // Find package directories that contain our required modules
+        let foundAllProviders = true;
+        for (const [scope, pkg] of requiredModules) {
+          const expectedName = scope.replace('@', '').replace('-', '+') + '+' + pkg;
+          const foundPackage = allPnpmDirs.some(dir =>
+            dir.startsWith(expectedName + '@') || dir.includes(expectedName)
+          );
+
+          if (!foundPackage) {
+            this.warn(`    - Module ${scope}/${pkg} NOT found in pnpm directory`);
+            foundAllProviders = false;
+          } else {
+            this.log(`    - Module ${scope}/${pkg} found in pnpm directory`);
+          }
+        }
+
+        if (foundAllProviders) {
+          this.log(`✅ Found pnpm directory with providers at: ${pnpmDir}`);
+          // Return the parent node_modules directory that contains the .pnpm dir
+          return path.dirname(pnpmDir);
+        }
+      }
+    }
+
     throw new Error('Could not find node_modules directory for provider modules');
   }
 

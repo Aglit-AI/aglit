@@ -89,7 +89,12 @@
     "ts-jest": "^29.4.3"
   },
   "dependencies": {
+    "@anthropic-ai/claude-code": "^2.0.55",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@google/gemini-cli": "^0.18.4",
+    "@google/gemini-cli-core": "^0.18.4",
+    "@openai/codex": "^0.63.0",
+    "@qwen-code/qwen-code": "^0.2.3",
     "http-proxy-middleware": "^3.0.5",
     "pino": "^9.11.0",
     "plist": "^3.1.0"

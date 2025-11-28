@@ -318,7 +318,7 @@ export class LiveStreamControllerService {
   private readonly frameTimestamps = new Map<string, Record<number, number>>(); // Tracks timestamps for each frame by stream
   private readonly streamCreatedAt = new Map<string, number>();
   private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Max 2 frames per second
-  private static readonly FRAME_BROADCAST_MIN_MS = 2000; // Broadcast visual frames at most every 2s
+  private static readonly FRAME_BROADCAST_MIN_MS = 1800; // Broadcast visual frames at most every 1.8s (allows 2s capture jitter)
   private static readonly PERSISTENCE_WARNING_THROTTLE_MS = 2000;
   private static readonly MISSING_SOURCE_COOLDOWN_MS = 2000;
 
