@@ -18,10 +18,10 @@ import {
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
+import { updateSessionProfiles } from '../chat/chat-history-service';
+import { emitEventToSession, getActiveProviderInvocations } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { emitEventToSession, killProcessBySessionId } from '../chat/chat-orchestrator-service';
-import { updateSessionProfiles } from '../chat/chat-history-service';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import {
@@ -36,10 +36,10 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
+import { SystemSettingsService } from '../system-settings-service';
+import { UserInformationService } from '../user/user-information-service';
 import { DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
-import { UserInformationService } from '../user/user-information-service';
-import { SystemSettingsService } from '../system-settings-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -1971,7 +1971,7 @@ export class AgentManagementService {
           this.toolApprovalService.registerPendingApproval(pendingEntry);
           const pausedAction = toSessionPausedAction(pendingEntry);
 
-          // Store SSE response for later use when approval is resolved
+          // Store SSE response for later use when approval is resolved (for desktop UI updates)
           this.sseResponseRegistry.set(pendingEntry.toolExecutionId, res);
           verboseLog(
             `🔗 [AgentManagementService] Stored SSE response for toolExecutionId: ${pendingEntry.toolExecutionId}, registry size: ${this.sseResponseRegistry.size}`
@@ -1989,16 +1989,8 @@ export class AgentManagementService {
               );
             }
 
-            const killed = killProcessBySessionId(requestSessionId);
-            if (!killed) {
-              console.warn(
-                '⚠️ [AgentManagementService] Failed to terminate CLI process for approval pause:',
-                {
-                  agentId,
-                  sessionId: requestSessionId,
-                }
-              );
-            }
+            // NOTE: We no longer kill the provider process here.
+            // Instead, we poll for approval and return the result directly.
           }
 
           verboseLog(
@@ -2029,7 +2021,6 @@ export class AgentManagementService {
           );
 
           // Then notify SSE client that execution is paused awaiting approval
-          // Keep connection alive - don't call res.end() so we can continue receiving events
           const pausedActionEvent = { type: 'paused_action_created', data: pausedAction };
           verboseLog('📤 [AgentManagementService] Sending paused_action_created SSE event:', {
             toolExecutionId: pendingEntry.toolExecutionId,
@@ -2039,9 +2030,92 @@ export class AgentManagementService {
           });
           res.write(`data: ${JSON.stringify(pausedActionEvent)}\n\n`);
 
-          // Don't end the response - keep SSE connection alive for desktop streams and approval resolution
-          verboseLog('⏸️ [AgentManagementService] SSE connection kept alive for approval workflow');
-          return;
+          // Poll for approval resolution instead of returning early
+          verboseLog('⏳ [AgentManagementService] Polling for approval resolution (stream):', {
+            toolExecutionId: pendingEntry.toolExecutionId,
+            toolName,
+          });
+
+          const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
+            pendingEntry.toolExecutionId,
+            {
+              pollIntervalMs: 500,
+              timeoutMs: 300000, // 5 minutes
+            }
+          );
+
+          if (approvalResult.status === 'timeout') {
+            verboseLog('⏱️ [AgentManagementService] Approval timed out (stream):', {
+              toolExecutionId: pendingEntry.toolExecutionId,
+            });
+            // Clean up the pending approval
+            this.toolApprovalService.consumePendingApproval(pendingEntry.toolExecutionId, {
+              status: 'rejected',
+              resolvedAt: new Date().toISOString(),
+              message: 'Approval timed out',
+            });
+            const timeoutResult = {
+              content: [{ type: 'text' as const, text: 'Tool approval timed out after 5 minutes' }],
+              isError: true,
+            };
+            res.write(`data: ${JSON.stringify({ type: 'tool_complete', data: { result: timeoutResult } })}\n\n`);
+            res.end();
+            this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
+            return;
+          }
+
+          if (approvalResult.status === 'rejected') {
+            verboseLog('❌ [AgentManagementService] Approval rejected (stream):', {
+              toolExecutionId: pendingEntry.toolExecutionId,
+            });
+            const rejectionResult = {
+              content: [{ type: 'text' as const, text: approvalResult.entry?.message || 'Tool execution was rejected by user' }],
+              isError: true,
+            };
+            // Send paused_action_resolved for UI update
+            const resolvedAction = {
+              ...pausedAction,
+              status: 'rejected' as const,
+              result: rejectionResult,
+            };
+            res.write(`data: ${JSON.stringify({ type: 'paused_action_resolved', data: resolvedAction })}\n\n`);
+            res.write(`data: ${JSON.stringify({ type: 'tool_complete', data: { result: rejectionResult } })}\n\n`);
+            res.end();
+            this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
+            return;
+          }
+
+          if (approvalResult.status === 'aborted') {
+            verboseLog('🛑 [AgentManagementService] Approval polling aborted (stream):', {
+              toolExecutionId: pendingEntry.toolExecutionId,
+            });
+            const abortedResult = {
+              content: [{ type: 'text' as const, text: 'Tool approval was aborted' }],
+              isError: true,
+            };
+            res.write(`data: ${JSON.stringify({ type: 'tool_complete', data: { result: abortedResult } })}\n\n`);
+            res.end();
+            this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
+            return;
+          }
+
+          // Approved! Now execute the tool
+          verboseLog('✅ [AgentManagementService] Approval granted, executing tool (stream):', {
+            toolExecutionId: pendingEntry.toolExecutionId,
+            toolName,
+          });
+
+          // Send approval status update
+          const approvedAction = {
+            ...pausedAction,
+            status: 'approved' as const,
+          };
+          res.write(`data: ${JSON.stringify({ type: 'paused_action_resolved', data: approvedAction })}\n\n`);
+
+          // Clean up SSE registry since we're handling the response here
+          this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
+
+          // Fall through to execute the tool below (don't return)
         }
 
         const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName);
@@ -2202,16 +2276,8 @@ export class AgentManagementService {
               );
             }
 
-            const killed = killProcessBySessionId(requestSessionId);
-            if (!killed) {
-              console.warn(
-                '⚠️ [AgentManagementService] Failed to terminate CLI process for approval pause:',
-                {
-                  agentId,
-                  sessionId: requestSessionId,
-                }
-              );
-            }
+            // NOTE: We no longer kill the provider process here.
+            // Instead, we poll for approval and return the result directly.
           }
 
           verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
@@ -2221,27 +2287,103 @@ export class AgentManagementService {
             toolExecutionId: pendingEntry.toolExecutionId,
           });
 
-          const pendingResponse: JSONRPCResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            result: {
-              status: 'pending_approval',
-              approval: {
-                approvalRequired: true,
-                toolName,
-                agentId,
-                sessionId: requestSessionId,
-                requestedAt: pendingEntry.requestedAt,
-                toolExecutionId: pendingEntry.toolExecutionId,
-                arguments: args,
-                resolvedToolId,
-              },
-              pausedAction,
-            },
-          };
+          // Poll for approval resolution instead of returning 202 immediately
+          verboseLog('⏳ [AgentManagementService] Polling for approval resolution (non-stream):', {
+            toolExecutionId: pendingEntry.toolExecutionId,
+            toolName,
+          });
 
-          res.status(202).json(pendingResponse);
-          return;
+          const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
+            pendingEntry.toolExecutionId,
+            {
+              pollIntervalMs: 500,
+              timeoutMs: 300000, // 5 minutes
+            }
+          );
+
+          if (approvalResult.status === 'timeout') {
+            verboseLog('⏱️ [AgentManagementService] Approval timed out (non-stream):', {
+              toolExecutionId: pendingEntry.toolExecutionId,
+            });
+            // Clean up the pending approval
+            this.toolApprovalService.consumePendingApproval(pendingEntry.toolExecutionId, {
+              status: 'rejected',
+              resolvedAt: new Date().toISOString(),
+              message: 'Approval timed out',
+            });
+            const timeoutResponse: JSONRPCResponse = {
+              jsonrpc: '2.0',
+              id: req.body.id || null,
+              result: {
+                content: [{ type: 'text', text: 'Tool approval timed out after 5 minutes' }],
+                isError: true,
+              },
+            };
+            res.status(408).json(timeoutResponse);
+            return;
+          }
+
+          if (approvalResult.status === 'rejected') {
+            verboseLog('❌ [AgentManagementService] Approval rejected (non-stream):', {
+              toolExecutionId: pendingEntry.toolExecutionId,
+            });
+            // Emit resolved event for UI
+            if (requestSessionId) {
+              const resolvedAction = {
+                ...pausedAction,
+                status: 'rejected' as const,
+              };
+              emitEventToSession(requestSessionId, {
+                type: 'paused_action_resolved',
+                data: resolvedAction,
+              });
+            }
+            const rejectionResponse: JSONRPCResponse = {
+              jsonrpc: '2.0',
+              id: req.body.id || null,
+              result: {
+                content: [{ type: 'text', text: approvalResult.entry?.message || 'Tool execution was rejected by user' }],
+                isError: true,
+              },
+            };
+            res.status(403).json(rejectionResponse);
+            return;
+          }
+
+          if (approvalResult.status === 'aborted') {
+            verboseLog('🛑 [AgentManagementService] Approval polling aborted (non-stream):', {
+              toolExecutionId: pendingEntry.toolExecutionId,
+            });
+            const abortedResponse: JSONRPCResponse = {
+              jsonrpc: '2.0',
+              id: req.body.id || null,
+              result: {
+                content: [{ type: 'text', text: 'Tool approval was aborted' }],
+                isError: true,
+              },
+            };
+            res.status(499).json(abortedResponse);
+            return;
+          }
+
+          // Approved! Emit resolved event and fall through to execute the tool
+          verboseLog('✅ [AgentManagementService] Approval granted, executing tool (non-stream):', {
+            toolExecutionId: pendingEntry.toolExecutionId,
+            toolName,
+          });
+
+          if (requestSessionId) {
+            const approvedAction = {
+              ...pausedAction,
+              status: 'approved' as const,
+            };
+            emitEventToSession(requestSessionId, {
+              type: 'paused_action_resolved',
+              data: approvedAction,
+            });
+          }
+
+          // Fall through to execute the tool below (don't return)
         }
 
         // Non-streaming execution using typed method with agent-configured timeout
@@ -3357,10 +3499,29 @@ export class AgentManagementService {
               status: 'approved' as const,
               result,
             };
-            emitEventToSession(sessionId, {
+            const emitted = emitEventToSession(sessionId, {
               type: 'paused_action_resolved',
               data: resolvedAction,
             });
+
+            // If emitEventToSession failed (no active provider), trigger session resume
+            if (!emitted && sessionPath && !this.isSessionProviderActive(sessionId)) {
+              verboseLog(
+                '🔄 [AgentManagementService] Provider not active, triggering session resume:',
+                {
+                  sessionId,
+                  toolExecutionId,
+                }
+              );
+              // Trigger session resume asynchronously - don't block the approval flow
+              void this.triggerSessionResume({
+                agentId,
+                sessionId,
+                sessionPath,
+                toolName: resolvedToolId,
+                toolResult: result,
+              });
+            }
           }
         }
       } catch (error) {
@@ -3420,18 +3581,39 @@ export class AgentManagementService {
           }
         } else if (sessionId) {
           // Fallback to emitEventToSession for CLI mode
+          const errorResult = {
+            content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
+            isError: true,
+          };
           const resolvedAction = {
             ...pausedAction,
             status: 'rejected' as const,
-            result: {
-              content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
-              isError: true,
-            },
+            result: errorResult,
           };
-          emitEventToSession(sessionId, {
+          const emitted = emitEventToSession(sessionId, {
             type: 'paused_action_resolved',
             data: resolvedAction,
           });
+
+          // If emitEventToSession failed (no active provider), trigger session resume with error
+          if (!emitted && sessionPath && !this.isSessionProviderActive(sessionId)) {
+            verboseLog(
+              '🔄 [AgentManagementService] Provider not active after error, triggering session resume:',
+              {
+                sessionId,
+                toolExecutionId,
+                errorMessage,
+              }
+            );
+            // Trigger session resume asynchronously - don't block the approval flow
+            void this.triggerSessionResume({
+              agentId,
+              sessionId,
+              sessionPath,
+              toolName: resolvedToolId,
+              toolResult: errorResult as CallToolResult,
+            });
+          }
         }
       } finally {
         if (timeoutHandle) {
@@ -3600,6 +3782,127 @@ export class AgentManagementService {
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool rejection:', error);
+    }
+  }
+
+  /**
+   * Check if there's an active provider process for a given session.
+   */
+  private isSessionProviderActive(sessionId: string | undefined): boolean {
+    if (!sessionId) {
+      return false;
+    }
+    const activeInvocations = getActiveProviderInvocations();
+    return activeInvocations.some(inv => inv.sessionId === sessionId);
+  }
+
+  /**
+   * Trigger a session resume by making an HTTP request to the provider invocation endpoint.
+   * This is used when a tool approval is resolved but the provider process is no longer active.
+   */
+  private async triggerSessionResume(options: {
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    toolName: string;
+    toolResult: CallToolResult;
+  }): Promise<void> {
+    const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
+
+    verboseLog('🔄 [AgentManagementService] Triggering session resume after tool approval:', {
+      agentId,
+      sessionId,
+      toolName,
+    });
+
+    try {
+      // Read the session metadata to get the provider
+      const metadataPath = path.join(sessionPath, 'metadata.json');
+      let provider = 'claude'; // Default to claude
+      if (fs.existsSync(metadataPath)) {
+        try {
+          const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+          if (metadata.provider) {
+            provider = metadata.provider;
+          }
+        } catch (err) {
+          console.warn('⚠️ [AgentManagementService] Failed to read session metadata:', err);
+        }
+      }
+
+      // Build a resume message that includes the tool result context
+      const resultText = toolResult.content
+        ?.map((c: any) => (typeof c === 'string' ? c : c?.text || ''))
+        .filter(Boolean)
+        .join('\n') || 'Tool execution completed.';
+
+      const resumeMessage = toolResult.isError
+        ? `The tool "${toolName}" that was pending approval has now been executed but encountered an error:\n\n${resultText}\n\nPlease continue with the task, handling this error appropriately.`
+        : `The tool "${toolName}" that was pending approval has now been executed successfully. Here is the result:\n\n${resultText}\n\nPlease continue with the task based on this result.`;
+
+      // Make HTTP request to the provider invocation endpoint
+      const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+      const http = await import('http');
+
+      const requestBody = JSON.stringify({
+        provider,
+        query: resumeMessage,
+        sessionId,
+        suppressUserMessageLog: true, // Don't log this as a user message - it's a system resume
+      });
+
+      const requestOptions = {
+        hostname: 'localhost',
+        port: parseInt(serverPort, 10),
+        path: `/provider-invocations/${encodeURIComponent(agentId)}/stream`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(requestBody),
+        },
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        const req = http.request(requestOptions, (res) => {
+          // We don't need to process the response - just trigger the resume
+          // The SSE stream will be handled by the frontend
+          res.on('data', () => {}); // Consume data to prevent backpressure
+          res.on('end', () => {
+            verboseLog('✅ [AgentManagementService] Session resume request completed:', {
+              agentId,
+              sessionId,
+              statusCode: res.statusCode,
+            });
+            resolve();
+          });
+        });
+
+        req.on('error', (error) => {
+          console.error('❌ [AgentManagementService] Session resume request failed:', error);
+          reject(error);
+        });
+
+        req.write(requestBody);
+        req.end();
+
+        // Don't wait for the full response - just ensure the request is sent
+        // Set a short timeout to resolve even if the stream is ongoing
+        setTimeout(() => resolve(), 1000);
+      });
+
+      verboseLog('✅ [AgentManagementService] Session resume triggered successfully:', {
+        agentId,
+        sessionId,
+        toolName,
+      });
+    } catch (error) {
+      console.error('❌ [AgentManagementService] Failed to trigger session resume:', {
+        agentId,
+        sessionId,
+        toolName,
+        error,
+      });
+      // Don't throw - this is a best-effort operation
     }
   }
 
