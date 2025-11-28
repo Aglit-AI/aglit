@@ -2174,6 +2174,20 @@ This README is generated once per session and provides guidance for analyzing te
           timestamp: now,
           updatedAt: now,
           status: 'ended',
+          // Include terminal frame with final backlog
+          frames: [
+            {
+              type: 'terminal' as const,
+              text: session.ptyBacklog || '',
+              format: 'ansi' as const,
+              timestamp: now,
+            },
+          ],
+          metadata: {
+            statusMessage: 'Terminal terminated',
+            ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
+          },
+          // Keep media for backwards compatibility during migration
           media: {
             kind: 'text',
             text: session.ptyBacklog || '',
@@ -3437,6 +3451,17 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Use terminal session ID as windowId, cwd or shell as windowName
     const windowName = session.workingDirectory || session.shell || 'Terminal';
+    const timestamp = event.timestamp ?? Date.now();
+
+    // Build terminal frame with full backlog snapshot
+    const terminalFrame = session.ptyBacklog
+      ? {
+          type: 'terminal' as const,
+          text: session.ptyBacklog,
+          format: 'ansi' as const,
+          timestamp,
+        }
+      : null;
 
     const payload: LiveStreamEvent = {
       streamId: context.streamId,
@@ -3445,8 +3470,10 @@ This README is generated once per session and provides guidance for analyzing te
       windowId: session.terminalId || context.streamId,
       windowName,
       frame: event.frame,
-      timestamp: event.timestamp ?? Date.now(),
+      timestamp,
       metadata,
+      // Include terminal frame with full backlog
+      frames: terminalFrame ? [terminalFrame] : undefined,
     };
 
     await this.liveStreamControllerService.publishEvent(
@@ -3502,6 +3529,16 @@ This README is generated once per session and provides guidance for analyzing te
             streamSubtype: 'terminal_log',
             ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
           },
+          // Include terminal frame with initial chunk
+          frames: [
+            {
+              type: 'terminal' as const,
+              text: chunk,
+              format: 'ansi' as const,
+              timestamp: now,
+            },
+          ],
+          // Keep media for backwards compatibility during migration
           media: {
             kind: 'text',
             text: chunk,
@@ -3635,6 +3672,17 @@ This README is generated once per session and provides guidance for analyzing te
         timestamp: now,
         updatedAt: now,
         status: 'ended',
+        // Include terminal frame with current backlog
+        frames: session.ptyBacklog
+          ? [
+              {
+                type: 'terminal' as const,
+                text: session.ptyBacklog,
+                format: 'ansi' as const,
+                timestamp: now,
+              },
+            ]
+          : undefined,
       };
       void this.liveStreamControllerService.persistStreamSnapshot({
         agentId: context.agentId,

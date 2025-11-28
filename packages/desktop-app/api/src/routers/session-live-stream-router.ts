@@ -87,12 +87,12 @@ export function createSessionLiveStreamRouter(
       return;
     }
 
-    // Debug: Log action history for app streams
+    // Debug: Log annotations for app streams
     if (snapshots) {
       Object.entries(snapshots).forEach(([streamId, snapshot]: [string, any]) => {
-        if (snapshot?.media?.metadata?.actionHistory) {
+        if (Array.isArray(snapshot?.annotations) && snapshot.annotations.length > 0) {
           console.log(
-            `[SessionLiveStreamRouter] Stream ${streamId} has ${snapshot.media.metadata.actionHistory.length} action(s) in history`
+            `[SessionLiveStreamRouter] Stream ${streamId} has ${snapshot.annotations.length} annotation(s)`
           );
         }
       });

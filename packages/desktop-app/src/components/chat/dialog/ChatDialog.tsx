@@ -18,6 +18,7 @@ import type {
 } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import type { FileStreamHistoryEntry } from '@aglit-ai/types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import { getRemoteUserAuthHeaders } from '../../../config/api';
@@ -25,7 +26,7 @@ import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
-import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
@@ -34,13 +35,12 @@ import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { CopyableCodeSnippet } from '../../CopyableCodeSnippet';
 import { Dialog } from '../../Dialog';
-import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { ChatExportDialog } from '../ChatExportDialog';
 import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
-import { ChatLiveStreamWindow } from '../live-stream/ChatLiveStreamWindow';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
+import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { ChatDialogHeader } from './ChatDialogHeader';
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
@@ -165,30 +165,6 @@ const fileHistoryListsEqual = (
   b?: FileStreamHistoryEntry[] | null
 ): boolean => buildFileHistorySignature(a) === buildFileHistorySignature(b);
 
-const getCardFilePath = (card: SessionScreenCard): string | null => {
-  const mediaMetadata =
-    card.media && typeof card.media === 'object' && 'metadata' in card.media
-      ? ((card.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-      : null;
-  if (mediaMetadata && typeof mediaMetadata.filePath === 'string') {
-    return mediaMetadata.filePath;
-  }
-  const thumbnailMetadata =
-    card.thumbnail && typeof card.thumbnail === 'object' && 'metadata' in card.thumbnail
-      ? ((card.thumbnail as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-      : null;
-  if (thumbnailMetadata && typeof thumbnailMetadata.filePath === 'string') {
-    return thumbnailMetadata.filePath;
-  }
-  if (typeof card.description === 'string') {
-    const match = card.description.match(/`([^`]+)`/);
-    if (match && match[1]) {
-      return match[1];
-    }
-  }
-  return null;
-};
-
 const normalizeFilePathKey = (value: string | null | undefined): string | null => {
   if (!value) {
     return null;
@@ -219,53 +195,28 @@ const mergeFileHistoryEntries = (
 
 /**
  * Resolve the recency timestamp for sorting streams in the live stream dock.
- * Priority: lastAction/actionHistory timestamps > lastUpdatedAt (lastToolUseTime) > createdAt
+ * Priority: annotation timestamps > activityUpdatedAt > createdAt
  *
- * IMPORTANT: We intentionally do NOT use frame update times (entry.updatedAt) for sorting.
- * Desktop/browser streams receive continuous frame updates which would cause them to
- * constantly jump to the front of the list. Instead, we only reorder streams when
- * a tool actually interacts with them (via lastToolUseTime metadata).
+ * IMPORTANT: We use activityUpdatedAt which tracks the latest annotation/frame timestamp,
+ * not the raw updatedAt which changes too frequently. This prevents streams from
+ * constantly jumping to the front due to frame updates.
  */
-const resolveStreamAnnotationRecency = (card: SessionScreenCard): number => {
-  const metadata =
-    card.media && typeof card.media === 'object' && 'metadata' in card.media
-      ? ((card.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-      : null;
-
-  const isNumericTimestamp = (value: unknown): value is number =>
-    typeof value === 'number' && Number.isFinite(value);
-
-  const candidates: number[] = [];
-
-  const lastAction =
-    metadata && typeof metadata.lastAction === 'object' && metadata.lastAction !== null
-      ? (metadata.lastAction as Record<string, unknown>)
-      : null;
-  const lastActionTimestamp = lastAction?.timestamp;
-  if (isNumericTimestamp(lastActionTimestamp)) {
-    candidates.push(lastActionTimestamp);
-  }
-
-  if (Array.isArray(metadata?.actionHistory)) {
-    for (const action of metadata.actionHistory as Array<Record<string, unknown>>) {
-      const candidate = action?.timestamp;
-      if (isNumericTimestamp(candidate)) {
-        candidates.push(candidate);
-      }
+const resolveStreamEntryRecency = (entry: LiveStreamEntry): number => {
+  // First, check annotations for the most recent tool interaction
+  if (entry.annotations && entry.annotations.length > 0) {
+    const latestAnnotation = entry.annotations[entry.annotations.length - 1];
+    if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
+      return latestAnnotation.timestamp;
     }
   }
 
-  if (candidates.length > 0) {
-    return Math.max(...candidates);
+  // Use activityUpdatedAt which is computed from latest frame/annotation
+  if (typeof entry.activityUpdatedAt === 'number' && entry.activityUpdatedAt > 0) {
+    return entry.activityUpdatedAt;
   }
 
-  // lastUpdatedAt now only contains lastToolUseTime (not frame update times)
-  if (isNumericTimestamp(card.lastUpdatedAt)) {
-    return card.lastUpdatedAt;
-  }
-
-  // Fall back to creation time - streams without tool interactions stay in creation order
-  return card.timestamp?.getTime() ?? 0;
+  // Fall back to creation time
+  return entry.createdAt || entry.timestamp || 0;
 };
 
 const resolveAssetEventFromExecution = (
@@ -1068,66 +1019,6 @@ function createPlaceholderSession({
   };
 }
 
-const isStreamCardReady = (card: SessionScreenCard): boolean => {
-  if (!card.streamId) {
-    chatDialogStreamLog('[ChatDialog] stream card missing streamId', card);
-    return false;
-  }
-
-  const media = card.media;
-  if (!media) {
-    const ready = Boolean(card.thumbnailPath || card.recordingPath);
-    if (!ready) {
-      chatDialogStreamLog('[ChatDialog] stream card missing media, thumbnail, and recording', card);
-    }
-    return ready;
-  }
-
-  if (media.kind === 'text') {
-    const text = stripTruncationNotice(media.text ?? '');
-    if (text.trim().length > 0) {
-      return true;
-    }
-
-    const metadataRecord =
-      media.metadata && typeof media.metadata === 'object'
-        ? (media.metadata as Record<string, unknown>)
-        : null;
-    const hasTerminalBacklogPath = Boolean(
-      metadataRecord &&
-        typeof metadataRecord.terminalBacklogPath === 'string' &&
-        metadataRecord.terminalBacklogPath.trim().length > 0
-    );
-
-    if (
-      hasTerminalBacklogPath &&
-      (card.kind === 'terminal' || card.streamId.includes('terminal'))
-    ) {
-      chatDialogStreamLog('[ChatDialog] text media empty but backlog available', {
-        streamId: card.streamId,
-      });
-      return true;
-    }
-
-    chatDialogStreamLog('[ChatDialog] text media empty', { streamId: card.streamId });
-    return false;
-  }
-
-  if (media.kind === 'image' || media.kind === 'video') {
-    const ready = Boolean(media.src && media.src.trim().length > 0);
-    if (!ready) {
-      chatDialogStreamLog('[ChatDialog] media missing src', {
-        streamId: card.streamId,
-        kind: media.kind,
-        metadata: media.metadata,
-      });
-    }
-    return ready;
-  }
-
-  return true;
-};
-
 export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Debug re-renders
   useWhyDidYouUpdate('ChatDialog', props);
@@ -1181,6 +1072,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedPendingCount,
     queueing,
   } = useChatDialogController({ ...props, providerArgs });
+
+  // Access the liveStreamStore for expanded stream lookup
+  const getStreamFromStore = useLiveStreamStore(state => state.getStream);
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
@@ -1422,7 +1316,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
-  const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
   const [layoutHydrated, setLayoutHydrated] = useState(false);
   const pendingExpandedStreamRef = useRef<string | null>(null);
@@ -2274,137 +2168,66 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [derivedFileHistoryByPath]
   );
 
-  const streamCards = useMemo(() => {
-    chatDialogStreamLog('[ChatDialog] Building streamCards', {
-      liveStreamsCount: liveStreams.length,
-      liveStreamTypes: liveStreams.map(s => ({ id: s.streamId, streamType: s.appId })),
-    });
-    const cards = liveStreams
-      .map(mapLiveStreamEntryToScreenCard)
-      .filter((card): card is SessionScreenCard => Boolean(card))
-      .map(card => {
-        chatDialogStreamLog('[ChatDialog] Processing card', {
-          streamId: card.streamId,
-          kind: card.kind,
-          isFileCard: card.kind === 'file',
-        });
-        if (card.kind !== 'file') {
-          return card;
-        }
-        const filePath = getCardFilePath(card);
-        chatDialogStreamLog('[ChatDialog] Processing file card', {
-          streamId: card.streamId,
-          cardFilePath: filePath,
-          hasCardFileHistory: !!card.fileHistory,
-          cardFileHistoryLength: card.fileHistory?.length ?? 0,
-        });
-        if (!filePath) {
-          chatDialogStreamLog('[ChatDialog] No file path for card', {
-            streamId: card.streamId,
-          });
-          return card;
-        }
-        const derivedHistory = findDerivedHistoryForPath(filePath);
-        chatDialogStreamLog('[ChatDialog] Derived history for path', {
-          filePath,
-          derivedHistoryLength: derivedHistory?.length ?? 0,
-          hasDiffs: derivedHistory?.filter(e => e.diffText).length ?? 0,
-        });
-        if (!derivedHistory || derivedHistory.length === 0) {
-          return card;
-        }
-        const mergedHistory = mergeFileHistoryEntries(card.fileHistory ?? [], derivedHistory);
-        chatDialogStreamLog('[ChatDialog] Merged history', {
-          streamId: card.streamId,
-          beforeLength: card.fileHistory?.length ?? 0,
-          derivedLength: derivedHistory.length,
-          afterLength: mergedHistory.length,
-          mergedHasDiffs: mergedHistory.filter(e => e.diffText).length,
-        });
-        if (fileHistoryListsEqual(card.fileHistory ?? null, mergedHistory)) {
-          return card;
-        }
-        return {
-          ...card,
-          fileHistory: mergedHistory,
-        };
-      });
-    chatDialogStreamLog('[ChatDialog] streamCards after mapping', {
-      sourceCount: liveStreams.length,
-      cardCount: cards.length,
-      streamIds: cards.map(card => card.streamId),
-    });
-    return cards;
-  }, [derivedFileHistoryByPath, findDerivedHistoryForPath, liveStreams]);
-
-  const orderedStreamCards = useMemo(() => {
-    // Sort by most recent tool annotation; fall back to general recency if no annotations exist
-    const sorted = [...streamCards].sort((a, b) => {
-      const aTime = resolveStreamAnnotationRecency(a);
-      const bTime = resolveStreamAnnotationRecency(b);
+  // Sort streams by recency (most recent annotation/activity first)
+  const orderedStreams = useMemo(() => {
+    const sorted = [...liveStreams].sort((a, b) => {
+      const aTime = resolveStreamEntryRecency(a);
+      const bTime = resolveStreamEntryRecency(b);
       return bTime - aTime;
     });
+    chatDialogStreamLog('[ChatDialog] orderedStreams', {
+      count: sorted.length,
+      streamIds: sorted.map(s => s.streamId),
+    });
     return sorted;
-  }, [streamCards]);
+  }, [liveStreams]);
 
-  const deferredOrderedStreamCards = useDeferredValue(orderedStreamCards);
+  const deferredOrderedStreams = useDeferredValue(orderedStreams);
 
+  // Handle pending expanded stream
   useEffect(() => {
     const pendingStreamId = pendingExpandedStreamRef.current;
     if (!pendingStreamId) {
       return;
     }
-    const match = orderedStreamCards.find(card => card.streamId === pendingStreamId);
+    const match = orderedStreams.find(s => s.streamId === pendingStreamId);
     if (match) {
-      chatDialogStreamLog('[ChatDialog] Setting activeStreamCard', {
+      chatDialogStreamLog('[ChatDialog] Setting activeStreamId', {
         streamId: match.streamId,
-        hasFileHistory: !!match.fileHistory,
-        fileHistoryLength: match.fileHistory?.length ?? 0,
-        fileHistoryIds: match.fileHistory?.map(e => e.id) ?? [],
-        fileHistoryWithDiffs: match.fileHistory?.filter(e => e.diffText).length ?? 0,
       });
-      setActiveStreamCard(match);
+      setActiveStreamId(match.streamId);
       pendingExpandedStreamRef.current = null;
     }
-  }, [orderedStreamCards, setActiveStreamCard]);
+  }, [orderedStreams]);
 
-  const expandedStreamId = useMemo(() => activeStreamCard?.streamId ?? null, [activeStreamCard]);
-
-  const visibleStreamCards = useMemo(() => {
-    const cards = deferredOrderedStreamCards.filter(card => {
-      const streamId = card.streamId;
-      if (!streamId) {
-        return false;
-      }
-      return !minimizedStreamIds.has(streamId);
-    });
-    chatDialogStreamLog('[ChatDialog] visibleStreamCards', {
-      total: orderedStreamCards.length,
-      visible: cards.length,
+  // Filter out minimized streams for the dock
+  const visibleStreams = useMemo(() => {
+    const streams = deferredOrderedStreams.filter(s => !minimizedStreamIds.has(s.streamId));
+    chatDialogStreamLog('[ChatDialog] visibleStreams', {
+      total: orderedStreams.length,
+      visible: streams.length,
       minimizedIds: Array.from(minimizedStreamIds.values()),
-      expandedStreamId,
     });
-    return cards;
-  }, [deferredOrderedStreamCards, minimizedStreamIds, expandedStreamId]);
+    return streams;
+  }, [deferredOrderedStreams, minimizedStreamIds, orderedStreams.length]);
 
-  const minimizedStreamCards = useMemo(
-    () =>
-      deferredOrderedStreamCards.filter(card => {
-        const streamId = card.streamId;
-        return streamId ? minimizedStreamIds.has(streamId) : false;
-      }),
-    [deferredOrderedStreamCards, minimizedStreamIds]
+  const minimizedStreams = useMemo(
+    () => deferredOrderedStreams.filter(s => minimizedStreamIds.has(s.streamId)),
+    [deferredOrderedStreams, minimizedStreamIds]
   );
 
-  const readyStreamCards = useMemo(() => {
-    const cards = visibleStreamCards.filter(isStreamCardReady);
-    chatDialogStreamLog('[ChatDialog] readyStreamCards', {
-      visible: visibleStreamCards.length,
-      ready: cards.length,
-    });
-    return cards;
-  }, [visibleStreamCards]);
+  // Transform to simplified format for LiveStreamDock
+  // LiveStreamWindow handles empty/loading states internally
+  const dockStreams = useMemo(
+    () =>
+      visibleStreams.map(stream => ({
+        sessionId: sessionId!,
+        streamId: stream.streamId,
+      })),
+    [visibleStreams, sessionId]
+  );
 
+  // Persist layout state
   useEffect(() => {
     if (!layoutHydrated || !sessionId || !layoutAgentId) {
       return;
@@ -2412,7 +2235,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const minimizedIds = Array.from(minimizedStreamIds.values());
     const payload: StoredStreamLayoutState = {
       minimized: minimizedIds.length > 0 ? minimizedIds : undefined,
-      expanded: activeStreamCard?.streamId ?? null,
+      expanded: activeStreamId,
     };
     const serialized = JSON.stringify({
       minimized: payload.minimized ?? [],
@@ -2422,21 +2245,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     lastPersistedLayoutRef.current = serialized;
-  }, [layoutHydrated, sessionId, layoutAgentId, minimizedStreamIds, activeStreamCard?.streamId]);
+  }, [layoutHydrated, sessionId, layoutAgentId, minimizedStreamIds, activeStreamId]);
 
-  const pendingStreamCards = useMemo(
-    () => visibleStreamCards.filter(card => !isStreamCardReady(card)),
-    [visibleStreamCards]
-  );
-
-  const dockStreamsAvailable = readyStreamCards.length > 0;
-  if (!dockStreamsAvailable) {
-    chatDialogStreamLog('[ChatDialog] Dock hidden – no ready streams', {
-      readyCount: readyStreamCards.length,
-      visibleCount: visibleStreamCards.length,
-    });
-  }
-  const hasMinimizedStreams = minimizedStreamCards.length > 0;
+  const dockStreamsAvailable = visibleStreams.length > 0;
+  const hasMinimizedStreams = minimizedStreams.length > 0;
 
   // Use zustand store's isBackendSessionActive as the primary source of truth for stop button.
   // This aligns with how RecentConversationsPanel determines session state.
@@ -2454,24 +2266,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       '[ChatDialog] Stream dock visibility changed:',
       {
         sessionId: activeSessionId,
-        totalStreams: streamCards.length,
-        visibleStreams: visibleStreamCards.length,
-        minimizedStreams: minimizedStreamCards.length,
+        totalStreams: orderedStreams.length,
+        visibleStreams: visibleStreams.length,
+        minimizedStreams: minimizedStreams.length,
         dockStreamsAvailable,
-        streamCards: streamCards.map(c => ({
-          id: c.id,
-          streamId: c.streamId,
-          kind: c.kind,
-          status: c.status,
+        streams: orderedStreams.map(s => ({
+          streamId: s.streamId,
+          appId: s.appId,
+          status: s.status,
         })),
       },
     ]);
   }, [
     activeSessionId,
-    streamCards.length,
-    visibleStreamCards.length,
-    minimizedStreamCards.length,
+    orderedStreams.length,
+    visibleStreams.length,
+    minimizedStreams.length,
     dockStreamsAvailable,
+    orderedStreams,
   ]);
 
   // Detect if dialog width is too small for side dock - show at top instead
@@ -2508,13 +2320,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sendDisabled = !canSend;
 
-  const handleOpenLiveStream = useCallback((card: SessionScreenCard) => {
-    const streamId = card.streamId;
-    if (!streamId) {
-      console.warn('[ChatDialog] Attempted to open stream without streamId', { card });
-      return;
-    }
-    setActiveStreamCard(card);
+  const handleOpenLiveStream = useCallback((sessionIdArg: string, streamId: string) => {
+    setActiveStreamId(streamId);
     setMinimizedStreamIds(prev => {
       if (!prev.has(streamId)) {
         return prev;
@@ -2526,20 +2333,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, []);
 
   const handleCloseLiveStream = useCallback(() => {
-    setActiveStreamCard(null);
+    setActiveStreamId(null);
   }, []);
 
   const handleMinimizeStream = useCallback((streamId: string) => {
-    setActiveStreamCard(prev => {
-      if (!prev) {
-        return prev;
-      }
-      const prevStreamId = prev.streamId;
-      if (!prevStreamId) {
-        return null;
-      }
-      return prevStreamId === streamId ? null : prev;
-    });
+    setActiveStreamId(prev => (prev === streamId ? null : prev));
     setMinimizedStreamIds(prev => {
       if (!prev.has(streamId)) {
         return prev;
@@ -2551,16 +2349,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, []);
 
   const handleCloseStream = useCallback((streamId: string) => {
-    setActiveStreamCard(prev => {
-      if (!prev) {
-        return prev;
-      }
-      const prevStreamId = prev.streamId;
-      if (!prevStreamId) {
-        return null;
-      }
-      return prevStreamId === streamId ? null : prev;
-    });
+    setActiveStreamId(prev => (prev === streamId ? null : prev));
     setMinimizedStreamIds(prev => {
       if (prev.has(streamId)) {
         return prev;
@@ -2579,50 +2368,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
   }, []);
 
+  // Clear activeStreamId if the stream is no longer available
   useEffect(() => {
-    if (!activeStreamCard) {
+    if (!activeStreamId) {
       return;
     }
-    const updated = liveStreams.find(stream => stream.streamId === activeStreamCard.streamId);
-    if (!updated) {
-      if (liveStreams.length === 0) {
-        setActiveStreamCard(null);
-      }
-      return;
+    const streamExists = liveStreams.some(stream => stream.streamId === activeStreamId);
+    if (!streamExists && liveStreams.length > 0) {
+      // Stream was removed, clear selection
+      setActiveStreamId(null);
     }
+  }, [activeStreamId, liveStreams]);
 
-    // Use the card from orderedStreamCards (which has merged fileHistory) instead of creating a fresh one
-    const cardWithMergedHistory = orderedStreamCards.find(
-      card => card.streamId === activeStreamCard.streamId
-    );
-
-    const updatedCard = cardWithMergedHistory || mapLiveStreamEntryToScreenCard(updated);
-    if (!updatedCard) {
-      // Keep the activeStreamCard even if mapping fails
-      return;
+  // Get the active stream entry from the liveStreamStore for expanded view
+  const activeStreamEntry = useMemo(() => {
+    if (!sessionId || !activeStreamId) {
+      return null;
     }
-
-    const fileHistoryChanged = !fileHistoryListsEqual(
-      activeStreamCard.fileHistory,
-      updatedCard.fileHistory
-    );
-    const shouldUpdate =
-      activeStreamCard.lastUpdatedAt !== updatedCard.lastUpdatedAt ||
-      activeStreamCard.status !== updatedCard.status ||
-      activeStreamCard.isLive !== updatedCard.isLive ||
-      fileHistoryChanged;
-
-    if (shouldUpdate) {
-      chatDialogStreamLog('[ChatDialog] Updating activeStreamCard from useEffect', {
-        streamId: updatedCard.streamId,
-        usedMergedHistory: !!cardWithMergedHistory,
-        hasFileHistory: !!updatedCard.fileHistory,
-        fileHistoryLength: updatedCard.fileHistory?.length ?? 0,
-        fileHistoryWithDiffs: updatedCard.fileHistory?.filter(e => e.diffText).length ?? 0,
-      });
-      setActiveStreamCard(updatedCard);
-    }
-  }, [activeStreamCard, liveStreams, orderedStreamCards]);
+    return getStreamFromStore(sessionId, activeStreamId);
+  }, [sessionId, activeStreamId, getStreamFromStore]);
 
   const formatRelativeStreamTime = useCallback((value: number | Date) => {
     const date = typeof value === 'number' ? new Date(value) : value;
@@ -2666,7 +2430,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const topDock = showTopLiveStreamDock ? (
     <div className="px-1 pt-3 sm:px-3 sm:pt-4">
       <LiveStreamDock
-        streams={readyStreamCards}
+        streams={dockStreams}
         placement="top"
         onOpenStream={handleOpenLiveStream}
         onMinimizeStream={handleMinimizeStream}
@@ -2856,46 +2620,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {hasMinimizedStreams && !isToolDialogOpen ? (
           <div className="flex flex-shrink-0 overflow-x-auto pb-2">
             <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
-              {minimizedStreamCards.map(card => {
-                const streamId = card.streamId;
-                if (!streamId) {
-                  return null;
-                }
-                const isTerminal = card.kind === 'terminal' || card.id.includes(':terminal');
-                const streamTitle = (card.title ?? '').trim();
-                const metadataStreamKind = (() => {
-                  const raw =
-                    card.media && typeof card.media === 'object' && 'metadata' in card.media
-                      ? ((card.media as { metadata?: Record<string, unknown> | null }).metadata ??
-                        null)
-                      : null;
-                  if (raw && typeof raw === 'object') {
-                    const value = (raw as Record<string, unknown>).streamKind;
-                    if (typeof value === 'string') {
-                      return value;
-                    }
-                  }
-                  return undefined;
-                })();
-
-                let streamLabel: string;
-                if (isTerminal) {
-                  streamLabel = streamTitle || 'Terminal';
-                } else if (metadataStreamKind === 'app' || card.id.includes(':app_')) {
-                  streamLabel = streamTitle || 'App';
-                } else if (metadataStreamKind === 'desktop' || card.id.includes(':desktop')) {
-                  streamLabel = streamTitle || 'Desktop';
-                } else if (metadataStreamKind === 'browser' || card.id.includes(':browser')) {
-                  streamLabel = streamTitle || 'Browser';
-                } else {
-                  streamLabel = streamTitle || 'Stream';
-                }
+              {minimizedStreams.map(stream => {
+                const isTerminal = stream.appId === 'terminal';
+                const streamLabel =
+                  stream.title ||
+                  (isTerminal
+                    ? 'Terminal'
+                    : stream.appId === 'browser'
+                      ? 'Browser'
+                      : stream.appId === 'desktop'
+                        ? 'Desktop'
+                        : stream.appId === 'file'
+                          ? 'File'
+                          : 'Stream');
                 const StreamIcon = isTerminal ? TerminalIcon : Monitor;
                 return (
                   <button
-                    key={streamId}
+                    key={stream.streamId}
                     type="button"
-                    onClick={() => handleRestoreStream(streamId)}
+                    onClick={() => handleRestoreStream(stream.streamId)}
                     className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
                   >
                     <StreamIcon className="h-3 w-3" />
@@ -3430,7 +3173,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           >
             <div className="pointer-events-auto flex">
               <LiveStreamDock
-                streams={readyStreamCards}
+                streams={dockStreams}
                 placement="side"
                 onOpenStream={handleOpenLiveStream}
                 onMinimizeStream={handleMinimizeStream}
@@ -3449,15 +3192,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {renameDialog}
         {deleteDialog}
         {approvalDialog}
-        {activeStreamCard && !isToolDialogOpen ? (
-          <ChatLiveStreamWindow
-            stream={activeStreamCard}
-            agentId={agentId}
-            onDismiss={handleCloseLiveStream}
-            onMinimize={handleMinimizeStream}
-            onClose={handleCloseStream}
-            formatRelativeTime={formatRelativeStreamTime}
-          />
+        {activeStreamEntry && !isToolDialogOpen ? (
+          <Dialog
+            isOpen={true}
+            onClose={handleCloseLiveStream}
+            maxWidth="6xl"
+            showCloseButton={false}
+            headerContent={null}
+            zIndex={100001}
+            variant="default"
+            contentClassName="p-0 overflow-hidden"
+            overlayPaddingClassName="px-4 sm:px-8 py-8"
+          >
+            <LiveStreamWindow
+              event={activeStreamEntry}
+              variant="full"
+              showControls={true}
+              onClose={() => activeStreamId && handleCloseStream(activeStreamId)}
+              onMinimize={() => activeStreamId && handleMinimizeStream(activeStreamId)}
+              onExpand={handleCloseLiveStream}
+            />
+          </Dialog>
         ) : null}
       </>
     );
@@ -3486,7 +3241,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               <div className="pointer-events-none fixed bottom-4 left-0 right-0 z-[100000] flex justify-center px-4 lg:hidden">
                 <div className="pointer-events-auto w-full max-w-5xl">
                   <LiveStreamDock
-                    streams={readyStreamCards}
+                    streams={dockStreams}
                     placement="bottom"
                     onOpenStream={handleOpenLiveStream}
                     onMinimizeStream={handleMinimizeStream}
@@ -3503,7 +3258,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               >
                 <div className="pointer-events-auto flex">
                   <LiveStreamDock
-                    streams={readyStreamCards}
+                    streams={dockStreams}
                     placement="side"
                     onOpenStream={handleOpenLiveStream}
                     onMinimizeStream={handleMinimizeStream}
@@ -3526,15 +3281,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {renameDialog}
       {deleteDialog}
       {approvalDialog}
-      {activeStreamCard && !isToolDialogOpen ? (
-        <ChatLiveStreamWindow
-          stream={activeStreamCard}
-          agentId={agentId}
-          onDismiss={handleCloseLiveStream}
-          onMinimize={handleMinimizeStream}
-          onClose={handleCloseStream}
-          formatRelativeTime={formatRelativeStreamTime}
-        />
+      {activeStreamEntry && !isToolDialogOpen ? (
+        <Dialog
+          isOpen={true}
+          onClose={handleCloseLiveStream}
+          maxWidth="6xl"
+          showCloseButton={false}
+          headerContent={null}
+          zIndex={100001}
+          variant="default"
+          contentClassName="p-0 overflow-hidden"
+          overlayPaddingClassName="px-4 sm:px-8 py-8"
+        >
+          <LiveStreamWindow
+            event={activeStreamEntry}
+            variant="full"
+            showControls={true}
+            onClose={() => activeStreamId && handleCloseStream(activeStreamId)}
+            onMinimize={() => activeStreamId && handleMinimizeStream(activeStreamId)}
+            onExpand={handleCloseLiveStream}
+          />
+        </Dialog>
       ) : null}
     </>
   );

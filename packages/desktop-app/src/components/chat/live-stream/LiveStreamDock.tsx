@@ -1,24 +1,74 @@
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef } from 'react';
 
-import type { SessionScreenCard } from '../../ToolActivityPanel';
-import { ChatLiveStreamPreview } from './ChatLiveStreamPreview';
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { LiveStreamWindow } from './LiveStreamWindow';
 
 type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
-type CompactVariant = 'regular' | 'short';
+
+interface LiveStreamDockStream {
+  sessionId: string;
+  streamId: string;
+}
 
 interface LiveStreamDockProps {
-  streams: SessionScreenCard[];
+  streams: LiveStreamDockStream[];
   placement: LiveStreamDockPlacement;
-  onOpenStream: (card: SessionScreenCard) => void;
+  onOpenStream: (sessionId: string, streamId: string) => void;
   onMinimizeStream?: (streamId: string) => void;
   onCloseStream?: (streamId: string) => void;
   className?: string;
   stickyClassName?: string;
   forceVisible?: boolean;
-  showInteractButton?: boolean;
 }
 
 const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
+
+/**
+ * Individual stream preview that fetches from store and renders LiveStreamWindow.
+ */
+const LiveStreamDockItem = memo(function LiveStreamDockItem({
+  sessionId,
+  streamId,
+  placement,
+  onOpen,
+  onMinimize,
+  onClose,
+}: {
+  sessionId: string;
+  streamId: string;
+  placement: LiveStreamDockPlacement;
+  onOpen: () => void;
+  onMinimize?: () => void;
+  onClose?: () => void;
+}) {
+  const liveEntry = useLiveStreamStore(
+    useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
+  );
+  const deferredEntry = useDeferredValue(liveEntry);
+
+  if (!deferredEntry) {
+    return null;
+  }
+
+  const isCompact = placement === 'top';
+
+  return (
+    <div
+      className={
+        isCompact ? 'flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]' : 'w-full'
+      }
+    >
+      <LiveStreamWindow
+        event={deferredEntry}
+        variant="preview"
+        showControls={true}
+        onClose={onClose}
+        onMinimize={onMinimize}
+        onExpand={onOpen}
+      />
+    </div>
+  );
+});
 
 export const LiveStreamDock = memo(function LiveStreamDock({
   streams,
@@ -29,25 +79,14 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   className,
   stickyClassName,
   forceVisible = false,
-  showInteractButton = false,
 }: LiveStreamDockProps) {
   const deferredStreams = useDeferredValue(streams);
-  const validStreams = deferredStreams.filter(
-    card => Boolean(card?.sessionId) && Boolean(card?.streamId)
-  );
+  const validStreams = deferredStreams.filter(s => Boolean(s?.sessionId) && Boolean(s?.streamId));
   const topScrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const sideScrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const streamAutoScrollKey = useMemo(
-    () =>
-      validStreams
-        .map(card => {
-          if (!card) {
-            return '';
-          }
-          const identifiers = [card.streamId, card.id, card.sessionId].filter(Boolean);
-          return identifiers.length > 0 ? identifiers.join(':') : '';
-        })
-        .join('|'),
+    () => validStreams.map(s => `${s.sessionId}:${s.streamId}`).join('|'),
     [validStreams]
   );
 
@@ -67,38 +106,37 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     });
   }, [placement, streamAutoScrollKey]);
 
+  // Vertical autoscroll for side placement
+  useLayoutEffect(() => {
+    if (placement === 'top') {
+      return;
+    }
+
+    const container = sideScrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    requestAnimationFrame(() => {
+      container.scrollTop = 0;
+    });
+  }, [placement, streamAutoScrollKey]);
+
   if (validStreams.length === 0) {
     return null;
   }
 
-  const topPlacementStreams = useMemo(() => {
-    return validStreams.map(card => {
-      const streamId = card.streamId!;
-      return (
-        <div
-          key={card.id}
-          className={'flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]'}
-        >
-          <ChatLiveStreamPreview
-            sessionId={card.sessionId!}
-            streamId={streamId}
-            initialCard={card}
-            appearance="compact"
-            onOpen={() => onOpenStream(card)}
-            onMinimize={streamKey => {
-              if (!streamKey) return;
-              onMinimizeStream?.(streamKey);
-            }}
-            onClose={streamKey => {
-              if (!streamKey) return;
-              onCloseStream?.(streamKey);
-            }}
-            showInteractButton={showInteractButton}
-          />
-        </div>
-      );
-    });
-  }, [validStreams, onOpenStream, onMinimizeStream, onCloseStream, showInteractButton]);
+  const streamItems = validStreams.map(s => (
+    <LiveStreamDockItem
+      key={`${s.sessionId}:${s.streamId}`}
+      sessionId={s.sessionId}
+      streamId={s.streamId}
+      placement={placement}
+      onOpen={() => onOpenStream(s.sessionId, s.streamId)}
+      onMinimize={onMinimizeStream ? () => onMinimizeStream(s.streamId) : undefined}
+      onClose={onCloseStream ? () => onCloseStream(s.streamId) : undefined}
+    />
+  ));
 
   if (placement === 'top') {
     const outerClassName = mergeClasses('w-full', className);
@@ -107,17 +145,16 @@ export const LiveStreamDock = memo(function LiveStreamDock({
         <div className={mergeClasses('sticky top-3 z-30', stickyClassName)}>
           <div
             ref={topScrollContainerRef}
-            className={
-              'flex gap-3 overflow-x-auto py-0.5 sm:py-1 pr-1 [-webkit-overflow-scrolling:touch] justify-start'
-            }
+            className="flex gap-3 overflow-x-auto py-0.5 sm:py-1 pr-1 [-webkit-overflow-scrolling:touch] justify-start"
           >
-            {topPlacementStreams}
+            {streamItems}
           </div>
         </div>
       </div>
     );
   }
 
+  // Side/bottom placement
   const baseSideClasses = forceVisible
     ? 'flex h-full w-[384px]'
     : 'hidden shrink-0 lg:flex lg:w-[384px]';
@@ -127,66 +164,16 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     stickyClassName
   );
   const maxHeightClass = forceVisible ? 'h-full max-h-full' : 'max-h-[calc(100vh-134px)]';
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-
-    const handleScroll = () => {};
-    container.addEventListener('scroll', handleScroll, { passive: true });
-
-    return () => {
-      container.removeEventListener('scroll', handleScroll);
-    };
-  }, [validStreams.length]);
-
-  useLayoutEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    requestAnimationFrame(() => {
-      container.scrollTop = 0;
-    });
-  }, [streamAutoScrollKey]);
-
-  const sidePlacementStreams = useMemo(() => {
-    return validStreams.map(card => {
-      const streamId = card.streamId!;
-      return (
-        <ChatLiveStreamPreview
-          key={streamId}
-          sessionId={card.sessionId!}
-          streamId={streamId}
-          initialCard={card}
-          appearance="default"
-          onOpen={() => onOpenStream(card)}
-          onMinimize={streamKey => {
-            if (!streamKey) return;
-            onMinimizeStream?.(streamKey);
-          }}
-          onClose={streamKey => {
-            if (!streamKey) return;
-            onCloseStream?.(streamKey);
-          }}
-          showInteractButton={showInteractButton}
-        />
-      );
-    });
-  }, [validStreams, onOpenStream, onMinimizeStream, onCloseStream, showInteractButton]);
 
   return (
     <div className={outerClassName}>
       <div className={stickyClasses}>
         <div className={`relative ${maxHeightClass}`}>
           <div
-            ref={scrollContainerRef}
+            ref={sideScrollContainerRef}
             className={`flex ${maxHeightClass} flex-col gap-3 overflow-y-auto pr-1 pb-5 pt-3`}
           >
-            {sidePlacementStreams}
+            {streamItems}
           </div>
         </div>
       </div>

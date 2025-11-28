@@ -166,15 +166,6 @@ export class FileProvider implements FirstPartyToolProvider {
           const fileName = (meta.filePath as string).split('/').pop() || 'File';
           const now = Date.now();
           const media = meta.assetEvent.media as LiveStreamMedia | undefined;
-          const framePath = media && media.kind !== 'text' ? media.path : undefined;
-          const frames = framePath
-            ? [
-                {
-                  path: framePath,
-                  timestamp: now,
-                },
-              ]
-            : undefined;
 
           // Build file history entry for the UI (only for operations that modify files)
           const mediaMetadata =
@@ -186,14 +177,39 @@ export class FileProvider implements FirstPartyToolProvider {
           // Skip history entries for read-only operations (file_view doesn't change the file)
           const isReadOnlyOperation = operation === 'file_view';
 
+          // Build frames array with FileFrame for file operations
+          const statusMessage = mediaMetadata?.statusMessage as string | undefined;
+          const snapshotText = media?.kind === 'text' ? (media.text ?? '') : '';
+          const beforeSnapshot = mediaMetadata?.beforeSnapshot as string | undefined;
+          const diffText = mediaMetadata?.diffText as string | undefined;
+
+          // Map operation to FileFrame operation type
+          const fileOperation = (operation ?? 'update') as
+            | 'create'
+            | 'update'
+            | 'delete'
+            | 'read'
+            | 'replace'
+            | 'insert'
+            | 'append';
+
+          const frames = [
+            {
+              type: 'file' as const,
+              operation: fileOperation,
+              summary:
+                statusMessage ?? (operation ? `${operation.replace(/_/g, ' ')}` : 'File updated'),
+              before: beforeSnapshot ?? null,
+              after: snapshotText,
+              diff: diffText ?? null,
+              timestamp: now,
+            },
+          ];
+
           let enrichedMedia = media;
           if (!isReadOnlyOperation) {
-            const statusMessage = mediaMetadata?.statusMessage as string | undefined;
             const eventId = mediaMetadata?.eventId as string | undefined;
-            const snapshotText = media?.kind === 'text' ? (media.text ?? '') : '';
             const snapshotFormat = media?.kind === 'text' ? (media.format ?? 'plain') : null;
-            const beforeSnapshot = mediaMetadata?.beforeSnapshot as string | undefined;
-            const diffText = mediaMetadata?.diffText as string | undefined;
             const diffFormat = mediaMetadata?.diffFormat as string | undefined;
 
             const fileHistoryEntry = {
@@ -213,7 +229,7 @@ export class FileProvider implements FirstPartyToolProvider {
               },
             };
 
-            // Add fileHistory to media metadata
+            // Add fileHistory to media metadata (for backwards compatibility)
             enrichedMedia = media
               ? {
                   ...media,

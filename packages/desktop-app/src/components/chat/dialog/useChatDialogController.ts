@@ -27,7 +27,6 @@ import {
   getStreamThumbnailPath,
   getStreamFileHistory,
 } from '@aglit-ai/types';
-import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
 import api from '../../../hooks/api';
@@ -37,11 +36,8 @@ import { useToast } from '../../../hooks/useToast';
 import type { Agent } from '../../../stores/agentStore';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
-import {
-  useSessionStreamingStore,
-  type LiveStreamEntry,
-  type SessionLiveStreamMap,
-} from '../../../stores/sessionStreamingStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { useLiveStreamStore, type SessionStreamMap } from '../../../stores/liveStreamStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import {
   ExamplePhraseWithTags,
@@ -238,7 +234,7 @@ type ToolStreamPayload = {
 
 // Recording hydration is sunset - browser/desktop no longer use recordings
 // Only file streams show video replays via media field
-const sessionHasPendingRecordings = (_streams?: SessionLiveStreamMap | null): boolean => false;
+const sessionHasPendingRecordings = (_streams?: SessionStreamMap | null): boolean => false;
 
 const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgentSummary | null => {
   if (!input) {
@@ -1000,7 +996,7 @@ const resolveImageMediaFromMetadata = (
 
 const snapshotMediaToLiveStreamMedia = (
   snapshot: LiveStreamEvent['media']
-): LiveStreamEntry['media'] | null => {
+): LiveStreamEvent['media'] | null => {
   if (!snapshot) {
     return null;
   }
@@ -1045,15 +1041,15 @@ const snapshotMediaToLiveStreamMedia = (
   return null;
 };
 
-const snapshotToLiveStreamEntry = (
+const snapshotToLiveStreamEvent = (
   snapshot: LiveStreamEvent,
   sessionId?: string | null,
   options?: { assumeFinalized?: boolean }
-): LiveStreamEntry | null => {
+): LiveStreamEvent | null => {
   // Validate required fields from unified identity model
   if (!snapshot.appId || !snapshot.appName) {
     console.error(
-      `[snapshotToLiveStreamEntry] Missing required fields (appId=${snapshot.appId}, appName=${snapshot.appName}) for stream ${snapshot.streamId} - skipping`
+      `[snapshotToLiveStreamEvent] Missing required fields (appId=${snapshot.appId}, appName=${snapshot.appName}) for stream ${snapshot.streamId} - skipping`
     );
     return null;
   }
@@ -1135,7 +1131,7 @@ const snapshotToLiveStreamEntry = (
   }
 
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
-  let normalizedStatus: LiveStreamEntry['status'] =
+  let normalizedStatus: LiveStreamEvent['status'] =
     rawStatus === 'running' ? 'running' : rawStatus === 'error' ? 'error' : 'ended';
   if (options?.assumeFinalized && normalizedStatus === 'running') {
     normalizedStatus = 'ended';
@@ -1154,9 +1150,9 @@ const snapshotToLiveStreamEntry = (
         : media;
 
   const isComplete = normalizedStatus === 'ended';
-  let finalMedia: LiveStreamEntry['media'] = normalizedMedia;
+  let finalMedia: LiveStreamEvent['media'] = normalizedMedia;
 
-  const errorMedia: LiveStreamEntry['media'] = {
+  const errorMedia: LiveStreamEvent['media'] = {
     kind: 'text',
     text:
       appId === 'browser'
@@ -1273,7 +1269,7 @@ const snapshotToLiveStreamEntry = (
     status: replayMissing && normalizedStatus === 'ended' ? 'error' : normalizedStatus,
     metadata: snapshot.metadata,
 
-    // LiveStreamEntry UI-specific fields
+    // LiveStreamEvent UI-specific fields
     title,
     media: replayMissing ? errorMedia : finalMedia,
     activityUpdatedAt: updatedAt,
@@ -1408,12 +1404,12 @@ const sanitizeStreamComponent = (value: string): string => value.replace(/[^a-zA
 
 const LIVE_STREAM_UPDATE_THROTTLE_MS = 90;
 
-const useSessionLiveStreams = (sessionId: string | null): SessionLiveStreamMap | null => {
-  const [liveStreamMap, setLiveStreamMap] = useState<SessionLiveStreamMap | null>(() => {
+const useSessionLiveStreams = (sessionId: string | null): SessionStreamMap | null => {
+  const [liveStreamMap, setLiveStreamMap] = useState<SessionStreamMap | null>(() => {
     if (!sessionId) {
       return null;
     }
-    return useSessionStreamingStore.getState().liveStreams[sessionId] ?? null;
+    return useLiveStreamStore.getState().streams[sessionId] ?? null;
   });
 
   useEffect(() => {
@@ -1422,9 +1418,9 @@ const useSessionLiveStreams = (sessionId: string | null): SessionLiveStreamMap |
       return;
     }
 
-    setLiveStreamMap(useSessionStreamingStore.getState().liveStreams[sessionId] ?? null);
+    setLiveStreamMap(useLiveStreamStore.getState().streams[sessionId] ?? null);
 
-    let pendingValue: SessionLiveStreamMap | null = null;
+    let pendingValue: SessionStreamMap | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let lastCommit = performance.now();
 
@@ -1461,8 +1457,8 @@ const useSessionLiveStreams = (sessionId: string | null): SessionLiveStreamMap |
       }, delay);
     };
 
-    const unsubscribe = useSessionStreamingStore.subscribe(state => {
-      pendingValue = state.liveStreams[sessionId] ?? null;
+    const unsubscribe = useLiveStreamStore.subscribe(state => {
+      pendingValue = state.streams[sessionId] ?? null;
       scheduleFlush();
     });
 
@@ -1680,7 +1676,7 @@ const limitTextLength = (value: string, maxLength = 6000) =>
 
 const toStoreLiveStreamMedia = (
   media: StreamMedia | null | undefined
-): LiveStreamEntry['media'] | null => {
+): LiveStreamEvent['media'] | null => {
   if (!media) return null;
   if (media.kind === 'text') {
     return {
@@ -1778,9 +1774,9 @@ const appendToolStreamUpdate = ({
   phase: 'start' | 'complete' | 'error';
   result?: unknown;
   errorText?: string;
-  updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
+  updateLiveStream: (sessionId: string, entry: LiveStreamEvent | null) => void;
   allowTerminalStreaming?: boolean;
-}): { streamId: string; entry: LiveStreamEntry } | null => {
+}): { streamId: string; entry: LiveStreamEvent } | null => {
   if (!sessionId || !payload) return null;
 
   const rawMetadata = (payload.metadata ?? undefined) as Record<string, unknown> | undefined;
@@ -1936,8 +1932,8 @@ const appendToolStreamUpdate = ({
 
   let streamId = resolvedStreamId ?? buildToolStreamId(sessionId, payload);
 
-  const storeState = useSessionStreamingStore.getState();
-  let existing = storeState.liveStreams[sessionId]?.[streamId];
+  const storeState = useLiveStreamStore.getState();
+  let existing = storeState.streams[sessionId]?.[streamId];
 
   const existingMetadataEntry =
     existing && existing.media?.kind === 'text' && existing.media.metadata
@@ -1960,7 +1956,7 @@ const appendToolStreamUpdate = ({
     terminalSessionIdCandidate = existingTerminalSessionId;
   }
 
-  let createdImageEntry: LiveStreamEntry | null = null;
+  let createdImageEntry: LiveStreamEvent | null = null;
   if (!canStream) {
     const imageMedia = resolvedImageMedia;
     if (imageMedia) {
@@ -1982,7 +1978,7 @@ const appendToolStreamUpdate = ({
 
         if (streamTitle) {
           const appToolEventTimestamp = Date.now();
-          const imageEntry: LiveStreamEntry = {
+          const imageEntry: LiveStreamEvent = {
             streamId,
             // Core identity - derive from existing entry or metadata
             appId: existing?.appId ?? bundleId ?? 'app',
@@ -2007,19 +2003,19 @@ const appendToolStreamUpdate = ({
         }
       } else {
         // Update the app stream with the latest metadata so the image path stays fresh
-        const storeState = useSessionStreamingStore.getState();
+        const liveStreamStoreState = useLiveStreamStore.getState();
         // Use the resolved streamId (which includes display number or bundleId)
         // to avoid overwriting separate desktop/app streams
-        const existingDesktop = storeState.liveStreams[sessionId]?.[streamId];
+        const existingDesktop = liveStreamStoreState.streams[sessionId]?.[streamId];
         if (existingDesktop) {
           const imageMediaEntry = imageMedia;
-          let nextMedia: LiveStreamEntry['media'] = existingDesktop.media;
+          let nextMedia: LiveStreamEvent['media'] = existingDesktop.media;
           if (imageMediaEntry?.media) {
             const incomingMedia = imageMediaEntry.media;
             if (incomingMedia.kind === 'image' || incomingMedia.kind === 'video') {
               nextMedia = {
                 ...incomingMedia,
-              } as LiveStreamEntry['media'];
+              } as LiveStreamEvent['media'];
             } else if (incomingMedia.kind === 'text') {
               nextMedia = {
                 kind: 'text',
@@ -2164,7 +2160,7 @@ const appendToolStreamUpdate = ({
       return null;
     }
     streamId = interactiveStreamId;
-    const sessionStreams = storeState.liveStreams[sessionId] ?? {};
+    const sessionStreams = storeState.streams[sessionId] ?? {};
     existing = sessionStreams[interactiveStreamId];
 
     const sessionStreamKeys = Object.keys(sessionStreams);
@@ -2308,7 +2304,7 @@ const appendToolStreamUpdate = ({
     }
 
     const toolEventTimestamp = Date.now();
-    const entry: LiveStreamEntry = {
+    const entry: LiveStreamEvent = {
       streamId,
       // Core identity from existing entry
       appId: existing.appId ?? 'terminal',
@@ -2324,11 +2320,6 @@ const appendToolStreamUpdate = ({
       // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
       activityUpdatedAt: toolEventTimestamp,
       status: existing.status ?? 'running',
-      interaction: existing.interaction ?? {
-        actions: ['type'],
-        target: 'terminal',
-        requiresFocus: true,
-      },
     };
 
     terminalControllerLog('Returning interactive terminal entry', {
@@ -2499,7 +2490,7 @@ const appendToolStreamUpdate = ({
   }
 
   const toolEventTimestampNonInteractive = Date.now();
-  const entry: LiveStreamEntry = {
+  const entry: LiveStreamEvent = {
     streamId,
     // Core identity
     appId: existing?.appId ?? 'terminal',
@@ -2521,11 +2512,6 @@ const appendToolStreamUpdate = ({
     // activityUpdatedAt determines stream ordering - update on tool events so stream moves to front
     activityUpdatedAt: toolEventTimestampNonInteractive,
     status: phase === 'start' ? 'running' : phase === 'complete' ? 'ended' : 'error',
-    interaction: {
-      actions: ['type'],
-      target: 'terminal',
-      requiresFocus: true,
-    },
   };
 
   updateLiveStream(sessionId, entry);
@@ -2636,7 +2622,7 @@ type ChatDialogController = {
   errorBanner: string | null;
   pendingToolApproval: SessionPausedAction | null;
   approvingToolId: string | null;
-  liveStreams: LiveStreamEntry[];
+  liveStreams: LiveStreamEvent[];
   hasMessages: boolean;
   canSend: boolean;
   sessionMessages: SessionConversation['messages'];
@@ -2806,8 +2792,8 @@ export function useChatDialogController({
   const pendingClientMessagesRef = useRef<Record<string, SessionMessage[]>>({});
 
   const { info, error: showError } = useToast();
-  const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
-  const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
+  const updateLiveStream = useLiveStreamStore(state => state.updateStream);
+  const clearLiveStream = useLiveStreamStore(state => state.clearStream);
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
   const markActive = useSessionStreamingStore(state => state.markActive);
@@ -2883,7 +2869,7 @@ export function useChatDialogController({
     Boolean(storeActiveSession && (storeActiveSession.status ?? 'active') === 'active') &&
     !storeSessionEnded;
 
-  const lastLiveStreamMapRef = useRef<SessionLiveStreamMap | null>(null);
+  const lastLiveStreamMapRef = useRef<SessionStreamMap | null>(null);
   const liveStreamMap = useMemo(() => {
     const candidate = deferredLiveStreamMap;
     if (candidate && Object.keys(candidate).length > 0) {
@@ -3028,11 +3014,11 @@ export function useChatDialogController({
 
       const snapshotEntries = Object.values(snapshots)
         .map(snapshot =>
-          snapshotToLiveStreamEntry(snapshot, targetSessionId, {
+          snapshotToLiveStreamEvent(snapshot, targetSessionId, {
             assumeFinalized: options.assumeFinalized,
           })
         )
-        .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+        .filter((entry): entry is LiveStreamEvent => Boolean(entry));
 
       if (snapshotEntries.length === 0) {
         if (!options.force) {
@@ -3041,9 +3027,9 @@ export function useChatDialogController({
         return;
       }
 
-      const streamingStore = useSessionStreamingStore.getState();
-      const sessionStreams = streamingStore.liveStreams[targetSessionId] ?? {};
-      const entriesToHydrate: LiveStreamEntry[] = [];
+      const liveStreamStoreState = useLiveStreamStore.getState();
+      const sessionStreams = liveStreamStoreState.streams[targetSessionId] ?? {};
+      const entriesToHydrate: LiveStreamEvent[] = [];
 
       snapshotEntries.forEach(entry => {
         let mergedEntry = entry;
@@ -3473,7 +3459,7 @@ export function useChatDialogController({
       const hasHydratedOnce = hydrationState?.hydratedOnce === true;
 
       if (!forceRefresh && hasHydratedOnce) {
-        const storeStreams = useSessionStreamingStore.getState().liveStreams[targetSessionId];
+        const storeStreams = useLiveStreamStore.getState().streams[targetSessionId];
         if (
           storeStreams &&
           Object.keys(storeStreams).length > 0 &&
@@ -3539,8 +3525,8 @@ export function useChatDialogController({
         const endedSessions = storeState.endedSessions;
 
         let snapshotEntries = snapshotValues
-          .map(snapshot => snapshotToLiveStreamEntry(snapshot, targetSessionId))
-          .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+          .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId))
+          .filter((entry): entry is LiveStreamEvent => Boolean(entry));
 
         // Always merge persisted state.json snapshots to recover ended streams
         // (handles cases where backend returns no snapshots).
@@ -3560,11 +3546,11 @@ export function useChatDialogController({
             const fallbackSnapshots = Object.values(json ?? {});
             if (fallbackSnapshots.length > 0) {
               const fallbackEntries = fallbackSnapshots
-                .map(snapshot => snapshotToLiveStreamEntry(snapshot, targetSessionId))
-                .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+                .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId))
+                .filter((entry): entry is LiveStreamEvent => Boolean(entry));
               if (fallbackEntries.length > 0) {
                 // Merge by streamId, preferring newer updatedAt
-                const mergedMap = new Map<string, LiveStreamEntry>();
+                const mergedMap = new Map<string, LiveStreamEvent>();
                 snapshotEntries.forEach(entry => mergedMap.set(entry.streamId, entry));
                 fallbackEntries.forEach(entry => {
                   const existing = mergedMap.get(entry.streamId);
@@ -3614,8 +3600,8 @@ export function useChatDialogController({
               if (fallbackSnapshots.length > 0) {
                 snapshotValues = fallbackSnapshots;
                 snapshotEntries = fallbackSnapshots
-                  .map(snapshot => snapshotToLiveStreamEntry(snapshot, targetSessionId))
-                  .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+                  .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId))
+                  .filter((entry): entry is LiveStreamEvent => Boolean(entry));
                 if (ENABLE_SESSION_DEBUG_LOGS) {
                   console.log(
                     `🔄 [ChatDialog] Hydrated ${snapshotEntries.length} snapshot(s) from state.json fallback for ${targetSessionId}`
@@ -3634,7 +3620,7 @@ export function useChatDialogController({
         }
 
         if (snapshotEntries.length === 0) {
-          const storeEntries = storeState.liveStreams[targetSessionId];
+          const storeEntries = useLiveStreamStore.getState().streams[targetSessionId];
           if (storeEntries) {
             snapshotEntries = Object.values(storeEntries).map(entry => ({
               ...entry,
@@ -3664,7 +3650,7 @@ export function useChatDialogController({
           );
 
           snapshotEntries.forEach(entry => {
-            storeState.updateLiveStream(targetSessionId, entry);
+            useLiveStreamStore.getState().updateStream(targetSessionId, entry);
           });
 
           if (hasRunningEntry) {
@@ -3696,7 +3682,7 @@ export function useChatDialogController({
               if (!event || typeof event.streamId !== 'string' || !event.streamId.trim()) {
                 return;
               }
-              storeState.ingestLiveStreamEvent(targetSessionId, event);
+              useLiveStreamStore.getState().ingestEvent(targetSessionId, event);
               appliedSnapshotState = true;
             });
         }
@@ -3808,13 +3794,13 @@ export function useChatDialogController({
         return;
       }
 
-      const storeState = useSessionStreamingStore.getState();
-      const existingStreams = storeState.liveStreams[sourceSessionId];
+      const liveStreamStoreState = useLiveStreamStore.getState();
+      const existingStreams = liveStreamStoreState.streams[sourceSessionId];
       if (existingStreams && Object.keys(existingStreams).length > 0) {
         return;
       }
 
-      const entries: LiveStreamEntry[] = [];
+      const entries: LiveStreamEvent[] = [];
       const coerceTimestamp = (value: Date | string | number | undefined): number => {
         if (value instanceof Date) {
           return value.getTime();
@@ -3931,8 +3917,8 @@ export function useChatDialogController({
         if (!trimmedTerminalId) {
           return;
         }
-        const storeState = useSessionStreamingStore.getState();
-        const terminalStream = storeState.liveStreams[sourceSessionId]?.[trimmedTerminalId];
+        const liveStreamStoreState = useLiveStreamStore.getState();
+        const terminalStream = liveStreamStoreState.streams[sourceSessionId]?.[trimmedTerminalId];
       }
     },
     [agentId]
@@ -4401,8 +4387,8 @@ export function useChatDialogController({
         markSessionEnded(trackedSessionId);
         pruneToolStreams(trackedSessionId);
 
-        const streamingStore = useSessionStreamingStore.getState();
-        const existingStreams = streamingStore.liveStreams[trackedSessionId];
+        const liveStreamStoreState = useLiveStreamStore.getState();
+        const existingStreams = liveStreamStoreState.streams[trackedSessionId];
         const shouldPollForRecordings = (() => {
           let needsPoll = sessionHasPendingRecordings(existingStreams);
           if (!needsPoll && hadLiveStreamsRef.current) {
@@ -4426,7 +4412,7 @@ export function useChatDialogController({
             const nextStatus = entry.status === 'error' ? 'error' : 'ended';
             if (entry.status !== nextStatus) {
               // Don't update updatedAt when just changing status - this preserves stream order
-              streamingStore.updateLiveStream(trackedSessionId, {
+              liveStreamStoreState.updateStream(trackedSessionId, {
                 ...entry,
                 status: nextStatus,
               });
@@ -4486,23 +4472,16 @@ export function useChatDialogController({
           });
         }
 
-        useSessionStreamingStore
-          .getState()
-          .ingestLiveStreamEvent(targetSessionId, liveEvent, envelopeAgentId);
+        useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, envelopeAgentId);
 
         if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
-          const sessionStreams =
-            useSessionStreamingStore.getState().liveStreams[targetSessionId] ?? {};
+          const sessionStreams = useLiveStreamStore.getState().streams[targetSessionId] ?? {};
           const storedEntry = liveEvent.streamId ? sessionStreams[liveEvent.streamId] : undefined;
           terminalControllerLog('Live terminal event stored', {
             sessionId: targetSessionId,
             streamId: liveEvent.streamId,
             hasEntry: Boolean(storedEntry),
-            mediaKind: storedEntry?.media?.kind,
-            textLength:
-              storedEntry?.media?.kind === 'text'
-                ? (storedEntry.media.text?.length ?? 0)
-                : undefined,
+            framesCount: storedEntry?.frames?.length ?? 0,
             status: storedEntry?.status,
             knownStreamIds: Object.keys(sessionStreams),
           });
@@ -5318,7 +5297,7 @@ export function useChatDialogController({
   }, [autoLaunch, handleStream, isOpen]);
 
   const liveStreams = useMemo(() => {
-    const resolveActivityTimestamp = (entry: LiveStreamEntry): number => {
+    const resolveActivityTimestamp = (entry: LiveStreamEvent): number => {
       if (typeof entry.activityUpdatedAt === 'number' && Number.isFinite(entry.activityUpdatedAt)) {
         return entry.activityUpdatedAt;
       }
@@ -5330,7 +5309,7 @@ export function useChatDialogController({
         : Date.now();
     };
 
-    const normalizeAndSort = (entries: LiveStreamEntry[]): LiveStreamEntry[] =>
+    const normalizeAndSort = (entries: LiveStreamEvent[]): LiveStreamEvent[] =>
       entries.sort((a, b) => {
         const aActivity = resolveActivityTimestamp(a);
         const bActivity = resolveActivityTimestamp(b);
@@ -5348,14 +5327,14 @@ export function useChatDialogController({
         return bCreated - aCreated;
       });
 
-    const getTextLength = (entry: LiveStreamEntry): number => {
+    const getTextLength = (entry: LiveStreamEvent): number => {
       if (entry.media?.kind === 'text' && typeof entry.media.text === 'string') {
         return entry.media.text.length;
       }
       return 0;
     };
 
-    const getEntryMetadata = (entry: LiveStreamEntry): Record<string, unknown> | null => {
+    const getEntryMetadata = (entry: LiveStreamEvent): Record<string, unknown> | null => {
       if (entry.metadata && typeof entry.metadata === 'object') {
         return entry.metadata as Record<string, unknown>;
       }
@@ -5449,7 +5428,7 @@ export function useChatDialogController({
       return null;
     };
 
-    const deriveStreamKey = (entry: LiveStreamEntry): string => {
+    const deriveStreamKey = (entry: LiveStreamEvent): string => {
       const metadata = getEntryMetadata(entry);
       // For terminal streams, use terminalSessionId from metadata as the canonical key
       if (entry.appId === 'terminal') {
@@ -5493,8 +5472,8 @@ export function useChatDialogController({
     };
 
     const shouldPreferIncomingEntry = (
-      existing: LiveStreamEntry,
-      incoming: LiveStreamEntry
+      existing: LiveStreamEvent,
+      incoming: LiveStreamEvent
     ): boolean => {
       if (existing.appId === 'terminal' && incoming.appId === 'terminal') {
         const existingText = getTextLength(existing);
@@ -5525,9 +5504,9 @@ export function useChatDialogController({
     };
 
     const mergeStreamEntries = (
-      existing: LiveStreamEntry,
-      incoming: LiveStreamEntry
-    ): LiveStreamEntry => {
+      existing: LiveStreamEvent,
+      incoming: LiveStreamEvent
+    ): LiveStreamEvent => {
       const mergedRecording = incoming.recording ?? existing.recording ?? null;
 
       // For terminals, preserve media with more content
@@ -5546,7 +5525,7 @@ export function useChatDialogController({
           ? incoming.fileHistory
           : existing.fileHistory;
 
-      const merged: LiveStreamEntry = {
+      const merged: LiveStreamEvent = {
         ...existing,
         ...incoming,
         streamId: existing.streamId,
@@ -5556,7 +5535,7 @@ export function useChatDialogController({
         fileHistory: mergedHistory,
       };
 
-      const resolveTimestamp = (entry: LiveStreamEntry | null | undefined): number | null => {
+      const resolveTimestamp = (entry: LiveStreamEvent | null | undefined): number | null => {
         if (!entry) {
           return null;
         }
@@ -5603,14 +5582,14 @@ export function useChatDialogController({
     const snapshotEntries =
       currentSession?.liveStreamSnapshots && currentSession?.id
         ? Object.values(currentSession.liveStreamSnapshots)
-            .map(snapshot => snapshotToLiveStreamEntry(snapshot, currentSession.id))
-            .filter((entry): entry is LiveStreamEntry => Boolean(entry))
+            .map(snapshot => snapshotToLiveStreamEvent(snapshot, currentSession.id))
+            .filter((entry): entry is LiveStreamEvent => Boolean(entry))
         : [];
 
-    const merged = new Map<string, LiveStreamEntry>();
+    const merged = new Map<string, LiveStreamEvent>();
 
     // Helper to identify blank recorder-only streams that should be filtered
-    const isBlankRecorderStream = (entry: LiveStreamEntry): boolean => {
+    const isBlankRecorderStream = (entry: LiveStreamEvent): boolean => {
       return (
         entry.title === 'App Stream' &&
         entry.media?.kind === 'video' &&
@@ -5620,7 +5599,7 @@ export function useChatDialogController({
       );
     };
 
-    const insertEntry = (entry: LiveStreamEntry) => {
+    const insertEntry = (entry: LiveStreamEvent) => {
       if (isBlankRecorderStream(entry)) {
         return;
       }
@@ -5678,18 +5657,18 @@ export function useChatDialogController({
 
     const entries = Object.values(snapshots)
       .map(snapshot =>
-        snapshotToLiveStreamEntry(snapshot, currentSession?.id, { assumeFinalized: true })
+        snapshotToLiveStreamEvent(snapshot, currentSession?.id, { assumeFinalized: true })
       )
-      .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+      .filter((entry): entry is LiveStreamEvent => Boolean(entry));
 
     if (entries.length === 0) {
       return;
     }
 
-    const computedMap: SessionLiveStreamMap = entries.reduce((acc, entry) => {
+    const computedMap: SessionStreamMap = entries.reduce((acc, entry) => {
       acc[entry.streamId] = entry;
       return acc;
-    }, {} as SessionLiveStreamMap);
+    }, {} as SessionStreamMap);
 
     const hasPendingRecording = sessionHasPendingRecordings(computedMap);
 
@@ -5922,8 +5901,8 @@ export function useChatDialogController({
         return;
       }
 
-      const streamingStore = useSessionStreamingStore.getState();
-      const existingStreams = streamingStore.liveStreams[targetSessionId];
+      const liveStreamStoreState = useLiveStreamStore.getState();
+      const existingStreams = liveStreamStoreState.streams[targetSessionId];
       if (existingStreams) {
         Object.values(existingStreams).forEach(entry => {
           if (!entry) {
@@ -5931,7 +5910,7 @@ export function useChatDialogController({
           }
           const nextStatus = entry.status === 'error' ? 'error' : 'ended';
           if (entry.status !== nextStatus) {
-            streamingStore.updateLiveStream(targetSessionId, {
+            liveStreamStoreState.updateStream(targetSessionId, {
               ...entry,
               status: nextStatus,
               updatedAt: Date.now(),

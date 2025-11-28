@@ -894,7 +894,6 @@ export class LiveStreamControllerService {
       return;
     }
     const actionReason = this.extractActionReason(toolResult);
-    const statusLabel = actionReason ?? actionDescription;
 
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     let resolvedStreamId = streamId;
@@ -988,35 +987,28 @@ export class LiveStreamControllerService {
       return;
     }
 
-    const actionData = {
-      type: actionType,
+    // Build the annotation object
+    const coordinates = this.extractClickCoordinates(toolResult._meta);
+    const isClickAction = ['click', 'double_click', 'right_click'].includes(actionType);
+
+    const annotation: any = {
       timestamp: now,
-      coordinates: this.extractClickCoordinates(toolResult._meta),
-      description: actionDescription,
-      toolId: toolResult._meta?.toolId || toolResult._meta?.toolName || null,
-      executionId: toolResult._meta?.executionId || null,
-      ...(actionReason ? { toolReason: actionReason } : {}),
+      toolReason: actionReason || actionDescription,
+      action: actionType,
+      toolId: toolResult._meta?.toolId || toolResult._meta?.toolName || undefined,
+      executionId: toolResult._meta?.executionId || undefined,
     };
 
-    const existingActions = Array.isArray(currentStream.media?.metadata?.actionHistory)
-      ? currentStream.media.metadata.actionHistory
+    // Add coordinates for click actions
+    if (isClickAction && coordinates) {
+      annotation.coordinates = coordinates;
+    }
+
+    // Get existing annotations list
+    const existingAnnotations = Array.isArray((currentStream as any).annotations)
+      ? ((currentStream as any).annotations as any[])
       : [];
-    const actionHistory = [...existingActions, actionData].slice(-100);
-
-    // Scroll actions are tracked in history but don't update lastAction/statusMessage
-    // This prevents noisy scroll actions from hiding meaningful actions (click, navigate, etc.)
-    const metadataUpdate: Record<string, unknown> = {
-      actionHistory,
-      lastToolUseTime: now,
-      ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
-      ...(actionReason ? { toolReason: actionReason } : {}),
-    };
-    const updatePayload: any = {
-      updatedAt: now,
-      media: {
-        metadata: metadataUpdate,
-      },
-    };
+    const annotations = [...existingAnnotations, annotation].slice(-100); // Keep last 100
 
     // Derive streamType from appId if not present (appId is the new canonical identifier)
     const resolvedStreamType: ManagedStreamType =
@@ -1024,17 +1016,12 @@ export class LiveStreamControllerService {
       (currentStream.appId ? getStreamTypeFromAppId(currentStream.appId) : null) ||
       fallbackStreamType;
 
-    // Only update lastAction and statusMessage for non-scroll actions
-    if (!isScrollAction) {
-      updatePayload.media.metadata.statusMessage = statusLabel;
-      updatePayload.media.metadata.lastAction = actionData;
-      if (actionReason) {
-        updatePayload.media.metadata.toolReason = actionReason;
-      }
-    }
+    const updatePayload: any = {
+      updatedAt: now,
+      annotations, // New annotations list
+    };
 
     // Update stream state with new annotation
-    // Smart merge automatically preserves existing media paths and other metadata!
     this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, updatePayload);
 
     if (!streamExisted && !currentStream.media) {
@@ -1050,13 +1037,7 @@ export class LiveStreamControllerService {
         resolvedStreamId,
         resolvedStreamType,
         currentStream,
-        {
-          statusMessage: statusLabel,
-          lastAction: actionData,
-          actionHistory,
-          ...(annotationMetadata ? { annotation: annotationMetadata } : {}),
-          ...(actionReason ? { toolReason: actionReason } : {}),
-        }
+        { annotations } // Pass the annotations list
       );
     }
   }
@@ -1279,10 +1260,10 @@ export class LiveStreamControllerService {
       status?: string;
       media?: { kind: 'text' | 'image' | 'video'; metadata?: Record<string, unknown> | null };
     },
-    metadata: Record<string, unknown>
+    payload: { annotations: any[] }
   ): Promise<void> {
     try {
-      const identity = deriveStreamIdentityFromMetadata(streamType, streamId, metadata);
+      const identity = deriveStreamIdentityFromMetadata(streamType, streamId, {});
       const event: LiveStreamEvent = {
         streamId,
         appId: identity.appId,
@@ -1291,7 +1272,7 @@ export class LiveStreamControllerService {
         windowName: identity.windowName,
         timestamp: Date.now(),
         status: (streamSnapshot.status as 'running' | 'ended' | 'error') ?? 'running',
-        metadata,
+        annotations: payload.annotations,
       };
       await this.publishEvent(agentId, sessionId, event);
     } catch (error) {
@@ -1325,14 +1306,18 @@ export class LiveStreamControllerService {
       update.media?.metadata as Record<string, unknown>
     );
 
+    // Build frames array from media (new format)
+    const frames = this.mediaToFrames(media, timestamp, streamType);
+
     const event: LiveStreamEvent = {
       streamId,
       appId: identity.appId,
       appName: identity.appName,
       windowId: identity.windowId,
       windowName: identity.windowName,
-      frame,
-      media,
+      frame, // deprecated
+      media, // deprecated - kept for backwards compatibility
+      frames, // new format
       timestamp,
       type: eventType, // deprecated
     };
@@ -2211,6 +2196,69 @@ export class LiveStreamControllerService {
     }
 
     return null;
+  }
+
+  /**
+   * Convert deprecated media object to new frames array format.
+   */
+  private mediaToFrames(
+    media: LiveStreamMedia | null,
+    timestamp: number,
+    streamType: string
+  ): LiveStreamFrameEntry[] | undefined {
+    if (!media) {
+      return undefined;
+    }
+
+    if (media.kind === 'image' || media.kind === 'video') {
+      if (!media.path) {
+        return undefined;
+      }
+      return [
+        {
+          type: 'visual' as const,
+          path: media.path,
+          timestamp,
+        },
+      ];
+    }
+
+    if (media.kind === 'text') {
+      if (streamType === 'terminal') {
+        return [
+          {
+            type: 'terminal' as const,
+            text: media.text ?? '',
+            format: (media.format === 'ansi' ? 'ansi' : 'plain') as 'ansi' | 'plain',
+            timestamp,
+          },
+        ];
+      }
+      // For file streams, create a file frame
+      if (streamType === 'file') {
+        const metadata = media.metadata as Record<string, unknown> | null;
+        return [
+          {
+            type: 'file' as const,
+            operation: ((metadata?.operation as string) ?? 'update') as
+              | 'create'
+              | 'update'
+              | 'delete'
+              | 'read'
+              | 'replace'
+              | 'insert'
+              | 'append',
+            summary: (metadata?.statusMessage as string) ?? 'File updated',
+            before: (metadata?.beforeSnapshot as string) ?? null,
+            after: media.text ?? '',
+            diff: (metadata?.diffText as string) ?? null,
+            timestamp,
+          },
+        ];
+      }
+    }
+
+    return undefined;
   }
 
   private resolveEventType(streamType: ReplayStreamType, _status: StreamStatus): string {

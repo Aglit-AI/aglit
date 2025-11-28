@@ -293,29 +293,39 @@ export class DesktopService {
     label?: string;
     hostPath: string;
     metadata?: Record<string, unknown>;
-    streamType?: 'desktop' | 'app';
   }): Promise<void> {
     if (!this.liveStreamControllerService) {
       return;
     }
-    const {
-      agentId,
-      sessionId,
-      streamId,
-      label,
-      hostPath,
-      metadata,
-      streamType = 'desktop',
-    } = params;
+    const { agentId, sessionId, streamId, label, hostPath, metadata } = params;
     if (!agentId || !sessionId || !streamId) {
       return;
     }
+
+    // Derive identity from metadata - bundleId for apps, displayId for desktop
+    const bundleId = metadata?.bundleId as string | undefined;
+    const displayId = metadata?.displayId as string | number | undefined;
+    const appId = bundleId || (displayId ? 'desktop' : 'desktop');
+    const streamType: 'desktop' | 'app' = appId === 'desktop' ? 'desktop' : 'app';
+
     await this.ensureDesktopStreamStarted({
       agentId,
       sessionId,
       streamId,
       label: label ?? streamType,
       streamType,
+      // Build captureTarget from metadata for identity derivation
+      captureTarget: bundleId
+        ? {
+            type: 'app',
+            bundleId,
+            windowId: (metadata?.windowId as string | number) || 'unknown',
+            appName: (metadata?.appName as string) || undefined,
+            windowTitle: (metadata?.windowTitle as string) || undefined,
+          }
+        : displayId
+          ? { type: 'display', displayId }
+          : undefined,
     });
 
     const framePath = this.toSessionAssetUri(hostPath) ?? hostPath;
@@ -339,8 +349,8 @@ export class DesktopService {
     const windowName =
       (metadata?.windowTitle as string) || (metadata?.appName as string) || identity.windowName;
 
-    // Build frame entry for the live stream window's frame list
-    const frameEntry = { path: framePath, timestamp };
+    // Build frame entry for the live stream window's frame list (VisualFrame type)
+    const frameEntry = { type: 'visual' as const, path: framePath, timestamp };
 
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
       streamId,
@@ -911,7 +921,10 @@ export class DesktopService {
     const metadataForPublish: Record<string, unknown> = {
       ...(params.metadata ?? {}),
     };
+    // Add identity info to metadata so publishDesktopFrame can derive streamType
     if (params.captureTarget.type === 'app') {
+      metadataForPublish.bundleId = params.captureTarget.bundleId;
+      metadataForPublish.windowId = params.captureTarget.windowId;
       if (!metadataForPublish.appName && params.captureTarget.appName) {
         metadataForPublish.appName = params.captureTarget.appName;
       }
@@ -921,6 +934,8 @@ export class DesktopService {
       if (windowInfoForMetadata?.title) {
         metadataForPublish.windowTitle = windowInfoForMetadata.title;
       }
+    } else {
+      metadataForPublish.displayId = params.captureTarget.displayId;
     }
 
     await this.publishDesktopFrame({
@@ -929,7 +944,6 @@ export class DesktopService {
       streamId: params.streamId,
       label: params.label,
       hostPath,
-      streamType: params.streamType,
       metadata: metadataForPublish,
     });
 

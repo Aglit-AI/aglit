@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { LiveStreamEvent, TerminalFrame } from '@aglit-ai/types';
 import { History as HistoryIcon, Terminal, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import type { SessionScreenCard } from '../../../../components/ToolActivityPanel';
-import { ChatLiveStreamPreview } from '../../../../components/chat/live-stream/ChatLiveStreamPreview';
+import { LiveStreamWindow } from '../../../../components/chat/live-stream/LiveStreamWindow';
 import api from '../../../../hooks/api';
 
 interface ContainerProfile {
@@ -466,32 +466,35 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                       const isHistoryInteractive = session.historyAvailable;
                       const summaryText =
                         commandSummaries[session.id] ?? session.command ?? 'Terminal session';
-                      const streamCard: SessionScreenCard = {
-                        id: `${session.id}-terminal-preview`,
-                        title:
+                      const startTimestamp = session.startTime
+                        ? new Date(session.startTime).getTime()
+                        : Date.now();
+                      const activityTimestamp = session.lastActivity
+                        ? new Date(session.lastActivity).getTime()
+                        : startTimestamp;
+
+                      const terminalFrame: TerminalFrame = {
+                        type: 'terminal',
+                        text: summaryText,
+                        timestamp: activityTimestamp,
+                      };
+
+                      const streamEvent: LiveStreamEvent = {
+                        streamId: `${session.id}:terminal`,
+                        appId: 'terminal',
+                        appName: 'Terminal',
+                        windowId: session.folder ?? '~',
+                        windowName:
                           session.status === 'active'
                             ? 'Active Terminal Session'
-                            : 'Terminal Session Replay',
-                        subtitle: session.folder ?? '~',
-                        kind: 'terminal',
-                        status: session.status === 'active' ? 'running' : 'done',
-                        timestamp: new Date(session.startTime || Date.now()),
-                        description: session.duration,
-                        media: {
-                          kind: 'text',
-                          text: summaryText,
-                          format: 'ansi',
-                          metadata: {
-                            sessionId: session.id,
-                            terminalSessionId: session.id,
-                          },
-                        },
-                        streamId: `${session.id}:terminal`,
+                            : 'Terminal Session',
+                        timestamp: startTimestamp,
+                        createdAt: startTimestamp,
+                        updatedAt: activityTimestamp,
+                        frames: summaryText ? [terminalFrame] : [],
+                        annotations: [],
+                        status: session.status === 'active' ? 'running' : 'ended',
                         sessionId: session.id,
-                        lastUpdatedAt: session.lastActivity
-                          ? new Date(session.lastActivity).getTime()
-                          : undefined,
-                        isLive: session.status === 'active',
                       };
 
                       return (
@@ -579,12 +582,10 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                           </div>
 
                           <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
-                            <ChatLiveStreamPreview
-                              sessionId={streamCard.sessionId ?? session.id}
-                              streamId={streamCard.streamId ?? streamCard.id}
-                              initialCard={streamCard}
-                              appearance="compact"
-                              skipStoreUpdate
+                            <LiveStreamWindow
+                              event={streamEvent}
+                              variant="preview"
+                              showControls={false}
                             />
                           </div>
                         </article>
