@@ -40,6 +40,7 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
   duration = 10000,
 }) => {
   const [isVisible, setIsVisible] = useState(true);
+  const [isUpdating, setIsUpdating] = useState(false);
 
   useEffect(() => {
     if (autoClose && (type === 'checking' || type === 'error')) {
@@ -190,32 +191,41 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
             <div className="flex gap-2 mt-3">
               {type === 'available' && onDownload && (
                 <button
+                  disabled={isUpdating}
                   onClick={async () => {
+                    setIsUpdating(true);
                     const result = await onDownload();
                     if (result && !result.success) {
                       console.error('Failed to download update:', result.error);
+                      setIsUpdating(false);
                     }
                   }}
-                  className="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors"
+                  className={`px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors flex items-center gap-2 ${isUpdating ? 'opacity-75 cursor-not-allowed' : ''}`}
                 >
-                  Download
+                  {isUpdating && <RotateCw className="h-3 w-3 animate-spin" />}
+                  {isUpdating ? 'Starting...' : 'Download'}
                 </button>
               )}
               {type === 'downloaded' && onInstall && (
                 <button
+                  disabled={isUpdating}
                   onClick={async () => {
+                    setIsUpdating(true);
                     const result = await onInstall();
                     if (result && !result.success) {
                       console.error('Failed to install update:', result.error);
+                      setIsUpdating(false);
                     }
                   }}
-                  className="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors"
+                  className={`px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors flex items-center gap-2 ${isUpdating ? 'opacity-75 cursor-not-allowed' : ''}`}
                 >
-                  Restart & Install
+                  {isUpdating && <RotateCw className="h-3 w-3 animate-spin" />}
+                  {isUpdating ? 'Restarting...' : 'Restart & Install'}
                 </button>
               )}
               <button
                 onClick={onClose}
+                disabled={isUpdating}
                 className="px-3 py-1 bg-gray-200 dark:bg-gray-600 text-gray-700 dark:text-gray-200 text-sm rounded hover:bg-gray-300 dark:hover:bg-gray-500 transition-colors"
               >
                 Later

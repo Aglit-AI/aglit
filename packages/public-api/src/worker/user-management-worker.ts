@@ -1255,7 +1255,9 @@ const registerRemoteAccess = async (c: any) => {
 
   await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(tunnelData));
 
-  console.log(`✅ [UserManagement] Registered tunnel for user ${authenticatedUser.id}: ${tunnelUrl}`);
+  console.log(
+    `✅ [UserManagement] Registered tunnel for user ${authenticatedUser.id}: ${tunnelUrl}`
+  );
 
   return c.json({
     success: true,
@@ -1679,6 +1681,239 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
     return c.json(proxyResult.data, toStatusCode(proxyResult.status));
   } catch (error) {
     console.error('Chat details proxy error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      },
+      500
+    );
+  }
+});
+
+// =============================================================================
+// PROVIDER SETTINGS PROXY ENDPOINTS
+// =============================================================================
+
+/**
+ * GET /me/provider-settings
+ * Proxy request to user's desktop /api/users/me/provider-settings endpoint
+ *
+ * Retrieves the current provider and model settings from the desktop app
+ */
+app.get('/me/provider-settings', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+
+    console.log(`🔍 [Proxy] Provider settings GET: userId=${userId}, email=${oauthEmail}`);
+
+    if (!userId || !oauthEmail) {
+      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Missing authentication data',
+        },
+        403
+      );
+    }
+
+    const tunnelRecord = await loadUserTunnelRecord(c, userId);
+
+    if (!tunnelRecord) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message:
+            'No remote access tunnel registered. Please enable remote access in desktop app.',
+        },
+        404
+      );
+    }
+
+    if (!tunnelRecord.enabled) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled',
+        },
+        403
+      );
+    }
+
+    const baseHeaders = {
+      Authorization: c.req.header('Authorization') || '',
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail,
+    };
+
+    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings'),
+      init: {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+    }));
+
+    if (!proxyResult.ok) {
+      if (proxyResult.reason === 'missing') {
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
+      }
+
+      if (proxyResult.reason === 'disabled') {
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Remote access is disabled',
+          },
+          403
+        );
+      }
+
+      console.error(
+        `❌ [Proxy] Failed to retrieve provider settings from desktop tunnel for user ${userId}:`,
+        proxyResult.details
+      );
+
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+        },
+        502
+      );
+    }
+
+    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+  } catch (error) {
+    console.error('Provider settings GET proxy error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * PUT /me/provider-settings
+ * Proxy request to user's desktop /api/users/me/provider-settings endpoint
+ *
+ * Updates the provider and model settings on the desktop app
+ */
+app.put('/me/provider-settings', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+
+    console.log(`🔍 [Proxy] Provider settings PUT: userId=${userId}, email=${oauthEmail}`);
+
+    if (!userId || !oauthEmail) {
+      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Missing authentication data',
+        },
+        403
+      );
+    }
+
+    const tunnelRecord = await loadUserTunnelRecord(c, userId);
+
+    if (!tunnelRecord) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message:
+            'No remote access tunnel registered. Please enable remote access in desktop app.',
+        },
+        404
+      );
+    }
+
+    if (!tunnelRecord.enabled) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled',
+        },
+        403
+      );
+    }
+
+    const requestBody = await c.req.json();
+
+    const baseHeaders = {
+      Authorization: c.req.header('Authorization') || '',
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail,
+    };
+
+    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings'),
+      init: {
+        method: 'PUT',
+        headers: baseHeaders,
+        body: JSON.stringify(requestBody),
+      },
+    }));
+
+    if (!proxyResult.ok) {
+      if (proxyResult.reason === 'missing') {
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
+      }
+
+      if (proxyResult.reason === 'disabled') {
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Remote access is disabled',
+          },
+          403
+        );
+      }
+
+      console.error(
+        `❌ [Proxy] Failed to update provider settings on desktop tunnel for user ${userId}:`,
+        proxyResult.details
+      );
+
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+        },
+        502
+      );
+    }
+
+    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+  } catch (error) {
+    console.error('Provider settings PUT proxy error:', error);
     return c.json(
       {
         error: 'Internal Server Error',

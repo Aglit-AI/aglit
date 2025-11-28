@@ -5,14 +5,18 @@ import {
   SetupResult,
   SetupStatus,
 } from '@aglit-ai/types';
-import { singleton } from 'tsyringe';
-import * as logger from '../../../../utils/mcp-logger';
+import { container, delay, inject, singleton } from 'tsyringe';
+import * as logger from '../../../../../utils/mcp-logger';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
-} from '../../tool-provider-types';
+} from '../../../tool-provider-types';
 import { AppleTool } from './types';
+import { DesktopService } from '../../../../core/desktop-service';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
+import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';
 // import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
 import { PhotosTool } from './tools/photos';
 
@@ -69,8 +73,11 @@ export class AppleProvider {
   name = 'apple';
   requiresAuth = false;
   private tools: Map<string, AppleTool> = new Map();
+  private desktopService: DesktopService;
 
-  constructor() {
+  constructor(@inject(delay(() => DesktopService)) desktopService: DesktopService) {
+    this.desktopService = desktopService;
+
     // Register all Apple Script tools dynamically
     this.registerTools([
       SendMessageTool,
@@ -165,7 +172,7 @@ export class AppleProvider {
   async callTool(
     toolName: string,
     args: any,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       // Check macOS compatibility at the provider level
@@ -201,8 +208,9 @@ export class AppleProvider {
       const result = await tool.execute(args);
 
       // Add desktopAppleBundleId to result metadata if the tool defines it
+      let finalResult = result;
       if (tool.desktopAppleBundleId) {
-        return {
+        finalResult = {
           ...result,
           _meta: {
             ...result._meta,
@@ -211,7 +219,10 @@ export class AppleProvider {
         };
       }
 
-      return result;
+      // Annotate the app stream for live streaming
+      await this.annotateAppStream(toolName, finalResult, args, context, tool);
+
+      return finalResult;
     } catch (error) {
       console.error(`❌ [AppleProvider] Error in ${toolName}:`, error);
       return {
@@ -498,5 +509,195 @@ Some tools may require user permissions on first use:
         status: await this.checkSetupStatus(context),
       };
     }
+  }
+
+  /**
+   * Annotate an app stream for Apple tool execution, enabling live streaming preview
+   */
+  private async annotateAppStream(
+    toolId: string,
+    result: CallToolResult,
+    args: Record<string, any>,
+    context?: ToolExecutionContext,
+    tool?: AppleTool
+  ): Promise<void> {
+    try {
+      if (result._meta && (result._meta as any).skipAutoAnnotation) {
+        return;
+      }
+      const sessionId = context?.sessionId;
+      const agentId = context?.agentId;
+      if (!sessionId || !agentId) {
+        return;
+      }
+
+      // Get the bundle ID from the tool or result metadata
+      const bundleId =
+        tool?.desktopAppleBundleId ||
+        (result._meta as any)?.desktopAppleBundleId ||
+        (result._meta as any)?.bundleId;
+
+      const normalizedBundleId = this.normalizeBundleId(bundleId);
+      if (!normalizedBundleId) {
+        // No bundle ID means no app stream to annotate
+        return;
+      }
+
+      const metadata: Record<string, unknown> = {
+        ...(result._meta as Record<string, unknown> | undefined),
+        action: toolId,
+        toolId,
+        bundleId: normalizedBundleId,
+        desktopAppleBundleId: normalizedBundleId,
+      };
+
+      // Try to resolve window ID for the app
+      const resolvedWindowId = await this.resolveAppWindowId(normalizedBundleId, metadata, args);
+      if (resolvedWindowId === null) {
+        logger.warn(
+          `⚠️ [AppleProvider] Unable to resolve windowId for bundle ${normalizedBundleId} while annotating ${toolId}; skipping stream annotation.`
+        );
+        return;
+      }
+      metadata.windowId = resolvedWindowId;
+
+      const streamId = deriveDesktopStreamId(sessionId, {
+        metadata,
+        bundleId: normalizedBundleId,
+        windowId: resolvedWindowId,
+      });
+
+      // Get app name from the tool's required bundle ID name or derive from bundle ID
+      const appNameValue = this.getAppNameFromBundleId(normalizedBundleId);
+      const windowTitleValue =
+        typeof metadata.windowTitle === 'string' && metadata.windowTitle.trim().length > 0
+          ? metadata.windowTitle.trim()
+          : null;
+      const streamLabel = formatAppStreamLabel(appNameValue, windowTitleValue, normalizedBundleId);
+
+      // Ensure the desktop stream is started for this app
+      await this.desktopService.ensureDesktopStreamStarted({
+        agentId,
+        sessionId,
+        streamId,
+        label: streamLabel,
+        streamType: 'app',
+        captureTarget: {
+          type: 'app',
+          bundleId: normalizedBundleId,
+          windowId: resolvedWindowId,
+          appName: appNameValue || windowTitleValue || normalizedBundleId || 'App',
+        },
+      });
+
+      const annotatedResult: CallToolResult = {
+        ...result,
+        _meta: metadata,
+      };
+
+      // Annotate the stream action
+      const streamControllerService = container.resolve(LiveStreamControllerService);
+      await streamControllerService.annotateStreamAction({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'app',
+        toolResult: annotatedResult,
+      });
+
+      logger.log(`🍎 [AppleProvider] Annotated app stream for ${toolId} (${normalizedBundleId})`);
+    } catch (error) {
+      logger.warn('⚠️ [AppleProvider] Failed to annotate app stream:', error);
+    }
+  }
+
+  private normalizeBundleId(value?: string): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private normalizeWindowIdentifier(value: unknown): number | null {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Math.trunc(value);
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const directNumber = Number.parseInt(trimmed, 10);
+      if (Number.isFinite(directNumber)) {
+        return directNumber;
+      }
+      const match = trimmed.match(/window:(\d+)/i);
+      if (match) {
+        const parsed = Number.parseInt(match[1], 10);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+    }
+    return null;
+  }
+
+  private async resolveAppWindowId(
+    bundleId: string,
+    metadata: Record<string, unknown>,
+    args?: Record<string, any>
+  ): Promise<number | null> {
+    const candidateSources: unknown[] = [
+      metadata.windowId,
+      metadata.windowIdentifier,
+      metadata.windowSessionId,
+      metadata.window && typeof metadata.window === 'object'
+        ? (metadata.window as Record<string, unknown>).id
+        : undefined,
+      args?.windowId,
+    ];
+
+    for (const candidate of candidateSources) {
+      const normalized = this.normalizeWindowIdentifier(candidate);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+
+    try {
+      const windows = await this.desktopService.getWindows(bundleId);
+      const frontmost = windows.find(w => w.isFrontmost) ?? windows[0];
+      if (frontmost && typeof frontmost.id === 'number') {
+        metadata.windowTitle =
+          typeof frontmost.title === 'string' && frontmost.title.trim().length > 0
+            ? frontmost.title
+            : metadata.windowTitle;
+        return frontmost.id;
+      }
+    } catch (error) {
+      logger.warn(
+        `⚠️ [AppleProvider] Failed to enumerate windows for bundle ${bundleId}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+
+    return null;
+  }
+
+  /**
+   * Get a human-readable app name from a bundle ID
+   */
+  private getAppNameFromBundleId(bundleId: string): string {
+    const bundleToNameMap: Record<string, string> = {
+      'com.apple.Notes': 'Notes',
+      'com.apple.reminders': 'Reminders',
+      'com.apple.iCal': 'Calendar',
+      'com.apple.mail': 'Mail',
+      'com.apple.MobileSMS': 'Messages',
+      'com.apple.FaceTime': 'FaceTime',
+      'com.apple.AddressBook': 'Contacts',
+      'com.apple.Photos': 'Photos',
+      'com.apple.Maps': 'Maps',
+    };
+    return bundleToNameMap[bundleId] || bundleId.split('.').pop() || bundleId;
   }
 }

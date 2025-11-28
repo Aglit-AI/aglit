@@ -1,4 +1,4 @@
-import { PathManager } from '../../../../../utils/path-manager';
+import { PathManager } from '../../../../../../utils/path-manager';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -67,7 +67,16 @@ function getCandidateSources(): string[] {
       path.join(appInstallPath, 'dist', 'scripts', SCRIPT_NAME),
       path.join(appInstallPath, 'dist', 'services', 'scripts', SCRIPT_NAME),
       path.join(appInstallPath, 'node_modules', '@aglit-ai', 'api', 'dist', 'scripts', SCRIPT_NAME),
-      path.join(appInstallPath, 'node_modules', '@aglit-ai', 'api', 'dist', 'services', 'scripts', SCRIPT_NAME),
+      path.join(
+        appInstallPath,
+        'node_modules',
+        '@aglit-ai',
+        'api',
+        'dist',
+        'services',
+        'scripts',
+        SCRIPT_NAME
+      ),
       path.join(appInstallPath, 'app.asar', 'dist', 'scripts', SCRIPT_NAME),
       path.join(appInstallPath, 'app.asar', 'dist', 'services', 'scripts', SCRIPT_NAME)
     );
@@ -137,7 +146,9 @@ function syncScriptToUserData(source: string, target: string): boolean {
 
     return true;
   } catch (error) {
-    console.warn(`[EventKitScript] Failed to sync script to user data directory: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(
+      `[EventKitScript] Failed to sync script to user data directory: ${error instanceof Error ? error.message : String(error)}`
+    );
     return false;
   }
 }
@@ -149,7 +160,9 @@ export function resolveEventkitScriptPath(): string {
   }
 
   if (envPath && !fileExists(envPath)) {
-    console.warn(`⚠️ [EventKitScript] CALENDAR_EVENTKIT_SCRIPT points to a missing file: ${envPath}`);
+    console.warn(
+      `⚠️ [EventKitScript] CALENDAR_EVENTKIT_SCRIPT points to a missing file: ${envPath}`
+    );
   }
 
   const userScriptPath = getUserScriptPath();

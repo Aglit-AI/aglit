@@ -995,7 +995,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
         return next();
       });
-    } catch (error) {
+    } catch (error: any) {
       console.warn(
         '⚠️ [RemoteAccess] http-proxy-middleware not available; dev proxy for remote chat disabled.',
         error?.message || error

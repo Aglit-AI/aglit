@@ -13,10 +13,10 @@
     "useUnknownInCatchVariables": false,
     "baseUrl": ".",
     "paths": {
-      "@aglit-ai/types": ["packages/types/dist/index"],
-      "@aglit-ai/types/*": ["packages/types/dist/*"],
-      "@aglit-ai/crypto": ["packages/crypto/dist/index"],
-      "@aglit-ai/crypto/*": ["packages/crypto/dist/*"]
+      "@aglit-ai/types": ["packages/types/src/index"],
+      "@aglit-ai/types/*": ["packages/types/src/*"],
+      "@aglit-ai/crypto": ["packages/crypto/src/index"],
+      "@aglit-ai/crypto/*": ["packages/crypto/src/*"]
     }
   },
   "exclude": [

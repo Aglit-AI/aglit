@@ -78,7 +78,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
       async () => (await import('./first-party-providers/google/google-provider')).GoogleProvider,
       async () => (await import('./first-party-providers/github/github-provider')).GitHubProvider,
-      async () => (await import('./first-party-providers/apple/apple-provider')).AppleProvider,
+      async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
       async () => (await import('./first-party-providers/app/app-provider')).AppProvider,

@@ -13,6 +13,7 @@ interface UpdateNotification {
 interface UpdateStatus {
   isChecking: boolean;
   updateDownloaded: boolean;
+  isDownloading: boolean;
   version?: string;
 }
 
@@ -32,6 +33,7 @@ export const useAutoUpdater = () => {
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     isChecking: false,
     updateDownloaded: false,
+    isDownloading: false,
   });
 
   // Check if we're in Electron context
@@ -80,10 +82,13 @@ export const useAutoUpdater = () => {
       return { success: false, error: 'Not available in web context' };
     }
 
+    setUpdateStatus(prev => ({ ...prev, isDownloading: true }));
+
     try {
       return await window.electronAPI.updater.downloadUpdate();
     } catch (error) {
       console.error('Failed to download update:', error);
+      setUpdateStatus(prev => ({ ...prev, isDownloading: false }));
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -164,6 +169,7 @@ export const useAutoUpdater = () => {
               : n
         )
       );
+      setUpdateStatus(prev => ({ ...prev, isDownloading: true }));
     });
 
     // Update downloaded
@@ -171,7 +177,11 @@ export const useAutoUpdater = () => {
       setNotifications(prev =>
         prev.map(n => (n.type === 'downloading' ? { ...n, type: 'downloaded', updateInfo } : n))
       );
-      setUpdateStatus(prev => ({ ...prev, updateDownloaded: true }));
+      setUpdateStatus(prev => ({
+        ...prev,
+        updateDownloaded: true,
+        isDownloading: false,
+      }));
     });
 
     // Update error
@@ -180,7 +190,7 @@ export const useAutoUpdater = () => {
         type: 'error',
         error: error.message,
       });
-      setUpdateStatus(prev => ({ ...prev, isChecking: false }));
+      setUpdateStatus(prev => ({ ...prev, isChecking: false, isDownloading: false }));
     });
 
     // Cleanup listeners on unmount
@@ -195,7 +205,10 @@ export const useAutoUpdater = () => {
 
     getStatus().then(result => {
       if (result.success && result.data) {
-        setUpdateStatus(result.data);
+        setUpdateStatus({
+          ...result.data,
+          isDownloading: false,
+        });
       }
     });
   }, [isElectron, getStatus]);

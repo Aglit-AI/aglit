@@ -3,7 +3,7 @@ import * as path from 'path';
 
 import { inject, singleton } from 'tsyringe';
 
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 

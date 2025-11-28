@@ -4,7 +4,7 @@ export interface ToolCall {
   arguments: Record<string, unknown>;
 }
 
-interface ProposedAction {
+export interface ProposedAction {
   id: string;
   tool: string;
   arguments: Record<string, unknown>;
@@ -13,7 +13,7 @@ interface ProposedAction {
   error?: string;
 }
 
-interface ToolExecution {
+export interface ToolExecution {
   id: string;
   toolName: string;
   arguments: Record<string, unknown>;

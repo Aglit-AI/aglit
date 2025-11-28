@@ -5868,11 +5868,31 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Get the latest screenshot from the live stream and copy it to the session folder
    */
+  private async pickLatestFrame(dir: string): Promise<string | null> {
+    try {
+      const files = await fs.promises.readdir(dir);
+      const frameFiles = files
+        .filter(f => f.startsWith('frame-') && (f.endsWith('.jpg') || f.endsWith('.png')))
+        .sort()
+        .reverse();
+
+      if (frameFiles.length === 0) {
+        return null;
+      }
+      return path.join(dir, frameFiles[0]);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Get the latest screenshot from the live stream and copy it to the session folder
+   */
   private async getLiveStreamScreenshot(
     sessionId: string,
     agentId: string,
-    browserId: string,
-    sessionPath: string
+    browserId: string, // browserId is used to derive the streamId
+    _sessionPath: string // sessionPath is not directly used here
   ): Promise<string | null> {
     try {
       // Construct the stream ID for browser streams using the canonical deriveBrowserStreamId
@@ -5880,48 +5900,32 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Use the same sanitization as the frame writer (underscores for colons)
       const sanitizedStreamId = sanitizeStreamId(streamId);
 
-      // Get the live stream frames directory
-      const liveStreamFramesPath = this.storageManager.getFullFilePath(
+      // Get the live stream frames directory (canonical path where LSC copies frames)
+      const canonicalFramesDir = this.storageManager.getFullFilePath(
         ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
         { ensureDirectory: false }
       );
 
-      if (!fs.existsSync(liveStreamFramesPath)) {
-        console.warn(
-          `⚠️ [BrowserService] Live stream frames directory not found: ${liveStreamFramesPath}`
-        );
-        return null;
+      // Check canonical path first
+      if (fs.existsSync(canonicalFramesDir)) {
+        const framePath = await this.pickLatestFrame(canonicalFramesDir);
+        if (framePath) {
+          return framePath;
+        }
       }
 
-      // Find the latest frame
-      const frameFiles = fs
-        .readdirSync(liveStreamFramesPath)
-        .filter(f => f.startsWith('frame-') && f.endsWith('.jpg'))
-        .sort()
-        .reverse();
-
-      if (frameFiles.length === 0) {
-        console.warn(`⚠️ [BrowserService] No live stream frames found in ${liveStreamFramesPath}`);
-        return null;
+      // Fallback to where BrowserService itself originally persists frames
+      const sourceSessionPath = this.getSessionFolderPath(sessionId, agentId, browserId);
+      const sourceFramesDir = path.join(sourceSessionPath, 'live-stream', 'browser', streamId);
+      if (fs.existsSync(sourceFramesDir)) {
+        console.log(`ℹ️ [BrowserService] Falling back to source frames directory for live stream screenshot: ${sourceFramesDir}`);
+        return this.pickLatestFrame(sourceFramesDir);
       }
 
-      const latestFrame = frameFiles[0];
-      const sourceFramePath = path.join(liveStreamFramesPath, latestFrame);
-
-      // Copy to session screenshots directory
-      const screenshotDir = path.join(sessionPath, 'screenshots');
-      await fs.promises.mkdir(screenshotDir, { recursive: true });
-
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const destPath = path.join(screenshotDir, `${timestamp}-from-livestream.jpg`);
-
-      await fs.promises.copyFile(sourceFramePath, destPath);
-
-      console.log(
-        `📸 [BrowserService] Copied live stream screenshot ${latestFrame} to ${destPath}`
+      console.warn(
+        `⚠️ [BrowserService] Live stream frames directory not found (canonical or source) for streamId: ${streamId}`
       );
-
-      return destPath;
+      return null;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to get live stream screenshot:`, error);
       return null;
@@ -5929,95 +5933,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Capture screenshot for a session and save to session folder
-   */
-  async captureScreenshot(sessionId: string, sessionPath?: string): Promise<string | null> {
-    const session = this.requireSession(sessionId);
-
-    try {
-      const sessionRootPath = this.getSessionFolderPath(
-        sessionId,
-        session.agentId,
-        session.browserId
-      );
-      const basePath = sessionPath ? sessionPath : sessionRootPath;
-      const pageUrl = (() => {
-        try {
-          return session.page.url();
-        } catch {
-          return null;
-        }
-      })();
-
-      let domain = 'unknown-site';
-      if (pageUrl) {
-        try {
-          const parsed = new URL(pageUrl);
-          domain = parsed.hostname || domain;
-        } catch {
-          domain = 'unknown-site';
-        }
-      }
-
-      const domainSlug =
-        domain
-          .toLowerCase()
-          .replace(/[^a-z0-9.-]+/g, '-')
-          .replace(/^-+|-+$/g, '')
-          .slice(0, 120) || 'unknown-site';
-
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const screenshotDir = path.join(basePath, 'screenshots', domainSlug);
-      await fs.promises.mkdir(screenshotDir, { recursive: true });
-
-      const screenshotPath = path.join(screenshotDir, `${timestamp}.webp`);
-      const captured = await this.writeScreenshot(session, screenshotPath, {
-        fullPage: false,
-      });
-
-      if (!captured) {
-        console.warn(
-          `⚠️ [BrowserService] Unable to capture screenshot via page.screenshot for ${sessionId}`
-        );
-        return null;
-      }
-
-      if (path.resolve(basePath) === path.resolve(sessionRootPath)) {
-        session.latestScreenshotPath = screenshotPath;
-        try {
-          const latestPointer = path.join(basePath, 'latest-screenshot.txt');
-          const relativePath = path.relative(basePath, screenshotPath);
-          await fs.promises.writeFile(latestPointer, relativePath, 'utf-8');
-        } catch (pointerError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to update latest screenshot pointer for ${sessionId}:`,
-            pointerError
-          );
-        }
-
-        try {
-          const latestDir = path.join(basePath, 'screenshots');
-          await fs.promises.mkdir(latestDir, { recursive: true });
-          const normalizedLatest = path.join(latestDir, 'latest.webp');
-          await fs.promises.copyFile(screenshotPath, normalizedLatest);
-        } catch (copyError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to update latest.webp for ${sessionId}:`,
-            copyError
-          );
-        }
-      }
-
-      return screenshotPath;
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to capture screenshot: ${error}`);
-      return null;
-    }
-  }
-
-  /**
    * Get the latest live stream frame for a browser session.
    * Returns the path to the most recent frame if the live stream is active.
+   * This is the public method called by browser tools.
    */
   async getLatestLiveStreamFrame(sessionId: string): Promise<string | null> {
     const session = this.requireSession(sessionId);
@@ -6027,43 +5945,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const { streamId } = session.liveStream;
-    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+    const agentId = session.agentId;
+    const browserId = session.browserId;
 
-    // New layout (persisted by LiveStreamControllerService):
-    // sessions/<sessionId>/browsers/<browserId>/live-stream/browser/<streamId>/frame-*.jpg
-    const browserId = session.browserId || streamId.split(':').pop() || 'browser';
-    const framesDirNew = path.join(
-      sessionPath,
-      'browsers',
-      browserId,
-      'live-stream',
-      'browser',
-      streamId
-    );
-
-    // Legacy fallback:
-    // sessions/<sessionId>/live-stream/browser/<streamId>/frame-*.jpg
-    const framesDirLegacy = path.join(sessionPath, 'live-stream', 'browser', streamId);
-
-    const pickLatestFrame = async (dir: string): Promise<string | null> => {
-      try {
-        const files = await fs.promises.readdir(dir);
-        const frameFiles = files
-          .filter(f => f.startsWith('frame-') && (f.endsWith('.jpg') || f.endsWith('.png')))
-          .sort()
-          .reverse();
-
-        if (frameFiles.length === 0) {
-          return null;
-        }
-        return path.join(dir, frameFiles[0]);
-      } catch {
-        return null;
-      }
-    };
-
-    // Prefer new layout; fall back to legacy
-    return (await pickLatestFrame(framesDirNew)) ?? (await pickLatestFrame(framesDirLegacy));
+    // Use the getLiveStreamScreenshot logic to resolve the path
+    // Pass a dummy sessionPath as it's not used in the updated logic
+    return this.getLiveStreamScreenshot(sessionId, agentId, browserId, 'dummyPath');
   }
 
   /**
@@ -8229,10 +8116,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const streamId = deriveBrowserStreamId(session.sessionId, { browserId: session.browserId });
 
     try {
+      // Ensure the page is in a stable state before attempting to get URL/title
+      await session.page.waitForLoadState('domcontentloaded').catch(() => {
+        // Ignore errors, page might already be loaded or closed
+      });
       const pageTitle = await safePageTitle(session.page);
       const pageUrl = safePageUrl(session.page);
 
-      const windowName = resolveBrowserWindowName(pageTitle, pageUrl, null);
+      const windowName = resolveBrowserWindowName(pageTitle, pageUrl || 'about:blank', null);
 
       // Publish event without frame text - the UI will show a loading spinner
       await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {

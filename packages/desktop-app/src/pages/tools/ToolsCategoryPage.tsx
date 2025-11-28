@@ -9,7 +9,7 @@ import type {
   Provider as SessionProvider,
 } from '@aglit-ai/types';
 import { normalizeExamplePhrase } from '@aglit-ai/types';
-import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types/src/defaults/builder-copy';
+import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types';
 import {
   BookOpen,
   Code,

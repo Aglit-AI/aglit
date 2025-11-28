@@ -1,8 +1,5 @@
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import type {
-  LiveStreamEvent,
-  TerminalStreamMetadata,
-} from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent, TerminalStreamMetadata } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import { ChildProcess, exec, spawn } from 'child_process';
 import { promises as fs, existsSync, readdirSync, statSync } from 'fs';
@@ -2164,7 +2161,10 @@ This README is generated once per session and provides guidance for analyzing te
       const streamContext = this.getTerminalStreamContext(session);
       if (streamContext) {
         const now = Date.now();
-        const windowName = session.workingDirectory || session.shell || `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+        const windowName =
+          session.workingDirectory ||
+          session.shell ||
+          `Terminal ${(session.terminalSequence ?? 0) + 1}`;
         const snapshot: LiveStreamEvent = {
           streamId: streamContext.streamId,
           appId: 'terminal',
@@ -3484,7 +3484,10 @@ This README is generated once per session and provides guidance for analyzing te
       // Persist terminal stream to state.json so it survives app restarts
       if (context.agentId && context.sessionId) {
         const now = Date.now();
-        const windowName = session.workingDirectory || session.shell || `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+        const windowName =
+          session.workingDirectory ||
+          session.shell ||
+          `Terminal ${(session.terminalSequence ?? 0) + 1}`;
         const snapshot: LiveStreamEvent = {
           streamId: context.streamId,
           appId: 'terminal',
@@ -3619,7 +3622,10 @@ This README is generated once per session and provides guidance for analyzing te
     // Persist the final state as "ended"
     if (context.agentId && context.sessionId) {
       const now = Date.now();
-      const windowName = session.workingDirectory || session.shell || `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+      const windowName =
+        session.workingDirectory ||
+        session.shell ||
+        `Terminal ${(session.terminalSequence ?? 0) + 1}`;
       const snapshot: LiveStreamEvent = {
         streamId: context.streamId,
         appId: 'terminal',

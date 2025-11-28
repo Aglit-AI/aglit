@@ -10,8 +10,8 @@ import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remot
 import { startRemoteChatServer } from '../../remote-chat-server';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
-import { getStreamTypeFromAppId } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
+import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
@@ -2431,7 +2431,8 @@ export class RemoteAccessService extends EventEmitter {
           target === 'browser' &&
           (nextSnapshot.media?.kind === 'video' ||
             (nextSnapshot.media?.metadata &&
-              typeof (nextSnapshot.media.metadata as Record<string, unknown>).recordingPath === 'string'))
+              typeof (nextSnapshot.media.metadata as Record<string, unknown>).recordingPath ===
+                'string'))
         ) {
           flushAfterSave = true;
         }

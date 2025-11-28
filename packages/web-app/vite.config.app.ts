@@ -1,5 +1,10 @@
-import react from '@vitejs/plugin-react-swc'
-import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react-swc';
+import { defineConfig } from 'vite';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 // Vite configuration for app.aglit.ai (authenticated app)
 // Runs on port 6173 in development
@@ -12,7 +17,7 @@ export default defineConfig(({ mode }) => ({
       ...(mode === 'production' && {
         jsxImportSource: undefined,
       }),
-    })
+    }),
   ],
   base: '/',
   server: {
@@ -29,12 +34,13 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
       '@': '/src',
-    }
+      '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
+    },
   },
   define: {
     // Ensure React production mode - critical for removing debug info
     'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
-    '__DEV__': JSON.stringify(mode !== 'production'),
+    __DEV__: JSON.stringify(mode !== 'production'),
   },
   build: {
     outDir: 'dist-app',
@@ -42,12 +48,12 @@ export default defineConfig(({ mode }) => ({
     minify: 'esbuild',
     sourcemap: false, // Don't generate source maps in production
     commonjsOptions: {
-      include: [/node_modules/, /packages\/types\/dist/],
+      include: [/node_modules/],
     },
     rollupOptions: {
       // Use same index.html - domain separation is for cookie isolation only
-      input: './index.html'
-    }
+      input: './index.html',
+    },
   },
   esbuild: {
     // Keep console logs for debugging, only drop debugger in production
@@ -58,4 +64,4 @@ export default defineConfig(({ mode }) => ({
   optimizeDeps: {
     include: ['@aglit-ai/types'],
   },
-}))
+}));

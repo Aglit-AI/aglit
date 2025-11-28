@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamMedia } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';

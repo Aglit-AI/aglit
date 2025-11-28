@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamMedia } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 

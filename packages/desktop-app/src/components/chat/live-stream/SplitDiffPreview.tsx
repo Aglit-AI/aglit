@@ -135,23 +135,25 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
 
   return (
     <div
-      className={`grid min-h-0 grid-cols-2 gap-px rounded-2xl border border-slate-800/70 bg-slate-900/40 ${className ?? ''}`}
+      className={`min-h-0 overflow-auto rounded-2xl border border-slate-800/70 bg-slate-900/40 ${className ?? ''}`}
     >
-      {rows.map(row => {
-        if (row.leftType === 'separator' && row.rightType === 'separator') {
+      <div className="grid grid-cols-2 gap-px">
+        {rows.map(row => {
+          if (row.leftType === 'separator' && row.rightType === 'separator') {
+            return (
+              <div key={row.key} className="col-span-2">
+                <DiffCell text={row.leftText} type="separator" />
+              </div>
+            );
+          }
           return (
-            <div key={row.key} className="col-span-2">
-              <DiffCell text={row.leftText} type="separator" />
+            <div key={row.key} className="contents">
+              <DiffCell text={row.leftText} type={row.leftType} />
+              <DiffCell text={row.rightText} type={row.rightType} />
             </div>
           );
-        }
-        return (
-          <div key={row.key} className="contents">
-            <DiffCell text={row.leftText} type={row.leftType} />
-            <DiffCell text={row.rightText} type={row.rightType} />
-          </div>
-        );
-      })}
+        })}
+      </div>
     </div>
   );
 }

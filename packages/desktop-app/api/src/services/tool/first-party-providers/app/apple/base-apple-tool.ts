@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseTool } from '../base-tool';
+import { BaseTool } from '../../base-tool';
 import { AppleTool, AppleScriptContext, AppleScriptResult } from './types';
 import { ERROR_MESSAGES, EXECUTION_TIMEOUTS } from './constants';
 import { exec } from 'child_process';

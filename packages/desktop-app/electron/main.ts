@@ -485,11 +485,8 @@ import {
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 
-import type { PathManager as PathManagerType } from '../api/src/utils/path-manager';
-import type { PermissionManager as PermissionManagerType } from '../api/src/utils/permission-manager';
-const { PathManager } = require('../api/dist/utils/path-manager') as {
-  PathManager: typeof PathManagerType;
-};
+import { PathManager } from '../api/src/utils/path-manager';
+import { PermissionManager } from '../api/src/utils/permission-manager';
 
 const rawSelfAutomationId =
   process.env.AGLIT_SELF_AUTOMATION_ID ??
@@ -782,9 +779,9 @@ const ensureSelfAutomationDebugging = () => {
 };
 
 // NOTE: ensureSelfAutomationDebugging() is called AFTER env files are loaded (see below)
-const { PermissionManager } = require('../api/dist/utils/permission-manager') as {
-  PermissionManager: typeof PermissionManagerType;
-};
+// const { PermissionManager } = require('../api/dist/utils/permission-manager') as {
+//   PermissionManager: typeof PermissionManagerType;
+// };
 
 // RSA services
 import { RSAKeyManagerService } from '../api/src';
@@ -793,7 +790,7 @@ import { RSAKeyManagerService } from '../api/src';
 import { ToolApprovalService } from '../api/src/services/agent/tool-approval-service';
 
 // Live stream orchestration
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 import { LiveStreamControllerService } from '../api/src/services/live-stream/live-stream-controller-service';
 import {
   emitEventToSession,
@@ -1864,8 +1861,9 @@ async function initializeServices() {
       agentManagementService.setToolsProviderService(toolsProviderService);
       console.log('✅ ToolsProviderService resolved and registered');
 
-      const providerProcessManager =
-        container.resolve<ProviderProcessManagerService>(ProviderProcessManagerService);
+      const providerProcessManager = container.resolve<ProviderProcessManagerService>(
+        ProviderProcessManagerService
+      );
       container.registerInstance('ProviderProcessManagerService', providerProcessManager);
       // Backward compatibility token
       container.registerInstance('ProviderInvocationService', providerProcessManager);
@@ -2049,7 +2047,7 @@ async function initializeServices() {
 
       // Set the Express app in RemoteAccessService for router mounting
       const remoteAccessSvc = container.resolve('RemoteAccessService') as RemoteAccessService;
-      remoteAccessSvc.setMainExpressApp(expressApp);
+      remoteAccessSvc.setMainExpressApp();
 
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
@@ -2772,7 +2770,10 @@ async function initializeServices() {
                   const stopEvent: LiveStreamEvent = {
                     type: 'session_stop',
                     streamId: session.sessionId,
-                    streamName: 'Session',
+                    appId: 'session',
+                    appName: 'Session',
+                    windowId: session.sessionId,
+                    windowName: 'Session',
                     status: 'ended',
                     timestamp: stopTimestamp,
                   };

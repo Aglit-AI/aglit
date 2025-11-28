@@ -6,7 +6,7 @@ import * as path from 'path';
 const CONTACT_DATABASE_FILENAMES = [
   'AddressBook-v23.abcddb',
   'AddressBook-v22.abcddb',
-  'AddressBook.abcddb'
+  'AddressBook.abcddb',
 ];
 
 const FALLBACK_CONTACT_NAME_PREFIX = 'Unknown Contact #';
@@ -91,12 +91,7 @@ interface ContactAddressRow {
   isPrimary: number | null;
 }
 
-const ADDRESS_BOOK_DIR = path.join(
-  os.homedir(),
-  'Library',
-  'Application Support',
-  'AddressBook'
-);
+const ADDRESS_BOOK_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'AddressBook');
 
 export interface ContactsDatabaseStats {
   path: string;
@@ -148,7 +143,7 @@ export function getContactsDatabaseStats(): ContactsDatabaseStats | null {
   return {
     path: dbPath,
     sizeInBytes: stats.size,
-    modifiedAt: stats.mtime
+    modifiedAt: stats.mtime,
   };
 }
 
@@ -203,13 +198,13 @@ export function getContactDetailsById(id: number): ContactDetails | null {
       country: row.countryName,
       countryCode: row.countryCode,
       subLocality: row.subLocality,
-      isPrimary: Boolean(row.isPrimary)
+      isPrimary: Boolean(row.isPrimary),
     }));
   });
 
   return {
     ...match,
-    addresses
+    addresses,
   };
 }
 
@@ -237,7 +232,7 @@ function runContactQuery(options: ContactQueryOptions): ContactSummary[] {
 
   const filters: string[] = [
     'r.Z_ENT = 17',
-    "(COALESCE(r.ZFIRSTNAME, '') <> '' OR COALESCE(r.ZLASTNAME, '') <> '' OR COALESCE(r.ZORGANIZATION, '') <> '' OR COALESCE(r.ZNAME, '') <> '' OR COALESCE(r.ZNAME1, '') <> '')"
+    "(COALESCE(r.ZFIRSTNAME, '') <> '' OR COALESCE(r.ZLASTNAME, '') <> '' OR COALESCE(r.ZORGANIZATION, '') <> '' OR COALESCE(r.ZNAME, '') <> '' OR COALESCE(r.ZNAME1, '') <> '')",
   ];
 
   const params: any[] = [];
@@ -346,17 +341,21 @@ function withDatabase<T>(callback: (db: Database.Database) => T): T {
 }
 
 function mapSummaryRowToContact(row: ContactSummaryRow): ContactSummary {
-  const phones = parseContactItems(row.phonesRaw).map(item => ({
-    number: item.value,
-    label: normalizeLabel(item.label),
-    isPrimary: item.isPrimary
-  })).filter(item => item.number.length > 0);
+  const phones = parseContactItems(row.phonesRaw)
+    .map(item => ({
+      number: item.value,
+      label: normalizeLabel(item.label),
+      isPrimary: item.isPrimary,
+    }))
+    .filter(item => item.number.length > 0);
 
-  const emails = parseContactItems(row.emailsRaw).map(item => ({
-    address: item.value,
-    label: normalizeLabel(item.label),
-    isPrimary: item.isPrimary
-  })).filter(item => item.address.length > 0);
+  const emails = parseContactItems(row.emailsRaw)
+    .map(item => ({
+      address: item.value,
+      label: normalizeLabel(item.label),
+      isPrimary: item.isPrimary,
+    }))
+    .filter(item => item.address.length > 0);
 
   const primaryPhone = phones.find(phone => phone.isPrimary) ?? phones[0] ?? null;
   const primaryEmail = emails.find(email => email.isPrimary) ?? emails[0] ?? null;
@@ -375,7 +374,7 @@ function mapSummaryRowToContact(row: ContactSummaryRow): ContactSummary {
     primaryEmail,
     phones,
     emails,
-    note: row.noteText ?? null
+    note: row.noteText ?? null,
   };
 }
 
@@ -413,7 +412,7 @@ function parseContactItems(raw: string | null): ParsedItem[] {
     items.push({
       value: normalizedValue,
       label: normalizedLabel,
-      isPrimary
+      isPrimary,
     });
   }
 
@@ -433,7 +432,7 @@ function buildDisplayName(row: ContactSummaryRow): string {
     row.displayNameFallback1,
     row.displayNameFallback2,
     row.nickname,
-    row.organization
+    row.organization,
   ];
 
   for (const candidate of fallbacks) {

@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { AgentConfig, Provider, REMOTE_ACCESS_ROUTES, SessionConversation } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
@@ -53,7 +53,9 @@ const normalizeSnapshotCollection = (
   }
   // Filter to valid LiveStreamEvents with required fields
   const isValidSnapshot = (snapshot: unknown): snapshot is PersistedStreamSnapshot =>
-    Boolean(snapshot && typeof snapshot === 'object' && 'appId' in snapshot && 'appName' in snapshot);
+    Boolean(
+      snapshot && typeof snapshot === 'object' && 'appId' in snapshot && 'appName' in snapshot
+    );
 
   if (Array.isArray(collection)) {
     return collection.filter(isValidSnapshot);
@@ -120,7 +122,8 @@ const snapshotToLiveStreamEntry = (
     media = {
       kind: 'text',
       text: rawMedia.text ?? '',
-      format: rawMedia.format === 'ansi' || rawMedia.format === 'markdown' ? rawMedia.format : 'plain',
+      format:
+        rawMedia.format === 'ansi' || rawMedia.format === 'markdown' ? rawMedia.format : 'plain',
       metadata: rawMedia.metadata ?? null,
     };
   } else if (rawMedia.kind === 'image' || rawMedia.kind === 'video') {
@@ -865,9 +868,7 @@ export function RemoteChatPage() {
     if (!persistedSnapshotConfig) {
       return;
     }
-    const hydrateCategory = (
-      mapping: Record<string, PersistedSnapshotCollection> | undefined
-    ) => {
+    const hydrateCategory = (mapping: Record<string, PersistedSnapshotCollection> | undefined) => {
       if (!mapping) {
         return;
       }

@@ -18,13 +18,11 @@
     "rootDir": "./",
     "baseUrl": "./",
     "paths": {
-      "@aglit-ai/types": ["../types/dist/index", "../types/src/index"],
-      "@aglit-ai/types/*": ["../types/dist/*", "../types/src/*"],
-      "@aglit-ai/crypto": ["../crypto/dist/index", "../crypto/src/index"],
-      "@aglit-ai/crypto/*": ["../crypto/dist/*", "../crypto/src/*"],
-      "@/*": ["src/*"],
-      "electron/*": ["electron/*"],
-      "tests/*": ["tests/*"]
+      "@aglit-ai/types": ["../types/src/index"],
+      "@aglit-ai/types/*": ["../types/src/*"],
+      "@aglit-ai/crypto": ["../crypto/src/index"],
+      "@aglit-ai/crypto/*": ["../crypto/src/*"],
+      "@/*": ["src/*"]
     }
   },
   "include": ["electron/**/*", "tests/**/*", "src/**/*"],

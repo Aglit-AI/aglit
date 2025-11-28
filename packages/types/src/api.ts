@@ -1,10 +1,10 @@
 // Shared API types between frontend and backend
-import {
-  ContactSearchResult,
-  GoogleCalendarEvent,
-  GoogleDriveFile,
-  GoogleGmailMessage,
-} from './tool-types';
+// import {
+//   ContactSearchResult,
+//   GoogleCalendarEvent,
+//   GoogleDriveFile,
+//   GoogleGmailMessage,
+// } from './tool-types';
 
 // Re-export MCP types from the official SDK first
 export type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -48,7 +48,7 @@ export interface AudienceTextContent extends MCPTextContent {
 }
 
 // Custom content type for opening URLs (e.g., OAuth flows)
-interface OpenUrlContent {
+export interface OpenUrlContent {
   type: 'open_url';
   url: string;
   title?: string;

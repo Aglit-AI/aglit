@@ -2,7 +2,7 @@ import type {
   BoundingBoxCorner,
   StreamAnnotationBoundingBox,
   StreamAnnotationLabel,
-} from '@aglit-ai/types/dist/live-stream-types';
+} from '@aglit-ai/types';
 
 /**
  * Computed bounding box with min/max coordinates for rendering

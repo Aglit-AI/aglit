@@ -6,7 +6,7 @@
 export * from './provider-types';
 
 // API types (core only, avoiding conflicts)
-export {
+export type {
   CallToolResult,
   CallToolResultChunk,
   ApiResponse,
@@ -47,16 +47,17 @@ export * from './message-types';
 // Network types removed – prefer local definitions in consumers
 
 // Tool execution types from tool-types.ts
-export {
+export type {
   ToolCall,
   BackgroundToolExecution,
   BackgroundToolOutput,
   ToolExecutionOptions,
   SystemTool,
-  SYSTEM_TOOLS,
   GoogleContact,
   ContactSearchResult,
 } from './tool-types';
+
+export { SYSTEM_TOOLS } from './tool-types';
 
 // Tool-specific types
 export * from './tools/auth';
@@ -97,7 +98,7 @@ export * from './root-agent-contexts';
 export * from './example-phrase-filterer';
 
 // Worker-safe exports (no Node.js dependencies)
-export {
+export type {
   User,
   CreateUserRequest,
   UpdateUserRequest,

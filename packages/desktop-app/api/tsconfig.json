@@ -17,7 +17,13 @@
     "resolveJsonModule": true,
     "moduleResolution": "node",
     "types": ["node"],
-    "incremental": true
+    "incremental": true,
+    "paths": {
+      "@aglit-ai/types": ["../../../packages/types/dist/index"],
+      "@aglit-ai/types/*": ["../../../packages/types/dist/*"],
+      "@aglit-ai/crypto": ["../../../packages/crypto/dist/index"],
+      "@aglit-ai/crypto/*": ["../../../packages/crypto/dist/*"]
+    }
   },
   "include": ["src"],
   "exclude": [

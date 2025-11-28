@@ -221,7 +221,7 @@ export class InstallAppTool extends BaseDesktopTool {
       }
 
       // Copy app to /Applications
-      await this.executeCommand(`cp -R "${appToInstall}" /Applications/`);
+      await this.executeCommand(`cp -RX "${appToInstall}" /Applications/`);
 
       console.log(`✅ [InstallApp] Successfully installed ${appName}`);
 

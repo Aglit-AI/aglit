@@ -3,12 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type {
-  LiveStreamEvent,
-  LiveStreamMedia,
-  StreamMetadata,
-} from '@aglit-ai/types/dist/live-stream-types';
-import { getStreamTypeFromAppId } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent, LiveStreamMedia, StreamMetadata } from '@aglit-ai/types';
+import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import type { LiveStreamType } from '@aglit-ai/types';
 import { inferVideoMimeTypeFromPath } from '../../streams/replay-snapshot';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';

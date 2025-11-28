@@ -1,4 +1,4 @@
-import type { StreamInteractionDefinition } from '@aglit-ai/types/dist/stream-interaction-types';
+import type { StreamInteractionDefinition } from '@aglit-ai/types';
 import type { LiveStreamType } from '@aglit-ai/types';
 
 /**

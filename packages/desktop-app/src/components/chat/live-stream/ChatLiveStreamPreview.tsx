@@ -11,10 +11,7 @@ import {
   useState,
 } from 'react';
 
-import type {
-  StreamAnnotationBoundingBox,
-  StreamAnnotationLabel,
-} from '@aglit-ai/types/dist/live-stream-types';
+import type { StreamAnnotationBoundingBox, StreamAnnotationLabel } from '@aglit-ai/types';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
@@ -765,8 +762,8 @@ export function ChatLiveStreamPreview({
         source.windowBounds ??
         source.bounds ??
         (source.pageOverview &&
-          source.pageOverview.page &&
-          typeof source.pageOverview.page.viewport === 'object'
+        source.pageOverview.page &&
+        typeof source.pageOverview.page.viewport === 'object'
           ? source.pageOverview.page.viewport
           : null);
       if (

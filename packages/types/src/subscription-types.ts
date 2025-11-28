@@ -5,7 +5,7 @@
  * including plans, checkout, customer information, and payment processing.
  */
 
-import { User, UpdateUserResponse, Plan } from './user-types';
+import { UpdateUserResponse, Plan } from './user-types';
 
 /**
  * Checkout error codes for subscription creation
