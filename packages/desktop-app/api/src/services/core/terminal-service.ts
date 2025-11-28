@@ -2163,24 +2163,33 @@ This README is generated once per session and provides guidance for analyzing te
       // Persist final stream snapshot with terminated message
       const streamContext = this.getTerminalStreamContext(session);
       if (streamContext) {
+        const now = Date.now();
+        const windowName = session.workingDirectory || session.shell || `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+        const snapshot: LiveStreamEvent = {
+          streamId: streamContext.streamId,
+          appId: 'terminal',
+          appName: 'Terminal',
+          windowId: session.terminalId,
+          windowName,
+          timestamp: now,
+          updatedAt: now,
+          status: 'ended',
+          media: {
+            kind: 'text',
+            text: session.ptyBacklog || '',
+            format: 'ansi',
+            metadata: {
+              statusMessage: 'Terminal terminated',
+              ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
+            },
+          },
+        };
         await this.liveStreamControllerService.persistStreamSnapshot({
           agentId: streamContext.agentId,
           sessionId: streamContext.sessionId,
           streamId: streamContext.streamId,
           streamType: 'terminal',
-        snapshot: {
-            status: 'ended',
-            updatedAt: Date.now(),
-            media: {
-              kind: 'text',
-              text: session.ptyBacklog || '',
-              format: 'ansi',
-              metadata: {
-                statusMessage: 'Terminal terminated',
-                ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
-              },
-            },
-          },
+          snapshot,
         });
       }
 
@@ -3405,7 +3414,7 @@ This README is generated once per session and provides guidance for analyzing te
 
   private async publishTerminalEvent(
     session: TerminalSession,
-    event: Pick<LiveStreamEvent, 'type' | 'frame' | 'timestamp' | 'metadata'>
+    event: Pick<LiveStreamEvent, 'frame' | 'timestamp' | 'metadata'>
   ): Promise<void> {
     const context = this.getTerminalStreamContext(session);
     if (!context) {
@@ -3438,7 +3447,6 @@ This README is generated once per session and provides guidance for analyzing te
       frame: event.frame,
       timestamp: event.timestamp ?? Date.now(),
       metadata,
-      type: event.type, // deprecated
     };
 
     await this.liveStreamControllerService.publishEvent(
@@ -3474,27 +3482,35 @@ This README is generated once per session and provides guidance for analyzing te
       this.activeTerminalStreams.add(context.streamId);
 
       // Persist terminal stream to state.json so it survives app restarts
-      // Title is derived by frontend based on ordinal
       if (context.agentId && context.sessionId) {
+        const now = Date.now();
+        const windowName = session.workingDirectory || session.shell || `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+        const snapshot: LiveStreamEvent = {
+          streamId: context.streamId,
+          appId: 'terminal',
+          appName: 'Terminal',
+          windowId: session.terminalId,
+          windowName,
+          timestamp: now,
+          updatedAt: now,
+          status: 'running',
+          metadata: {
+            isTerminalStream: true,
+            streamSubtype: 'terminal_log',
+            ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
+          },
+          media: {
+            kind: 'text',
+            text: chunk,
+            format: 'ansi',
+          },
+        };
         await this.liveStreamControllerService.persistStreamSnapshot({
           agentId: context.agentId,
           sessionId: context.sessionId,
           streamId: context.streamId,
           streamType: 'terminal',
-            snapshot: {
-              status: 'running',
-              updatedAt: Date.now(),
-              metadata: {
-                isTerminalStream: true,
-                streamSubtype: 'terminal_log',
-                ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
-              },
-              media: {
-                kind: 'text',
-                text: chunk,
-                format: 'ansi',
-              },
-            },
+          snapshot,
         });
       }
     }
@@ -3540,7 +3556,6 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Publish batched chunk
     await this.publishTerminalEvent(session, {
-      type: 'terminal',
       frame: bufferedChunk,
       timestamp: Date.now(),
       metadata:
@@ -3584,7 +3599,6 @@ This README is generated once per session and provides guidance for analyzing te
     if (bufferedChunk && bufferedChunk.length > 0) {
       const rawBuffer = this.rawStreamBuffers.get(terminalId) || '';
       await this.publishTerminalEvent(session, {
-        type: 'terminal',
         frame: bufferedChunk,
         timestamp: Date.now(),
         metadata:
@@ -3604,20 +3618,28 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Persist the final state as "ended"
     if (context.agentId && context.sessionId) {
+      const now = Date.now();
+      const windowName = session.workingDirectory || session.shell || `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+      const snapshot: LiveStreamEvent = {
+        streamId: context.streamId,
+        appId: 'terminal',
+        appName: 'Terminal',
+        windowId: session.terminalId,
+        windowName,
+        timestamp: now,
+        updatedAt: now,
+        status: 'ended',
+      };
       void this.liveStreamControllerService.persistStreamSnapshot({
         agentId: context.agentId,
         sessionId: context.sessionId,
         streamId: context.streamId,
         streamType: 'terminal',
-        snapshot: {
-          status: 'ended',
-          updatedAt: Date.now(),
-        },
+        snapshot,
       });
     }
 
     await this.publishTerminalEvent(session, {
-      type: 'terminal',
       frame,
       timestamp: Date.now(),
     });

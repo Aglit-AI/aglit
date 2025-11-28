@@ -1,4 +1,5 @@
-import { Route, BrowserRouter as Router, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
 import { HomePage } from './pages/HomePage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
@@ -6,6 +7,20 @@ import RemoteChatPage from './pages/RemoteChatPage';
 import SubscriptionCancelledPage from './pages/SubscriptionCancelledPage';
 import SubscriptionSuccessPage from './pages/SubscriptionSuccessPage';
 import { TermsOfServicePage } from './pages/TermsOfServicePage';
+import { initAnalytics, trackPageView } from './utils/analytics';
+
+function AnalyticsListener() {
+  const location = useLocation();
+
+  useEffect(() => {
+    if (!initAnalytics()) {
+      return;
+    }
+    trackPageView(`${location.pathname}${location.search}`);
+  }, [location]);
+
+  return null;
+}
 
 // Main application component
 // Serves both aglit.ai (landing) and app.aglit.ai (authenticated app)
@@ -13,6 +28,7 @@ import { TermsOfServicePage } from './pages/TermsOfServicePage';
 function App() {
   return (
     <Router>
+      <AnalyticsListener />
       <div className="min-h-screen app-background">
         <Routes>
           {/* Landing page routes (aglit.ai) */}

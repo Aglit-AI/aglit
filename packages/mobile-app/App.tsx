@@ -980,6 +980,25 @@ export default function App(): JSX.Element {
     } catch (error) {
       console.warn('aglit-mobile-bridge-overscroll-error', error);
     }
+
+    try {
+      var existingGa = document.querySelector('script[src*="googletagmanager.com/gtag/js?id=G-9BD7CF7579"]') || document.getElementById('aglit-ga-script');
+      if (!existingGa) {
+        var gaScript = document.createElement('script');
+        gaScript.id = 'aglit-ga-script';
+        gaScript.async = true;
+        gaScript.src = 'https://www.googletagmanager.com/gtag/js?id=G-9BD7CF7579';
+        gaScript.dataset.aglitGa = '1';
+        (document.head || document.documentElement)?.appendChild(gaScript);
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){window.dataLayer.push(arguments);}
+        window.gtag = window.gtag || gtag;
+        window.gtag('js', new Date());
+        window.gtag('config', 'G-9BD7CF7579');
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-ga-error', error);
+    }
   };
 
   if (window.__aglitMobileBridgeInitialized) {

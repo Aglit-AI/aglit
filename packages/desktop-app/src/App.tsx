@@ -4,6 +4,7 @@ import { RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types'
 import { AlertTriangle, Copy } from 'lucide-react';
 
 // Load debug tools
+import analyticsService from './analytics';
 import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
@@ -95,6 +96,42 @@ export default function App() {
   const hasUnsavedChanges = useUnsavedChangesStore(state => state.hasUnsavedChanges());
   const unsavedChangesMessage = useUnsavedChangesStore(state => state.getWarningMessage());
   const [pendingNavigationView, setPendingNavigationView] = useState<View | null>(null);
+
+  const resolveViewPath = useCallback((view: View) => {
+    switch (view) {
+      case 'agents':
+        return '/agents';
+      case 'tasks':
+        return '/tasks';
+      case 'tools-browser':
+        return '/tools/browser';
+      case 'tools-shell':
+        return '/tools/shell';
+      case 'tools-app':
+        return '/tools/app';
+      case 'tools-mcps':
+        return '/tools/mcps';
+      case 'security-sessions':
+        return '/security/sessions';
+      case 'browser':
+        return '/browser';
+      case 'container':
+        return '/containers';
+      case 'virtual-machine':
+        return '/virtual-machine';
+      case 'chat':
+        return '/chat';
+      case 'settings':
+        return '/settings';
+      default:
+        return '/home';
+    }
+  }, []);
+
+  useEffect(() => {
+    const path = resolveViewPath(currentView);
+    analyticsService.trackPageView(path);
+  }, [currentView, resolveViewPath]);
 
   // Guided setup stepper
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);

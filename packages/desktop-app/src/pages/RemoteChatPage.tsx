@@ -4,6 +4,7 @@ import { AgentConfig, Provider, REMOTE_ACCESS_ROUTES, SessionConversation } from
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
+import analyticsService from '../analytics';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import {
@@ -314,6 +315,14 @@ export function RemoteChatPage() {
     () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
     []
   );
+
+  useEffect(() => {
+    const path =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`
+        : '/remote-chat';
+    analyticsService.trackPageView(path);
+  }, [agentId, sessionIdParam]);
 
   useEffect(() => {
     // Determine if we have content ready to show the user:

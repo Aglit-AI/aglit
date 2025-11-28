@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { inject, singleton } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -257,7 +258,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     };
 
     // Publish file stream event so UI shows the download (image previews included)
-    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
+    const snapshot: LiveStreamEvent = {
       streamId,
       appId: 'file',
       appName: 'File',
@@ -275,20 +276,16 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         fileSize: stats.size,
         reason: downloadReason,
       },
-      type: 'file', // deprecated
-    });
+    };
+
+    await this.liveStreamControllerService.publishEvent(agentId, sessionId, snapshot);
 
     await this.liveStreamControllerService.persistStreamSnapshot({
       agentId,
       sessionId,
       streamId,
       streamType: 'file',
-      snapshot: {
-        title: target.fileName,
-        status: 'ended',
-        updatedAt: streamTimestamp,
-        media: assetEvent.media,
-      },
+      snapshot,
     });
 
     return { result, sessionId, skipAutomaticCapture: true };

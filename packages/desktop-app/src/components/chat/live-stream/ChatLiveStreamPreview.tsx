@@ -761,7 +761,14 @@ export function ChatLiveStreamPreview({
     for (const source of sources) {
       if (!source || typeof source !== 'object') continue;
       const coords = source.coordinates;
-      const bounds = source.windowBounds ?? source.bounds;
+      const bounds =
+        source.windowBounds ??
+        source.bounds ??
+        (source.pageOverview &&
+          source.pageOverview.page &&
+          typeof source.pageOverview.page.viewport === 'object'
+          ? source.pageOverview.page.viewport
+          : null);
       if (
         coords &&
         typeof coords.x === 'number' &&
@@ -1257,13 +1264,7 @@ export function ChatLiveStreamPreview({
         'aria-label': 'Expand stream preview',
       }
     : undefined;
-  const expandOverlay = canOpenStream ? (
-    <div className="pointer-events-none absolute inset-0 flex items-end justify-end bg-gradient-to-t from-slate-950/60 via-slate-950/0 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
-      <div className="m-2 inline-flex items-center gap-2 rounded-full border border-slate-600/70 bg-slate-900/80 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-200">
-        <span>Click to expand</span>
-      </div>
-    </div>
-  ) : null;
+  const expandOverlay = null;
 
   const renderWindowControlButtons = () => (
     <>
@@ -1443,10 +1444,10 @@ export function ChatLiveStreamPreview({
                       ref={annotationImageRef}
                     />
                     {renderClickMarker()}
+                    {renderAnnotationButton()}
                   </div>
                 );
               })()}
-              {renderAnnotationButton()}
               {expandOverlay}
             </div>
             {renderFooter(annotationText ?? previewDescription)}

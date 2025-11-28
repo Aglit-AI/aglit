@@ -109,6 +109,54 @@ export const deriveDesktopStreamId = (
                 ? payload.screenId
                 : undefined;
 
+  const rawBundleId =
+    (metadata && typeof metadata.desktopAppleBundleId === 'string'
+      ? (metadata.desktopAppleBundleId as string)
+      : undefined) ||
+    (typeof payload?.appBundleId === 'string' ? (payload.appBundleId as string) : undefined) ||
+    (typeof payload?.bundleId === 'string' ? (payload.bundleId as string) : undefined) ||
+    null;
+  const streamMode =
+    typeof metadata?.desktopStreamMode === 'string'
+      ? (metadata.desktopStreamMode as string)
+      : undefined;
+  const hasBundleId = typeof rawBundleId === 'string' && rawBundleId.trim().length > 0;
+
+  // Prefer app streams when bundle information is present or mode is explicitly app
+  if (streamMode === 'app' || hasBundleId) {
+    const windowTitleRaw =
+      (metadata && typeof metadata.windowTitle === 'string'
+        ? (metadata.windowTitle as string)
+        : undefined) ||
+      (typeof payload?.windowTitle === 'string' ? (payload.windowTitle as string) : undefined) ||
+      null;
+    const windowIdValue =
+      metadata && typeof metadata.windowId !== 'undefined'
+        ? metadata.windowId
+        : typeof payload?.windowId !== 'undefined'
+          ? payload.windowId
+          : undefined;
+
+    const normalizedWindowId =
+      windowIdValue !== undefined && windowIdValue !== null
+        ? typeof windowIdValue === 'string'
+          ? windowIdValue
+          : `window:${windowIdValue}:0`
+        : undefined;
+
+    const windowSuffix =
+      normalizedWindowId !== undefined
+        ? `_window_${StreamSnapshotService.sanitizeStreamId(normalizedWindowId)}`
+        : windowTitleRaw
+          ? `_window_${StreamSnapshotService.sanitizeStreamId(windowTitleRaw)}`
+          : '';
+
+    const suffix = rawBundleId
+      ? `app_${StreamSnapshotService.sanitizeStreamId(rawBundleId)}${windowSuffix}`
+      : `app${windowSuffix}`;
+    return `${sessionId}:${suffix}`;
+  }
+
   if (
     displayCandidate !== undefined &&
     displayCandidate !== null &&
@@ -118,13 +166,7 @@ export const deriveDesktopStreamId = (
     return `${sessionId}:desktop:display${sanitizedDisplay}`;
   }
 
-  const rawBundleId =
-    (metadata && typeof metadata.desktopAppleBundleId === 'string'
-      ? (metadata.desktopAppleBundleId as string)
-      : undefined) ||
-    (typeof payload?.appBundleId === 'string' ? (payload.appBundleId as string) : undefined) ||
-    (typeof payload?.bundleId === 'string' ? (payload.bundleId as string) : undefined) ||
-    null;
+  // Fallback to generic app stream identifier when no display/bundle data is present
   const windowTitleRaw =
     (metadata && typeof metadata.windowTitle === 'string'
       ? (metadata.windowTitle as string)
@@ -138,7 +180,6 @@ export const deriveDesktopStreamId = (
         ? payload.windowId
         : undefined;
 
-  // Normalize windowId: if it's a number, convert to proper window identifier format
   const normalizedWindowId =
     windowIdValue !== undefined && windowIdValue !== null
       ? typeof windowIdValue === 'string'
@@ -153,7 +194,6 @@ export const deriveDesktopStreamId = (
         ? `_window_${StreamSnapshotService.sanitizeStreamId(windowTitleRaw)}`
         : '';
 
-  // If no bundle ID, use simple 'app' suffix; otherwise 'app_{bundleId}'
   const suffix = rawBundleId
     ? `app_${StreamSnapshotService.sanitizeStreamId(rawBundleId)}${windowSuffix}`
     : `app${windowSuffix}`;

@@ -443,14 +443,20 @@ export class AppViewTool extends BaseDesktopTool {
                 metadata: { ...metadataBase, statusMessage: message },
               };
 
+        const now = Date.now();
         liveStreamStateService.persistLiveStreamSnapshot(
           context.agentId,
           context.sessionId,
           streamId,
           {
-            streamType: 'app',
+            streamId,
+            appId: bundleId,
+            appName: appName || 'App',
+            windowId: windowId,
+            windowName: window.title || appName || 'Window',
+            timestamp: now,
             status: 'error',
-            updatedAt: Date.now(),
+            updatedAt: now,
             media: mediaPayload,
           }
         );

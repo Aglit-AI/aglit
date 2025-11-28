@@ -10,6 +10,8 @@ import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remot
 import { startRemoteChatServer } from '../../remote-chat-server';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import { getStreamTypeFromAppId } from '@aglit-ai/types/dist/live-stream-types';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
@@ -65,35 +67,7 @@ export interface ChatStreamPreferences {
   hideToolUse: boolean;
 }
 
-export interface PersistedStreamSnapshot {
-  kind: 'image' | 'video' | 'text';
-  path?: string | null;
-  mimeType?: string | null;
-  text?: string | null;
-  format?: 'plain' | 'ansi' | 'markdown';
-  label?: string | null;
-  updatedAt?: number | null;
-  streamId?: string | null;
-  sessionId?: string | null;
-  metadata?: Record<string, any> | null;
-  interaction?: StreamInteractionDefinition | null;
-  recording?: {
-    current?: {
-      src: string;
-      thumbnail?: string | null;
-      updatedAt?: number;
-      durationMs?: number;
-    } | null;
-    history?: Array<{
-      src: string;
-      thumbnail?: string | null;
-      updatedAt?: number;
-      durationMs?: number;
-    }>;
-    pending?: boolean;
-  } | null;
-  fileHistory?: FileStreamHistoryEntry[];
-}
+export type PersistedStreamSnapshot = LiveStreamEvent;
 
 export interface FileStreamHistoryEntry {
   id: string;
@@ -1242,72 +1216,51 @@ export class RemoteAccessService extends EventEmitter {
       return null;
     }
 
-    if (!snapshot.kind || !['image', 'video', 'text'].includes(snapshot.kind)) {
+    // Require identity fields and a stream type (can be derived from appId)
+    if (
+      typeof snapshot.appId !== 'string' ||
+      typeof snapshot.appName !== 'string' ||
+      typeof snapshot.windowId !== 'string' ||
+      typeof snapshot.windowName !== 'string'
+    ) {
+      return null;
+    }
+    if (!snapshot.streamId || typeof snapshot.streamId !== 'string') {
+      return null;
+    }
+    if (!snapshot.sessionId || typeof snapshot.sessionId !== 'string') {
       return null;
     }
 
-    const normalizedMetadata =
-      snapshot.metadata && typeof snapshot.metadata === 'object' ? { ...snapshot.metadata } : null;
+    // Basic shape validation for media
+    if (
+      !snapshot.media ||
+      !('kind' in snapshot.media) ||
+      !['image', 'video', 'text'].includes(snapshot.media.kind)
+    ) {
+      return null;
+    }
 
-    const normalizedInteraction: StreamInteractionDefinition | null = (() => {
-      const source = snapshot.interaction;
-      if (!source || typeof source !== 'object') {
-        return null;
-      }
-      const actions = Array.isArray((source as StreamInteractionDefinition).actions)
-        ? (source as StreamInteractionDefinition).actions.filter(
-            (action: StreamInteractionDefinition['actions'][number]) => typeof action === 'string'
-          )
-        : [];
-      if (actions.length === 0) {
-        return null;
-      }
-      const result: StreamInteractionDefinition = {
-        actions: actions as StreamInteractionDefinition['actions'],
-      };
-      if (typeof source.target === 'string') {
-        result.target = source.target as StreamInteractionDefinition['target'];
-      }
-      if (typeof source.requiresFocus === 'boolean') {
-        result.requiresFocus = source.requiresFocus;
-      }
-      if (typeof source.helpText === 'string') {
-        result.helpText = source.helpText;
-      }
-      if (source.metadata && typeof source.metadata === 'object') {
-        result.metadata = { ...(source.metadata as Record<string, unknown>) };
-      }
-      return result;
-    })();
+    const normalizedType =
+      snapshot.type && typeof snapshot.type === 'string'
+        ? snapshot.type
+        : getStreamTypeFromAppId(snapshot.appId);
 
-    const metadataSessionId =
-      normalizedMetadata && typeof normalizedMetadata.sessionId === 'string'
-        ? normalizedMetadata.sessionId.trim()
-        : null;
-
-    const directSessionId =
-      typeof snapshot.sessionId === 'string' && snapshot.sessionId.trim().length > 0
-        ? snapshot.sessionId.trim()
-        : null;
+    // Ensure updatedAt/timestamp are present
+    const updatedAt =
+      typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
+        ? snapshot.updatedAt
+        : Date.now();
+    const timestamp =
+      typeof snapshot.timestamp === 'number' && Number.isFinite(snapshot.timestamp)
+        ? snapshot.timestamp
+        : updatedAt;
 
     return {
-      kind: snapshot.kind,
-      path: snapshot.path ?? null,
-      mimeType: snapshot.mimeType ?? null,
-      text: snapshot.kind === 'text' ? (snapshot.text ?? null) : null,
-      format: snapshot.kind === 'text' ? (snapshot.format ?? 'plain') : undefined,
-      label: snapshot.label ?? null,
-      updatedAt:
-        typeof snapshot.updatedAt === 'number' && Number.isFinite(snapshot.updatedAt)
-          ? snapshot.updatedAt
-          : Date.now(),
-      streamId:
-        typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
-          ? snapshot.streamId.trim()
-          : null,
-      sessionId: directSessionId ?? metadataSessionId ?? null,
-      metadata: normalizedMetadata,
-      interaction: normalizedInteraction,
+      ...snapshot,
+      type: normalizedType,
+      updatedAt,
+      timestamp,
     };
   }
 
@@ -2476,9 +2429,9 @@ export class RemoteAccessService extends EventEmitter {
         dirty = true;
         if (
           target === 'browser' &&
-          (nextSnapshot.kind === 'video' ||
-            (nextSnapshot.metadata &&
-              typeof (nextSnapshot.metadata as Record<string, unknown>).recordingPath === 'string'))
+          (nextSnapshot.media?.kind === 'video' ||
+            (nextSnapshot.media?.metadata &&
+              typeof (nextSnapshot.media.metadata as Record<string, unknown>).recordingPath === 'string'))
         ) {
           flushAfterSave = true;
         }

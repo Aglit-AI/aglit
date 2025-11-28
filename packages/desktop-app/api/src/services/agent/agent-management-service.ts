@@ -2895,19 +2895,20 @@ export class AgentManagementService {
           ? (context.metadata as Record<string, any>)
           : null;
 
+      const now = Date.now();
       const snapshot: PersistedStreamSnapshot = {
-        kind: 'text',
-        text: message,
-        format: 'plain',
-        label: context.title,
-        updatedAt: Date.now(),
         streamId: context.streamId,
-        sessionId,
-        metadata,
-        interaction: {
-          actions: ['type'],
-          target: 'terminal',
-          requiresFocus: true,
+        appId: 'terminal',
+        appName: 'Terminal',
+        windowId: context.streamId,
+        windowName: context.title ?? 'Terminal',
+        timestamp: now,
+        updatedAt: now,
+        media: {
+          kind: 'text',
+          text: message,
+          format: 'plain',
+          metadata,
         },
       };
 

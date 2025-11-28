@@ -141,7 +141,11 @@ const extractToolIdsFromContent = (content) => {
   patterns.forEach((pattern) => {
     let match;
     while ((match = pattern.exec(content)) !== null) {
-      matches.push(match[1]);
+      const id = match[1];
+      // Filter out template literals and dynamic IDs
+      if (id && !id.includes('${') && !id.includes('`')) {
+        matches.push(id);
+      }
     }
   });
 
