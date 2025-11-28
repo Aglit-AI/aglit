@@ -203,6 +203,67 @@ export class ToolApprovalService {
     }
     this.pendingApprovals.clear();
   }
+
+  /**
+   * Wait for a pending approval to be resolved (approved or rejected).
+   * Polls the approval status at the specified interval until resolved or timeout.
+   *
+   * @param toolExecutionId - The ID of the pending approval to wait for
+   * @param options - Configuration options for polling
+   * @returns The resolved approval entry, or undefined if not found or timed out
+   */
+  async waitForApprovalResolution(
+    toolExecutionId: string,
+    options: {
+      pollIntervalMs?: number;
+      timeoutMs?: number;
+      abortSignal?: AbortSignal;
+    } = {}
+  ): Promise<{ status: 'approved' | 'rejected' | 'timeout' | 'aborted'; entry?: PendingApprovalEntry }> {
+    const { pollIntervalMs = 500, timeoutMs = 300000 } = options; // Default: 500ms poll, 5min timeout
+    const startTime = Date.now();
+
+    while (true) {
+      // Check for abort signal
+      if (options.abortSignal?.aborted) {
+        return { status: 'aborted' };
+      }
+
+      // Check timeout
+      if (Date.now() - startTime > timeoutMs) {
+        return { status: 'timeout' };
+      }
+
+      const entry = this.pendingApprovals.get(toolExecutionId);
+
+      // If entry doesn't exist, it was consumed (approved/rejected)
+      if (!entry) {
+        // The entry was consumed by approve/reject handler
+        return { status: 'approved' }; // Caller should check actual result from approve handler
+      }
+
+      // Check if status changed (shouldn't happen since we consume on resolution, but handle it)
+      if (entry.status === 'approved') {
+        return { status: 'approved', entry };
+      }
+      if (entry.status === 'rejected') {
+        return { status: 'rejected', entry };
+      }
+
+      // Still pending - wait and poll again
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(resolve, pollIntervalMs);
+        if (options.abortSignal) {
+          options.abortSignal.addEventListener('abort', () => {
+            clearTimeout(timeout);
+            reject(new Error('Aborted'));
+          }, { once: true });
+        }
+      }).catch(() => {
+        // Aborted - will be handled in next iteration
+      });
+    }
+  }
 }
 
 export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPausedAction {
