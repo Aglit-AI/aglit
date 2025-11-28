@@ -11,6 +11,7 @@ import type {
 import {
   WELL_KNOWN_APP_IDS,
   getDefaultAppName,
+  getStreamTypeFromAppId,
 } from '@aglit-ai/types/dist/live-stream-types';
 
 import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
@@ -35,6 +36,7 @@ import { SnapshotRecordingInfo, StreamStateRepository } from './stream-state-rep
 type StreamStatus = 'running' | 'ended' | 'error';
 
 import type { LiveStreamType } from '@aglit-ai/types';
+import { buildDefaultToolReason } from '../tool/tool-reason';
 
 export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
 
@@ -178,18 +180,7 @@ export interface StreamControllerContext {
   streamType: ManagedStreamType;
 }
 
-export interface StreamSnapshotPayload {
-  title?: string;
-  status?: StreamStatus;
-  updatedAt?: number;
-  metadata?: StreamMetadata | null;
-  media?: LiveStreamMedia;
-  interaction?: StreamInteractionDefinition | null;
-  recording?: SnapshotRecordingInfo | null;
-  recordingPath?: string;
-  thumbnailPath?: string;
-  url?: string;
-}
+export type StreamSnapshotPayload = LiveStreamEvent;
 
 export interface StreamController {
   readonly type: ManagedStreamType;
@@ -201,24 +192,48 @@ abstract class BaseStreamController implements StreamController {
 
   constructor(protected readonly stateService: StreamStateRepository) {}
 
+  private buildEvent(
+    context: StreamControllerContext,
+    payload: StreamSnapshotPayload
+  ): StreamSnapshotPayload {
+    const timestamp =
+      typeof payload.timestamp === 'number' && Number.isFinite(payload.timestamp)
+        ? payload.timestamp
+        : typeof payload.updatedAt === 'number' && Number.isFinite(payload.updatedAt)
+          ? payload.updatedAt
+          : Date.now();
+
+    const identity = deriveStreamIdentityFromMetadata(
+      context.streamType,
+      context.streamId,
+      (payload.media?.metadata as Record<string, unknown> | null | undefined) ?? null
+    );
+
+    return {
+      ...payload,
+      streamId: context.streamId,
+      appId: payload.appId ?? identity.appId,
+      appName: payload.appName ?? identity.appName,
+      windowId: payload.windowId ?? identity.windowId,
+      windowName: payload.windowName ?? identity.windowName,
+      type: payload.type ?? context.streamType,
+      timestamp,
+      updatedAt: payload.updatedAt ?? timestamp,
+      createdAt: payload.createdAt ?? timestamp,
+    };
+  }
+
   async persistSnapshot(
     context: StreamControllerContext,
     payload: StreamSnapshotPayload
   ): Promise<void> {
-    const normalizedPayload: StreamSnapshotPayload = {
-      ...payload,
-      recordingPath: payload.recordingPath ?? undefined,
-      thumbnailPath: payload.thumbnailPath ?? undefined,
-    };
+    const normalizedPayload = this.buildEvent(context, payload);
 
     await this.stateService.persistLiveStreamSnapshot(
       context.agentId,
       context.sessionId,
       context.streamId,
-      {
-        streamType: this.type,
-        ...normalizedPayload,
-      }
+      normalizedPayload
     );
   }
 }
@@ -351,6 +366,28 @@ export class LiveStreamControllerService {
     };
     event.metadata = envelopeMetadata;
 
+    // Normalize the deprecated type field so downstream persistence can infer the stream type
+    // when callers forget to set event.type explicitly. The canonical source of truth is appId.
+    const normalizeManagedStreamType = (
+      value: LiveStreamType | string | null | undefined
+    ): ManagedStreamType | null => {
+      switch (value) {
+        case 'browser':
+        case 'desktop':
+        case 'app':
+        case 'terminal':
+        case 'file':
+          return value;
+        default:
+          return null;
+      }
+    };
+
+    const inferredTypeFromAppId = normalizeManagedStreamType(
+      event.appId ? getStreamTypeFromAppId(event.appId) : null
+    );
+    event.type = (event.type as ManagedStreamType | undefined) ?? inferredTypeFromAppId ?? undefined;
+
     // Debug logging to detect duplicate publications
     if (event.type === 'terminal') {
       const framePreview =
@@ -377,28 +414,15 @@ export class LiveStreamControllerService {
     }
 
     // Persist stream content immediately (with throttling to prevent excessive writes)
-    if (event.streamId && event.type) {
-      // Determine stream type from event type or infer from streamId
+    if (event.streamId) {
+      // Determine stream type; prefer appId (canonical), fall back to type for legacy callers
       const visualStreamTypes: ManagedStreamType[] = ['browser', 'desktop', 'app'];
-      let streamType: ManagedStreamType | null = null;
+      const streamType: ManagedStreamType | null =
+        normalizeManagedStreamType(event.appId ? getStreamTypeFromAppId(event.appId) : null) ??
+        (event.type === 'live_stream_action' ? this.inferStreamType(event.streamId) : null) ??
+        normalizeManagedStreamType(event.type as LiveStreamType | string | undefined);
 
-      if (
-        visualStreamTypes.includes(event.type as ManagedStreamType) ||
-        event.type === 'terminal' ||
-        event.type === 'file'
-      ) {
-        streamType = event.type as ManagedStreamType;
-      } else if (event.type === 'live_stream_action') {
-        // For annotation events, infer stream type from streamId
-        streamType = this.inferStreamType(event.streamId);
-      }
-
-      // Persist based on stream type
-      if (
-        streamType &&
-        visualStreamTypes.includes(streamType) &&
-        visualStreamTypes.includes(event.type as ManagedStreamType)
-      ) {
+      if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app') {
         const hasImageMedia = event.media?.kind === 'image';
         const frameLooksLikeAsset =
           typeof event.frame === 'string' &&
@@ -418,7 +442,7 @@ export class LiveStreamControllerService {
             agentId,
             sessionId,
             event.streamId,
-            streamType as 'browser' | 'desktop' | 'app'
+            streamType
           );
         }
       } else if (streamType === 'terminal') {
@@ -547,22 +571,23 @@ export class LiveStreamControllerService {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     const currentStream = state[streamId];
 
-    if (!currentStream || !currentStream.streamType) {
+    if (!currentStream || !currentStream.appId) {
       console.warn(
-        `[LiveStreamControllerService] Cannot clear annotation - stream not found or missing streamType: ${streamId}`
+        `[LiveStreamControllerService] Cannot clear annotation - stream not found or missing appId: ${streamId}`
       );
       return;
     }
 
+    const now = Date.now();
     await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-      streamType: currentStream.streamType,
+      streamId,
+      appId: currentStream.appId,
+      appName: currentStream.appName ?? 'Stream',
+      windowId: currentStream.windowId ?? streamId,
+      windowName: currentStream.windowName ?? 'Stream',
+      timestamp: now,
       status: currentStream.status,
-      updatedAt: Date.now(),
-      recordingPath: currentStream.recordingPath,
-      thumbnailPath: currentStream.thumbnailPath,
-      recording: currentStream.recording,
-      interaction: currentStream.interaction,
-      url: currentStream.url,
+      updatedAt: now,
       media: {
         ...currentStream.media,
         metadata: {
@@ -857,7 +882,6 @@ export class LiveStreamControllerService {
             frameUpdate: true,
           },
           frames: frameEntries.length > 0 ? frameEntries : undefined,
-          type: streamType, // deprecated
         };
 
         // Don't await - fire-and-forget to prevent blocking
@@ -979,9 +1003,9 @@ export class LiveStreamControllerService {
       if (streamToUpdate) {
         const backlogPathUrl = this.buildTerminalBacklogPath(agentId, sessionId, streamId);
 
-        if (!streamToUpdate.streamType) {
+        if (!streamToUpdate.appId) {
           console.warn(
-            `[LiveStreamControllerService] Cannot update terminal backlog - missing streamType: ${streamId}`
+            `[LiveStreamControllerService] Cannot update terminal backlog - missing appId: ${streamId}`
           );
           return;
         }
@@ -1004,11 +1028,6 @@ export class LiveStreamControllerService {
           mergedMetadata.terminalSessionId = rawTerminalId;
         }
 
-        const resolvedLabel =
-          (existingMedia && 'label' in existingMedia && existingMedia.label) ||
-          streamToUpdate.title ||
-          'Terminal';
-
         const mergedMedia: LiveStreamMedia =
           existingMedia && existingMedia.kind === 'text'
             ? {
@@ -1024,15 +1043,16 @@ export class LiveStreamControllerService {
                 metadata: mergedMetadata,
               };
 
+        const now = Date.now();
         await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-          streamType: streamToUpdate.streamType,
+          streamId,
+          appId: streamToUpdate.appId,
+          appName: streamToUpdate.appName ?? 'Terminal',
+          windowId: streamToUpdate.windowId ?? streamId,
+          windowName: streamToUpdate.windowName ?? 'Terminal',
+          timestamp: now,
           status: streamToUpdate.status,
-          updatedAt: Date.now(),
-          recordingPath: streamToUpdate.recordingPath,
-          thumbnailPath: streamToUpdate.thumbnailPath,
-          recording: streamToUpdate.recording,
-          interaction: streamToUpdate.interaction,
-          url: streamToUpdate.url,
+          updatedAt: now,
           media: mergedMedia,
         });
       }
@@ -1190,11 +1210,12 @@ export class LiveStreamControllerService {
         metadata: metadataUpdate,
       },
     };
-    if (!currentStream.streamType) {
-      throw new Error(
-        `[LiveStreamControllerService] Stream ${resolvedStreamId} has no streamType - streams must always have a type`
-      );
-    }
+
+    // Derive streamType from appId if not present (appId is the new canonical identifier)
+    const resolvedStreamType: ManagedStreamType =
+      currentStream.streamType ||
+      (currentStream.appId ? getStreamTypeFromAppId(currentStream.appId) : null) ||
+      fallbackStreamType;
 
     // Only update lastAction and statusMessage for non-scroll actions
     if (!isScrollAction) {
@@ -1216,16 +1237,11 @@ export class LiveStreamControllerService {
     // Only broadcast annotation event for non-scroll actions
     // Scroll actions are too noisy and hide meaningful user actions
     if (!isScrollAction) {
-      if (!currentStream.streamType) {
-        throw new Error(
-          `[LiveStreamControllerService] Cannot broadcast annotation - stream ${resolvedStreamId} has no streamType`
-        );
-      }
       await this.broadcastAnnotationEvent(
         agentId,
         sessionId,
         resolvedStreamId,
-        currentStream.streamType,
+        resolvedStreamType,
         currentStream,
         {
           statusMessage: statusLabel,
@@ -1263,7 +1279,10 @@ export class LiveStreamControllerService {
     let bestMatch: { streamId: string; score: number; updatedAt: number } | null = null;
 
     for (const [candidateId, entry] of Object.entries(state)) {
-      if (!entry || entry.streamType !== fallbackStreamType) {
+      // Derive streamType from appId if not present
+      const entryStreamType =
+        entry?.streamType || (entry?.appId ? getStreamTypeFromAppId(entry.appId) : null);
+      if (!entry || entryStreamType !== fallbackStreamType) {
         continue;
       }
 
@@ -1415,193 +1434,7 @@ export class LiveStreamControllerService {
   }
 
   private buildActionDescription(actionType: string, meta: Record<string, any>): string | null {
-    switch (actionType) {
-      case 'click': {
-        const { reason, x, y, clickType, windowCoordinates } = meta;
-        // Prefer showing reason if provided
-        if (reason && typeof reason === 'string' && reason.trim().length > 0) {
-          const clickPrefix =
-            clickType === 'double'
-              ? 'Double-click'
-              : clickType === 'right'
-                ? 'Right-click'
-                : 'Click';
-          return `${clickPrefix}: ${reason.trim()}`;
-        }
-        // Fallback to coordinates
-        const coords = windowCoordinates
-          ? `(${windowCoordinates.x}, ${windowCoordinates.y})`
-          : `(${x}, ${y})`;
-        const clickLabel =
-          clickType === 'double'
-            ? 'Double-clicked'
-            : clickType === 'right'
-              ? 'Right-clicked'
-              : 'Clicked';
-        const system = windowCoordinates ? ' (window coords)' : '';
-        return `${clickLabel} at ${coords}${system}`;
-      }
-      case 'click_drag': {
-        const { startX, startY, endX, endY, windowCoordinates } = meta;
-        if (windowCoordinates?.start && windowCoordinates?.end) {
-          const { start, end } = windowCoordinates;
-          return `Dragged from (${start.x}, ${start.y}) to (${end.x}, ${end.y}) (window coords)`;
-        }
-        return `Dragged from (${startX}, ${startY}) to (${endX}, ${endY})`;
-      }
-      case 'type': {
-        const { text } = meta;
-        if (!text || typeof text !== 'string') {
-          return 'Typed text';
-        }
-        const maxLength = 60;
-        const displayText = text.length > maxLength ? `${text.substring(0, maxLength)}...` : text;
-        const escapedText = displayText
-          .replace(/\r/g, '\\r')
-          .replace(/\n/g, '\\n')
-          .replace(/\t/g, '\\t');
-        return `Typed: "${escapedText}"`;
-      }
-      case 'keystroke': {
-        const { key, modifiers } = meta;
-        if (!key) {
-          return 'Pressed key';
-        }
-        const mods =
-          modifiers && Array.isArray(modifiers) && modifiers.length > 0
-            ? `${modifiers.join('+')}+`
-            : '';
-        return `Pressed: ${mods}${key}`;
-      }
-      case 'scroll': {
-        const { direction, clicks } = meta ?? {};
-        const deltaX = typeof meta?.deltaX === 'number' ? meta.deltaX : undefined;
-        const deltaY = typeof meta?.deltaY === 'number' ? meta.deltaY : undefined;
-
-        if (deltaX !== undefined || deltaY !== undefined) {
-          const horizontal =
-            deltaX !== undefined && deltaY !== undefined
-              ? Math.abs(deltaX) >= Math.abs(deltaY)
-              : deltaX !== undefined;
-          if (horizontal) {
-            if (!deltaX) {
-              return 'Scroll: horizontal';
-            }
-            const directionLabel = deltaX > 0 ? 'right' : 'left';
-            return `Scroll: ${directionLabel} ${Math.abs(deltaX)}px`;
-          }
-          if (deltaY === undefined || deltaY === 0) {
-            return 'Scroll: vertical';
-          }
-          const directionLabel = deltaY > 0 ? 'down' : 'up';
-          return `Scroll: ${directionLabel} ${Math.abs(deltaY)}px`;
-        }
-
-        if (typeof direction === 'string' && direction.trim().length > 0) {
-          const amount = clicks ? ` (${clicks} clicks)` : '';
-          return `Scroll: ${direction}${amount}`;
-        }
-
-        if (clicks) {
-          return `Scroll: ${clicks} clicks`;
-        }
-
-        return 'Scroll';
-      }
-      case 'execute_javascript': {
-        const { reason, script } = meta;
-        // Prefer showing the reason if provided
-        if (reason && typeof reason === 'string' && reason.trim().length > 0) {
-          return `JavaScript: ${reason.trim()}`;
-        }
-        // Fallback to showing script preview
-        if (!script || typeof script !== 'string') {
-          return 'JavaScript';
-        }
-        const firstLine = script.split('\n')[0].trim();
-        const maxLength = 50;
-        const displayScript =
-          firstLine.length > maxLength ? `${firstLine.substring(0, maxLength)}...` : firstLine;
-        return `JavaScript: ${displayScript}`;
-      }
-      case 'navigate': {
-        const { url } = meta;
-        if (!url || typeof url !== 'string') {
-          return 'Navigated to page';
-        }
-        const maxLength = 60;
-        const displayUrl = url.length > maxLength ? `${url.substring(0, maxLength)}...` : url;
-        return `Navigated to: ${displayUrl}`;
-      }
-      case 'start_recording': {
-        const label =
-          typeof meta?.desktopStreamLabel === 'string' ? meta.desktopStreamLabel : undefined;
-        if (label && label.trim().length > 0) {
-          return `Started recording (${label.trim()})`;
-        }
-        return 'Started recording';
-      }
-      case 'stop_recording': {
-        const duration =
-          typeof meta?.durationFormatted === 'string' ? meta.durationFormatted : undefined;
-        if (duration) {
-          return `Recording saved (${duration})`;
-        }
-        return 'Recording saved';
-      }
-      case 'view_app':
-      case 'view_application':
-      case 'view_desktop':
-      case 'view_screens':
-      case 'view_browser':
-      case 'visual_analysis': {
-        const visualTarget =
-          typeof meta.visualTarget === 'string' ? meta.visualTarget.toLowerCase() : null;
-        const action =
-          actionType === 'visual_analysis' ? visualTarget : actionType.replace('view_', '');
-        if (action === 'application' || action === 'app') {
-          const { appName, windowTitle } = meta;
-          if (windowTitle && typeof windowTitle === 'string') {
-            return `Visual check: ${windowTitle}`;
-          }
-          if (appName && typeof appName === 'string') {
-            return `Visual check: ${appName}`;
-          }
-          return 'Visual analysis (app)';
-        }
-        if (action === 'desktop' || action === 'screens') {
-          const { displayId, screenId } = meta;
-          if (displayId !== undefined) {
-            // Use numbered format: Desktop #1, Desktop #2, etc.
-            return `Desktop #${displayId}`;
-          }
-          if (screenId !== undefined) {
-            return `Desktop #${screenId}`;
-          }
-          return 'Desktop';
-        }
-        if (action === 'browser') {
-          const { url, title } = meta;
-          if (url && typeof url === 'string') {
-            const maxLength = 60;
-            const displayUrl = url.length > maxLength ? `${url.substring(0, maxLength)}...` : url;
-            return `Visual check: ${displayUrl}`;
-          }
-          if (title && typeof title === 'string') {
-            return `Visual check: ${title}`;
-          }
-          return 'Visual analysis (browser)';
-        }
-        return 'Visual analysis';
-      }
-      default: {
-        const normalized = actionType
-          .replace(/^p1_/, '')
-          .replace(/_/g, ' ')
-          .replace(/\b\w/g, match => match.toUpperCase());
-        return normalized || 'Action performed';
-      }
-    }
+    return buildDefaultToolReason(actionType, meta) || null;
   }
 
   private extractClickCoordinates(meta: Record<string, any>): {
@@ -1611,6 +1444,11 @@ export class LiveStreamControllerService {
     windowBounds?: { x: number; y: number; width: number; height: number };
   } | null {
     const { x, y, windowCoordinates, windowBounds } = meta;
+    const viewport = meta?.pageOverview?.page?.viewport;
+    const viewportBounds =
+      viewport && typeof viewport.width === 'number' && typeof viewport.height === 'number'
+        ? { x: 0, y: 0, width: viewport.width, height: viewport.height }
+        : null;
 
     if (typeof x !== 'number' || typeof y !== 'number') {
       return null;
@@ -1620,7 +1458,7 @@ export class LiveStreamControllerService {
       x,
       y,
       windowCoordinates,
-      windowBounds,
+      windowBounds: windowBounds ?? viewportBounds ?? undefined,
     };
   }
 
@@ -1647,7 +1485,6 @@ export class LiveStreamControllerService {
         timestamp: Date.now(),
         status: (streamSnapshot.status as 'running' | 'ended' | 'error') ?? 'running',
         metadata,
-        type: streamType, // deprecated
       };
       await this.publishEvent(agentId, sessionId, event);
     } catch (error) {
@@ -1741,22 +1578,25 @@ export class LiveStreamControllerService {
     // Merge with existing state to preserve fields not handled by buildReplaySnapshot
     const existingState = currentState?.[streamId] ?? {};
 
+    // Derive identity from existing state or stream type
+    const identity = deriveStreamIdentityFromMetadata(
+      normalizedStreamType,
+      streamId,
+      existingState.media?.metadata as Record<string, unknown> | null
+    );
+
     // Now that we flush before finalization and pass recordingInfo correctly,
-    // buildReplaySnapshot returns the authoritative state. Just preserve:
-    // - recording.history (buildReplaySnapshot doesn't manage history)
-    // - interaction, url (buildReplaySnapshot doesn't touch these)
+    // buildReplaySnapshot returns the authoritative state.
     this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-      ...snapshotResult.update,
-      // Preserve recording history if it exists
-      recording: snapshotResult.update.recording
-        ? {
-            ...snapshotResult.update.recording,
-            history: existingState.recording?.history ?? snapshotResult.update.recording.history,
-          }
-        : existingState.recording,
-      // Preserve fields buildReplaySnapshot doesn't manage
-      interaction: existingState.interaction ?? null,
-      url: existingState.url,
+      streamId,
+      appId: existingState.appId ?? identity.appId,
+      appName: existingState.appName ?? identity.appName,
+      windowId: existingState.windowId ?? identity.windowId,
+      windowName: existingState.windowName ?? identity.windowName,
+      timestamp: snapshotResult.update.updatedAt,
+      status: snapshotResult.update.status,
+      updatedAt: snapshotResult.update.updatedAt,
+      media: snapshotResult.update.media,
     });
 
     void this.broadcastSnapshotEvent(
@@ -2017,7 +1857,11 @@ export class LiveStreamControllerService {
 
   private async promoteBrowserStreamsToReplay(agentId: string, sessionId: string): Promise<void> {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
-    const entries = Object.entries(state).filter(([, entry]) => entry.streamType === 'browser');
+    // Derive streamType from appId if not present
+    const entries = Object.entries(state).filter(([, entry]) => {
+      const streamType = entry?.streamType || (entry?.appId ? getStreamTypeFromAppId(entry.appId) : null);
+      return streamType === 'browser';
+    });
     if (entries.length === 0) {
       return;
     }
@@ -2148,8 +1992,10 @@ export class LiveStreamControllerService {
         continue;
       }
 
-      // streamType is now always valid - no need for fallback
-      const streamType: ReplayStreamType = entry.streamType as ReplayStreamType;
+      // Derive streamType from appId if not present (appId is the new canonical identifier)
+      const streamType: ReplayStreamType =
+        (entry.streamType as ReplayStreamType) ||
+        (entry.appId ? (getStreamTypeFromAppId(entry.appId) as ReplayStreamType) : 'app');
 
       const title =
         typeof entry.title === 'string' && entry.title.trim().length > 0

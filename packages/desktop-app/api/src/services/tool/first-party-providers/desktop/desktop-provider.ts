@@ -10,6 +10,7 @@ import { DesktopService } from '../../../core/desktop-service';
 import { DesktopTool } from './types';
 import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import { buildDefaultToolReason } from '../../tool-reason';
 
 // Import desktop-level tools (not app-specific)
 import { DesktopClickTool } from './tools/desktop-click';
@@ -380,6 +381,7 @@ export class DesktopProvider {
         args?.screenId
       );
 
+      // Default to primary display (or 1) so desktop streams always have a capture target
       const displayCandidate =
         metadata.display ??
         metadata.displayId ??
@@ -387,7 +389,9 @@ export class DesktopProvider {
         (combinedDisplayIds && combinedDisplayIds.length > 0 ? combinedDisplayIds[0] : undefined) ??
         args?.display ??
         args?.displayId ??
-        args?.screenId;
+        args?.screenId ??
+        primaryDisplayOrdinal ??
+        1;
 
       let desktopLabel: string | undefined;
       if (typeof metadata.desktopStreamLabel === 'string') {
@@ -422,6 +426,8 @@ export class DesktopProvider {
       }
       if (primaryDisplayOrdinal !== null && metadata.displayId === undefined) {
         metadata.displayId = primaryDisplayOrdinal;
+      } else if (metadata.displayId === undefined) {
+        metadata.displayId = displayCandidate ?? 1;
       }
 
       if (agentId && sessionId) {
@@ -431,18 +437,24 @@ export class DesktopProvider {
           streamId,
           label: desktopLabel,
           streamType: 'desktop',
-          captureTarget:
-            displayCandidate !== undefined
-              ? {
-                  type: 'display',
-                  displayId: displayCandidate,
-                }
-              : undefined,
+          captureTarget: {
+            type: 'display',
+            displayId: displayCandidate ?? 1,
+          },
         });
       }
 
+      const actionType =
+        typeof metadata.action === 'string' && metadata.action.trim().length > 0
+          ? metadata.action
+          : toolId;
+      const reasonContext: Record<string, unknown> = { ...args, ...metadata };
+      const toolReason = this.resolveToolReason(actionType, reasonContext);
+      metadata.toolReason = toolReason;
+
       const annotatedResult: CallToolResult = {
         ...result,
+        metadata: this.attachToolReasonToMetadata(result.metadata, toolReason),
         _meta: metadata,
       };
 
@@ -457,5 +469,42 @@ export class DesktopProvider {
     } catch (error) {
       logger.warn('⚠️ [DesktopProvider] Failed to annotate live stream action:', error);
     }
+  }
+
+  private normalizeToolReason(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private resolveToolReason(actionType: string, meta: Record<string, unknown>): string {
+    const candidates: Array<string | null> = [
+      this.normalizeToolReason((meta as any).toolReason),
+      this.normalizeToolReason((meta as any).reason),
+      this.normalizeToolReason((meta as any).x_aglit_ai_tool_reason),
+    ];
+    for (const candidate of candidates) {
+      if (candidate) {
+        return candidate;
+      }
+    }
+    return buildDefaultToolReason(actionType, meta);
+  }
+
+  private attachToolReasonToMetadata(
+    metadata: CallToolResult['metadata'],
+    toolReason: string
+  ): CallToolResult['metadata'] {
+    if (!toolReason) {
+      return metadata;
+    }
+    const baseMetadata =
+      metadata && typeof metadata === 'object'
+        ? { ...(metadata as Record<string, unknown>) }
+        : {};
+    baseMetadata.toolReason = toolReason;
+    return baseMetadata;
   }
 }

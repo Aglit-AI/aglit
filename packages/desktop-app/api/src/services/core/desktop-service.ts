@@ -223,18 +223,29 @@ export class DesktopService {
         windowName: identity.windowName,
         timestamp: Date.now(),
         status: 'running',
-        type: streamType, // deprecated
       });
 
+      const now = Date.now();
       await this.liveStreamControllerService.persistStreamSnapshot({
         agentId: params.agentId,
         sessionId: params.sessionId,
         streamId: params.streamId,
-        streamType: streamType,
+        streamType,
         snapshot: {
+          streamId: params.streamId,
+          appId: identity.appId,
+          appName: identity.appName,
+          windowId: identity.windowId,
+          windowName: identity.windowName,
+          timestamp: now,
+          updatedAt: now,
           status: 'running',
-          updatedAt: Date.now(),
-          ...(params.url ? { url: params.url } : {}),
+          media: {
+            kind: 'image',
+            path: '',
+            mimeType: 'image/png',
+            metadata: params.url ? { url: params.url } : undefined,
+          },
         },
       });
     }
@@ -336,7 +347,6 @@ export class DesktopService {
           capturedAt: timestamp,
         },
       },
-      type: streamType, // deprecated
     });
 
     // Note: Don't update media or paths here - continuous persistence manages everything
@@ -345,12 +355,22 @@ export class DesktopService {
       agentId,
       sessionId,
       streamId,
-      streamType: streamType,
+      streamType,
       snapshot: {
-        status: 'running',
+        streamId,
+        appId: identity.appId,
+        appName: identity.appName,
+        windowId: identity.windowId,
+        windowName: identity.windowName,
+        timestamp,
         updatedAt: timestamp,
-        metadata: metadata ? { ...metadata } : undefined,
-        // Don't pass media/recordingPath/thumbnailPath/recording - managed by continuous persistence
+        status: 'running',
+        media: {
+          kind: 'image',
+          path: '',
+          mimeType: 'image/png',
+          metadata: metadata ? { ...metadata } : undefined,
+        },
       },
     });
   }
@@ -387,18 +407,29 @@ export class DesktopService {
       windowName: identity.windowName,
       timestamp: Date.now(),
       status: reason === 'error' ? 'error' : 'ended',
-      type: streamType, // deprecated
     });
 
+    const now = Date.now();
     await this.liveStreamControllerService.persistStreamSnapshot({
       agentId,
       sessionId,
       streamId,
-      streamType: streamType,
+      streamType,
       snapshot: {
+        streamId,
+        appId: identity.appId,
+        appName: identity.appName,
+        windowId: identity.windowId,
+        windowName: identity.windowName,
+        timestamp: now,
+        updatedAt: now,
         status: reason === 'error' ? 'error' : 'ended',
-        updatedAt: Date.now(),
-        metadata: this.buildMetadataFromTarget(captureTarget),
+        media: {
+          kind: 'image',
+          path: '',
+          mimeType: 'image/png',
+          metadata: this.buildMetadataFromTarget(captureTarget) ?? undefined,
+        },
       },
     });
   }

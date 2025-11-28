@@ -3,6 +3,7 @@ import { container } from 'tsyringe';
 
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { StreamSnapshotService } from '../../../../live-stream/stream-snapshot-service';
+import { buildDefaultToolReason } from '../../../tool-reason';
 
 const normalizeReason = (reason: string): string | null => {
   if (typeof reason !== 'string') {
@@ -15,14 +16,21 @@ const normalizeReason = (reason: string): string | null => {
 /**
  * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
  */
-export function extractReasonFromArgs(args: Record<string, unknown>): string {
+export function extractReasonFromArgs(
+  args: Record<string, unknown>,
+  defaultReason = 'Terminal action'
+): string {
   const candidates = [args?.reason, args?.x_aglit_ai_tool_reason];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
       return candidate.trim();
     }
   }
-  return '';
+  const fallback =
+    typeof defaultReason === 'string' && defaultReason.trim().length > 0
+      ? defaultReason.trim()
+      : 'Terminal action';
+  return fallback;
 }
 
 export function applyTerminalReasonMetadata(
@@ -30,10 +38,16 @@ export function applyTerminalReasonMetadata(
   reason: string,
   action: string
 ): CallToolResult {
-  const normalizedReason = normalizeReason(reason);
-  if (!normalizedReason) {
-    return result;
-  }
+  const normalizedReason =
+    normalizeReason(reason) ??
+    buildDefaultToolReason(action, {
+      ...(result._meta as Record<string, unknown> | undefined),
+      ...(result.metadata as Record<string, unknown> | undefined),
+    });
+  const resolvedReason =
+    normalizedReason && normalizedReason.trim().length > 0
+      ? normalizedReason.trim()
+      : buildDefaultToolReason(action, result._meta as Record<string, unknown>);
 
   const existingMeta = (result._meta ?? {}) as Record<string, unknown>;
   const existingAction =
@@ -44,15 +58,15 @@ export function applyTerminalReasonMetadata(
   result._meta = {
     ...existingMeta,
     action: existingAction,
-    reason: normalizedReason,
-    toolReason: normalizedReason,
+    reason: resolvedReason,
+    toolReason: resolvedReason,
   } as CallToolResult['_meta'];
 
   const metadataRecord =
     result.metadata && typeof result.metadata === 'object'
       ? { ...(result.metadata as Record<string, unknown>) }
       : {};
-  metadataRecord.toolReason = normalizedReason;
+  metadataRecord.toolReason = resolvedReason;
   result.metadata = metadataRecord;
 
   return result;

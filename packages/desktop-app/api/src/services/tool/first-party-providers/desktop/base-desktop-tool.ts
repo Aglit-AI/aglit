@@ -48,7 +48,11 @@ export function extractReasonFromArgs(args: Record<string, unknown>, defaultReas
       return candidate.trim();
     }
   }
-  return defaultReason;
+  const fallback =
+    typeof defaultReason === 'string' && defaultReason.trim().length > 0
+      ? defaultReason.trim()
+      : 'Desktop action';
+  return fallback;
 }
 
 interface ScreenVisionAttachment {
@@ -761,7 +765,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       bundleId: options.bundleId,
       display: options.displayId,
       metadata: {
-        desktopStreamMode: 'desktop',
+        desktopStreamMode: options.bundleId ? 'app' : 'desktop',
         ...(options.metadata || {}),
       },
     });

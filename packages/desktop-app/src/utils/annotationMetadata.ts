@@ -86,10 +86,47 @@ export const computeNormalizedAnnotationBox = (
     return null;
   }
 
-  const minX = Math.min(topLeft.x, bottomLeft.x);
-  const maxX = Math.max(topRight.x, bottomRight.x);
-  const minY = Math.min(topLeft.y, topRight.y);
-  const maxY = Math.max(bottomLeft.y, bottomRight.y);
+  const rawWidth = Number(
+    (metadata as Record<string, unknown>).imageWidth ??
+      (metadata as Record<string, unknown>).frameWidth
+  );
+  const rawHeight = Number(
+    (metadata as Record<string, unknown>).imageHeight ??
+      (metadata as Record<string, unknown>).frameHeight
+  );
+  const hasPixelCoords =
+    topLeft.x > 1 ||
+    topLeft.y > 1 ||
+    topRight.x > 1 ||
+    topRight.y > 1 ||
+    bottomRight.x > 1 ||
+    bottomRight.y > 1 ||
+    bottomLeft.x > 1 ||
+    bottomLeft.y > 1;
+
+  const validWidth = Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : null;
+  const validHeight = Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : null;
+  const clamp01 = (value: number) => Math.min(Math.max(value, 0), 1);
+
+  const normalizeCorner = (corner: BoundingBoxCorner): BoundingBoxCorner => {
+    if (!hasPixelCoords || !validWidth || !validHeight) {
+      return { x: clamp01(corner.x), y: clamp01(corner.y) };
+    }
+    return {
+      x: clamp01(corner.x / validWidth),
+      y: clamp01(corner.y / validHeight),
+    };
+  };
+
+  const normalizedTopLeft = normalizeCorner(topLeft);
+  const normalizedTopRight = normalizeCorner(topRight);
+  const normalizedBottomRight = normalizeCorner(bottomRight);
+  const normalizedBottomLeft = normalizeCorner(bottomLeft);
+
+  const minX = Math.min(normalizedTopLeft.x, normalizedBottomLeft.x);
+  const maxX = Math.max(normalizedTopRight.x, normalizedBottomRight.x);
+  const minY = Math.min(normalizedTopLeft.y, normalizedTopRight.y);
+  const maxY = Math.max(normalizedBottomLeft.y, normalizedBottomRight.y);
   const width = Math.max(maxX - minX, 0);
   const height = Math.max(maxY - minY, 0);
 

@@ -7,6 +7,7 @@ import { LiveStreamControllerService } from '../../../live-stream/live-stream-co
 import { deriveBrowserStreamId } from '../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
+import { buildDefaultToolReason } from '../../tool-reason';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
@@ -21,7 +22,11 @@ export function extractReasonFromArgs(args: Record<string, unknown>, defaultReas
       return candidate.trim();
     }
   }
-  return defaultReason;
+  const fallback =
+    typeof defaultReason === 'string' && defaultReason.trim().length > 0
+      ? defaultReason.trim()
+      : 'Browser action';
+  return fallback;
 }
 
 type BrowserResourceEntry = string;
@@ -551,18 +556,18 @@ export abstract class BaseBrowserTool extends BaseTool {
           : undefined) ??
         'default';
 
-      // Inject x_aglit_ai_tool_reason into _meta.toolReason if not already set
       const baseMeta = (result._meta as Record<string, unknown> | undefined) ?? {};
-      const injectedReason =
-        baseMeta.toolReason ?? args?.x_aglit_ai_tool_reason ?? undefined;
+      const reasonContext: Record<string, unknown> = { ...args, ...baseMeta };
+      const toolReason = this.resolveToolReason(actionType, args, reasonContext);
 
       const annotatedResult: CallToolResult = {
         ...result,
+        metadata: this.attachToolReasonToMetadata(result.metadata, toolReason),
         _meta: {
           ...baseMeta,
           action: actionType,
           browserId,
-          ...(injectedReason ? { toolReason: injectedReason } : {}),
+          toolReason,
         },
       };
 
@@ -582,5 +587,47 @@ export abstract class BaseBrowserTool extends BaseTool {
     } catch (error) {
       console.warn('⚠️ [BaseBrowserTool] Failed to annotate browser action:', error);
     }
+  }
+
+  private normalizeToolReason(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private resolveToolReason(
+    actionType: string,
+    args: Record<string, any>,
+    meta: Record<string, unknown>
+  ): string {
+    const candidates: Array<string | null> = [
+      this.normalizeToolReason((meta as any).toolReason),
+      this.normalizeToolReason((meta as any).reason),
+      this.normalizeToolReason(args?.x_aglit_ai_tool_reason),
+      this.normalizeToolReason(args?.reason),
+    ];
+    for (const candidate of candidates) {
+      if (candidate) {
+        return candidate;
+      }
+    }
+    return buildDefaultToolReason(actionType, meta);
+  }
+
+  private attachToolReasonToMetadata(
+    metadata: CallToolResult['metadata'],
+    toolReason: string
+  ): CallToolResult['metadata'] {
+    if (!toolReason) {
+      return metadata;
+    }
+    const baseMetadata =
+      metadata && typeof metadata === 'object'
+        ? { ...(metadata as Record<string, unknown>) }
+        : {};
+    baseMetadata.toolReason = toolReason;
+    return baseMetadata;
   }
 }

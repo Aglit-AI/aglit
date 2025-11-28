@@ -421,7 +421,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const responseText = JSON.stringify(structuredResponse, null, 2);
 
-      const reasonText = prefixedReasonText || null;
       const scriptPreviewLine = (() => {
         if (typeof code !== 'string' || code.trim().length === 0) {
           return '';
@@ -431,6 +430,11 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         const maxLength = 80;
         return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength)}…` : trimmed;
       })();
+      const reasonText = prefixedReasonText || null;
+      const toolReason =
+        prefixedReasonText ||
+        (scriptPreviewLine ? `JavaScript: ${scriptPreviewLine}` : null) ||
+        null;
 
       const toolResult: CallToolResult = {
         content: [
@@ -444,6 +448,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           action: 'execute_javascript',
           script: code,
           reason: prefixedReasonText || rawReasonText || '',
+          toolReason: toolReason || undefined,
           browserId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,
@@ -458,6 +463,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           resources: summary.resources,
           executionTime,
           success,
+          toolReason: toolReason || undefined,
         },
       };
 
@@ -469,7 +475,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       (toolResult._meta as Record<string, unknown>).annotation = {
         type: 'execute_javascript',
         label: 'JavaScript',
-        text: annotationDescription ? `JavaScript: ${annotationDescription}` : 'JavaScript',
+        text:
+          annotationDescription && annotationDescription.trim().length > 0
+            ? `JavaScript: ${annotationDescription}`
+            : toolReason || 'JavaScript',
         preview: scriptPreviewLine || undefined,
       };
       (toolResult._meta as Record<string, unknown>).skipAutoAnnotation = true;

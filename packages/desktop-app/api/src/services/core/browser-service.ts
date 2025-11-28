@@ -8249,20 +8249,33 @@ Remember: This data persists until the browser session is closed. Use it to unde
       windowName,
       timestamp: Date.now(),
       status: 'running',
-      type: 'browser', // deprecated
     });
 
-      await this.liveStreamControllerService.persistStreamSnapshot({
-        agentId: session.agentId,
-        sessionId: session.sessionId,
+    const now = Date.now();
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId: session.agentId,
+      sessionId: session.sessionId,
+      streamId,
+      streamType: 'browser',
+      snapshot: {
         streamId,
-        streamType: 'browser',
-        snapshot: {
-          status: 'running',
-          updatedAt: Date.now(),
-          url: safePageUrl(session.page),
+        appId: 'browser',
+        appName: 'Browser',
+        windowId: session.browserId,
+        windowName,
+        timestamp: now,
+        updatedAt: now,
+        status: 'running',
+        media: {
+          kind: 'image',
+          path: '',
+          mimeType: 'image/jpeg',
+          metadata: {
+            url: safePageUrl(session.page),
+          },
         },
-      });
+      },
+    });
 
       const unsubscribe = await this.startScreencast(
         session.sessionId,
@@ -8330,7 +8343,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       windowName,
       timestamp,
       status: reason === 'error' ? 'error' : 'ended',
-      type: 'browser', // deprecated
     });
 
     await this.liveStreamControllerService.persistStreamSnapshot({
@@ -8339,8 +8351,19 @@ Remember: This data persists until the browser session is closed. Use it to unde
       streamId,
       streamType: 'browser',
       snapshot: {
-        status: 'ended',
+        streamId,
+        appId: 'browser',
+        appName: 'Browser',
+        windowId: session.browserId,
+        windowName,
+        timestamp,
         updatedAt: timestamp,
+        status: 'ended',
+        media: {
+          kind: 'image',
+          path: '',
+          mimeType: 'image/jpeg',
+        },
       },
     });
   }
@@ -8471,7 +8494,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         url: currentUrl,
         snapshot: currentStream,
       },
-      type: 'browser' as const, // deprecated
     };
 
     await this.liveStreamControllerService.publishEvent(

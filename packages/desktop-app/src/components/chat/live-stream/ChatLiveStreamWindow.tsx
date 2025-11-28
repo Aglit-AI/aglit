@@ -20,8 +20,7 @@ import { mapLiveStreamMedia } from '../../../services/live-stream/presentation';
 import { useAgentStore } from '../../../stores/agentStore';
 import { usePageStore } from '../../../stores/pageStore';
 import {
-  type LiveStreamEntry,
-  useSessionStreamingStore,
+  useSessionStreamingStore
 } from '../../../stores/sessionStreamingStore';
 import {
   computeNormalizedAnnotationBox,
@@ -228,6 +227,8 @@ function ChatLiveStreamWindowComponent({
   const [isNavigating, setIsNavigating] = useState(false);
   const [selectedFileHistoryId, setSelectedFileHistoryId] = useState<string | null>(null);
   const userFileHistorySelectionRef = useRef(false);
+  const [autoScrollFrames, setAutoScrollFrames] = useState(true);
+  const frameStripRef = useRef<HTMLDivElement | null>(null);
 
   // Detect if running in remote chat
   const isRemoteChat = useMemo(() => {
@@ -245,6 +246,7 @@ function ChatLiveStreamWindowComponent({
     offsetX: 0,
     offsetY: 0,
   });
+  const [frameNaturalSize, setFrameNaturalSize] = useState({ width: 0, height: 0 });
   const highFpsStateRef = useRef<{ browser: boolean; desktop: boolean }>({
     browser: false,
     desktop: false,
@@ -520,6 +522,32 @@ function ChatLiveStreamWindowComponent({
       : supportsHover
         ? 'Move the cursor to highlight elements.'
         : '';
+  const viewportBounds = useMemo(() => {
+    const meta = combinedMetadataRecord ?? null;
+    const viewportCandidate = meta?.pageOverview?.page?.viewport;
+    if (
+      viewportCandidate &&
+      typeof viewportCandidate.width === 'number' &&
+      typeof viewportCandidate.height === 'number' &&
+      viewportCandidate.width > 0 &&
+      viewportCandidate.height > 0
+    ) {
+      return {
+        x: Number(viewportCandidate.x) || 0,
+        y: Number(viewportCandidate.y) || 0,
+        width: viewportCandidate.width,
+        height: viewportCandidate.height,
+      };
+    }
+    const frameWidth =
+      typeof meta?.frameWidth === 'number' && meta.frameWidth > 0 ? meta.frameWidth : null;
+    const frameHeight =
+      typeof meta?.frameHeight === 'number' && meta.frameHeight > 0 ? meta.frameHeight : null;
+    if (frameWidth && frameHeight) {
+      return { x: 0, y: 0, width: frameWidth, height: frameHeight };
+    }
+    return null;
+  }, [combinedMetadataRecord]);
   const [interactionDisabledReason, setInteractionDisabledReason] = useState<string | null>(null);
   const updateLiveStreamEntry = useSessionStreamingStore(state => state.updateLiveStream);
   const isTerminalStream =
@@ -614,6 +642,13 @@ function ChatLiveStreamWindowComponent({
 
   // Frame filtering: by default, only show frames with tool annotations
   const [showAllFrames, setShowAllFrames] = useState(false);
+  const handleFrameStripScroll = useCallback(() => {
+    const el = frameStripRef.current;
+    if (!el) return;
+    const nearEndThreshold = 32;
+    const atEnd = el.scrollWidth - (el.scrollLeft + el.clientWidth) <= nearEndThreshold;
+    setAutoScrollFrames(atEnd);
+  }, []);
 
   // Map of frame index -> closest action (for annotation display)
   // Each action maps to exactly ONE frame (the closest)
@@ -701,6 +736,19 @@ function ChatLiveStreamWindowComponent({
   );
 
   useEffect(() => {
+    if (!autoScrollFrames) {
+      return;
+    }
+    const el = frameStripRef.current;
+    if (!el) {
+      return;
+    }
+    requestAnimationFrame(() => {
+      el.scrollLeft = el.scrollWidth;
+    });
+  }, [autoScrollFrames, filteredFrames.length]);
+
+  useEffect(() => {
     if (filteredFrames.length > 0) {
       setCurrentFrameIndex(filteredFrames.length - 1);
     }
@@ -728,6 +776,10 @@ function ChatLiveStreamWindowComponent({
     }
     return resolveSessionAssetSrc([currentFrame.path]);
   }, [currentFrame]);
+
+  useEffect(() => {
+    setFrameNaturalSize({ width: 0, height: 0 });
+  }, [currentFrameSrc]);
 
   const fallbackStatusMessage =
     mediaMetadata && typeof mediaMetadata === 'object'
@@ -804,17 +856,10 @@ function ChatLiveStreamWindowComponent({
       return;
     }
 
-    if (interactionDisabledReason) {
-      if (interactionModeEnabled) {
-        setInteractionModeEnabled(false);
-      }
-      return;
-    }
-
     if (!interactionModeEnabled) {
       setInteractionModeEnabled(true);
     }
-  }, [interactionDisabledReason, interactionModeEnabled, isInteractiveStream]);
+  }, [interactionModeEnabled, isInteractiveStream]);
 
   const extractApiErrorMessage = useCallback((error: unknown): string => {
     if (!error) return '';
@@ -1000,13 +1045,6 @@ function ChatLiveStreamWindowComponent({
       typeof (annotationMetadata as Record<string, unknown>).type === 'string'
         ? ((annotationMetadata as Record<string, unknown>).type as string).toLowerCase()
         : '';
-    const needsJsPrefix =
-      normalizedLanguage === 'javascript' ||
-      normalizedLabel === 'javascript' ||
-      normalizedType === 'execute_javascript';
-    if (needsJsPrefix && !/^javascript\s*:/i.test(candidate)) {
-      return `JavaScript: ${candidate}`;
-    }
     return candidate;
   }, [annotationMetadata]);
 
@@ -1863,11 +1901,7 @@ function ChatLiveStreamWindowComponent({
   }, [activeRecording?.src, recordingCacheBust]);
   const showFileHistoryTimeline = stream.kind === 'file' && fileHistoryEntries.length > 0;
 
-  const canInteract =
-    isInteractiveStream &&
-    liveModeAvailable &&
-    !interactionDisabledReason &&
-    interactionModeEnabled;
+  const canInteract = isInteractiveStream && liveModeAvailable && interactionModeEnabled;
   const pointerInteractionsActive = pointerInteractionsEnabled && canInteract;
   const mediaContainerScrollClass = pointerInteractionsActive ? 'overflow-hidden' : 'overflow-auto';
 
@@ -1887,8 +1921,7 @@ function ChatLiveStreamWindowComponent({
               ? 'Send keyboard input to the application'
               : 'Send keyboard input to the browser';
 
-  const showBrowserNavigationBar =
-    isBrowserVideoStream && interactionModeEnabled && !interactionDisabledReason;
+  const showBrowserNavigationBar = isBrowserVideoStream && interactionModeEnabled;
 
   const isNavigateActionDisabled =
     !showBrowserNavigationBar ||
@@ -1896,8 +1929,7 @@ function ChatLiveStreamWindowComponent({
     isNavigating ||
     !isStreamActive ||
     !liveModeAvailable ||
-    navigationUrl.trim().length === 0 ||
-    Boolean(interactionDisabledReason);
+    navigationUrl.trim().length === 0;
 
   useEffect(() => {
     if (!showBrowserNavigationBar) {
@@ -3345,24 +3377,58 @@ function ChatLiveStreamWindowComponent({
               {/* Current frame display - full screen fit */}
               <div className="relative flex flex-1 items-center justify-center min-h-0">
                 <img
+                  ref={setMediaElementRef as any}
                   src={currentFrameSrc ?? ''}
                   alt={`Frame ${currentFrame?.index ?? 0}`}
                   className={`h-full w-full select-none object-contain ${pointerInteractionsActive ? '' : 'cursor-zoom-in'}`}
                   draggable={false}
                   onClick={handleExpandFromMedia}
+                  onLoad={e => {
+                    setFrameNaturalSize({
+                      width: e.currentTarget.naturalWidth || 0,
+                      height: e.currentTarget.naturalHeight || 0,
+                    });
+                    measureAnnotationLayout();
+                  }}
                 />
-                {currentAction?.coordinates && (
-                  <div
-                    className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse"
-                    style={{
-                      left: `${currentAction.coordinates.x}px`,
-                      top: `${currentAction.coordinates.y}px`,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                  />
-                )}
+                {currentAction?.coordinates
+                  ? (() => {
+                      const coords = currentAction.coordinates;
+                      const bounds = coords.windowBounds;
+                      const referenceWidth =
+                        (bounds && typeof bounds.width === 'number' ? bounds.width : null) ??
+                        frameNaturalSize.width;
+                      const referenceHeight =
+                        (bounds && typeof bounds.height === 'number' ? bounds.height : null) ??
+                        frameNaturalSize.height;
+                      if (!referenceWidth || !referenceHeight) {
+                        return null;
+                      }
+                      const normalizedX = Math.min(Math.max(coords.x / referenceWidth, 0), 1);
+                      const normalizedY = Math.min(Math.max(coords.y / referenceHeight, 0), 1);
+                      const layout = annotationLayout;
+                      const hasValidLayout = layout.imageWidth > 0 && layout.imageHeight > 0;
+                      const left = hasValidLayout
+                        ? layout.offsetX + normalizedX * layout.imageWidth
+                        : normalizedX * 100;
+                      const top = hasValidLayout
+                        ? layout.offsetY + normalizedY * layout.imageHeight
+                        : normalizedY * 100;
+                      const unit = hasValidLayout ? 'px' : '%';
+                      return (
+                        <div
+                          className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
+                          style={{
+                            left: `${left}${unit}`,
+                            top: `${top}${unit}`,
+                            transform: 'translate(-50%, -50%)',
+                          }}
+                        />
+                      );
+                    })()
+                  : null}
                 {currentAction?.description && (
-                  <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60">
+                  <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
                     {currentAction.description}
                   </div>
                 )}
@@ -3405,14 +3471,8 @@ function ChatLiveStreamWindowComponent({
                   </button>
                 </div>
                 <div
-                  ref={el => {
-                    if (el && filteredFrames.length > 0) {
-                      // Scroll to the right (last frame) when mounted
-                      requestAnimationFrame(() => {
-                        el.scrollLeft = el.scrollWidth;
-                      });
-                    }
-                  }}
+                  ref={frameStripRef}
+                  onScroll={handleFrameStripScroll}
                   className="flex gap-2 overflow-x-auto p-3 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
                 >
                   {filteredFrames.map((frame, idx) => {
@@ -3469,10 +3529,45 @@ function ChatLiveStreamWindowComponent({
                             <div
                               className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
                               style={{
-                                // Position based on percentage using windowBounds dimensions
-                                // This works regardless of how the image is scaled in the UI
-                                left: `${((frameAction as any).coordinates.x / ((frameAction as any).coordinates.windowBounds?.width || 1280)) * 100}%`,
-                                top: `${((frameAction as any).coordinates.y / ((frameAction as any).coordinates.windowBounds?.height || 720)) * 100}%`,
+                                // Position based on percentage using available bounds; fall back to viewport or image
+                                left: `${
+                                  ((frameAction as any).coordinates.x -
+                                    ((frameAction as any).coordinates.windowBounds?.x ||
+                                      (frameAction as any).coordinates.bounds?.x ||
+                                      viewportBounds?.x ||
+                                      0)) /
+                                  (
+                                    (frameAction as any).coordinates.windowBounds?.width ||
+                                    (frameAction as any).coordinates.bounds?.width ||
+                                    viewportBounds?.width ||
+                                    (parseFloat(
+                                      (frameAction as any).coordinates?.windowWidth ??
+                                        (frameAction as any).coordinates?.frameWidth ??
+                                        ''
+                                    ) || 0) ||
+                                    1280
+                                  ) *
+                                  100
+                                }%`,
+                                top: `${
+                                  ((frameAction as any).coordinates.y -
+                                    ((frameAction as any).coordinates.windowBounds?.y ||
+                                      (frameAction as any).coordinates.bounds?.y ||
+                                      viewportBounds?.y ||
+                                      0)) /
+                                  (
+                                    (frameAction as any).coordinates.windowBounds?.height ||
+                                    (frameAction as any).coordinates.bounds?.height ||
+                                    viewportBounds?.height ||
+                                    (parseFloat(
+                                      (frameAction as any).coordinates?.windowHeight ??
+                                        (frameAction as any).coordinates?.frameHeight ??
+                                        ''
+                                    ) || 0) ||
+                                    720
+                                  ) *
+                                  100
+                                }%`,
                               }}
                             >
                               {/* Pulsing outer ring */}
@@ -3587,7 +3682,13 @@ function ChatLiveStreamWindowComponent({
                     const layout = annotationLayout;
                     const hasValidLayout = layout.imageWidth > 0 && layout.imageHeight > 0;
                     const coords = currentAction?.coordinates;
-                    const bounds = coords?.windowBounds ?? coords?.bounds;
+                    const bounds =
+                      coords?.windowBounds ??
+                      coords?.bounds ??
+                      viewportBounds ??
+                      (hasValidLayout
+                        ? { x: 0, y: 0, width: layout.imageWidth, height: layout.imageHeight }
+                        : null);
                     const normalizedFromAction =
                       coords &&
                       bounds &&
@@ -3598,8 +3699,8 @@ function ChatLiveStreamWindowComponent({
                       bounds.width > 0 &&
                       bounds.height > 0
                         ? {
-                            x: Math.min(Math.max(coords.x / bounds.width, 0), 1),
-                            y: Math.min(Math.max(coords.y / bounds.height, 0), 1),
+                            x: Math.min(Math.max((coords.x - (bounds.x || 0)) / bounds.width, 0), 1),
+                            y: Math.min(Math.max((coords.y - (bounds.y || 0)) / bounds.height, 0), 1),
                           }
                         : null;
                     const markerFromAnnotation = null;
@@ -3798,14 +3899,6 @@ function ChatLiveStreamWindowComponent({
                 : (liveModeDisabledReason ?? 'Stream preview is not available.')}
             </div>
           )}
-
-          {interactionDisabledReason ? (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-sm">
-              <div className="rounded-full border border-slate-600/60 bg-slate-900/80 px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 shadow-lg">
-                {interactionDisabledReason}
-              </div>
-            </div>
-          ) : null}
 
           {pointerInteractionsActive && isInteracting ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30">

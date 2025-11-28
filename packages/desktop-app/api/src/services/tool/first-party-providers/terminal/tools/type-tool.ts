@@ -14,6 +14,7 @@ import {
 import { DesktopService } from '../../../../core/desktop-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { StreamSnapshotService } from '../../../../live-stream/stream-snapshot-service';
+import { extractReasonFromArgs } from './terminal-tool-utils';
 
 const textProcessor = new PTYTextProcessor();
 const ANSI_ESCAPE_REGEX =
@@ -101,13 +102,7 @@ Terminal-specific tips:
       this.validateArgs(args);
 
       const rawArgs = args as Record<string, unknown>;
-      const reason =
-        typeof rawArgs.reason === 'string' && rawArgs.reason.trim().length > 0
-          ? rawArgs.reason.trim()
-          : typeof rawArgs.x_aglit_ai_tool_reason === 'string' &&
-              (rawArgs.x_aglit_ai_tool_reason as string).trim().length > 0
-            ? (rawArgs.x_aglit_ai_tool_reason as string).trim()
-            : '';
+      const reason = extractReasonFromArgs(rawArgs, 'Send keystrokes');
       if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
         requestedTerminalId = rawArgs.terminal_id.trim();
         terminalId = requestedTerminalId;

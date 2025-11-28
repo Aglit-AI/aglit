@@ -3,6 +3,24 @@
  * Tracks page views and user interactions as if they came from aglit.ai
  */
 
+const GA_MEASUREMENT_ID = 'G-9BD7CF7579';
+const GA_SCRIPT_ID = 'aglit-ga-script';
+
+declare global {
+  interface Window {
+    dataLayer?: unknown[];
+    gtag?: (...args: any[]) => void;
+    aglit_location?: {
+      href: string;
+      origin: string;
+      hostname: string;
+      pathname: string;
+      search: string;
+      hash: string;
+    };
+  }
+}
+
 interface AnalyticsEvent {
   page: string;
   title?: string;
@@ -14,22 +32,60 @@ interface AnalyticsEvent {
 class AnalyticsService {
   private baseUrl = 'https://aglit.ai';
   private isEnabled = true;
+  private gtagInitialized = false;
 
   constructor() {
-    // Initialize analytics on load
     this.init();
   }
 
   private init() {
-    // Set up custom location object that mimics web behavior
+    this.isEnabled = this.shouldEnable();
     this.setupCustomLocation();
+    if (this.isEnabled) {
+      this.ensureGtag();
+    }
+  }
 
-    // Track initial page load
-    this.trackPageView('/home', 'Aglit AI - Home');
+  private shouldEnable() {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    const host = window.location.hostname || '';
+    const isLocal =
+      host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.local');
+    const isDev =
+      typeof import.meta !== 'undefined' &&
+      typeof import.meta.env?.DEV === 'boolean' &&
+      import.meta.env.DEV;
+    return !isLocal && !isDev;
+  }
+
+  private ensureGtag() {
+    if (this.gtagInitialized || !this.isEnabled) {
+      return;
+    }
+
+    window.dataLayer = window.dataLayer || [];
+    window.gtag =
+      window.gtag ||
+      function gtag() {
+        window.dataLayer!.push(arguments);
+      };
+
+    if (!document.getElementById(GA_SCRIPT_ID)) {
+      const script = document.createElement('script');
+      script.id = GA_SCRIPT_ID;
+      script.async = true;
+      script.src = `https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`;
+      document.head?.appendChild(script);
+    }
+
+    window.gtag('js', new Date());
+    window.gtag('config', GA_MEASUREMENT_ID, { send_page_view: false });
+    this.gtagInitialized = true;
   }
 
   private setupCustomLocation() {
-    // Create a custom location object that Cloudflare can read
     const customLocation = {
       href: `${this.baseUrl}/home`,
       origin: this.baseUrl,
@@ -39,7 +95,6 @@ class AnalyticsService {
       hash: '',
     };
 
-    // Override window.location for analytics purposes (non-destructive)
     Object.defineProperty(window, 'aglit_location', {
       value: customLocation,
       writable: true,
@@ -62,13 +117,10 @@ class AnalyticsService {
       userAgent: navigator.userAgent,
     };
 
-    // Update our custom location
     this.updateCustomLocation(route);
-
-    // Send to Cloudflare Analytics if available
     this.sendToCloudflare(event, additionalData);
+    this.sendToGtag('page_view', { page_path: route });
 
-    // Also track with console for debugging
     console.log('📊 Analytics:', {
       type: 'pageview',
       url: fullUrl,
@@ -78,7 +130,7 @@ class AnalyticsService {
   }
 
   private updateCustomLocation(route: string) {
-    const aglit_location = (window as any).aglit_location;
+    const aglit_location = window.aglit_location;
     if (aglit_location) {
       aglit_location.href = `${this.baseUrl}${route}`;
       aglit_location.pathname = route;
@@ -87,12 +139,9 @@ class AnalyticsService {
 
   private sendToCloudflare(event: AnalyticsEvent, additionalData?: Record<string, any>) {
     try {
-      // Let Cloudflare's script work automatically by updating document title and URL
       document.title = event.title || `Aglit AI - ${this.getPageTitle(event.page)}`;
 
-      // Trigger a history change event that Cloudflare might detect
       if (window.history && typeof window.history.pushState === 'function') {
-        // Create a synthetic popstate event for Cloudflare's automatic detection
         window.dispatchEvent(
           new PopStateEvent('popstate', {
             state: {
@@ -108,6 +157,18 @@ class AnalyticsService {
     }
   }
 
+  private sendToGtag(eventName: string, params?: Record<string, any>) {
+    if (!this.isEnabled) {
+      return;
+    }
+    this.ensureGtag();
+    try {
+      window.gtag?.('event', eventName, params ?? {});
+    } catch (error) {
+      console.warn('GA event tracking failed:', error);
+    }
+  }
+
   /**
    * Track custom events (user interactions, feature usage, etc.)
    */
@@ -118,12 +179,10 @@ class AnalyticsService {
       type: 'event',
       name: eventName,
       timestamp: Date.now(),
-      url: (window as any).aglit_location?.href || `${this.baseUrl}/home`,
+      url: window.aglit_location?.href || `${this.baseUrl}/home`,
       ...data,
     };
 
-    // Let Cloudflare's script handle events automatically
-    // Just dispatch a custom event for any listeners
     try {
       const customEvent = new CustomEvent('cf-analytics-event', {
         detail: event,
@@ -134,6 +193,8 @@ class AnalyticsService {
     } catch (error) {
       console.warn('Event tracking failed:', error);
     }
+
+    this.sendToGtag(eventName, data);
   }
 
   private getPageTitle(route: string): string {
@@ -148,26 +209,18 @@ class AnalyticsService {
       '/settings': 'Settings',
     };
 
-    // Extract base route for dynamic routes
     const baseRoute = route.split('/').slice(0, 2).join('/');
     return routeTitles[baseRoute] || routeTitles[route] || 'Page';
   }
 
-  /**
-   * Enable/disable analytics
-   */
   setEnabled(enabled: boolean) {
     this.isEnabled = enabled;
   }
 
-  /**
-   * Get current analytics state
-   */
   isAnalyticsEnabled(): boolean {
     return this.isEnabled;
   }
 }
 
-// Export singleton instance
 const analyticsService = new AnalyticsService();
 export default analyticsService;

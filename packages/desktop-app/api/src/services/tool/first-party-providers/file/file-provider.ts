@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { TerminalService } from '../../../core/terminal-service';
@@ -163,20 +164,39 @@ export class FileProvider implements FirstPartyToolProvider {
 
           // Publish file stream event
           const fileName = (meta.filePath as string).split('/').pop() || 'File';
-          await this.liveStreamControllerService.publishEvent(context.agentId, context.sessionId, {
+          const now = Date.now();
+          const media = meta.assetEvent.media as LiveStreamMedia | undefined;
+          const framePath = media && media.kind !== 'text' ? media.path : undefined;
+          const frames = framePath
+            ? [
+                {
+                  path: framePath,
+                  timestamp: now,
+                },
+              ]
+            : undefined;
+
+          const snapshot: LiveStreamEvent = {
             streamId,
             appId: 'file',
             appName: 'File',
             windowId: meta.filePath,
             windowName: fileName,
-            media: meta.assetEvent.media,
-            timestamp: Date.now(),
+            media,
+            frames,
+            timestamp: now,
+            updatedAt: now,
+            status: meta.assetEvent.status || 'ended',
             metadata: {
               filePath: meta.filePath,
               action: meta.action,
             },
-            type: 'file', // deprecated
-          });
+          };
+          await this.liveStreamControllerService.publishEvent(
+            context.agentId,
+            context.sessionId,
+            snapshot
+          );
 
           // Persist the snapshot to state
           await this.liveStreamControllerService.persistStreamSnapshot({
@@ -184,11 +204,7 @@ export class FileProvider implements FirstPartyToolProvider {
             sessionId: context.sessionId,
             streamId,
             streamType: 'file',
-            snapshot: {
-              status: meta.assetEvent.status || 'ended',
-              media: meta.assetEvent.media,
-              updatedAt: Date.now(),
-            },
+            snapshot,
           });
 
           logger.log(`📁 [FileProvider] Created file stream ${streamId} for ${meta.filePath}`);
