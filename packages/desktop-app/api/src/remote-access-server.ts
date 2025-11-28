@@ -138,7 +138,7 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
 
 export interface RemoteAccessServerConfig {
   port?: number;
-  host?: string;
+ host?: string;
 }
 
 /**
@@ -862,11 +862,47 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   if (isDev) {
     console.log(
-      `🔥 [RemoteAccess] Development mode - will proxy /public-* routes to Vite dev server (port ${VITE_DEV_PORT})`
+      `🔥 [RemoteAccess] Development mode - will proxy remote chat routes to Vite dev server (port ${VITE_DEV_PORT})`
     );
     console.log(`📁 [RemoteAccess] Static assets from: ${distDir} (for remote access routes)`);
   } else {
     console.log(`📁 [RemoteAccess] Production mode - serving static assets from: ${distDir}`);
+  }
+
+  // Proxy remote chat pages to Vite dev server in development for rapid iteration
+  if (isDev) {
+    try {
+      // Defer require so production bundle doesn’t need this dependency
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { createProxyMiddleware } = require('http-proxy-middleware');
+      const proxyOptions = {
+        target: `http://localhost:${VITE_DEV_PORT}`,
+        changeOrigin: true,
+        ws: true,
+        logLevel: 'warn',
+      };
+
+      const shouldProxyToVite = (path: string): boolean => {
+        if (!path.startsWith('/remote-access/')) return false;
+        if (path.startsWith(REMOTE_ACCESS_ROUTES.user.apiPrefix)) return false;
+        if (path.startsWith(REMOTE_ACCESS_ROUTES.public.apiPrefix)) return false;
+        return path.startsWith('/remote-access/user') || path.startsWith('/remote-access/public');
+      };
+
+      const remoteChatProxy = createProxyMiddleware((pathname: string) => shouldProxyToVite(pathname), proxyOptions);
+
+      app.use((req, res, next) => {
+        if (shouldProxyToVite(req.path)) {
+          return remoteChatProxy(req, res, next);
+        }
+        return next();
+      });
+    } catch (error) {
+      console.warn(
+        '⚠️ [RemoteAccess] http-proxy-middleware not available; dev proxy for remote chat disabled.',
+        error?.message || error
+      );
+    }
   }
 
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
@@ -1349,81 +1385,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     })
   );
 
-  withChatApiPrefixes(prefix =>
-    app.use(`${prefix}/session-layouts`, async (req: any, res: any) => {
-      try {
-        const agentId = req.resolvedAgent?.agentId;
-        if (!agentId) {
-          return res.status(400).json({
-            error: 'Bad Request',
-            message: 'Agent ID could not be determined from subdomain',
-          });
-        }
-
-        const rawPath = req.path || '';
-        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-        const segments = normalizedPath.split('/').filter(Boolean);
-        if (segments.length === 0 || segments[0] !== agentId) {
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Agent ID mismatch for session layout request',
-          });
-        }
-
-        const queryParams = new URLSearchParams();
-        Object.entries(req.query || {}).forEach(([key, value]) => {
-          if (Array.isArray(value)) {
-            value.forEach(entry => queryParams.append(key, String(entry)));
-          } else if (value !== undefined && value !== null) {
-            queryParams.append(key, String(value));
-          }
-        });
-
-        const targetPath = `/session-layouts${normalizedPath}`;
-        const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
-          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-        }`;
-
-        const headers: Record<string, string> = {};
-        const acceptHeader = req.headers['accept'];
-        if (typeof acceptHeader === 'string') {
-          headers.Accept = acceptHeader;
-        }
-
-        let body: string | undefined;
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          headers['Content-Type'] = 'application/json';
-          body = JSON.stringify(req.body ?? {});
-        }
-
-        const response = await fetch(targetUrl, {
-          method: req.method,
-          headers,
-          body,
-        });
-
-        res.status(response.status);
-        response.headers.forEach((value, key) => {
-          res.setHeader(key, value);
-        });
-
-        if (response.status === 204 || req.method === 'HEAD') {
-          res.end();
-          return;
-        }
-
-        const responseBody = await response.text();
-        res.send(responseBody);
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to proxy session layout request:', error);
-        res.status(500).json({
-          error: 'Proxy Error',
-          message:
-            error instanceof Error ? error.message : 'Failed to proxy session layout request',
-        });
-      }
-    })
-  );
+  // session-layout routes removed (no longer exposed)
 
   // Proxy /live-stream-interactions/* endpoints for browser/desktop interaction controls
   withChatApiPrefixes(prefix =>
@@ -1744,7 +1706,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     path === '/auth' || path.startsWith('/auth/') || path.endsWith('/history');
 
   const proxySessionRequest = async (req: any, res: any) => {
-    const agentId = req.resolvedAgent?.agentId;
+    const agentId =
+      req.resolvedAgent?.agentId ||
+      (typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+        ? req.query.agentId.trim()
+        : null);
 
     if (!agentId) {
       res.status(400).json({

@@ -339,6 +339,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       const remoteUserEmail = extractRemoteUserEmail(req);
+      const hostHeader = req.get('Host') || '';
+      const host = hostHeader.split(':')[0]?.toLowerCase() ?? '';
+      const isLocalHost =
+        process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
+        (host === 'localhost' || host === '127.0.0.1' || host === '::1');
+
       if (remoteUserEmail) {
         if (!allowRemoteUser) {
           console.warn(
@@ -402,8 +408,31 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           // Allow established remote session (issued by desktop) without Google verification
           req.remoteUser = { email: remoteUserEmail };
         } else {
+          if (isLocalHost) {
+            console.warn(
+              `⚠️ [RemoteAccessSec] [${requestId}] Bypassing remote user token requirement for local host ${host} (AGLIT_ALLOW_LOCAL_REMOTE_CHAT=1)`
+            );
+            req.remoteUser = { email: remoteUserEmail };
+          } else {
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`
+            );
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Remote user authentication is required for this endpoint',
+              code: 'REMOTE_USER_REQUIRED',
+            });
+          }
+        }
+      } else if (requireRemoteUser) {
+        if (isLocalHost) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`
+            `⚠️ [RemoteAccessSec] [${requestId}] Bypassing remote user requirement for local host ${host} (AGLIT_ALLOW_LOCAL_REMOTE_CHAT=1)`
+          );
+          req.remoteUser = { email: 'local-dev@localhost' };
+        } else {
+          console.warn(
+            `🚫 [RemoteAccessSec] [${requestId}] Remote user authentication required but not provided for agent: ${agentId}`
           );
           return res.status(401).json({
             error: 'Unauthorized',
@@ -411,15 +440,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             code: 'REMOTE_USER_REQUIRED',
           });
         }
-      } else if (requireRemoteUser) {
-        console.warn(
-          `🚫 [RemoteAccessSec] [${requestId}] Remote user authentication required but not provided for agent: ${agentId}`
-        );
-        return res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Remote user authentication is required for this endpoint',
-          code: 'REMOTE_USER_REQUIRED',
-        });
       }
 
       // Step 4: API key authentication (if required)

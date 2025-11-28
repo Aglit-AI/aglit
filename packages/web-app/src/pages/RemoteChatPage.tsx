@@ -34,6 +34,7 @@ const RemoteChatPage = () => {
   const sessionIdFromPath = params.sessionId ? params.sessionId.trim() : '';
   const sessionIdFromQuery = searchParams.get('sessionId')?.trim() ?? '';
   const sessionId = sessionIdFromPath || sessionIdFromQuery || undefined;
+  const accessTokenFromQuery = searchParams.get('accessToken')?.trim() ?? '';
 
   const builderNotice =
     agentId && BUILDER_AGENT_NAMES[agentId]
@@ -95,6 +96,14 @@ const RemoteChatPage = () => {
   useEffect(() => {
     setChatReady(false);
   }, [requestPath]);
+
+  // Allow local debugging: accept ?accessToken=... to seed remote user auth
+  useEffect(() => {
+    if (!accessTokenFromQuery) {
+      return;
+    }
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ = accessTokenFromQuery;
+  }, [accessTokenFromQuery]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {

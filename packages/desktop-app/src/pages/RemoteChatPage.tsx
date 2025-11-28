@@ -1058,6 +1058,18 @@ export function RemoteChatPage() {
     }
   }, []);
 
+  // Allow local debugging: seed remote user token from query string (?accessToken=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('accessToken')?.trim();
+    if (token) {
+      (window as any).__AGLIT_REMOTE_USER_TOKEN__ = token;
+    }
+  }, []);
+
   useEffect(() => {
     const activeSessionId = persistedSnapshotConfig?.activeSessionId;
     if (!activeSessionId || activeSessionId.trim().length === 0) {

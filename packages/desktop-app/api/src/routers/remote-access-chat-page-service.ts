@@ -325,6 +325,12 @@ export async function renderChatPage({
     throw new Error('Failed to load chat interface');
   }
 
+  // Strip Cloudflare RUM beacon in dev/local to avoid CORS noise
+  html = html.replace(
+    /<script[^>]+src=['"]https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js['"][^>]*><\/script>/gi,
+    ''
+  );
+
   const basePath = scope === 'user' ? '/remote-access/user' : '/remote-access/public';
   const apiBasePath = `${basePath}/api`;
 
@@ -358,12 +364,14 @@ export async function renderChatPage({
   // Previously injected at </body> which caused a race condition where the React
   // bundle would load and initialize stores before the flag was set.
   const injectedHeadScript = `
+    <link rel="icon" href="/favicon.ico" />
     <script>
       window.__PUBLIC_CHAT_MODE__ = true;
       window.__AGENT_ID__ = ${serializedAgentId};
       window.__REMOTE_CHAT_SCOPE__ = ${serializedScope};
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${serializedApiBasePath};
+      window.__REMOTE_CHAT_LOGO_PATH__ = '/logo.png';
       (function() {
         try {
           const origin =

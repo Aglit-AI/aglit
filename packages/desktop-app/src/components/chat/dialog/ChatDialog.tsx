@@ -44,6 +44,7 @@ import { ChatDialogHeader } from './ChatDialogHeader';
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
 import { useChatDialogController } from './useChatDialogController';
+import { getRemoteUserAuthHeaders } from '../../../config/api';
 
 const ENABLE_CHAT_DIALOG_DEBUG_LOGS = false;
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
@@ -496,55 +497,6 @@ const sanitizeStoredLayoutState = (
     minimized: minimized.length > 0 ? minimized : undefined,
     expanded: expandedValue,
   };
-};
-
-const fetchStreamLayoutState = async (
-  agentId: string,
-  sessionId: string
-): Promise<StoredStreamLayoutState | null> => {
-  if (!agentId || !sessionId) {
-    return null;
-  }
-  try {
-    const encodedAgent = encodeURIComponent(agentId);
-    const encodedSession = encodeURIComponent(sessionId);
-    const response = await api.call<{
-      success: boolean;
-      layout?: StoredStreamLayoutState | null;
-    }>({
-      method: 'GET',
-      path: `/session-layouts/${encodedAgent}/${encodedSession}`,
-    });
-    if (!response?.success) {
-      return null;
-    }
-    return sanitizeStoredLayoutState(response.layout);
-  } catch (error) {
-    console.warn('[ChatDialog] Failed to load stream layout state:', error);
-    return null;
-  }
-};
-
-const persistStreamLayoutState = async (
-  agentId: string,
-  sessionId: string,
-  state: StoredStreamLayoutState
-): Promise<void> => {
-  if (!agentId || !sessionId) {
-    return;
-  }
-  const normalized = sanitizeStoredLayoutState(state) ?? { expanded: null };
-  try {
-    const encodedAgent = encodeURIComponent(agentId);
-    const encodedSession = encodeURIComponent(sessionId);
-    await api.call({
-      method: 'PUT',
-      path: `/session-layouts/${encodedAgent}/${encodedSession}`,
-      body: normalized,
-    });
-  } catch (error) {
-    console.warn('[ChatDialog] Failed to persist stream layout state:', error);
-  }
 };
 
 const stripTruncationNotice = (value: string | null | undefined): string => {
@@ -1474,22 +1426,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    const hydrate = async () => {
-      const stored = await fetchStreamLayoutState(layoutAgentId, sessionId);
-      if (disposed) {
-        return;
-      }
-      setMinimizedStreamIds(new Set(stored?.minimized ?? []));
-      pendingExpandedStreamRef.current = stored?.expanded ?? null;
-      setLayoutHydrated(true);
-    };
-
-    hydrate().catch(error => {
-      console.warn('[ChatDialog] Failed to hydrate stream layout state:', error);
-      if (!disposed) {
-        setLayoutHydrated(true);
-      }
-    });
+    // Layout state persistence removed; start with defaults.
+    setMinimizedStreamIds(new Set());
+    pendingExpandedStreamRef.current = null;
+    setLayoutHydrated(true);
 
     return () => {
       disposed = true;
@@ -2470,7 +2410,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     lastPersistedLayoutRef.current = serialized;
-    void persistStreamLayoutState(layoutAgentId, sessionId, payload);
   }, [layoutHydrated, sessionId, layoutAgentId, minimizedStreamIds, activeStreamCard?.streamId]);
 
   const pendingStreamCards = useMemo(
@@ -2742,6 +2681,40 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
   const canUseSessionActions = Boolean(effectiveSessionId);
   const disableHeaderActions = closeResourcesLoading || renameSubmitting || deleteSubmitting;
+  const showLocalRemoteChatButton = Boolean(import.meta.env.DEV && agentId);
+
+  const buildLocalRemoteChatUrl = useCallback((): string | null => {
+    if (!agentId) {
+      return null;
+    }
+    const hostname = typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
+    const baseUrl = `http://${hostname}:49118/remote-access/user`;
+    const params = new URLSearchParams();
+    params.set('agentId', agentId);
+    if (effectiveSessionId) {
+      params.set('sessionId', effectiveSessionId);
+    }
+    const authHeaders = getRemoteUserAuthHeaders();
+    const bearer =
+      authHeaders.Authorization || (authHeaders as Record<string, string>)['X-Aglit-Authorization'];
+    if (bearer) {
+      const token = bearer.toLowerCase().startsWith('bearer ')
+        ? bearer.slice('bearer '.length).trim()
+        : bearer.trim();
+      if (token) {
+        params.set('accessToken', token);
+      }
+    }
+    return `${baseUrl}?${params.toString()}`;
+  }, [agentId, effectiveSessionId]);
+
+  const handleOpenLocalRemoteChat = useCallback(() => {
+    const url = buildLocalRemoteChatUrl();
+    if (!url) {
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, [buildLocalRemoteChatUrl]);
 
   const mainPanel = (
     <div className={mainPanelClasses}>
@@ -2766,6 +2739,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           metadataTooltip={metadataTooltip}
           variant={headerVariant}
           onBack={isPublicLayout ? (onBack ?? undefined) : undefined}
+          onOpenLocalRemoteChat={showLocalRemoteChatButton ? handleOpenLocalRemoteChat : undefined}
           onCloseResources={
             canUseSessionActions && !disableHeaderActions ? handleCloseResources : undefined
           }
@@ -2786,6 +2760,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           chatTitle={sessionTitle}
           isRemotePublic={isRemotePublic}
+          showLocalRemoteChatButton={showLocalRemoteChatButton}
         />
       ) : null}
 

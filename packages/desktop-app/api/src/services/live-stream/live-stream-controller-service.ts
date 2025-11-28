@@ -1,3 +1,4 @@
+/* eslint-disable no-case-declarations */
 import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
@@ -40,68 +41,88 @@ import { buildDefaultToolReason } from '../tool/tool-reason';
 
 export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
 
+const getFileStreamIdentity = (
+  metadata: StreamMetadata,
+  streamId: string
+): { appId: string; appName: string; windowId: string; windowName: string } => {
+  const filePath = (metadata.filePath as string) || '';
+  const fileName = filePath.split('/').pop() || 'File';
+
+  return {
+    appId: WELL_KNOWN_APP_IDS.FILE,
+    appName: 'File',
+    windowId: filePath || streamId,
+    windowName: fileName,
+  };
+};
+
+const getDesktopStreamIdentity = (
+  metadata: StreamMetadata,
+  streamId: string
+): { appId: string; appName: string; windowId: string; windowName: string } => {
+  const displayId = metadata.displayId ?? metadata.display ?? metadata.screenId ?? '1';
+  const displayNum = typeof displayId === 'number' ? displayId : parseInt(String(displayId), 10) || 1;
+  return {
+    appId: WELL_KNOWN_APP_IDS.DESKTOP,
+    appName: 'Desktop',
+    windowId: String(displayId),
+    windowName: `Display #${displayNum}`,
+  };
+};
+
+const getAppStreamIdentity = (
+  metadata: StreamMetadata,
+  streamId: string
+): { appId: string; appName: string; windowId: string; windowName: string } => {
+  const bundleId = (metadata.bundleId as string) || (metadata.appBundleId as string) || 'unknown-app';
+  const appName = (metadata.appName as string) || getDefaultAppName(bundleId);
+  const windowId = String(metadata.windowId ?? metadata.windowNumber ?? streamId);
+  const windowName = (metadata.windowTitle as string) || appName;
+  return {
+    appId: bundleId,
+    appName,
+    windowId,
+    windowName,
+  };
+};
+
 /**
  * Derive stream identity from streamType and metadata for backwards compatibility
  */
 const deriveStreamIdentityFromMetadata = (
   streamType: string,
   streamId: string,
-  metadata?: Record<string, unknown> | null
+  metadata?: StreamMetadata | null
 ): { appId: string; appName: string; windowId: string; windowName: string } => {
-  const meta = metadata || {};
+  const meta: StreamMetadata = metadata || {};
 
-  switch (streamType) {
-    case 'browser':
-      return {
-        appId: WELL_KNOWN_APP_IDS.BROWSER,
-        appName: 'Browser',
-        windowId: (meta.browserId as string) || (meta.contextId as string) || streamId,
-        windowName: (meta.pageTitle as string) || (meta.url as string) || 'Browser',
-      };
-
-    case 'terminal':
-      return {
-        appId: WELL_KNOWN_APP_IDS.TERMINAL,
-        appName: 'Terminal',
-        windowId: (meta.terminalSessionId as string) || streamId,
-        windowName: (meta.cwd as string) || (meta.shell as string) || 'Terminal',
-      };
-
-    case 'file':
-      const filePath = (meta.filePath as string) || '';
-      const fileName = filePath.split('/').pop() || 'File';
-      return {
-        appId: WELL_KNOWN_APP_IDS.FILE,
-        appName: 'File',
-        windowId: filePath || streamId,
-        windowName: fileName,
-      };
-
-    case 'desktop': {
-      const displayId = meta.displayId ?? meta.display ?? meta.screenId ?? '1';
-      const displayNum = typeof displayId === 'number' ? displayId : parseInt(String(displayId), 10) || 1;
-      return {
-        appId: WELL_KNOWN_APP_IDS.DESKTOP,
-        appName: 'Desktop',
-        windowId: String(displayId),
-        windowName: `Display #${displayNum}`,
-      };
-    }
-
-    case 'app':
-    default: {
-      const bundleId = (meta.bundleId as string) || (meta.appBundleId as string) || 'unknown-app';
-      const appName = (meta.appName as string) || getDefaultAppName(bundleId);
-      const windowId = String(meta.windowId ?? meta.windowNumber ?? streamId);
-      const windowName = (meta.windowTitle as string) || appName;
-      return {
-        appId: bundleId,
-        appName,
-        windowId,
-        windowName,
-      };
-    }
+  if (streamType === 'browser') {
+    return {
+      appId: WELL_KNOWN_APP_IDS.BROWSER,
+      appName: 'Browser',
+      windowId: (meta.browserId as string) || (meta.contextId as string) || streamId,
+      windowName: (meta.pageTitle as string) || (meta.url as string) || 'Browser',
+    };
   }
+
+  if (streamType === 'terminal') {
+    return {
+      appId: WELL_KNOWN_APP_IDS.TERMINAL,
+      appName: 'Terminal',
+      windowId: (meta.terminalSessionId as string) || streamId,
+      windowName: (meta.cwd as string) || (meta.shell as string) || 'Terminal',
+    };
+  }
+
+  if (streamType === 'file') {
+    return getFileStreamIdentity(meta, streamId);
+  }
+
+  if (streamType === 'desktop') {
+    return getDesktopStreamIdentity(meta, streamId);
+  }
+
+  return getAppStreamIdentity(meta, streamId);
 };
 export type ReplayStreamType = LiveStreamType;
 
@@ -290,9 +311,12 @@ export class LiveStreamControllerService {
   private readonly browserFrameCounters = new Map<string, number>();
   private readonly lastFramePersistTime = new Map<string, number>();
   private readonly lastCopiedTimestamp = new Map<string, number>(); // Track last copied frame timestamp to copy all new frames
+  private readonly lastBroadcastFrameIndex = new Map<string, number>(); // Track last frame index sent to subscribers
+  private readonly lastFrameBroadcastTime = new Map<string, number>(); // Throttle outgoing visual frame broadcasts
   private readonly frameTimestamps = new Map<string, Record<number, number>>(); // Tracks timestamps for each frame by stream
   private readonly streamCreatedAt = new Map<string, number>();
   private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Max 2 frames per second
+  private static readonly FRAME_BROADCAST_MIN_MS = 2000; // Broadcast visual frames at most every 2s
   private static readonly PERSISTENCE_WARNING_THROTTLE_MS = 2000;
   private static readonly MISSING_SOURCE_COOLDOWN_MS = 2000;
 
@@ -356,15 +380,48 @@ export class LiveStreamControllerService {
     event.createdAt = createdAt;
     event.updatedAt = timestamp;
 
+    const scrubFrameTimestamps = (value: unknown): unknown => {
+      if (!value || typeof value !== 'object') {
+        return value;
+      }
+      if (Array.isArray(value)) {
+        return value.map(scrubFrameTimestamps);
+      }
+      const record = { ...(value as Record<string, unknown>) };
+      if ('frameTimestamps' in record) {
+        delete record.frameTimestamps;
+      }
+      for (const key of Object.keys(record)) {
+        record[key] = scrubFrameTimestamps(record[key]);
+      }
+      return record;
+    };
+
     const mediaMetadata =
       event.media && typeof event.media === 'object' && 'metadata' in event.media
         ? ((event.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
         : null;
-    const envelopeMetadata = {
+    const envelopeMetadata = scrubFrameTimestamps({
       ...(mediaMetadata ?? {}),
       ...(event.metadata ?? {}),
-    };
+    }) as Record<string, unknown> | null;
+
+    // Scrub frame timestamps from media metadata as well
+    if (event.media && typeof event.media === 'object' && 'metadata' in event.media) {
+      (event.media as { metadata?: Record<string, unknown> | null }).metadata = envelopeMetadata;
+    }
+
     event.metadata = envelopeMetadata;
+
+    // For visual frame events, enforce a minimum broadcast interval (2s) to avoid flooding
+    const isVisualFrameEvent =
+      (event.media && (event.media as { kind?: string }).kind === 'image') ||
+      (typeof (event as { frame?: unknown }).frame === 'string' &&
+        (event as { frame?: string }).frame?.length);
+    const canBroadcastFrame =
+      !isVisualFrameEvent ||
+      timestamp - (this.lastFrameBroadcastTime.get(key) ?? 0) >=
+        LiveStreamControllerService.FRAME_BROADCAST_MIN_MS;
 
     // Normalize the deprecated type field so downstream persistence can infer the stream type
     // when callers forget to set event.type explicitly. The canonical source of truth is appId.
@@ -405,6 +462,8 @@ export class LiveStreamControllerService {
       await this.liveStreamEventStore.appendEvent(agentId, sessionId, event);
       if (event.status === 'ended' || event.status === 'error') {
         this.streamCreatedAt.delete(key);
+        this.lastBroadcastFrameIndex.delete(key);
+        this.lastFrameBroadcastTime.delete(key);
       }
     } catch (error) {
       console.warn(
@@ -484,11 +543,16 @@ export class LiveStreamControllerService {
         //   });
         // }
 
-        if (entry?.writeEvent) {
-          entry.writeEvent(eventPayload);
-        }
-        if (hasSubscribers) {
-          broadcastToSubscribers(session.streamId, eventPayload);
+        if (canBroadcastFrame) {
+          if (entry?.writeEvent) {
+            entry.writeEvent(eventPayload);
+          }
+          if (hasSubscribers) {
+            broadcastToSubscribers(session.streamId, eventPayload);
+          }
+          if (isVisualFrameEvent) {
+            this.lastFrameBroadcastTime.set(key, timestamp);
+          }
         }
       }
     } catch (error) {
@@ -902,7 +966,25 @@ export class LiveStreamControllerService {
 
   private collectFrameEntries(agentId: string, sessionId: string, streamId: string): LiveStreamFrameEntry[] {
     const collected = this.streamStateRepository.collectFrameMetadata(agentId, sessionId, streamId);
-    return collected.map(frame => ({
+    if (!collected.length) {
+      this.lastBroadcastFrameIndex.delete(`${agentId}:${sessionId}:${streamId}`);
+      return [];
+    }
+
+    const key = `${agentId}:${sessionId}:${streamId}`;
+    const lastIndex = this.lastBroadcastFrameIndex.get(key);
+    const newestIndex = collected[collected.length - 1].index;
+
+    // If we haven't broadcasted before, send the full list once so the UI can render history.
+    // After that, only append frames with index > lastIndex.
+    const filtered =
+      lastIndex === undefined ? collected : collected.filter(frame => frame.index > lastIndex);
+
+    if (Number.isFinite(newestIndex)) {
+      this.lastBroadcastFrameIndex.set(key, newestIndex);
+    }
+
+    return filtered.map(frame => ({
       path: frame.path,
       timestamp: frame.timestamp,
     }));

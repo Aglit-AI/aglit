@@ -50,6 +50,7 @@ export function createSessionLayoutRouter(
   deps: SessionLayoutRouterDependencies,
   config?: BaseRouterConfig
 ) {
+  // Session layout routes have been deprecated/removed.
   const baseRouter = new BaseRouter({
     prefix: config?.prefix ?? 'session-layouts',
     mode: config?.mode ?? 'both',
@@ -57,53 +58,14 @@ export function createSessionLayoutRouter(
     enableCSRF: config?.enableCSRF ?? false,
   });
 
-  const { liveStreamStateService } = deps;
-
-  baseRouter.registerRoute({
-    path: '/:agentId/:sessionId',
-    method: 'GET',
-    handler: async (req: Request, res: Response): Promise<void> => {
-      const agentId = req.params.agentId;
-      const sessionId = req.params.sessionId;
-      if (!agentId || !sessionId) {
-        res.status(400).json({
-          success: false,
-          error: 'missing_parameters',
-          message: 'agentId and sessionId are required',
-        });
-        return;
-      }
-
-      const layout = liveStreamStateService.loadStreamLayout(agentId, sessionId);
-      res.json({
-        success: true,
-        agentId,
-        sessionId,
-        layout: layout ?? null,
-      });
-    },
+  // Return a no-op router to avoid 404 noise where imported.
+  const router = baseRouter.getRouter();
+  router.use((req: Request, res: Response) => {
+    res.status(410).json({
+      success: false,
+      error: 'gone',
+      message: 'Session layout routes are no longer available.',
+    });
   });
-
-  baseRouter.registerRoute({
-    path: '/:agentId/:sessionId',
-    method: 'PUT',
-    handler: async (req: Request, res: Response): Promise<void> => {
-      const agentId = req.params.agentId;
-      const sessionId = req.params.sessionId;
-      if (!agentId || !sessionId) {
-        res.status(400).json({
-          success: false,
-          error: 'missing_parameters',
-          message: 'agentId and sessionId are required',
-        });
-        return;
-      }
-
-      const payload = sanitizeLayoutPayload(req.body);
-      liveStreamStateService.persistStreamLayout(agentId, sessionId, payload);
-      res.json({ success: true });
-    },
-  });
-
-  return baseRouter.getRouter();
+  return router;
 }

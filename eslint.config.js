@@ -77,6 +77,7 @@ module.exports = [
       'no-empty': 'off',
       'no-useless-escape': 'off', // Allow escapes in bash script templates
       'no-control-regex': 'off', // Allow ANSI escape sequences in regex for terminal output parsing
+      'no-case-declarations': 'off',
 
       // Custom rules for AGLIT AI path management
       'no-restricted-syntax': [

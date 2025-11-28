@@ -90,6 +90,7 @@ interface ProviderInvocationRegistryEntry {
 }
 
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
+const lastToolEventSignature = new Map<string, string>();
 
 // Callback for when active sessions change
 export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'session-refresh';
@@ -416,6 +417,7 @@ export function unregisterProviderInvocation(
   }
   const existing = activeProviderInvocations.get(streamId);
   activeProviderInvocations.delete(streamId);
+   lastToolEventSignature.delete(streamId);
   notifySessionEnd(existing);
   if (options.persist !== false) {
     removePersistedInvocationRecord(streamId);
@@ -630,12 +632,46 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
   const entry = activeProviderInvocations.get(streamId);
   const eventType = event?.type;
 
+  // Drop duplicate tool events (tool_start/tool_complete/tool_error) to avoid spamming
+  if (typeof eventType === 'string' && eventType.startsWith('tool_')) {
+    const data = (event as any).data ?? {};
+    const toolId =
+      data.id ??
+      data.toolExecutionId ??
+      data.callId ??
+      data.tool_id ??
+      data.toolName ??
+      data.name ??
+      '';
+    const status =
+      typeof data.status === 'string' && data.status.length > 0
+        ? data.status
+        : data.isExecuting === true
+          ? 'running'
+          : data.isExecuting === false
+            ? 'done'
+            : '';
+    const timestamp =
+      typeof data.timestamp === 'number' || typeof data.timestamp === 'string'
+        ? String(data.timestamp)
+        : '';
+    const signature = `${eventType}|${toolId}|${status}|${timestamp}`;
+    const lastSig = lastToolEventSignature.get(streamId);
+    if (signature && lastSig === signature) {
+      return false;
+    }
+    if (signature) {
+      lastToolEventSignature.set(streamId, signature);
+    }
+  }
+
   // Debug logging for session_stop events
   if (eventType === 'session_stop') {
     console.log(`📢 [ProviderInvocationRegistry] Broadcasting session_stop to stream: ${streamId}`);
     console.log(
       `📢 [ProviderInvocationRegistry] Entry exists: ${!!entry}, Subscribers: ${entry?.subscribers?.size ?? 0}`
     );
+    lastToolEventSignature.delete(streamId);
   }
 
   if (!entry?.subscribers || entry.subscribers.size === 0) {

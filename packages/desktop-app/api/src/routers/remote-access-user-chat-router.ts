@@ -210,6 +210,32 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const remoteReq = req as RemoteAccessRequest;
     const response = res as Response;
 
+    const hostHeader = remoteReq.get('Host') || '';
+    const host = hostHeader.split(':')[0]?.toLowerCase() ?? '';
+    const isLocalHost =
+      process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
+      (host === 'localhost' || host === '127.0.0.1' || host === '::1');
+
+    // In local debug mode, short-circuit two-factor/session validation.
+    if (isLocalHost) {
+      remoteReq.remoteSession = {
+        sessionId: 'local-dev-session',
+        userEmail: remoteReq.remoteUser?.email || 'local-dev@localhost',
+        deviceFingerprint: 'local-dev',
+        deviceLabel: 'Local Dev',
+        userAgent: remoteReq.headers['user-agent'] as string | undefined,
+        userAgentSummary: 'local-dev',
+        ipAddress: '127.0.0.1',
+        location: null,
+        createdAt: new Date().toISOString(),
+        lastAccessedAt: new Date().toISOString(),
+        expiresAt: null,
+        revokedAt: null,
+        status: 'active',
+      };
+      return next();
+    }
+
     const twoFactorRequired = await resolveTwoFactorRequirement();
     if (!twoFactorRequired) {
       return next();

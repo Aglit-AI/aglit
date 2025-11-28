@@ -229,6 +229,7 @@ function ChatLiveStreamWindowComponent({
   const userFileHistorySelectionRef = useRef(false);
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
   const frameStripRef = useRef<HTMLDivElement | null>(null);
+  const [, setFrameSizeVersion] = useState(0);
 
   // Detect if running in remote chat
   const isRemoteChat = useMemo(() => {
@@ -246,7 +247,12 @@ function ChatLiveStreamWindowComponent({
     offsetX: 0,
     offsetY: 0,
   });
-  const [frameNaturalSize, setFrameNaturalSize] = useState({ width: 0, height: 0 });
+  const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
+  const thumbnailSizeMap = useRef<
+    Map<number, { naturalWidth: number; naturalHeight: number }>
+  >(new Map());
+  const [thumbnailSizeVersion, setThumbnailSizeVersion] = useState(0);
+  const [imageRect, setImageRect] = useState<{ width: number; height: number; offsetX: number; offsetY: number } | null>(null);
   const highFpsStateRef = useRef<{ browser: boolean; desktop: boolean }>({
     browser: false,
     desktop: false,
@@ -273,6 +279,12 @@ function ChatLiveStreamWindowComponent({
       containerHeight: containerRect.height,
       imageWidth: imageRect.width,
       imageHeight: imageRect.height,
+      offsetX: imageRect.left - containerRect.left,
+      offsetY: imageRect.top - containerRect.top,
+    });
+    setImageRect({
+      width: imageRect.width,
+      height: imageRect.height,
       offsetX: imageRect.left - containerRect.left,
       offsetY: imageRect.top - containerRect.top,
     });
@@ -522,9 +534,14 @@ function ChatLiveStreamWindowComponent({
       : supportsHover
         ? 'Move the cursor to highlight elements.'
         : '';
+  const combinedMetadataRecord =
+    combinedMetadata && typeof combinedMetadata === 'object'
+      ? (combinedMetadata as Record<string, unknown>)
+      : null;
   const viewportBounds = useMemo(() => {
-    const meta = combinedMetadataRecord ?? null;
-    const viewportCandidate = meta?.pageOverview?.page?.viewport;
+    const meta = (combinedMetadataRecord as Record<string, unknown> | null) ?? null;
+    const pageOverview: any = meta && typeof meta === 'object' ? (meta as any).pageOverview : null;
+    const viewportCandidate = pageOverview?.page?.viewport;
     if (
       viewportCandidate &&
       typeof viewportCandidate.width === 'number' &&
@@ -557,11 +574,6 @@ function ChatLiveStreamWindowComponent({
   // For terminals, prefer liveEntry.media.text from the store (most up-to-date),
   // then fall back to streamMedia.text from props. This ensures full screen mode
   // shows the same content the preview already has loaded.
-  const combinedMetadataRecord =
-    combinedMetadata && typeof combinedMetadata === 'object'
-      ? (combinedMetadata as Record<string, unknown>)
-      : null;
-
   const terminalSnapshotText = useMemo(() => {
     if (!isTerminalStream) {
       return '';
@@ -648,6 +660,12 @@ function ChatLiveStreamWindowComponent({
     const nearEndThreshold = 32;
     const atEnd = el.scrollWidth - (el.scrollLeft + el.clientWidth) <= nearEndThreshold;
     setAutoScrollFrames(atEnd);
+  }, []);
+
+  useEffect(() => {
+    const handleResize = () => setFrameSizeVersion(v => v + 1);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
   }, []);
 
   // Map of frame index -> closest action (for annotation display)
@@ -776,10 +794,6 @@ function ChatLiveStreamWindowComponent({
     }
     return resolveSessionAssetSrc([currentFrame.path]);
   }, [currentFrame]);
-
-  useEffect(() => {
-    setFrameNaturalSize({ width: 0, height: 0 });
-  }, [currentFrameSrc]);
 
   const fallbackStatusMessage =
     mediaMetadata && typeof mediaMetadata === 'object'
@@ -2330,27 +2344,8 @@ function ChatLiveStreamWindowComponent({
         return;
       }
 
+      // Browser interactivity temporarily disabled
       if (isBrowserVideoStream) {
-        if (!owningSessionId) {
-          return;
-        }
-        try {
-          await api.call({
-            method: 'POST',
-            path: '/live-stream-interactions/browser/scroll',
-            body: {
-              sessionId: owningSessionId,
-              streamId: streamKey,
-              deltaX: roundedDeltaX,
-              deltaY: roundedDeltaY,
-            },
-          });
-        } catch (error) {
-          console.error('Failed to send browser scroll', error);
-          if (isSessionClosedError(error)) {
-            handleSessionClosed();
-          }
-        }
         return;
       }
 
@@ -3375,52 +3370,54 @@ function ChatLiveStreamWindowComponent({
           {isFramePlayback && frames.length > 0 ? (
             <div className="flex h-full w-full flex-col bg-black overflow-hidden">
               {/* Current frame display - full screen fit */}
-              <div className="relative flex flex-1 items-center justify-center min-h-0">
+              <div
+                className="relative flex flex-1 items-center justify-center min-h-0"
+                onClick={handleExpandFromMedia}
+              >
                 <img
                   ref={setMediaElementRef as any}
                   src={currentFrameSrc ?? ''}
                   alt={`Frame ${currentFrame?.index ?? 0}`}
-                  className={`h-full w-full select-none object-contain ${pointerInteractionsActive ? '' : 'cursor-zoom-in'}`}
+                  className="h-full w-full select-none object-contain"
                   draggable={false}
                   onClick={handleExpandFromMedia}
                   onLoad={e => {
-                    setFrameNaturalSize({
+                    setFrameImageNaturalSize({
                       width: e.currentTarget.naturalWidth || 0,
                       height: e.currentTarget.naturalHeight || 0,
                     });
                     measureAnnotationLayout();
                   }}
                 />
-                {currentAction?.coordinates
+                {currentAction?.coordinates && imageRect
                   ? (() => {
                       const coords = currentAction.coordinates;
-                      const bounds = coords.windowBounds;
-                      const referenceWidth =
-                        (bounds && typeof bounds.width === 'number' ? bounds.width : null) ??
-                        frameNaturalSize.width;
-                      const referenceHeight =
-                        (bounds && typeof bounds.height === 'number' ? bounds.height : null) ??
-                        frameNaturalSize.height;
-                      if (!referenceWidth || !referenceHeight) {
+                      const bounds = coords.windowBounds ?? null;
+                      const refWidth =
+                        bounds && typeof bounds.width === 'number' && bounds.width > 0
+                          ? bounds.width
+                          : frameImageNaturalSize.width || null;
+                      const refHeight =
+                        bounds && typeof bounds.height === 'number' && bounds.height > 0
+                          ? bounds.height
+                          : frameImageNaturalSize.height || null;
+                      if (!refWidth || !refHeight) {
                         return null;
                       }
-                      const normalizedX = Math.min(Math.max(coords.x / referenceWidth, 0), 1);
-                      const normalizedY = Math.min(Math.max(coords.y / referenceHeight, 0), 1);
-                      const layout = annotationLayout;
-                      const hasValidLayout = layout.imageWidth > 0 && layout.imageHeight > 0;
-                      const left = hasValidLayout
-                        ? layout.offsetX + normalizedX * layout.imageWidth
-                        : normalizedX * 100;
-                      const top = hasValidLayout
-                        ? layout.offsetY + normalizedY * layout.imageHeight
-                        : normalizedY * 100;
-                      const unit = hasValidLayout ? 'px' : '%';
+                      const offsetX = bounds && typeof bounds.x === 'number' ? bounds.x : 0;
+                      const offsetY = bounds && typeof bounds.y === 'number' ? bounds.y : 0;
+                      const normX = Math.min(Math.max((coords.x - offsetX) / refWidth, 0), 1);
+                      const normY = Math.min(Math.max((coords.y - offsetY) / refHeight, 0), 1);
+
+                      const left = imageRect.offsetX + normX * imageRect.width;
+                      const top = imageRect.offsetY + normY * imageRect.height;
+
                       return (
                         <div
                           className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
                           style={{
-                            left: `${left}${unit}`,
-                            top: `${top}${unit}`,
+                            left,
+                            top,
                             transform: 'translate(-50%, -50%)',
                           }}
                         />
@@ -3498,89 +3495,91 @@ function ChatLiveStreamWindowComponent({
                         key={idx}
                         onClick={() => setCurrentFrameIndex(idx)}
                         className={`flex-shrink-0 cursor-pointer transition-all ${
-                          isActive
-                            ? 'ring-2 ring-sky-500 scale-105'
-                            : 'opacity-60 hover:opacity-100 hover:scale-105'
-                        }`}
-                      >
-                        {/* Timestamp above thumbnail */}
-                        <div className="text-center text-[9px] text-slate-400 mb-0.5 font-mono">
-                          {formatTimestamp(frame.timestamp)}
+                      isActive
+                        ? 'ring-2 ring-sky-500 scale-105'
+                        : 'opacity-60 hover:opacity-100 hover:scale-105'
+                    }`}
+                  >
+                    {/* Timestamp above thumbnail */}
+                    <div className="text-center text-[9px] text-slate-400 mb-0.5 font-mono">
+                      {formatTimestamp(frame.timestamp)}
+                    </div>
+                    <div
+                      className="relative"
+                      style={{ width: 128, height: 80 }}
+                      data-frame-index={originalFrameIndex}
+                    >
+                      <img
+                        src={frameSrc ?? ''}
+                        alt={`Frame ${idx + 1}`}
+                        className="h-20 w-32 object-contain rounded border border-slate-700 bg-black"
+                        draggable={false}
+                        onLoad={e => {
+                          if (frameAction && (frameAction as any).coordinates) {
+                            const img = e.currentTarget;
+                            img.setAttribute('data-natural-width', String(img.naturalWidth));
+                            img.setAttribute('data-natural-height', String(img.naturalHeight));
+                            thumbnailSizeMap.current.set(originalFrameIndex, {
+                              naturalWidth: img.naturalWidth,
+                              naturalHeight: img.naturalHeight,
+                            });
+                            setThumbnailSizeVersion(v => v + 1);
+                          }
+                        }}
+                      />
+                      {frameAction &&
+                      (frameAction as any).coordinates?.x !== undefined &&
+                      (frameAction as any).coordinates?.y !== undefined ? (
+                        <div
+                          className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                          style={(() => {
+                            const coords = (frameAction as any).coordinates;
+                            const bounds = coords.windowBounds ?? coords.bounds ?? null;
+                            const natural = thumbnailSizeMap.current.get(originalFrameIndex);
+                            const refWidth =
+                              (bounds && bounds.width) ||
+                              (natural && natural.naturalWidth) ||
+                              1280;
+                            const refHeight =
+                              (bounds && bounds.height) ||
+                              (natural && natural.naturalHeight) ||
+                              720;
+                            const normX = Math.min(
+                              Math.max((coords.x - (bounds?.x ?? 0)) / refWidth, 0),
+                              1
+                            );
+                            const normY = Math.min(
+                              Math.max((coords.y - (bounds?.y ?? 0)) / refHeight, 0),
+                              1
+                            );
+                            const containerW = 128;
+                            const containerH = 80;
+                            const aspect =
+                              natural && natural.naturalWidth > 0 && natural.naturalHeight > 0
+                                ? natural.naturalWidth / natural.naturalHeight
+                                : refWidth / refHeight;
+                            const containerAspect = containerW / containerH;
+                            const renderW =
+                              aspect > containerAspect ? containerW : containerH * aspect;
+                            const renderH =
+                              aspect > containerAspect ? containerW / aspect : containerH;
+                            const offsetX = (containerW - renderW) / 2;
+                            const offsetY = (containerH - renderH) / 2;
+
+                            return {
+                              left: offsetX + normX * renderW,
+                              top: offsetY + normY * renderH,
+                            };
+                          })()}
+                        >
+                          <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
+                          <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
+                          <div className="absolute inset-0 flex items-center justify-center">
+                            <div className="h-1 w-1 rounded-full bg-red-600 ring-1 ring-white" />
+                          </div>
                         </div>
-                        <div className="relative">
-                          <img
-                            src={frameSrc}
-                            alt={`Frame ${idx + 1}`}
-                            className="h-20 w-32 object-cover rounded border border-slate-700"
-                            draggable={false}
-                            onLoad={e => {
-                              const img = e.currentTarget;
-                              if (frameAction && (frameAction as any).coordinates) {
-                                // Store natural dimensions on the image element for click marker positioning
-                                img.setAttribute('data-natural-width', String(img.naturalWidth));
-                                img.setAttribute('data-natural-height', String(img.naturalHeight));
-                              }
-                            }}
-                          />
-                          {/* Click location marker */}
-                          {frameAction &&
-                          (frameAction as any).coordinates?.x !== undefined &&
-                          (frameAction as any).coordinates?.y !== undefined ? (
-                            <div
-                              className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                              style={{
-                                // Position based on percentage using available bounds; fall back to viewport or image
-                                left: `${
-                                  ((frameAction as any).coordinates.x -
-                                    ((frameAction as any).coordinates.windowBounds?.x ||
-                                      (frameAction as any).coordinates.bounds?.x ||
-                                      viewportBounds?.x ||
-                                      0)) /
-                                  (
-                                    (frameAction as any).coordinates.windowBounds?.width ||
-                                    (frameAction as any).coordinates.bounds?.width ||
-                                    viewportBounds?.width ||
-                                    (parseFloat(
-                                      (frameAction as any).coordinates?.windowWidth ??
-                                        (frameAction as any).coordinates?.frameWidth ??
-                                        ''
-                                    ) || 0) ||
-                                    1280
-                                  ) *
-                                  100
-                                }%`,
-                                top: `${
-                                  ((frameAction as any).coordinates.y -
-                                    ((frameAction as any).coordinates.windowBounds?.y ||
-                                      (frameAction as any).coordinates.bounds?.y ||
-                                      viewportBounds?.y ||
-                                      0)) /
-                                  (
-                                    (frameAction as any).coordinates.windowBounds?.height ||
-                                    (frameAction as any).coordinates.bounds?.height ||
-                                    viewportBounds?.height ||
-                                    (parseFloat(
-                                      (frameAction as any).coordinates?.windowHeight ??
-                                        (frameAction as any).coordinates?.frameHeight ??
-                                        ''
-                                    ) || 0) ||
-                                    720
-                                  ) *
-                                  100
-                                }%`,
-                              }}
-                            >
-                              {/* Pulsing outer ring */}
-                              <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
-                              {/* Static ring - transparent center */}
-                              <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
-                              {/* Center dot */}
-                              <div className="absolute inset-0 flex items-center justify-center">
-                                <div className="h-1 w-1 rounded-full bg-red-600 ring-1 ring-white" />
-                              </div>
-                            </div>
-                          ) : null}
-                        </div>
+                      ) : null}
+                    </div>
                         {/* Action description below thumbnail */}
                         {frameAction ? (
                           <div

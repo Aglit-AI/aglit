@@ -57,6 +57,8 @@ import { resolveTerminalTitle } from './terminalTitle';
 
 const ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS = false;
 const VIDEO_ASSET_REGEX = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
+const RECORDING_POLL_INTERVAL_MS = 10000; // Slow down polling to reduce request volume
+const RECORDING_POLL_MAX_ATTEMPTS = Number.POSITIVE_INFINITY; // Keep polling forever (handles network disconnects)
 
 const isTerminalLiveStreamEvent = (event: LiveStreamEvent | null | undefined): boolean => {
   if (!event) {
@@ -2679,6 +2681,7 @@ export function useChatDialogController({
   const sessionIdRef = useRef<string | null>(sessionId);
   const [recordingPollActive, setRecordingPollActive] = useState(false);
   const recordingPollRef = useRef<NodeJS.Timeout | null>(null);
+  const recordingPollAttemptsRef = useRef(0);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
 
   const normalizedSessionContext = useMemo(() => {
@@ -4399,6 +4402,8 @@ export function useChatDialogController({
           }
           return needsPoll;
         })();
+
+        recordingPollAttemptsRef.current = 0;
         setRecordingPollActive(shouldPollForRecordings);
         if (!shouldPollForRecordings && recordingPollRef.current) {
           clearTimeout(recordingPollRef.current);
@@ -5207,6 +5212,26 @@ export function useChatDialogController({
 
       const attachments = options?.attachment ? [options.attachment] : undefined;
 
+      // Optimistically show the user's message immediately to avoid transient blank state.
+      setCurrentSession(prev => {
+        if (!prev) return prev;
+        const lastMessage = prev.messages[prev.messages.length - 1];
+        if (lastMessage && lastMessage.role === 'user' && lastMessage.content === trimmed) {
+          return prev;
+        }
+        const optimistic: SessionMessage = {
+          id: `local-${Date.now()}`,
+          role: 'user',
+          content: trimmed,
+          timestamp: new Date(),
+          ...(attachments && attachments.length > 0 ? { attachments } : {}),
+        } as SessionMessage;
+        return {
+          ...prev,
+          messages: [...prev.messages, optimistic],
+        };
+      });
+
       setMessage('');
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
@@ -5658,6 +5683,7 @@ export function useChatDialogController({
 
     if (!hasPendingRecording) {
       setRecordingPollActive(false);
+      recordingPollAttemptsRef.current = 0;
       if (recordingPollRef.current) {
         clearTimeout(recordingPollRef.current);
         recordingPollRef.current = null;
@@ -5680,6 +5706,7 @@ export function useChatDialogController({
 
   useEffect(() => {
     if (!recordingPollActive) {
+      recordingPollAttemptsRef.current = 0;
       if (recordingPollRef.current) {
         clearTimeout(recordingPollRef.current);
         recordingPollRef.current = null;
@@ -5694,9 +5721,19 @@ export function useChatDialogController({
     }
 
     let cancelled = false;
-
     const runPoll = async () => {
       try {
+        recordingPollAttemptsRef.current += 1;
+        if (recordingPollAttemptsRef.current > RECORDING_POLL_MAX_ATTEMPTS) {
+          setRecordingPollActive(false);
+          recordingPollAttemptsRef.current = 0;
+          if (recordingPollRef.current) {
+            clearTimeout(recordingPollRef.current);
+            recordingPollRef.current = null;
+          }
+          return;
+        }
+
         // Remove force: true to allow built-in deduplication
         await hydrateSession(targetSessionId);
         // Get fresh agentId on each poll instead of capturing it in dependency
@@ -5711,13 +5748,14 @@ export function useChatDialogController({
       if (cancelled) {
         return;
       }
-      recordingPollRef.current = setTimeout(runPoll, 5000);
+      recordingPollRef.current = setTimeout(runPoll, RECORDING_POLL_INTERVAL_MS);
     };
 
     void runPoll();
 
     return () => {
       cancelled = true;
+      recordingPollAttemptsRef.current = 0;
       if (recordingPollRef.current) {
         clearTimeout(recordingPollRef.current);
         recordingPollRef.current = null;
