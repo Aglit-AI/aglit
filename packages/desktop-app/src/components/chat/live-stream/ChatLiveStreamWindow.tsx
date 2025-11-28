@@ -417,6 +417,13 @@ function ChatLiveStreamWindowComponent({
     const metadata = (liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata;
     return metadata ?? null;
   }, [liveEntry]);
+  // Entry-level metadata from the live stream store (contains toolReason, statusMessage, lastAction from annotations)
+  const liveEntryMetadata = useMemo(() => {
+    if (!liveEntry || !liveEntry.metadata || typeof liveEntry.metadata !== 'object') {
+      return null;
+    }
+    return liveEntry.metadata as Record<string, unknown>;
+  }, [liveEntry]);
 
   const combinedMetadata = useMemo(() => {
     const merged: Record<string, unknown> = {};
@@ -432,6 +439,8 @@ function ChatLiveStreamWindowComponent({
         }
       });
     };
+    // Entry metadata first (has annotation data like toolReason, statusMessage, lastAction)
+    push(liveEntryMetadata);
     push(mediaMetadata);
     push(liveMediaMetadata);
     if (stream.recording?.current) {
@@ -443,7 +452,7 @@ function ChatLiveStreamWindowComponent({
       }
     }
     return hasEntries ? merged : null;
-  }, [liveMediaMetadata, mediaMetadata, stream.recording]);
+  }, [liveEntryMetadata, liveMediaMetadata, mediaMetadata, stream.recording]);
 
   const assetMetadata =
     stream.kind === 'file' && mediaMetadata && typeof mediaMetadata === 'object'
@@ -1038,30 +1047,16 @@ function ChatLiveStreamWindowComponent({
     if (!annotationMetadata) {
       return '';
     }
-    const candidate =
-      typeof annotationMetadata.text === 'string' && annotationMetadata.text.trim().length > 0
-        ? annotationMetadata.text.trim()
-        : typeof annotationMetadata.label === 'string'
-          ? annotationMetadata.label.trim()
-          : '';
-    if (!candidate) {
-      return '';
+    if (typeof annotationMetadata.text === 'string' && annotationMetadata.text.trim().length > 0) {
+      return annotationMetadata.text.trim();
     }
-
-    const rawLanguage =
-      typeof (annotationMetadata as Record<string, unknown>).language === 'string'
-        ? ((annotationMetadata as Record<string, unknown>).language as string)
-        : typeof (annotationMetadata as Record<string, unknown>).lang === 'string'
-          ? ((annotationMetadata as Record<string, unknown>).lang as string)
-          : null;
-    const normalizedLanguage = rawLanguage ? rawLanguage.toLowerCase() : '';
-    const normalizedLabel =
-      typeof annotationMetadata.label === 'string' ? annotationMetadata.label.toLowerCase() : '';
-    const normalizedType =
-      typeof (annotationMetadata as Record<string, unknown>).type === 'string'
-        ? ((annotationMetadata as Record<string, unknown>).type as string).toLowerCase()
-        : '';
-    return candidate;
+    if (
+      typeof annotationMetadata.label === 'string' &&
+      annotationMetadata.label.trim().length > 0
+    ) {
+      return annotationMetadata.label.trim();
+    }
+    return '';
   }, [annotationMetadata]);
 
   const desktopBundleId = useMemo(() => {
@@ -3180,13 +3175,6 @@ function ChatLiveStreamWindowComponent({
     setIsExpanded(previous => !previous);
   }, []);
 
-  const handleExpandFromMedia = useCallback(() => {
-    if (pointerInteractionsActive) {
-      return;
-    }
-    setIsExpanded(true);
-  }, [pointerInteractionsActive]);
-
   if (typeof document === 'undefined') {
     return null;
   }
@@ -3366,17 +3354,13 @@ function ChatLiveStreamWindowComponent({
           {isFramePlayback && frames.length > 0 ? (
             <div className="flex h-full w-full flex-col bg-black overflow-hidden">
               {/* Current frame display - full screen fit */}
-              <div
-                className="relative flex flex-1 items-center justify-center min-h-0"
-                onClick={handleExpandFromMedia}
-              >
+              <div className="relative flex flex-1 items-center justify-center min-h-0">
                 <img
                   ref={setMediaElementRef as any}
                   src={currentFrameSrc ?? ''}
                   alt={`Frame ${currentFrame?.index ?? 0}`}
                   className="h-full w-full select-none object-contain"
                   draggable={false}
-                  onClick={handleExpandFromMedia}
                   onLoad={e => {
                     setFrameImageNaturalSize({
                       width: e.currentTarget.naturalWidth || 0,
@@ -3624,9 +3608,8 @@ function ChatLiveStreamWindowComponent({
                   ref={setMediaElementRef as any}
                   src={streamMedia.src}
                   alt={annotationLabel}
-                  className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${pointerInteractionsActive ? '' : 'cursor-zoom-in'}`}
+                  className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
                   draggable={false}
-                  onClick={handleExpandFromMedia}
                 />
                 {(() => {
                   const layout = annotationLayout;
@@ -3668,9 +3651,8 @@ function ChatLiveStreamWindowComponent({
                     ref={setMediaElementRef as any}
                     src={streamMedia.src}
                     alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
-                    className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${pointerInteractionsActive ? '' : 'cursor-zoom-in'}`}
+                    className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
                     draggable={false}
-                    onClick={handleExpandFromMedia}
                   />
                   {/* Click location marker for main preview */}
                   {(() => {

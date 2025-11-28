@@ -51,7 +51,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       // Check and request accessibility permissions
       const status = await this.checkAccessibilityStatus();
       if (status !== 'granted') {
-        const errorMessage = `Aglit AI requires Accessibility permissions to automate the desktop. ` +
+        const errorMessage =
+          `Aglit AI requires Accessibility permissions to automate the desktop. ` +
           `Please grant permission in System Settings > Privacy & Security > Accessibility. ` +
           `Current status: ${status}.`;
         console.error(`❌ [MacOSDesktopAutomation] ${errorMessage}`);
@@ -63,59 +64,62 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
       await this.ensureSystemEventsActive();
     };
-    await task();
 
-    this.prewarmPromise = task.finally(() => {
+    this.prewarmPromise = task().finally(() => {
       this.prewarmPromise = null;
     });
 
-
+    await this.prewarmPromise;
+  }
 
   /**
    * Click at a specific coordinate on the screen.
    */
-  async click(x: number, y: number, clickType: ClickType = 'left'): Promise<boolean> {
+  async click(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
     await this.prewarm();
     try {
       await this.runSwift(buildMouseClickStatements(x, y, clickType), 3000);
-      return true;
+      return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Click failed at ${x},${y}:`, error);
-      return false;
+      return; // FIX: Return void
     }
   }
 
   /**
    * Type text on the screen at the current focus.
    */
-  async type(text: string, delayMs: number = 0): Promise<boolean> {
+  async type(text: string, delayMs: number = 0): Promise<void> {
+    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
     await this.prewarm();
     if (!text) {
-      return true;
+      return; // FIX: Return void
     }
     try {
       await this.runSwift(buildTypingStatements(text, delayMs), 5000 + text.length * 10);
-      return true;
+      return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Type failed for text "${text}":`, error);
-      return false;
+      return; // FIX: Return void
     }
   }
 
   /**
    * Move the mouse cursor to a specific coordinate.
    */
-  async moveCursor(x: number, y: number): Promise<boolean> {
+  async moveCursor(x: number, y: number): Promise<void> {
+    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
     await this.prewarm();
     try {
       await this.runSwift(buildMouseMoveStatements(x, y), 1000);
-      return true;
+      return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Move cursor failed to ${x},${y}:`, error);
-      return false;
+      return; // FIX: Return void
     }
   }
 
@@ -125,45 +129,54 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async scroll(
     amount: number,
     direction: 'up' | 'down' | 'left' | 'right' = 'down'
-  ): Promise<boolean> {
+  ): Promise<void> {
+    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
     await this.prewarm();
     try {
       await this.runSwift(buildScrollStatements(amount, direction), 3000);
-      return true;
+      return; // FIX: Return void
     } catch (error) {
-      console.error(`❌ [MacOSDesktopAutomation] Scroll failed (amount: ${amount}, direction: ${direction}):`, error);
-      return false;
+      console.error(
+        `❌ [MacOSDesktopAutomation] Scroll failed (amount: ${amount}, direction: ${direction}):`,
+        error
+      );
+      return; // FIX: Return void
     }
   }
 
   /**
    * Perform a touchpad expand/smart magnify gesture.
    */
-  async touchpadExpand(x: number, y: number): Promise<boolean> {
+  async touchpadExpand(x: number, y: number): Promise<void> {
+    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
     await this.prewarm();
     try {
       await this.runSwift(buildTouchpadExpandStatements(x, y), 3000);
-      return true;
+      return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Touchpad expand failed at ${x},${y}:`, error);
-      return false;
+      return; // FIX: Return void
     }
   }
 
   /**
    * Perform a drag action from (fromX, fromY) to (toX, toY).
    */
-  async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<boolean> {
+  async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
+    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
     await this.prewarm();
     try {
       await this.runSwift(buildDragStatements(fromX, fromY, toX, toY), 5000);
-      return true;
+      return; // FIX: Return void
     } catch (error) {
-      console.error(`❌ [MacOSDesktopAutomation] Drag failed from ${fromX},${fromY} to ${toX},${toY}:`, error);
-      return false;
+      console.error(
+        `❌ [MacOSDesktopAutomation] Drag failed from ${fromX},${fromY} to ${toX},${toY}:`,
+        error
+      );
+      return; // FIX: Return void
     }
   }
 
@@ -172,79 +185,80 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     await this.prewarm();
     try {
       const windows = await enumerateWindows({ bundleId });
-      return windows.map((win: EnumeratedWindow) => ({
-        windowId: win.windowId,
-        id: win.windowId,
-        pid: win.pid,
-        title: win.title,
-        bounds: win.bounds,
-        ownerName: win.ownerName,
-        bundleId: win.bundleId,
-        isFrontmost: win.isFrontmost,
-        // Add other properties from EnumeratedWindow that are part of DesktopWindow
-      }));
+      return windows
+        .filter((win: EnumeratedWindow) => win.bounds !== undefined)
+        .map((win: EnumeratedWindow) => {
+          // Extract numeric window ID from the string format "window:123:0"
+          const windowNumber = win.windowNumber ?? parseInt(win.id.split(':')[1] || '0', 10);
+          return {
+            id: windowNumber,
+            numericId: windowNumber,
+            title: win.title,
+            bounds: win.bounds!,
+            ownerName: win.ownerName,
+            bundleId: win.bundleId,
+            ownerProcessId: win.pid,
+            isFrontmost: win.isFrontmost ?? false,
+          };
+        });
     } catch (error) {
-      console.error(`❌ [MacOSDesktopAutomation] Failed to get windows for bundleId ${bundleId}:`, error);
+      console.error(
+        `❌ [MacOSDesktopAutomation] Failed to get windows for bundleId ${bundleId}:`,
+        error
+      );
       return [];
     }
   }
 
-
-
-
-
-
   // ... (rest of the class)
 
   async checkAccessibilityStatus(): Promise<'granted' | 'denied' | 'unknown'> {
+    // Use cache if we've already verified permissions this session
     if (this.accessibilityGranted !== null) {
       return this.accessibilityGranted ? 'granted' : 'denied';
     }
 
-    const appBundleId = 'com.aglit.ai'; // This should ideally be dynamic (e.g., from app.getAppBundleId())
-    const appName = 'Aglit AI'; // This should also be dynamic
-
     try {
-      // Method 1: Check TCC.db directly for the app's bundle ID
-      // This is a more reliable check for 'granted' status
-      const { stdout: tccOutput } = await execAsync(
-        `sqlite3 ~/Library/Application\\ Support/com.apple.TCC/TCC.db 'SELECT service,client,auth_value FROM access WHERE service="kTCCServiceAccessibility" AND client="${appBundleId}"'`
-      );
+      // Method 1: Try to actually use accessibility APIs
+      // This is the most reliable test - if we can access System Events, we have permissions
+      const testScript = `tell application "System Events"
+try
+set frontApp to first application process whose frontmost is true
+set appName to name of frontApp
+return "granted:" & appName
+on error errMsg
+return "denied:" & errMsg
+end try
+end tell`;
 
-      if (tccOutput.trim().length > 0) {
-        const parts = tccOutput.trim().split('|');
-        const authValue = parseInt(parts[2], 10);
-        if (authValue === 2) { // 2 typically means granted, 0 means denied
-          this.accessibilityGranted = true;
-          return 'granted';
-        }
-        this.accessibilityGranted = false;
-        return 'denied';
-      }
+      const result = await this.executeAppleScript(testScript, 5000).catch(err => {
+        console.warn('⚠️ [MacOSDesktopAutomation] AppleScript accessibility test failed:', err);
+        return 'error:' + (err instanceof Error ? err.message : String(err));
+      });
 
-      // Method 2: Fallback to AppleScript for older macOS or if TCC.db lookup fails
-      // This directly queries System Events about UI element accessibility for the app.
-      const script = `
-        tell application "System Events"
-            set procList to every application process whose bundle identifier is "${appBundleId}"
-            if (count of procList) is 0 then
-                # App is not running, so System Events can't query its UI element access.
-                # Assume denied for automation purposes if it can't be confirmed.
-                return "denied"
-            end if
-            set proc to first item of procList
-            return UI elements enabled of proc
-        on error
-            # This error typically means the app does not have accessibility permissions.
-            return "denied"
-        end tell
-      `;
-      const result = await this.executeAppleScript(script, 2000).catch(() => 'denied'); // Short timeout
-
-      if (result.trim().toLowerCase() === 'true') {
+      if (result.startsWith('granted:')) {
+        console.log(
+          '✅ [MacOSDesktopAutomation] Accessibility check passed - can access System Events'
+        );
         this.accessibilityGranted = true;
         return 'granted';
       }
+
+      // If we got an error or denied response, try one more method
+      // Some errors from System Events can occur even with permissions granted
+      // Try a simpler check that just verifies System Events is accessible
+      const fallbackScript = `tell application "System Events" to return "ok"`;
+      const fallbackResult = await this.executeAppleScript(fallbackScript, 3000).catch(
+        () => 'failed'
+      );
+
+      if (fallbackResult === 'ok') {
+        console.log('✅ [MacOSDesktopAutomation] Accessibility check passed via fallback');
+        this.accessibilityGranted = true;
+        return 'granted';
+      }
+
+      console.log('❌ [MacOSDesktopAutomation] Accessibility check failed:', result);
       this.accessibilityGranted = false;
       return 'denied';
     } catch (error) {
@@ -292,7 +306,9 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         end tell
       `;
       await this.executeAppleScript(script, 5000);
-      console.log('✅ [MacOSDesktopAutomation] Opened System Settings to Accessibility preferences.');
+      console.log(
+        '✅ [MacOSDesktopAutomation] Opened System Settings to Accessibility preferences.'
+      );
     } catch (error) {
       console.error('❌ [MacOSDesktopAutomation] Failed to open Accessibility preferences:', error);
       throw new Error(
@@ -304,7 +320,6 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   // ... (rest of the class)
-
 
   async focusWindow(windowId: number, bundleId: string, processName?: string): Promise<boolean> {
     this.ensureMacPlatform();
@@ -417,7 +432,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       }
       return [
         {
-          id: 1,
+          id: '1',
           resolution: '1920x1080',
           primary: true,
           bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -444,7 +459,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       const height = parseInt(heightStr, 10) || 1080;
 
       let stableId: string;
-      if (typeof display._spdisplays_displayID === 'string' && display._spdisplays_displayID.trim().length > 0) {
+      if (
+        typeof display._spdisplays_displayID === 'string' &&
+        display._spdisplays_displayID.trim().length > 0
+      ) {
         stableId = display._spdisplays_displayID;
       } else {
         // Fallback to a hash of other stable properties if _spdisplays_displayID is missing
@@ -454,7 +472,9 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           display['spdisplays_display-serial-number'],
           resolution,
           display._name,
-        ].filter(Boolean).join('-');
+        ]
+          .filter(Boolean)
+          .join('-');
         if (uniqueParts.length > 0) {
           stableId = String(hashCode(uniqueParts));
         } else {
@@ -519,6 +539,90 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       console.warn('⚠️  [MacOSAutomation] Accessibility prewarm failed:', error);
       return false;
     }
+  }
+
+  async getAvailabilityStatus(): Promise<{
+    available: boolean;
+    reason?:
+      | 'permission_denied'
+      | 'permission_unknown'
+      | 'not_implemented'
+      | 'platform_unsupported';
+    message?: string;
+  }> {
+    if (process.platform !== 'darwin') {
+      return {
+        available: false,
+        reason: 'platform_unsupported',
+        message: 'Desktop automation is only available on macOS.',
+      };
+    }
+
+    const status = await this.checkAccessibilityStatus();
+    if (status === 'granted') {
+      return { available: true };
+    }
+
+    if (status === 'denied') {
+      return {
+        available: false,
+        reason: 'permission_denied',
+        message:
+          'Aglit AI requires Accessibility permissions to automate the desktop. ' +
+          'Please grant permission in System Settings > Privacy & Security > Accessibility.',
+      };
+    }
+
+    return {
+      available: false,
+      reason: 'permission_unknown',
+      message:
+        'Unable to determine accessibility permission status. ' +
+        'Please check System Settings > Privacy & Security > Accessibility.',
+    };
+  }
+
+  async requestAndWaitForPermissions(options?: {
+    timeoutMs?: number;
+    pollIntervalMs?: number;
+  }): Promise<boolean> {
+    const timeoutMs = options?.timeoutMs ?? 60000; // Default 60 seconds
+    const pollIntervalMs = options?.pollIntervalMs ?? 2000; // Poll every 2 seconds
+    const startTime = Date.now();
+
+    // Reset cached status to force fresh check
+    this.accessibilityGranted = null;
+
+    // Check if already granted
+    const initialStatus = await this.checkAccessibilityStatus();
+    if (initialStatus === 'granted') {
+      return true;
+    }
+
+    // Request permissions (opens System Settings)
+    await this.requestAccessibilityPermissions();
+
+    // Poll until granted or timeout
+    while (Date.now() - startTime < timeoutMs) {
+      await sleep(pollIntervalMs);
+
+      // Reset cache to force fresh check
+      this.accessibilityGranted = null;
+      const status = await this.checkAccessibilityStatus();
+
+      if (status === 'granted') {
+        console.log('✅ [MacOSDesktopAutomation] Accessibility permissions granted!');
+        return true;
+      }
+
+      console.log(
+        `⏳ [MacOSDesktopAutomation] Waiting for accessibility permissions... ` +
+          `(${Math.round((Date.now() - startTime) / 1000)}s / ${timeoutMs / 1000}s)`
+      );
+    }
+
+    console.warn('⚠️ [MacOSDesktopAutomation] Timed out waiting for accessibility permissions');
+    return false;
   }
 
   async selectMenuItem(request: MenuSelectionRequest): Promise<boolean> {
@@ -803,10 +907,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       const { execSync } = await import('child_process');
       try {
         // Get PIDs for the bundle ID
-        const pidsOutput = execSync(
-          `pgrep -f "${normalized}" 2>/dev/null || true`,
-          { encoding: 'utf-8', timeout: 5000 }
-        ).trim();
+        const pidsOutput = execSync(`pgrep -f "${normalized}" 2>/dev/null || true`, {
+          encoding: 'utf-8',
+          timeout: 5000,
+        }).trim();
 
         if (pidsOutput) {
           console.log(`🔪 [MacOSAutomation] Force killing application ${normalized}`);

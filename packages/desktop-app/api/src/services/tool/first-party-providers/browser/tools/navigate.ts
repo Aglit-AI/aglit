@@ -3,11 +3,7 @@ import { inject, singleton } from 'tsyringe';
 
 import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import {
-  BaseBrowserTool,
-  BrowserToolRunResult,
-  extractReasonFromArgs,
-} from '../base-browser-tool';
+import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 /**
  * Navigate tool - navigates to a URL and captures page data
  */
@@ -236,6 +232,13 @@ export class NavigateTool extends BaseBrowserTool {
           ? `Navigated to ${navigationResult.url}`
           : 'Navigation completed.';
 
+      // Build toolReason: prefer explicit reason, otherwise show URL
+      const toolReason = reasonText
+        ? reasonText
+        : navigationResult.url
+          ? `Navigate: ${navigationResult.url}`
+          : 'Navigate';
+
       const result: CallToolResult = {
         content: [
           {
@@ -253,6 +256,7 @@ export class NavigateTool extends BaseBrowserTool {
           browserId,
           url: navigationResult.url,
           title: navigationResult.title,
+          toolReason,
           manualCaptureActive: startCaptureRequested || undefined,
           resources: summary.resources,
         },
@@ -260,6 +264,7 @@ export class NavigateTool extends BaseBrowserTool {
           browserId,
           url: navigationResult.url,
           title: navigationResult.title,
+          toolReason,
           resources: summary.resources,
         },
       };

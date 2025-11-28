@@ -283,6 +283,11 @@ export function ChatLiveStreamPreview({
     liveEntry && 'media' in liveEntry && liveEntry?.media && 'metadata' in liveEntry.media
       ? ((liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
       : null;
+  // Entry-level metadata from the live stream store (contains toolReason, statusMessage, lastAction from annotations)
+  const liveEntryMetadata =
+    liveEntry && 'metadata' in liveEntry && liveEntry.metadata
+      ? (liveEntry.metadata as Record<string, unknown>)
+      : null;
   const combinedMetadata = useMemo(() => {
     const merged: Record<string, unknown> = {};
     let hasEntries = false;
@@ -297,10 +302,12 @@ export function ChatLiveStreamPreview({
         }
       });
     };
+    // Entry metadata first (has annotation data like toolReason, statusMessage, lastAction)
+    push(liveEntryMetadata);
     push(mediaMetadata);
     push(liveMediaMetadata);
     return hasEntries ? merged : null;
-  }, [liveMediaMetadata, mediaMetadata]);
+  }, [liveEntryMetadata, liveMediaMetadata, mediaMetadata]);
   const terminalMetadata = (textMedia?.metadata ??
     mediaMetadata ??
     liveMediaMetadata ??
@@ -994,11 +1001,16 @@ export function ChatLiveStreamPreview({
     []
   );
 
+  // Entry-level metadata from the live stream store (contains toolReason, statusMessage from annotations)
+  const entryMetadata = deferredLiveEntry?.metadata ?? null;
+
   const streamStatusMessage = useMemo(() => {
     if (typeof displayCard.description === 'string' && displayCard.description.trim()) {
       return displayCard.description.trim();
     }
+    // Check entry-level metadata first (where annotations are stored), then media metadata
     const metadataSources: Array<Record<string, unknown> | null> = [
+      entryMetadata,
       mediaMetadata,
       imageMedia?.metadata && typeof imageMedia.metadata === 'object'
         ? (imageMedia.metadata as Record<string, unknown>)
@@ -1015,7 +1027,7 @@ export function ChatLiveStreamPreview({
       }
     }
     return null;
-  }, [displayCard.description, imageMedia?.metadata, mediaMetadata]);
+  }, [displayCard.description, entryMetadata, imageMedia?.metadata, mediaMetadata]);
 
   const renderAssetPlaceholder = useCallback(
     (message?: string) => {

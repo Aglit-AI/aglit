@@ -292,6 +292,91 @@ export class StreamStateRepository {
   }
 
   /**
+   * Load state with frames for each stream.
+   * Populates media.path with the last frame if missing.
+   */
+  loadStateWithFrames(agent: string, session: string): Record<string, any> {
+    const state = this.loadState(agent, session);
+    const augmentedState: Record<string, any> = {};
+
+    for (const [streamId, entry] of Object.entries(state)) {
+      if (!entry || typeof entry !== 'object') {
+        augmentedState[streamId] = entry;
+        continue;
+      }
+
+      const appId = (entry as Record<string, unknown>).appId as string | undefined;
+      const entryMedia = (entry as Record<string, unknown>).media as Record<string, unknown> | null;
+      const hasMediaPath =
+        entryMedia?.path &&
+        typeof entryMedia.path === 'string' &&
+        entryMedia.path.trim().length > 0;
+
+      // Only look for frames if we need a preview (visual stream without media.path)
+      if (!hasMediaPath && (appId === 'desktop' || appId === 'browser' || appId === 'app')) {
+        const lastFramePath = this.findLastFramePath(agent, session, streamId, appId);
+        if (lastFramePath) {
+          augmentedState[streamId] = {
+            ...entry,
+            media: { ...entryMedia, path: lastFramePath },
+          };
+          continue;
+        }
+      }
+
+      augmentedState[streamId] = entry;
+    }
+
+    return augmentedState;
+  }
+
+  /**
+   * Find the last frame path for a visual stream.
+   * Returns the aglit-session:// URI for the most recent frame, or null if none found.
+   */
+  private findLastFramePath(
+    agent: string,
+    session: string,
+    streamId: string,
+    appId: string
+  ): string | null {
+    try {
+      let framesDir: string;
+      let uriBase: string;
+
+      if (appId === 'desktop' || appId === 'app') {
+        // Desktop/app: {session}/{appId}/{resourceId}/live-stream/{appId}/{streamId}/
+        const resourceId = streamId.split(':').pop();
+        if (!resourceId) return null;
+        framesDir = this.storageManager.getFullFilePath(
+          ['agents', agent, 'sessions', session, appId, resourceId, 'live-stream', appId, streamId],
+          { ensureDirectory: false }
+        );
+        uriBase = `aglit-session://agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(streamId)}`;
+      } else {
+        // Browser: {session}/live-streams/{sanitizedId}/frames/
+        const sanitized = StreamSnapshotService.sanitizeStreamId(streamId);
+        const { baseDir } = this.getStatePaths(agent, session);
+        framesDir = path.join(baseDir, sanitized, 'frames');
+        uriBase = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${sanitized}/frames`;
+      }
+
+      if (!fs.existsSync(framesDir)) return null;
+
+      const files = fs.readdirSync(framesDir).filter(f => f.startsWith('frame-'));
+      if (files.length === 0) return null;
+
+      // Sort to get the last frame (works for both sequential and timestamped names)
+      files.sort();
+      const lastFile = files[files.length - 1];
+
+      return `${uriBase}/${lastFile}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Update a stream's state in memory with smart merging
    * This is the primary method for updating stream state - it handles:
    * - Atomic updates (no race conditions)

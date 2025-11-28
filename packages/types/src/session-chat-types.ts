@@ -28,17 +28,23 @@ export interface ActiveSessionSnapshot {
  * Represents a pending or recently resolved action that paused the session flow
  */
 export interface SessionPausedAction {
-  id: string; // Unique identifier for the paused action (tool execution id)
-  type: 'tool'; // Kind of action that is paused (currently only tool execution)
+  id: string; // Unique identifier for the paused action (tool execution id or permission request id)
+  type: 'tool' | 'permission'; // Kind of action that is paused
   status: 'pending' | 'approved' | 'rejected'; // Current status for the paused action lifecycle
   createdAt: Date; // When the action was paused awaiting user input
   updatedAt?: Date; // When the action was resolved (approved/rejected)
   agentId: string; // Agent owning the paused action
   sessionId?: string; // Session that contains the paused action (may be absent for detached flows)
-  tool: {
+  tool?: {
     name: string; // Requested tool name (as emitted by the provider)
     resolvedId?: string | null; // Canonical tool identifier once resolved
     arguments: Record<string, any>; // Tool arguments payload captured when paused
+  };
+  permission?: {
+    permissionType: 'accessibility' | 'screen_recording' | 'microphone' | 'camera' | 'location';
+    title: string; // Title for the permission dialog
+    description: string; // Description explaining why the permission is needed
+    instructions?: string; // Instructions on how to grant the permission
   };
   message?: string; // Optional human readable description surfaced to the UI
 }

@@ -302,23 +302,15 @@ export class LiveStreamControllerService {
   private readonly finalizedSessions = new Set<string>();
   private readonly backgroundFinalizationJobs = new Map<string, Promise<void>>();
 
-  // Immediate persistence with throttling per stream
-  private readonly browserFrameCounters = new Map<string, number>();
-  private readonly lastFramePersistTime = new Map<string, number>();
-  private readonly lastCopiedTimestamp = new Map<string, number>(); // Track last copied frame timestamp to copy all new frames
-  private readonly lastBroadcastFrameIndex = new Map<string, number>(); // Track last frame index sent to subscribers
-  private readonly lastFrameBroadcastTime = new Map<string, number>(); // Throttle outgoing visual frame broadcasts
-  private readonly frameTimestamps = new Map<string, Record<number, number>>(); // Tracks timestamps for each frame by stream
+  // Stream tracking
   private readonly streamCreatedAt = new Map<string, number>();
-  private static readonly FRAME_PERSIST_THROTTLE_MS = 500; // Max 2 frames per second
-  private static readonly FRAME_BROADCAST_MIN_MS = 1800; // Broadcast visual frames at most every 1.8s (allows 2s capture jitter)
-  private static readonly PERSISTENCE_WARNING_THROTTLE_MS = 2000;
-  private static readonly MISSING_SOURCE_COOLDOWN_MS = 2000;
+
+  // Throttle outgoing visual frame broadcasts to prevent flooding frontend
+  private readonly lastFrameBroadcastTime = new Map<string, number>();
+  private static readonly FRAME_BROADCAST_MIN_MS = 1800; // Broadcast visual frames at most every 1.8s
 
   // Session-level locks to prevent race conditions on state.json writes
   private readonly persistLocks = new Map<string, Promise<void>>();
-  private readonly persistenceWarningTimestamps = new Map<string, number>();
-  private readonly missingSourceCooldowns = new Map<string, number>();
 
   constructor(
     @inject(StreamStateRepository)
@@ -458,7 +450,6 @@ export class LiveStreamControllerService {
       await this.liveStreamEventStore.appendEvent(agentId, sessionId, event);
       if (event.status === 'ended' || event.status === 'error') {
         this.streamCreatedAt.delete(key);
-        this.lastBroadcastFrameIndex.delete(key);
         this.lastFrameBroadcastTime.delete(key);
       }
     } catch (error) {
@@ -704,299 +695,24 @@ export class LiveStreamControllerService {
 
   /**
    * Persist visual stream frames (browser/desktop/app) immediately with throttling.
-   * Copies the latest frame to the numbered frames directory.
-   * Uses session-level lock to prevent race conditions on state.json writes.
+   *
+   * NOTE: This method is now a no-op. Frames are sent directly from the source services
+   * (BrowserService, DesktopService) via the `frames` array in each SSE event.
+   * The frontend merges frames incrementally, so no copying/persistence is needed here.
+   *
+   * @deprecated No longer needed - frames are sent directly from source services
    */
   private async persistVisualStreamFrameContinuously(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    streamType: 'browser' | 'desktop' | 'app'
+    _agentId: string,
+    _sessionId: string,
+    _streamId: string,
+    _streamType: 'browser' | 'desktop' | 'app'
   ): Promise<void> {
-    // Session-level lock to prevent concurrent state.json writes
-    const sessionKey = `${agentId}:${sessionId}`;
-
-    // Wait for any in-progress persistence operations on this session
-    const previousLock = this.persistLocks.get(sessionKey) ?? Promise.resolve();
-
-    // Create new lock by chaining to previous
-    const currentLock = previousLock.then(() =>
-      this._persistVisualStreamFrameContinuouslyImpl(agentId, sessionId, streamId, streamType)
-    );
-
-    // Update lock map
-    this.persistLocks.set(sessionKey, currentLock);
-
-    // Cleanup after completion
-    currentLock.finally(() => {
-      if (this.persistLocks.get(sessionKey) === currentLock) {
-        this.persistLocks.delete(sessionKey);
-      }
-    });
-
-    // Wait for this operation to complete
-    await currentLock;
-  }
-
-  /**
-   * Implementation of visual stream frame persistence.
-   * Called by persistVisualStreamFrameContinuously with session lock held.
-   */
-  private async _persistVisualStreamFrameContinuouslyImpl(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    streamType: 'browser' | 'desktop' | 'app'
-  ): Promise<void> {
-    // Optimization: For browser streams, we use the direct frame paths from BrowserService
-    // to avoid double-writing files and causing cache-busting URL changes in the UI.
-    // BrowserService already persists frames to disk and updates the stream state.
-    if (streamType === 'browser') {
-      return;
-    }
-
-    try {
-      const cacheKey = `${agentId}:${sessionId}:${streamId}`;
-      const now = Date.now();
-
-      // Throttle to prevent excessive writes
-      const lastPersist = this.lastFramePersistTime.get(cacheKey) ?? 0;
-      if (now - lastPersist < LiveStreamControllerService.FRAME_PERSIST_THROTTLE_MS) {
-        return; // Skip - too soon since last persist
-      }
-      this.lastFramePersistTime.set(cacheKey, now);
-
-      // Extract resource ID from stream ID (browser ID, desktop ID, or app ID)
-      const resourceId = streamId.split(':').pop();
-      if (!resourceId) {
-        return;
-      }
-
-      const sanitizedStreamId = StreamSnapshotService.sanitizeStreamId(streamId);
-
-      // Find source frames directory based on stream type
-      const sourcePath = this.storageManager.getFullFilePath(
-        [
-          'agents',
-          agentId,
-          'sessions',
-          sessionId,
-          streamType,
-          resourceId,
-          'live-stream',
-          streamType,
-          streamId,
-        ],
-        { ensureDirectory: false }
-      );
-
-      const missingKey = `${cacheKey}:missing-source`;
-      if (!sourcePath || !fs.existsSync(sourcePath)) {
-        const lastMissing = this.missingSourceCooldowns.get(missingKey) ?? 0;
-        if (now - lastMissing < LiveStreamControllerService.MISSING_SOURCE_COOLDOWN_MS) {
-          return;
-        }
-        this.missingSourceCooldowns.set(missingKey, now);
-        this.logPersistenceWarning(
-          missingKey,
-          `⚠️  [ContinuousPersistence] Source path does not exist for ${streamType} stream: ${sourcePath ?? '[unspecified]'}`
-        );
-        return;
-      }
-      this.missingSourceCooldowns.delete(missingKey);
-
-      // Get all frame files sorted by timestamp (oldest first)
-      const frameFiles = fs
-        .readdirSync(sourcePath)
-        .map(filename => {
-          const match = filename.match(/frame-([\d.]+)-/);
-          const timestamp = match ? parseFloat(match[1]) : 0;
-          return { filename, timestamp, path: path.join(sourcePath, filename) };
-        })
-        .sort((a, b) => a.timestamp - b.timestamp); // Sort ascending to copy in chronological order
-
-      if (frameFiles.length === 0) {
-        this.logPersistenceWarning(
-          `${cacheKey}:no-frames`,
-          `⚠️  [ContinuousPersistence] No frames found in ${sourcePath}`
-        );
-        return;
-      }
-
-      // Get the last copied timestamp to identify new frames
-      const lastCopiedTimestamp = this.lastCopiedTimestamp.get(cacheKey) ?? 0;
-
-      // Filter to only new frames (timestamp > last copied)
-      const newFrames = frameFiles.filter(f => f.timestamp > lastCopiedTimestamp);
-
-      if (newFrames.length === 0) {
-        // No new frames since last persist
-        return;
-      }
-
-      // Get or initialize frame counter
-      let frameCounter = this.browserFrameCounters.get(cacheKey) ?? 0;
-
-      // Create destination frames directory
-      const destPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
-        { ensureDirectory: true }
-      );
-
-      // Track frame timestamps in memory
-      const currentTimestamps = this.frameTimestamps.get(cacheKey) ?? {};
-
-      // Copy all new frames
-      for (const frame of newFrames) {
-        // Validate source frame is non-empty
-        const sourceStats = await fs.promises.stat(frame.path);
-        if (sourceStats.size === 0) {
-          this.logPersistenceWarning(
-            `${cacheKey}:empty-source`,
-            `⚠️  [ContinuousPersistence] Skipping empty source frame (0 bytes): ${frame.filename}`
-          );
-          continue;
-        }
-
-        // Copy frame with numbered name
-        const frameNum = String(frameCounter).padStart(6, '0');
-        const destFilename = `frame-${frameNum}.jpg`;
-        const destFilePath = path.join(destPath, destFilename);
-
-        // Use async copy to avoid blocking event loop
-        await fs.promises.copyFile(frame.path, destFilePath);
-
-        // Verify destination file was written correctly
-        const destStats = await fs.promises.stat(destFilePath);
-        if (destStats.size === 0) {
-          this.logPersistenceWarning(
-            `${cacheKey}:empty-destination`,
-            `❌ [ContinuousPersistence] Destination frame is empty after copy! Source was ${sourceStats.size} bytes`
-          );
-          // Delete the empty file
-          await fs.promises.unlink(destFilePath).catch(() => {});
-          continue;
-        }
-
-        // Track frame timestamp (keep in milliseconds to match action timestamps)
-        currentTimestamps[frameCounter] = frame.timestamp;
-
-        // Increment counter for next frame
-        frameCounter++;
-      }
-
-      // Update the counters and timestamps
-      this.browserFrameCounters.set(cacheKey, frameCounter);
-      this.frameTimestamps.set(cacheKey, currentTimestamps);
-      this.lastCopiedTimestamp.set(cacheKey, newFrames[newFrames.length - 1].timestamp);
-
-      // Update stream state with the latest frame
-      // Smart merge in updateStream automatically preserves actionHistory and other metadata!
-      const lastFrameNum = String(frameCounter - 1).padStart(6, '0');
-      const lastDestFilename = `frame-${lastFrameNum}.jpg`;
-      const lastDestPath = path.join(destPath, lastDestFilename);
-      const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${lastDestFilename}`;
-      const localFramePath = lastDestPath;
-
-      this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
-        streamType, // Ensure streamType is set when creating new stream
-        updatedAt: now,
-        recordingPath: aglitSessionUrl,
-        media: {
-          kind: 'image',
-          path: aglitSessionUrl,
-          mimeType: 'image/jpeg',
-          metadata: {
-            previewFramePath: aglitSessionUrl,
-            previewFrameLocalPath: localFramePath,
-            recordingPath: aglitSessionUrl,
-            recordingUpdatedAt: now,
-            frameTimestamps: currentTimestamps,
-          },
-        },
-        recording: {
-          current: {
-            src: aglitSessionUrl,
-            thumbnail: aglitSessionUrl,
-            updatedAt: now,
-          },
-        },
-      });
-
-      // Broadcast stream update event to notify frontend about new frame with metadata
-      // Fire-and-forget to avoid blocking the continuous persistence pipeline
-      // Reload state after update to get the merged result
-      const updatedState = this.streamStateRepository.loadState(agentId, sessionId);
-      const updatedStream = updatedState[streamId];
-
-      if (updatedStream) {
-        const frameEntries = this.collectFrameEntries(agentId, sessionId, streamId);
-        const identity = deriveStreamIdentityFromMetadata(
-          streamType,
-          streamId,
-          updatedStream.media?.metadata as Record<string, unknown>
-        );
-        const updateEvent: LiveStreamEvent = {
-          streamId,
-          appId: identity.appId,
-          appName: identity.appName,
-          windowId: identity.windowId,
-          windowName: identity.windowName,
-          timestamp: now,
-          status: updatedStream.status as 'running' | 'ended' | 'error',
-          media: updatedStream.media,
-          metadata: {
-            ...updatedStream.media?.metadata,
-            snapshot: updatedStream,
-            frameUpdate: true,
-          },
-          frames: frameEntries.length > 0 ? frameEntries : undefined,
-        };
-
-        // Don't await - fire-and-forget to prevent blocking
-        this.publishEvent(agentId, sessionId, updateEvent).catch(error => {
-          console.warn(
-            `⚠️ [ContinuousPersistence] Failed to broadcast ${streamType} stream update for ${streamId}:`,
-            error
-          );
-        });
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [LiveStreamControllerService] Failed to persist ${streamType} frame continuously for ${streamId}:`,
-        error
-      );
-    }
-  }
-
-  private collectFrameEntries(
-    agentId: string,
-    sessionId: string,
-    streamId: string
-  ): LiveStreamFrameEntry[] {
-    const collected = this.streamStateRepository.collectFrameMetadata(agentId, sessionId, streamId);
-    if (!collected.length) {
-      this.lastBroadcastFrameIndex.delete(`${agentId}:${sessionId}:${streamId}`);
-      return [];
-    }
-
-    const key = `${agentId}:${sessionId}:${streamId}`;
-    const lastIndex = this.lastBroadcastFrameIndex.get(key);
-    const newestIndex = collected[collected.length - 1].index;
-
-    // If we haven't broadcasted before, send the full list once so the UI can render history.
-    // After that, only append frames with index > lastIndex.
-    const filtered =
-      lastIndex === undefined ? collected : collected.filter(frame => frame.index > lastIndex);
-
-    if (Number.isFinite(newestIndex)) {
-      this.lastBroadcastFrameIndex.set(key, newestIndex);
-    }
-
-    return filtered.map(frame => ({
-      path: frame.path,
-      timestamp: frame.timestamp,
-    }));
+    // No-op: Frames are now sent directly from BrowserService/DesktopService
+    // via the `frames` array in each live stream event. The frontend merges
+    // these incrementally, eliminating the need to copy frames to a separate
+    // numbered directory.
+    return;
   }
 
   /**
@@ -1928,9 +1644,7 @@ export class LiveStreamControllerService {
         );
       }
 
-      // Store frameTimestamps in snapshot metadata for instant access
-      const cacheKey = `${agentId}:${sessionId}:${streamId}`;
-      this.frameTimestamps.set(cacheKey, frameTimestampsForSnapshot);
+      // Note: frameTimestamps are persisted to metadata.json above
 
       verboseLog(
         `✅ [LiveStreamControllerService] Copied ${frameFiles.length} browser frames to ${destPath}`
@@ -1994,8 +1708,6 @@ export class LiveStreamControllerService {
       if (framesResult && framesResult.frameCount > 0) {
         const metadata = (entry.media as any)?.metadata || {};
         const lastFrameIndex = framesResult.frameCount - 1;
-        const cacheKey = `${agentId}:${sessionId}:${streamId}`;
-        const frameTimestamps = this.frameTimestamps.get(cacheKey) ?? {};
 
         updatedMedia = {
           kind: 'image',
@@ -2008,7 +1720,7 @@ export class LiveStreamControllerService {
             previewFrameLocalPath: framesResult.localPaths[lastFrameIndex],
             recordingPath: framesResult.framePaths[0],
             recordingUpdatedAt: Date.now(),
-            frameTimestamps, // Include frame timestamps in snapshot
+            // Note: frameTimestamps are read from metadata.json by collectFrameMetadata
           },
         };
       }
@@ -2661,15 +2373,5 @@ export class LiveStreamControllerService {
     }
 
     return null;
-  }
-
-  private logPersistenceWarning(key: string, message: string): void {
-    const now = Date.now();
-    const lastLog = this.persistenceWarningTimestamps.get(key) ?? 0;
-    if (now - lastLog < LiveStreamControllerService.PERSISTENCE_WARNING_THROTTLE_MS) {
-      return;
-    }
-    this.persistenceWarningTimestamps.set(key, now);
-    console.warn(message);
   }
 }

@@ -27,6 +27,7 @@ import { InputLoginTool } from './tools/input-login';
 import { ListTabsTool } from './tools/list-tabs';
 
 import { BrowserDownloadTool } from './tools/browser-download-tool';
+import { BrowserCheckDownloadProgressTool } from './tools/browser-check-download-progress-tool';
 import { MovePointerTool } from './tools/move-pointer';
 import { NavigateTool } from './tools/navigate';
 import { OpenElectronTool } from './tools/open-electron';
@@ -117,6 +118,7 @@ export class BrowserProvider {
       ElectronLogsTool,
       InputLoginTool,
       BrowserDownloadTool,
+      BrowserCheckDownloadProgressTool,
     ]);
 
     console.log(

@@ -1005,6 +1005,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
           normalizedEntry.fileHistory = existing.fileHistory;
         }
 
+        // Preserve existing frames if new entry doesn't have any
+        // This ensures frames aren't lost during updates from live events
+        if (!normalizedEntry.frames && existing?.frames) {
+          normalizedEntry.frames = existing.frames;
+        }
+
         if (existing && liveStreamEntriesEqual(existing, normalizedEntry)) {
           return;
         }
@@ -1327,7 +1333,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         recording: recordingInfo,
         interaction,
         media,
-        metadata: eventMetadataRecord ?? null,
+        // Merge entry-level metadata to preserve statusMessage, lastAction, actionHistory from annotations
+        metadata: mergeMetadata(existingEntry?.metadata, eventMetadataRecord),
         frames: mergedFrames,
         fileHistory: (() => {
           // Merge incoming file history entries with existing ones (append new entries, avoid duplicates)

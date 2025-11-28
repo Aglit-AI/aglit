@@ -378,8 +378,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         }
       }
 
-      const rawReasonText = extractReasonFromArgs(args, '') || '';
-      const prefixedReasonText = rawReasonText ? `JavaScript: ${rawReasonText}` : '';
+      const rawReasonText = extractReasonFromArgs(args, '');
+      // Only use reason if it's not the default fallback
+      const hasExplicitReason = rawReasonText && rawReasonText !== 'Browser action';
+      const reasonForDisplay = hasExplicitReason ? rawReasonText : '';
 
       const summary = this.buildBrowserActionSummary({
         actionLabel: 'Execute JavaScript',
@@ -388,7 +390,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         url: metadata?.url ?? fallbackUrl,
         title: metadata?.title ?? fallbackTitle,
         metadataPreview,
-        reasonText: prefixedReasonText,
+        reasonText: reasonForDisplay ? `JavaScript: ${reasonForDisplay}` : '',
         detailLines: [
           `Execution time: ${executionTime}ms`,
           `Console logs captured: ${logs.length}`,
@@ -430,11 +432,13 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         const maxLength = 80;
         return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength)}…` : trimmed;
       })();
-      const reasonText = prefixedReasonText || null;
-      const toolReason =
-        prefixedReasonText ||
-        (scriptPreviewLine ? `JavaScript: ${scriptPreviewLine}` : null) ||
-        null;
+
+      // Build annotation text: prefer explicit reason, then script preview, then just "JavaScript"
+      const annotationText = reasonForDisplay
+        ? `JavaScript: ${reasonForDisplay}`
+        : scriptPreviewLine
+          ? `JavaScript: ${scriptPreviewLine}`
+          : 'JavaScript';
 
       const toolResult: CallToolResult = {
         content: [
@@ -447,14 +451,20 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         _meta: {
           action: 'execute_javascript',
           script: code,
-          reason: prefixedReasonText || rawReasonText || '',
-          toolReason: toolReason || undefined,
+          reason: reasonForDisplay,
+          toolReason: annotationText,
           browserId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,
           resources: summary.resources,
           executionTime,
           success,
+          annotation: {
+            type: 'execute_javascript',
+            label: 'JavaScript',
+            text: annotationText,
+            preview: scriptPreviewLine || undefined,
+          },
         },
         metadata: {
           browserId,
@@ -463,25 +473,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           resources: summary.resources,
           executionTime,
           success,
-          toolReason: toolReason || undefined,
+          toolReason: annotationText,
         },
       };
-
-      if (!toolResult._meta) {
-        toolResult._meta = {};
-      }
-      const annotationDescription =
-        reasonText ?? (scriptPreviewLine ? `Executed snippet: ${scriptPreviewLine}` : null);
-      (toolResult._meta as Record<string, unknown>).annotation = {
-        type: 'execute_javascript',
-        label: 'JavaScript',
-        text:
-          annotationDescription && annotationDescription.trim().length > 0
-            ? `JavaScript: ${annotationDescription}`
-            : toolReason || 'JavaScript',
-        preview: scriptPreviewLine || undefined,
-      };
-      (toolResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
       const captureUrl =
         metadata?.url ??

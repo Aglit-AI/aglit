@@ -217,6 +217,15 @@ const mergeFileHistoryEntries = (
   return Array.from(map.values());
 };
 
+/**
+ * Resolve the recency timestamp for sorting streams in the live stream dock.
+ * Priority: lastAction/actionHistory timestamps > lastUpdatedAt (lastToolUseTime) > createdAt
+ *
+ * IMPORTANT: We intentionally do NOT use frame update times (entry.updatedAt) for sorting.
+ * Desktop/browser streams receive continuous frame updates which would cause them to
+ * constantly jump to the front of the list. Instead, we only reorder streams when
+ * a tool actually interacts with them (via lastToolUseTime metadata).
+ */
 const resolveStreamAnnotationRecency = (card: SessionScreenCard): number => {
   const metadata =
     card.media && typeof card.media === 'object' && 'metadata' in card.media
@@ -250,10 +259,12 @@ const resolveStreamAnnotationRecency = (card: SessionScreenCard): number => {
     return Math.max(...candidates);
   }
 
+  // lastUpdatedAt now only contains lastToolUseTime (not frame update times)
   if (isNumericTimestamp(card.lastUpdatedAt)) {
     return card.lastUpdatedAt;
   }
 
+  // Fall back to creation time - streams without tool interactions stay in creation order
   return card.timestamp?.getTime() ?? 0;
 };
 
@@ -1252,6 +1263,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setApprovalDialogDismissed(false);
     }
   }, [pendingToolApproval?.id]);
+
   const sessionDocsApiBaseUrl = useMemo(
     () => `http://localhost:${docsServerPort}`,
     [docsServerPort]
@@ -2823,6 +2835,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 onToolDialogToggle={setIsToolDialogOpen}
                 exampleCarouselVariant={exampleCarouselVariant}
                 isDialogOpen={isOpen}
+                onOpenApprovalDialog={() => setApprovalDialogDismissed(false)}
               />
             </div>
 
@@ -3308,50 +3321,33 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </Dialog>
   );
 
-  const shouldShowApprovalDialog = Boolean(pendingToolApproval && !approvalDialogDismissed);
+  const formatToolName = (toolName: string): string => {
+    // Parse tool names like "first-party_terminal_type" or "p1_browser_click"
+    // Format as "Provider: Tool name" (e.g., "Terminal: Type", "Browser: Click")
+    const parts = toolName.split('_');
 
-  const extractReasonString = (value: unknown): string | null => {
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      return trimmed.length > 0 ? trimmed : null;
+    // Need at least 3 parts: party_provider_tool
+    if (parts.length < 3) {
+      // Fallback to original name if pattern doesn't match
+      return toolName;
     }
-    if (Array.isArray(value)) {
-      for (const entry of value) {
-        const candidate = extractReasonString(entry);
-        if (candidate) {
-          return candidate;
-        }
-      }
-    }
-    if (value && typeof value === 'object') {
-      return extractReasonString((value as Record<string, unknown>).text);
-    }
-    return null;
+
+    // Skip the party part (first-party, 1p, etc.) and get provider and tool name
+    const provider = parts[1];
+    const toolParts = parts.slice(2); // Everything after provider
+
+    // Capitalize first letter of provider
+    const formattedProvider = provider.charAt(0).toUpperCase() + provider.slice(1);
+
+    // Capitalize each word in tool name and join with space
+    const formattedTool = toolParts
+      .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+
+    return `${formattedProvider}: ${formattedTool}`;
   };
 
-  const approvalReason = useMemo(() => {
-    if (!pendingToolApproval) {
-      return null;
-    }
-    const messageReason = extractReasonString(pendingToolApproval.message);
-    if (messageReason) {
-      return messageReason;
-    }
-    const candidateKeys = ['x_aglit_ai_tool_reason', 'toolReason', 'reason', 'description', 'note'];
-    const args = pendingToolApproval.tool?.arguments;
-    if (args && typeof args === 'object' && !Array.isArray(args)) {
-      for (const key of candidateKeys) {
-        if (key in args) {
-          const value = (args as Record<string, unknown>)[key];
-          const extracted = extractReasonString(value);
-          if (extracted) {
-            return extracted;
-          }
-        }
-      }
-    }
-    return null;
-  }, [pendingToolApproval]);
+  const shouldShowApprovalDialog = Boolean(pendingToolApproval && !approvalDialogDismissed);
 
   const approvalDialog =
     pendingToolApproval && shouldShowApprovalDialog ? (
@@ -3365,9 +3361,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div className="space-y-1">
             <p className="text-xs uppercase tracking-wide text-blue-200/70">Tool</p>
             <p className="text-base font-semibold text-white">
-              {pendingToolApproval.tool?.name ??
-                pendingToolApproval.tool?.resolvedId ??
-                'Tool Request'}
+              {formatToolName(
+                pendingToolApproval.tool?.name ??
+                  pendingToolApproval.tool?.resolvedId ??
+                  'Tool Request'
+              )}
             </p>
             <p className="text-xs text-blue-200/70">
               Session {pendingToolApproval.sessionId ?? currentSession?.id ?? '—'}
@@ -3378,10 +3376,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               {pendingToolApproval.message}
             </div>
           ) : null}
-          <div className="rounded-lg border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100">
-            <p className="text-[11px] uppercase tracking-wide text-amber-200/90">Reason</p>
-            <p className="text-sm text-amber-50">{approvalReason ?? 'No reason was provided.'}</p>
-          </div>
           {pendingToolApproval.tool?.arguments ? (
             <details className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-200">
               <summary className="cursor-pointer text-sm font-semibold text-slate-100">

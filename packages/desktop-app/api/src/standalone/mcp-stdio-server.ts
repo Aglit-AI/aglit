@@ -406,9 +406,7 @@ function setupMCPHandlers(server: Server) {
 
         const fullToolName = toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
-        const requiresApprovalFlag =
-          context?.x_aglit_ai_requires_approval === true ||
-          (context as any)?.x_aglit_requires_approval === true;
+        const requiresApprovalFlag = context?.x_aglit_ai_requires_approval === true;
         toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);
         if (requiresApprovalFlag) {
           process.stderr.write(

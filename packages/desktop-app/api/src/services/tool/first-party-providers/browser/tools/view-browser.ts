@@ -62,7 +62,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       const metadata =
         media.metadata && typeof media.metadata === 'object'
           ? (media.metadata as Record<string, unknown>)
-          : (entry.media?.metadata as Record<string, unknown> | undefined) ?? {};
+          : ((entry.media?.metadata as Record<string, unknown> | undefined) ?? {});
 
       const localPath =
         (metadata?.previewFrameLocalPath as string | undefined)?.trim?.() ||
@@ -124,13 +124,15 @@ export class BrowserViewTool extends BaseBrowserTool {
         },
       ];
 
+      const toolReason = params.reason || `View browser: ${params.currentUrl}`;
+
       const result: CallToolResult = {
         content,
         isError: false,
         _meta: {
           action: 'view_browser',
           visualTarget: 'browser',
-          reason: params.reason,
+          toolReason,
           browserId: params.browserId,
           sessionId: params.sessionId,
           url: params.currentUrl,
@@ -139,7 +141,6 @@ export class BrowserViewTool extends BaseBrowserTool {
           sessionAssetUri: sessionAssetUri ?? resourceUri,
           streamId: resolvedStreamId,
           reusedFromLiveStream: true,
-          skipAutoAnnotation: true,
         },
       };
 
@@ -351,7 +352,7 @@ export class BrowserViewTool extends BaseBrowserTool {
         _meta: {
           action: 'view_browser',
           visualTarget: 'browser',
-          reason,
+          toolReason: reason || `View browser: ${currentUrl}`,
           browserId,
           sessionId,
           url: currentUrl,

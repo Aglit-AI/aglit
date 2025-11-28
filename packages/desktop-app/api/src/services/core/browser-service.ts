@@ -5918,7 +5918,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const sourceSessionPath = this.getSessionFolderPath(sessionId, agentId, browserId);
       const sourceFramesDir = path.join(sourceSessionPath, 'live-stream', 'browser', streamId);
       if (fs.existsSync(sourceFramesDir)) {
-        console.log(`ℹ️ [BrowserService] Falling back to source frames directory for live stream screenshot: ${sourceFramesDir}`);
+        console.log(
+          `ℹ️ [BrowserService] Falling back to source frames directory for live stream screenshot: ${sourceFramesDir}`
+        );
         return this.pickLatestFrame(sourceFramesDir);
       }
 
@@ -5951,6 +5953,55 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // Use the getLiveStreamScreenshot logic to resolve the path
     // Pass a dummy sessionPath as it's not used in the updated logic
     return this.getLiveStreamScreenshot(sessionId, agentId, browserId, 'dummyPath');
+  }
+
+  /**
+   * Capture screenshot for a session.
+   * Tries to get the latest live stream frame first, falls back to direct page screenshot.
+   * If targetPath is provided, copies the screenshot to that location.
+   * Returns the path to the screenshot or null if capture failed.
+   */
+  async captureScreenshot(sessionId: string, targetPath?: string): Promise<string | null> {
+    const session = this.requireSession(sessionId);
+
+    try {
+      // Try to get from live stream first (faster, no page interaction needed)
+      const liveStreamFrame = await this.getLiveStreamScreenshot(
+        sessionId,
+        session.agentId,
+        session.browserId,
+        targetPath ?? ''
+      );
+
+      if (liveStreamFrame) {
+        if (targetPath) {
+          // Copy the frame to the target path
+          const targetFile = path.join(targetPath, 'screenshot.jpg');
+          await fs.promises.mkdir(targetPath, { recursive: true });
+          await fs.promises.copyFile(liveStreamFrame, targetFile);
+          return targetFile;
+        }
+        return liveStreamFrame;
+      }
+
+      // Fall back to direct screenshot capture
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+      const screenshotsDir = targetPath ?? path.join(sessionPath, 'screenshots');
+      await fs.promises.mkdir(screenshotsDir, { recursive: true });
+
+      const filename = `screenshot-${Date.now()}.jpg`;
+      const screenshotPath = path.join(screenshotsDir, filename);
+
+      const success = await this.writeScreenshot(session, screenshotPath);
+      if (success) {
+        return screenshotPath;
+      }
+
+      return null;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to capture screenshot for ${sessionId}:`, error);
+      return null;
+    }
   }
 
   /**
@@ -8364,6 +8415,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const state = streamStateRepository.loadState(session.agentId, session.sessionId);
     const currentStream = state[streamId];
 
+    // Build frames array with the current frame entry
+    // The frontend merges frames incrementally, so we only need to send new frames
+    const frameEntry = frameAssetPath ? { path: frameAssetPath, timestamp } : null;
+
     const liveEvent = {
       streamId,
       appId: 'browser',
@@ -8379,6 +8434,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
         url: currentUrl,
         snapshot: currentStream,
       },
+      // Include frame entry for the live stream window's frame list
+      frames: frameEntry ? [frameEntry] : undefined,
     };
 
     await this.liveStreamControllerService.publishEvent(

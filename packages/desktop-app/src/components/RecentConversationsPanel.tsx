@@ -167,11 +167,13 @@ const normalizePausedAction = (
     updatedAt,
     agentId: input.agentId || 'unknown-agent',
     sessionId: input.sessionId,
-    tool: {
-      name: input.tool.name,
-      resolvedId: input.tool.resolvedId,
-      arguments: input.tool.arguments,
-    },
+    tool: input.tool
+      ? {
+          name: input.tool.name,
+          resolvedId: input.tool.resolvedId,
+          arguments: input.tool.arguments,
+        }
+      : undefined,
     message: input.message,
   };
 };
@@ -1040,9 +1042,9 @@ function ApprovalDialog({
                       </td>
                       <td className="px-3 py-2 align-top">
                         <div className="font-semibold text-slate-100">
-                          {row.pausedAction.tool.name}
+                          {row.pausedAction.tool?.name ?? 'Unknown tool'}
                         </div>
-                        {row.pausedAction.tool.resolvedId && (
+                        {row.pausedAction.tool?.resolvedId && (
                           <div className="text-[10px] text-slate-400">
                             {row.pausedAction.tool.resolvedId}
                           </div>

@@ -321,7 +321,6 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       action: 'open_app',
       toolReason: `Open ${openAppName}`,
     };
-    (result._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
     // Annotate live stream with open action
     if (context?.agentId && context?.sessionId && resolvedBundleId) {

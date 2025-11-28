@@ -94,7 +94,8 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
       });
 
       if (result._meta) {
-        (result._meta as Record<string, unknown>).skipAutoAnnotation = true;
+        (result._meta as Record<string, unknown>).toolReason =
+          `Listed ${applications.length} applications`;
       }
 
       return result;

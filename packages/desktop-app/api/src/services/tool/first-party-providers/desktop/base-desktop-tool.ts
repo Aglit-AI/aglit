@@ -317,7 +317,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         allowFocus,
       }
     );
-    console.log(`[Perf] Native window capture took ${(performance.now() - captureStart).toFixed(2)}ms`);
+    console.log(
+      `[Perf] Native window capture took ${(performance.now() - captureStart).toFixed(2)}ms`
+    );
 
     const screenshotPath = await this.persistScreenshotAsset(
       outputPath,
@@ -409,7 +411,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     outputPath: string;
     filename: string;
     format: 'webp' | 'png' | 'jpg';
-    displayId: number;
+    displayId: string;
     bounds: {
       x: number;
       y: number;
@@ -533,7 +535,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     format: 'webp' | 'png' | 'jpg' = 'webp'
   ): Promise<
     Array<{
-      displayId: number;
+      displayId: string;
       bounds: { x: number; y: number; width: number; height: number };
       screenshotPath: string;
       screenshotSessionAssetUri?: string;
@@ -543,7 +545,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     try {
       const displays = await this.desktopService.getDisplays();
       const captures: Array<{
-        displayId: number;
+        displayId: string;
         bounds: { x: number; y: number; width: number; height: number };
         screenshotPath: string;
         screenshotSessionAssetUri?: string;
@@ -577,7 +579,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
   protected async captureMenuBarRegion(
     context?: ToolExecutionContext,
-    options?: { height?: number; displayId?: number; filename?: string }
+    options?: { height?: number; displayId?: string; filename?: string }
   ): Promise<{
     outputPath: string;
     filename: string;
@@ -835,7 +837,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
           outputDir: params.artifactPath,
           metadata: params.metadata,
         });
-        console.log(`[Perf] Vision analysis (total) took ${(performance.now() - visionStart).toFixed(2)}ms`);
+        console.log(
+          `[Perf] Vision analysis (total) took ${(performance.now() - visionStart).toFixed(2)}ms`
+        );
         if (!result) {
           return null;
         }

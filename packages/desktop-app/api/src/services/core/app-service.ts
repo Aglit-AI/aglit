@@ -169,7 +169,7 @@ export class AppService {
   async ensureDesktopStreamStarted(params: {
     agentId: string;
     sessionId: string;
-    displayId: number;
+    displayId: string;
     displayName?: string;
   }): Promise<string> {
     const streamId = deriveDesktopStreamId(params.sessionId, {

@@ -86,6 +86,30 @@ export interface IDesktopAutomation {
   isAvailable(): Promise<boolean>;
 
   /**
+   * Get detailed availability status including permission state
+   * Optional - falls back to isAvailable() if not implemented
+   */
+  getAvailabilityStatus?(): Promise<{
+    available: boolean;
+    reason?:
+      | 'permission_denied'
+      | 'permission_unknown'
+      | 'not_implemented'
+      | 'platform_unsupported';
+    message?: string;
+  }>;
+
+  /**
+   * Request permissions and wait for them to be granted
+   * Returns true if permissions are granted within the timeout
+   * Optional - only implemented on platforms that support permission requests
+   */
+  requestAndWaitForPermissions?(options?: {
+    timeoutMs?: number;
+    pollIntervalMs?: number;
+  }): Promise<boolean>;
+
+  /**
    * Select a menu item using accessibility-driven interaction
    */
   selectMenuItem(request: MenuSelectionRequest): Promise<boolean>;

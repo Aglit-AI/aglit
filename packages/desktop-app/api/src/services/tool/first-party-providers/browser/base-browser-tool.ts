@@ -528,9 +528,6 @@ export abstract class BaseBrowserTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<void> {
     try {
-      if (result._meta && (result._meta as any).skipAutoAnnotation) {
-        return;
-      }
       const actionType =
         (result._meta && typeof (result._meta as any).action === 'string'
           ? ((result._meta as any).action as string)
@@ -557,8 +554,11 @@ export abstract class BaseBrowserTool extends BaseTool {
         'default';
 
       const baseMeta = (result._meta as Record<string, unknown> | undefined) ?? {};
-      const reasonContext: Record<string, unknown> = { ...args, ...baseMeta };
-      const toolReason = this.resolveToolReason(actionType, args, reasonContext);
+
+      // Use existing toolReason if tool already set one, otherwise resolve it
+      const existingToolReason = (baseMeta as any).toolReason;
+      const toolReason =
+        existingToolReason || this.resolveToolReason(actionType, args, { ...args, ...baseMeta });
 
       const annotatedResult: CallToolResult = {
         ...result,
@@ -624,9 +624,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       return metadata;
     }
     const baseMetadata =
-      metadata && typeof metadata === 'object'
-        ? { ...(metadata as Record<string, unknown>) }
-        : {};
+      metadata && typeof metadata === 'object' ? { ...(metadata as Record<string, unknown>) } : {};
     baseMetadata.toolReason = toolReason;
     return baseMetadata;
   }

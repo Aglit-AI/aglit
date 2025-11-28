@@ -1,7 +1,7 @@
 import { MCPTool } from '@/types/toolTypes';
 
 import { AgentToolContext } from '@aglit-ai/types';
-import { Check, Play, Settings } from 'lucide-react';
+import { Check, Play, Settings, ShieldCheck, ShieldOff } from 'lucide-react';
 
 interface ToolCardProps {
   tool: MCPTool;
@@ -32,11 +32,14 @@ export function ToolCard({
   onToggle,
   onTestTool,
   onConfigureTool,
+  onToolContextChange,
   isMandatory = false,
   disabled = false,
   requireApproval = false,
   requireReason = false,
 }: ToolCardProps) {
+  // Approval is required when autoExecute is explicitly false
+  const approvalEnabled = toolContext?.autoExecute === false;
   const approvalActive = toolContext?.x_aglit_ai_requires_approval === true;
   const reasonValue = toolContext?.x_aglit_ai_tool_reason;
   const reasonActive = (() => {
@@ -48,6 +51,22 @@ export function ToolCard({
     }
     return false;
   })();
+
+  const handleToggleApproval = () => {
+    if (approvalEnabled) {
+      // Disable approval - set autoExecute to true and remove approval flag
+      onToolContextChange({
+        autoExecute: true,
+        x_aglit_ai_requires_approval: undefined,
+      });
+    } else {
+      // Enable approval - set autoExecute to false and set approval flag
+      onToolContextChange({
+        autoExecute: false,
+        x_aglit_ai_requires_approval: true,
+      });
+    }
+  };
 
   const descriptionSections: string[] = [];
 
@@ -164,6 +183,34 @@ export function ToolCard({
               >
                 <Settings className="h-3 w-3" />
                 Configure
+              </button>
+            )}
+            {!disabled && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  handleToggleApproval();
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors ${
+                  approvalEnabled
+                    ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60'
+                    : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600'
+                }`}
+                title={
+                  approvalEnabled ? 'Disable approval requirement' : 'Enable approval requirement'
+                }
+              >
+                {approvalEnabled ? (
+                  <>
+                    <ShieldCheck className="h-3 w-3" />
+                    Approval On
+                  </>
+                ) : (
+                  <>
+                    <ShieldOff className="h-3 w-3" />
+                    Approval Off
+                  </>
+                )}
               </button>
             )}
           </div>

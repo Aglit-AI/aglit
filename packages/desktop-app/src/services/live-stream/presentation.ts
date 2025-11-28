@@ -610,6 +610,10 @@ export const mapLiveStreamEntryToScreenCard = (
   const screenStatus = statusToScreenStatus(entry.status);
 
   // Use lastToolUseTime from metadata if available (set by backend on tool annotation)
+  // This is the ONLY value used for sorting streams by recency - we do NOT fall back
+  // to entry.updatedAt because that gets updated on every frame, causing streams
+  // to jump to the front constantly. If no lastToolUseTime exists, the sorting
+  // function will fall back to createdAt (via card.timestamp).
   const lastToolUseTime =
     effectiveMediaMetadataRecord &&
     typeof effectiveMediaMetadataRecord.lastToolUseTime === 'number' &&
@@ -617,14 +621,7 @@ export const mapLiveStreamEntryToScreenCard = (
       ? effectiveMediaMetadataRecord.lastToolUseTime
       : null;
 
-  const updatedTimestamp =
-    typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
-      ? entry.updatedAt
-      : null;
-
-  // lastToolUseTime is authoritative for when the last tool annotated this stream
-  // updatedAt tracks when the last frame came in
-  const resolvedLastUpdatedAt = lastToolUseTime ?? updatedTimestamp ?? undefined;
+  const resolvedLastUpdatedAt = lastToolUseTime ?? undefined;
 
   return {
     id: entry.streamId,

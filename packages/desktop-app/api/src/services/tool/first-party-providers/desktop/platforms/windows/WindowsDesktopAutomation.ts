@@ -208,7 +208,7 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
       // For multi-monitor support, we'd need Win32 API
       return [
         {
-          id: 1,
+          id: '1',
           resolution: `${screenSize.width}x${screenSize.height}`,
           primary: true,
           bounds: {
@@ -224,7 +224,7 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
       // Return default display on error
       return [
         {
-          id: 1,
+          id: '1',
           resolution: '1920x1080',
           primary: true,
           bounds: { x: 0, y: 0, width: 1920, height: 1080 },

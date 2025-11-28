@@ -55,8 +55,9 @@ export function createSessionLiveStreamRouter(
     }
 
     const events = sortEvents(liveStreamEventStore.loadEvents(agentId, sessionId));
+    // Use loadStateWithFrames to include frame history for visual streams (desktop, browser, app)
     const snapshots = liveStreamStateService
-      ? liveStreamStateService.loadState(agentId, sessionId)
+      ? liveStreamStateService.loadStateWithFrames(agentId, sessionId)
       : null;
 
     const requestedStreamId =

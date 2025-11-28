@@ -246,7 +246,6 @@ Session: ${metadata.sessionId}`;
             pageHtmlPath:
               metadata.paths.session.pageHtmlPath ?? metadata.paths.capture?.indexHtmlPath,
           },
-          ...(reason ? { reason, toolReason: reason } : {}),
           ...metadataRecord,
         },
       };
@@ -258,10 +257,14 @@ Session: ${metadata.sessionId}`;
             : args.text
           : '';
 
+      // Build toolReason: prefer explicit reason, otherwise show typed text preview
+      const toolReason = reason || (previewText ? `Typed: "${previewText}"` : 'Typed text');
+
       const finalResult: CallToolResult = {
         ...result,
         _meta: {
           ...(result._meta ?? {}),
+          toolReason,
           annotation: {
             type: 'type',
             preview: previewText,
@@ -269,11 +272,6 @@ Session: ${metadata.sessionId}`;
           },
         },
       };
-
-      if (!finalResult._meta) {
-        finalResult._meta = {};
-      }
-      (finalResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
       const annotationAgentId = agentId ?? context?.agentId;
       const annotationSessionId = sessionId ?? context?.sessionId;
