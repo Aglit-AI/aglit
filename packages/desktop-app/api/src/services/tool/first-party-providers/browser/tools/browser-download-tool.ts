@@ -131,7 +131,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `✅ ${result.status}. Stream ID: ${result.streamId}. Saving as: ${result.fileName}. Use p1_browser_check_download_progress to check status.`,
+              text: `✅ ${result.status}. Stream ID: ${result.streamId}. Saving to: ${result.filePath}. Use p1_browser_check_download_progress to check status.`,
             },
           ],
           isError: false,
@@ -142,6 +142,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             action: 'browser_stream_download',
             streamId: result.streamId,
             fileName: result.fileName,
+            filePath: result.filePath,
             reason: downloadReason,
             url: args.url,
           },

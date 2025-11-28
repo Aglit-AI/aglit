@@ -1311,6 +1311,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         }
       }
 
+      // Merge annotations: prefer event annotations if provided, otherwise keep existing
+      const mergedAnnotations = Array.isArray(event.annotations)
+        ? event.annotations
+        : existingEntry?.annotations;
+
       const entry: LiveStreamEntry = {
         // Core identity from event
         streamId,
@@ -1333,7 +1338,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         recording: recordingInfo,
         interaction,
         media,
-        // Merge entry-level metadata to preserve statusMessage, lastAction, actionHistory from annotations
+        // Tool annotations list (new pattern - replaces metadata.statusMessage/lastAction)
+        annotations: mergedAnnotations,
+        // Legacy metadata (deprecated for annotations, kept for other stream data)
         metadata: mergeMetadata(existingEntry?.metadata, eventMetadataRecord),
         frames: mergedFrames,
         fileHistory: (() => {

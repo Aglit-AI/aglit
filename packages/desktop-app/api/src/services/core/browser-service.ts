@@ -8415,9 +8415,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const state = streamStateRepository.loadState(session.agentId, session.sessionId);
     const currentStream = state[streamId];
 
-    // Build frames array with the current frame entry
+    // Build frames array with the current frame entry (VisualFrame type)
     // The frontend merges frames incrementally, so we only need to send new frames
-    const frameEntry = frameAssetPath ? { path: frameAssetPath, timestamp } : null;
+    const frameEntry = frameAssetPath
+      ? { type: 'visual' as const, path: frameAssetPath, timestamp }
+      : null;
 
     const liveEvent = {
       streamId,

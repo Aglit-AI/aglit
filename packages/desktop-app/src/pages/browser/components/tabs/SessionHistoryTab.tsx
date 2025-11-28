@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import type { LiveStreamEvent, VisualFrame } from '@aglit-ai/types';
 import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import type { SessionScreenCard } from '../../../../components/ToolActivityPanel';
-import { ChatLiveStreamPreview } from '../../../../components/chat/live-stream/ChatLiveStreamPreview';
+import { LiveStreamWindow } from '../../../../components/chat/live-stream/LiveStreamWindow';
 import api from '../../../../hooks/api';
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 
@@ -435,34 +435,38 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                         extractLiveStreamIdFromPath(session.recordingPath) ??
                         extractLiveStreamIdFromPath(session.thumbnailPath) ??
                         `${session.id}-browser`;
-                      const streamCard: SessionScreenCard | null = hasRecording
+                      const startTimestamp = session.startTime
+                        ? new Date(session.startTime).getTime()
+                        : Date.now();
+                      const endTimestamp = session.endTime
+                        ? new Date(session.endTime).getTime()
+                        : startTimestamp;
+
+                      const visualFrame: VisualFrame | null = thumbnailUrl
                         ? {
-                            id: `${session.id}-browser-preview`,
-                            title:
+                            type: 'visual',
+                            path: thumbnailUrl,
+                            timestamp: endTimestamp,
+                          }
+                        : null;
+
+                      const streamEvent: LiveStreamEvent | null = hasRecording
+                        ? {
+                            streamId: derivedStreamId,
+                            appId: 'browser',
+                            appName: 'Browser',
+                            windowId: session.url ?? '',
+                            windowName:
                               session.status === 'active'
                                 ? 'Active Browser Session'
-                                : 'Browser Session Replay',
-                            subtitle: session.url,
-                            kind: 'browser',
-                            status: session.status === 'active' ? 'running' : 'done',
-                            timestamp: new Date(session.startTime || Date.now()),
-                            description: session.duration,
-                            media: thumbnailUrl
-                              ? {
-                                  kind: 'image',
-                                  src: thumbnailUrl,
-                                  mimeType: 'image/png',
-                                  label: session.url,
-                                }
-                              : undefined,
-                            streamId: derivedStreamId,
+                                : 'Browser Session',
+                            timestamp: startTimestamp,
+                            createdAt: startTimestamp,
+                            updatedAt: endTimestamp,
+                            frames: visualFrame ? [visualFrame] : [],
+                            annotations: [],
+                            status: session.status === 'active' ? 'running' : 'ended',
                             sessionId: session.id,
-                            recordingPath: session.recordingPath ?? undefined,
-                            thumbnailPath: session.thumbnailPath ?? undefined,
-                            lastUpdatedAt: session.endTime
-                              ? new Date(session.endTime).getTime()
-                              : Date.now(),
-                            isLive: session.status === 'active',
                           }
                         : null;
 
@@ -547,13 +551,12 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                               ) : null}
                             </div>
                           </div>
-                          {streamCard ? (
+                          {streamEvent ? (
                             <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
-                              <ChatLiveStreamPreview
-                                sessionId={streamCard.sessionId ?? session.id}
-                                streamId={streamCard.streamId ?? streamCard.id}
-                                initialCard={streamCard}
-                                appearance="compact"
+                              <LiveStreamWindow
+                                event={streamEvent}
+                                variant="preview"
+                                showControls={false}
                               />
                             </div>
                           ) : null}

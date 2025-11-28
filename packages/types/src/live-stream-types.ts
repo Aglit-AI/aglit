@@ -38,8 +38,7 @@ export const isWellKnownAppId = (appId: string): appId is WellKnownAppId =>
   WELL_KNOWN_APP_ID_SET.has(appId);
 
 /** Check if appId is a native app (bundle ID, not a well-known type) */
-export const isNativeAppId = (appId: string): boolean =>
-  !WELL_KNOWN_APP_ID_SET.has(appId);
+export const isNativeAppId = (appId: string): boolean => !WELL_KNOWN_APP_ID_SET.has(appId);
 
 // ============================================================================
 // Stream Types (deprecated - use appId instead)
@@ -485,10 +484,63 @@ export interface LiveStreamFrame {
   timestamp?: number;
 }
 
+/**
+ * Visual frame - path to screenshot/video asset for browser/desktop/app streams
+ */
+export interface VisualFrame {
+  type: 'visual';
+  /** Path to frame asset (aglit-session:// URI) */
+  path: string;
+  /** Capture timestamp (ms since epoch) */
+  timestamp: number;
+}
+
+/**
+ * Terminal frame - snapshot of full terminal text at a point in time
+ */
+export interface TerminalFrame {
+  type: 'terminal';
+  /** Full terminal text content up to this point */
+  text: string;
+  /** Text format */
+  format: 'ansi' | 'plain';
+  /** Capture timestamp (ms since epoch) */
+  timestamp: number;
+}
+
+/**
+ * File frame - snapshot of file content after an operation
+ */
+export interface FileFrame {
+  type: 'file';
+  /** Operation that produced this snapshot */
+  operation: 'create' | 'update' | 'delete' | 'read' | 'replace' | 'insert' | 'append';
+  /** Human-readable summary of the change */
+  summary: string;
+  /** File content before the operation */
+  before?: string | null;
+  /** File content after the operation */
+  after: string;
+  /** Diff text showing changes */
+  diff?: string | null;
+  /** Capture timestamp (ms since epoch) */
+  timestamp: number;
+}
+
+/**
+ * Union type for all frame entries in live streams.
+ * Use `type` discriminator to narrow to specific frame type.
+ */
+export type LiveStreamFrameEntry = VisualFrame | TerminalFrame | FileFrame;
+
 // ============================================================================
-// Live Stream Media Types
+// Live Stream Media Types (DEPRECATED - use frames instead)
 // ============================================================================
 
+/**
+ * @deprecated Use LiveStreamFrameEntry (VisualFrame | TerminalFrame) instead.
+ * This type will be removed in a future version.
+ */
 export type LiveStreamMedia =
   | {
       kind: 'text';
@@ -500,13 +552,51 @@ export type LiveStreamMedia =
       kind: 'image' | 'video';
       path?: string | null;
       mimeType?: string | null;
-    metadata?: StreamMetadata | null;
-  };
+      metadata?: StreamMetadata | null;
+    };
 
-export interface LiveStreamFrameEntry {
+/**
+ * @deprecated Use LiveStreamFrameEntry instead.
+ * Legacy frame entry with just path and timestamp.
+ */
+export interface LegacyFrameEntry {
   path: string;
   timestamp: number;
 }
+
+// ============================================================================
+// Tool Annotations
+// ============================================================================
+
+/**
+ * Base tool annotation - common fields for all tool actions.
+ */
+export interface BaseToolAnnotation {
+  /** Timestamp when the action occurred (ms since epoch) */
+  timestamp: number;
+  /** Human-readable reason for the action (e.g., "Navigate: https://...", "Click at (100, 200)") */
+  toolReason: string;
+  /** Action type (e.g., "navigate", "click", "scroll", "type") */
+  action: string;
+  /** Tool ID that performed the action */
+  toolId?: string;
+  /** Execution ID for correlation */
+  executionId?: string;
+}
+
+/**
+ * Click annotation - includes click coordinates for overlay rendering.
+ */
+export interface ClickToolAnnotation extends BaseToolAnnotation {
+  action: 'click' | 'double_click' | 'right_click';
+  coordinates: { x: number; y: number };
+}
+
+/**
+ * Union of all tool annotation types.
+ * Use type narrowing on `action` field to access specific properties.
+ */
+export type ToolAnnotation = ClickToolAnnotation | BaseToolAnnotation;
 
 // ============================================================================
 // Live Stream Event
@@ -570,11 +660,17 @@ export interface LiveStreamEvent {
 
   // ---- Content ----
 
-  /** Raw frame data (for terminal: text chunk, for visual: base64 image) */
+  /**
+   * @deprecated Use `frames` array instead.
+   * Raw frame data (for terminal: text chunk, for visual: base64 image)
+   */
   frame?: string;
-  /** Structured media content */
+  /**
+   * @deprecated Use `frames` array instead.
+   * Structured media content
+   */
   media?: LiveStreamMedia | null;
-  /** Sequence of frame assets for frame playback */
+  /** Sequence of frame entries for playback (VisualFrame | TerminalFrame | FileFrame) */
   frames?: LiveStreamFrameEntry[];
 
   // ---- Status ----
@@ -582,11 +678,21 @@ export interface LiveStreamEvent {
   /** Stream status */
   status?: 'running' | 'ended' | 'error';
 
+  // ---- Tool Annotations ----
+
+  /**
+   * List of tool annotations for this stream.
+   * Each annotation represents a tool action (click, navigate, type, etc.)
+   * with timestamp for correlation with frames.
+   */
+  annotations?: ToolAnnotation[];
+
   // ---- Additional Metadata ----
 
   /**
-   * Additional stream-specific metadata (URL, bounds, recording paths, etc.)
-   * Core identity fields (appId, appName, windowId, windowName) should NOT be here.
+   * @deprecated Use `frames` array and `annotations` instead. Will be removed in a future version.
+   * All stream content should be in frames (VisualFrame, TerminalFrame, FileFrame).
+   * All tool interaction data should be in annotations.
    */
   metadata?: StreamMetadata | null;
 
@@ -653,7 +759,9 @@ export const getStreamUrl = (event: LiveStreamEvent): string | undefined => {
 /**
  * Get file history from stream event metadata (for file streams)
  */
-export const getStreamFileHistory = (event: LiveStreamEvent): FileStreamHistoryEntry[] | undefined => {
+export const getStreamFileHistory = (
+  event: LiveStreamEvent
+): FileStreamHistoryEntry[] | undefined => {
   const meta = event.metadata as FileStreamMetadata | undefined;
   return meta?.fileHistory;
 };

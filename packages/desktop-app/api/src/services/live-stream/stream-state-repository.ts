@@ -476,6 +476,32 @@ export class StreamStateRepository {
       }
     }
 
+    // Annotations list: if updates provides annotations, use it directly (already includes history)
+    // This replaces the old actionHistory pattern in media.metadata
+    if (Array.isArray(updates.annotations)) {
+      merged.annotations = updates.annotations;
+    }
+
+    // Frames array: merge by appending new frames (dedupe by timestamp)
+    // For terminal frames, keep only the latest (full snapshot replaces previous)
+    // For visual/file frames, accumulate for scrubbing
+    if (Array.isArray(updates.frames) && updates.frames.length > 0) {
+      const currentFrames = Array.isArray(current.frames) ? current.frames : [];
+      const newFrames = updates.frames;
+
+      // Check if this is a terminal stream (terminal frames replace, don't accumulate)
+      const isTerminalFrame = newFrames[0]?.type === 'terminal';
+      if (isTerminalFrame) {
+        // For terminal, just keep the latest frame (full text snapshot)
+        merged.frames = newFrames;
+      } else {
+        // For visual/file frames, merge by timestamp (avoid duplicates)
+        const existingTimestamps = new Set(currentFrames.map((f: any) => f.timestamp));
+        const uniqueNewFrames = newFrames.filter((f: any) => !existingTimestamps.has(f.timestamp));
+        merged.frames = [...currentFrames, ...uniqueNewFrames];
+      }
+    }
+
     return scrubSnapshots(merged);
   }
 

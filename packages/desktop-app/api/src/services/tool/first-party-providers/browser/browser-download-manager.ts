@@ -69,7 +69,7 @@ export class BrowserDownloadManager {
 
   public async startDownload(
     options: StartDownloadOptions
-  ): Promise<{ streamId: string; fileName: string; status: string }> {
+  ): Promise<{ streamId: string; fileName: string; filePath: string; status: string }> {
     const { url, fileName, agentId, sessionId, reason, page } = options;
 
     // Initiate the download process (async)
@@ -117,6 +117,7 @@ export class BrowserDownloadManager {
     return {
       streamId,
       fileName: target.fileName,
+      filePath: target.absolutePath,
       status: 'Download started in background',
     };
   }
@@ -313,13 +314,25 @@ export class BrowserDownloadManager {
       });
     }
 
+    // Build file frame for download operation
+    const fileFrame = {
+      type: 'file' as const,
+      operation: 'create' as const,
+      summary: message,
+      before: null,
+      after: '', // Downloaded files don't have text content to show
+      diff: null,
+      timestamp: streamTimestamp,
+    };
+
     const snapshot: LiveStreamEvent = {
       streamId: state.streamId,
       appId: 'file',
       appName: 'File',
       windowId: state.filePath,
       windowName: state.fileName,
-      media: assetEvent.media,
+      frames: [fileFrame],
+      media: assetEvent.media, // Keep for backwards compatibility
       status: status,
       timestamp: streamTimestamp,
       createdAt: state.startTime,
