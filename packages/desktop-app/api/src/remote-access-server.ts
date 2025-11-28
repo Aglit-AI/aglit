@@ -37,6 +37,7 @@ import {
   RemoteAccessService,
 } from './services/remote/remote-access-service.js';
 import { RemoteTunnelService } from './services/remote/remote-tunnel-service.js';
+import { SystemSettingsService } from './services/system-settings-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
 let cachedChatHistoryService: ChatHistoryService | null = null;
@@ -601,6 +602,90 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         success: false,
         error: 'failed_to_load_chats',
         message: error instanceof Error ? error.message : 'Failed to load chats',
+      });
+    }
+  });
+
+  // Provider settings endpoints for remote access
+  const getSystemSettingsService = (): SystemSettingsService | null => {
+    try {
+      return container.resolve(SystemSettingsService);
+    } catch (error) {
+      console.warn('⚠️ [RemoteAccess] SystemSettingsService unavailable:', error);
+      return null;
+    }
+  };
+
+  app.get('/api/users/me/provider-settings', ensureAnywhereAccessEnabled, async (_req, res) => {
+    try {
+      const systemSettingsService = getSystemSettingsService();
+      if (!systemSettingsService) {
+        return res.status(503).json({
+          success: false,
+          error: 'settings_unavailable',
+          message: 'Settings service is not available.',
+        });
+      }
+
+      const settings = await systemSettingsService.getSettings();
+      res.json({
+        success: true,
+        provider: settings.provider || null,
+        model: settings.model || null,
+      });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to get provider settings:', error);
+      res.status(500).json({
+        success: false,
+        error: 'failed_to_get_settings',
+        message: error instanceof Error ? error.message : 'Failed to get provider settings',
+      });
+    }
+  });
+
+  app.put('/api/users/me/provider-settings', ensureAnywhereAccessEnabled, async (req, res) => {
+    try {
+      const systemSettingsService = getSystemSettingsService();
+      if (!systemSettingsService) {
+        return res.status(503).json({
+          success: false,
+          error: 'settings_unavailable',
+          message: 'Settings service is not available.',
+        });
+      }
+
+      const { provider, model } = req.body || {};
+
+      // Validate provider if provided
+      const validProviders = ['claude', 'codex', 'gemini', 'qwen'];
+      if (provider !== undefined && provider !== null && !validProviders.includes(provider)) {
+        return res.status(400).json({
+          success: false,
+          error: 'invalid_provider',
+          message: `Invalid provider. Must be one of: ${validProviders.join(', ')}`,
+        });
+      }
+
+      const updates: { provider?: string; model?: string } = {};
+      if (provider !== undefined) {
+        updates.provider = provider || undefined;
+      }
+      if (model !== undefined) {
+        updates.model = typeof model === 'string' ? model.trim() || undefined : undefined;
+      }
+
+      const updatedSettings = await systemSettingsService.updateSettings(updates);
+      res.json({
+        success: true,
+        provider: updatedSettings.provider || null,
+        model: updatedSettings.model || null,
+      });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to update provider settings:', error);
+      res.status(500).json({
+        success: false,
+        error: 'failed_to_update_settings',
+        message: error instanceof Error ? error.message : 'Failed to update provider settings',
       });
     }
   });
