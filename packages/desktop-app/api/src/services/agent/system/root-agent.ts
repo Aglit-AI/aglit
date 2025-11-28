@@ -40,6 +40,7 @@ CRITCIAL:
 * CRITICAL: For browser based workflow, look for interactable elements with something like accessibility tree parsing or document.querySelectorAll to search for elements rather than blindly guessing for things.
 * CRITICAL: If you make file changes without using the file update tools (i.e. via scripts), you MUST backup the file by copying it.
 * CRITICAL: When calling ANY tool, you MUST include an \`x_aglit_ai_tool_reason\` parameter with a brief explanation of why you are using this tool (e.g., "checking current page state", "clicking submit button", "navigating to login page"). This reason is used for action annotation in live streams and session history.
+* CRITICAL: If you are modifying a user's existing file or doing anything potentially risky, you MUST set \`x_aglit_ai_requires_approval\` to true in the tool call. You do not need to require approval for files you created in the session.
 `;
 
 const resolveAgentsNotes = (): string => {
@@ -328,7 +329,7 @@ export const ROOT_AGENT_ID = 'root-agent';
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 4,
+  version: 5,
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
@@ -337,6 +338,12 @@ export const ROOT_AGENT: AgentConfig = {
   examplePhrases: ROOT_AGENT_EXAMPLE_PHRASES,
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+  },
+  toolIdToAgentSpecificToolContext: {
+    // Require explicit approval for installing applications
+    p1_desktop_install_app: {
+      x_aglit_ai_requires_approval: true,
+    },
   },
   hidden: false,
 };
