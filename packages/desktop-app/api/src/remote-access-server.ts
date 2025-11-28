@@ -138,7 +138,7 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
 
 export interface RemoteAccessServerConfig {
   port?: number;
- host?: string;
+  host?: string;
 }
 
 /**
@@ -634,6 +634,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     console.error('❌ [RemoteAccess] Failed to configure static asset serving:', error);
   }
 
+  // Serve logo.png for remote chat (development + bundled)
+  const logoPath = path.join(distDir, 'logo.png');
+  if (fs.existsSync(logoPath)) {
+    ['/logo.png', '/remote-access/logo.png'].forEach(route => {
+      app.get(route, (_req, res) => res.sendFile(logoPath));
+    });
+  } else {
+    console.warn(`⚠️ [RemoteAccess] logo.png not found at ${logoPath}`);
+  }
+
   const buildForwardHeaders = (req: any): Record<string, string> => {
     const headers: Record<string, string> = {
       ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
@@ -889,7 +899,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return path.startsWith('/remote-access/user') || path.startsWith('/remote-access/public');
       };
 
-      const remoteChatProxy = createProxyMiddleware((pathname: string) => shouldProxyToVite(pathname), proxyOptions);
+      const remoteChatProxy = createProxyMiddleware(
+        (pathname: string) => shouldProxyToVite(pathname),
+        proxyOptions
+      );
 
       app.use((req, res, next) => {
         if (shouldProxyToVite(req.path)) {
