@@ -165,7 +165,7 @@ export class AutoUpdaterService extends EventEmitter {
     this.clearCache();
 
     console.log('🚀 Installing update and restarting...');
-    setImmediate(() => autoUpdater.quitAndInstall());
+    setImmediate(() => autoUpdater.quitAndInstall(false, true));
   }
 
   /**

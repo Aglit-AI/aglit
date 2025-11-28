@@ -9,7 +9,7 @@ import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
-import { UpdateNotificationContainer } from './components/UpdateNotification';
+import { UpdateDialogContainer } from './components/UpdateDialog';
 import { DependencySetupDialog } from './components/setup/DependencySetupDialog';
 import { ProviderSetupDialog } from './components/setup/ProviderSetupDialog';
 import { getApiBaseUrl } from './config/api';
@@ -872,7 +872,7 @@ export default function App() {
         <ErrorToastContainer errors={errors} onRemoveError={removeError} />
 
         {/* Update Notification Container */}
-        <UpdateNotificationContainer
+        <UpdateDialogContainer
           notifications={updateNotifications}
           onRemoveNotification={removeUpdateNotification}
           onDownload={downloadUpdate}
