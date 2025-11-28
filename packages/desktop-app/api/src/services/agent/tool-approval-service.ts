@@ -18,12 +18,95 @@ export interface PendingApprovalEntry {
 
 const STORAGE_NAMESPACE = 'tool-approvals';
 
+interface ApprovalResolver {
+  resolve: (value: PendingApprovalEntry) => void;
+  reject: (reason?: any) => void;
+}
+
 @singleton()
 export class ToolApprovalService {
   private pendingApprovals = new Map<string, PendingApprovalEntry>();
+  private approvalResolvers = new Map<string, ApprovalResolver>();
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     this.loadFromStorage();
+  }
+
+  public resolvePendingApproval(
+    toolExecutionId: string,
+    resolution: { status: 'approved' | 'rejected'; resolvedAt?: string; message?: string }
+  ): void {
+    const entry = this.pendingApprovals.get(toolExecutionId);
+    if (!entry) {
+      console.warn(`⚠️ [ToolApprovalService] Attempted to resolve unknown approval: ${toolExecutionId}`);
+      return;
+    }
+
+    const resolvedEntry = {
+      ...entry,
+      status: resolution.status,
+      resolvedAt: resolution.resolvedAt ?? new Date().toISOString(),
+      message: resolution.message,
+    };
+    this.pendingApprovals.set(toolExecutionId, resolvedEntry);
+    this.saveToStorage(resolvedEntry);
+
+    const resolver = this.approvalResolvers.get(toolExecutionId);
+    if (resolver) {
+      resolver.resolve(resolvedEntry);
+      this.approvalResolvers.delete(toolExecutionId);
+    } else {
+      console.log(`ℹ️ [ToolApprovalService] No active listener for approval: ${toolExecutionId}`);
+    }
+  }
+
+  public async waitForApprovalResolution(
+    toolExecutionId: string,
+    options: { timeoutMs: number; agentId: string; toolName: string; args: Record<string, any>; sessionPath?: string; sessionId?: string; }
+  ): Promise<PendingApprovalEntry> {
+    const existingEntry = this.getPendingApproval(toolExecutionId);
+    if (existingEntry && existingEntry.status !== 'pending') {
+      return existingEntry; // Already resolved
+    }
+
+    return new Promise<PendingApprovalEntry>((resolve, reject) => {
+      // Store the resolver functions
+      this.approvalResolvers.set(toolExecutionId, { resolve, reject });
+
+      const timeout = setTimeout(() => {
+        this.approvalResolvers.delete(toolExecutionId);
+        const timeoutEntry: PendingApprovalEntry = {
+          toolExecutionId,
+          agentId: options.agentId,
+          toolName: options.toolName,
+          resolvedToolId: options.toolName, // Fallback
+          arguments: options.args,
+          sessionId: options.sessionId,
+          sessionPath: options.sessionPath,
+          requestedAt: existingEntry?.requestedAt ?? new Date().toISOString(),
+          status: 'rejected',
+          resolvedAt: new Date().toISOString(),
+          message: `Approval timed out after ${options.timeoutMs}ms`,
+        };
+        this.pendingApprovals.set(toolExecutionId, timeoutEntry);
+        this.saveToStorage(timeoutEntry);
+        reject(new Error(`Approval for tool '${options.toolName}' timed out.`));
+      }, options.timeoutMs);
+
+      // Override resolve/reject to clear timeout
+      const originalResolve = resolve;
+      const originalReject = reject;
+      this.approvalResolvers.set(toolExecutionId, {
+        resolve: (value: PendingApprovalEntry) => {
+          clearTimeout(timeout);
+          originalResolve(value);
+        },
+        reject: (reason?: any) => {
+          clearTimeout(timeout);
+          originalReject(reason);
+        },
+      });
+    });
   }
 
   private async loadFromStorage(): Promise<void> {
@@ -92,19 +175,16 @@ export class ToolApprovalService {
       return undefined;
     }
 
+    if (resolution) {
+      this.resolvePendingApproval(toolExecutionId, resolution);
+    }
+
+    // After potential resolution, explicitly delete the entry
     this.pendingApprovals.delete(toolExecutionId);
     this.deleteFromStorage(toolExecutionId);
 
-    if (!resolution) {
-      return entry;
-    }
-
-    return {
-      ...entry,
-      status: resolution.status,
-      resolvedAt: resolution.resolvedAt ?? new Date().toISOString(),
-      message: resolution.message,
-    };
+    // Return the (potentially updated) entry
+    return entry ? { ...entry, ...(resolution || {}) } : undefined;
   }
 
   listPendingApprovalsForSession(sessionId: string | undefined): PendingApprovalEntry[] {

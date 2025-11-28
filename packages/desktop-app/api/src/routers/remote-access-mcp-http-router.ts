@@ -153,7 +153,7 @@ function isManagedTunnelHost(hostname: string): boolean {
  * - Reuses sessions when possible
  * - Never returns "Server not initialized" (we mark transports as initialized)
  */
-export async function createRemoteAccessMCPHttpRouter(_config: MCPRouterConfig = {}) {
+export async function createRemoteAccessMCPHttpRouter(_config: MCPRouterConfig = {}): Promise<Router> {
   console.log('🚀 [MCP Router] Creating MCP router with OAuth 2.1 authentication using MCP SDK');
 
   // Resolve services from DI container

@@ -769,7 +769,7 @@ async function startSetupTerminalSession(params: {
   };
 }
 
-export function createSetupRouter(_config: SetupRouterConfig = {}) {
+export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   const router = Router();
   const routeRegistry = RouteRegistry.getInstance();
 

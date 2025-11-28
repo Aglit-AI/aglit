@@ -17,7 +17,7 @@
  */
 
 import cookieParser from 'cookie-parser';
-import express, { NextFunction, Response, RequestHandler } from 'express';
+import express, { Application, NextFunction, Response, RequestHandler } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -145,7 +145,7 @@ export interface RemoteAccessServerConfig {
 /**
  * Create and configure the remote access Express server
  */
-export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {}) {
+export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {}): Application {
   const app = express();
 
   // Basic middleware

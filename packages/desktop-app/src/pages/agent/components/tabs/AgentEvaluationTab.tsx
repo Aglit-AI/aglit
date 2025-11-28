@@ -1608,7 +1608,7 @@ export function AgentEvaluation({
                       payload,
                     }: {
                       active?: boolean;
-                      payload?: Array<{ payload: Record<string, string | number> }>;
+                      payload?: ReadonlyArray<{ payload: Record<string, string | number> }>;
                     }) => {
                       if (active && payload && payload.length) {
                         const data = payload[0].payload as Record<string, string | number>;

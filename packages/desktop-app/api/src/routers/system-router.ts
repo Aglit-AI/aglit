@@ -83,7 +83,7 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
   lastOAuthResolutionLoggedAt = now;
 };
 
-export function createSystemRouter(deps?: SystemRouterDependencies, config?: BaseRouterConfig) {
+export function createSystemRouter(deps?: SystemRouterDependencies, config?: BaseRouterConfig): Router {
   const baseRouter = new BaseRouter({
     ...config,
     prefix: 'system',
