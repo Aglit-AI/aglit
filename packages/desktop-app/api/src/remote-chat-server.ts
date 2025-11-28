@@ -1,5 +1,5 @@
 import cookieParser from 'cookie-parser';
-import express, { NextFunction, Response } from 'express';
+import express, { Application, NextFunction, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -98,7 +98,7 @@ async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
   }
 }
 
-export function createRemoteChatServer(_config: RemoteChatServerConfig = {}) {
+export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Application {
   const app = express();
 
   app.use(express.json({ limit: '50mb' }));
