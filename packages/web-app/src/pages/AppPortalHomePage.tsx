@@ -76,8 +76,6 @@ const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 
 const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
-const STORAGE_KEY_PROVIDER = 'aglit_remote_provider';
-const STORAGE_KEY_MODEL = 'aglit_remote_model';
 
 type IconComponent = ComponentType<{ className?: string }>;
 
@@ -159,16 +157,11 @@ export function AppPortalHomePage() {
   const footerRef = useRef<HTMLElement | null>(null);
 
   // Provider API settings state
-  const [selectedProvider, setSelectedProvider] = useState<Provider | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const stored = localStorage.getItem(STORAGE_KEY_PROVIDER);
-    return stored as Provider | null;
-  });
-  const [modelName, setModelName] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    return localStorage.getItem(STORAGE_KEY_MODEL) || '';
-  });
+  const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
+  const [modelName, setModelName] = useState<string>('');
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
+  const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
+  const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
 
   useStartupSplash(!authLoading && !agentsLoading);
 
@@ -754,23 +747,100 @@ export function AppPortalHomePage() {
     setShowNavDrawer(false);
   }, [signOut]);
 
-  const handleProviderSelect = useCallback((provider: Provider) => {
-    setSelectedProvider(provider);
-    localStorage.setItem(STORAGE_KEY_PROVIDER, provider);
-    setShowProviderDropdown(false);
+  // Load provider settings from desktop API
+  const loadProviderSettings = useCallback(async () => {
+    if (!user) {
+      setSelectedProvider(null);
+      setModelName('');
+      return;
+    }
+
+    setProviderSettingsLoading(true);
+    setProviderSettingsError(null);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
+        method: 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        if (response.status === 404 || response.status >= 500) {
+          // Desktop unreachable - show message but don't block
+          setProviderSettingsError('Desktop app not reachable. Settings will sync when connected.');
+          return;
+        }
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      if (data.success) {
+        setSelectedProvider(data.provider || null);
+        setModelName(data.model || '');
+      }
+    } catch (error) {
+      console.warn('Failed to load provider settings:', error);
+      setProviderSettingsError('Unable to load settings from desktop app.');
+    } finally {
+      setProviderSettingsLoading(false);
+    }
+  }, [user]);
+
+  // Save provider settings to desktop API
+  const saveProviderSettings = useCallback(async (provider: Provider | null, model: string) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ provider, model }),
+      });
+
+      if (!response.ok) {
+        console.warn('Failed to save provider settings:', response.status);
+        return false;
+      }
+
+      const data = await response.json();
+      return data.success === true;
+    } catch (error) {
+      console.warn('Failed to save provider settings:', error);
+      return false;
+    }
   }, []);
+
+  const handleProviderSelect = useCallback(
+    async (provider: Provider) => {
+      setSelectedProvider(provider);
+      setShowProviderDropdown(false);
+      await saveProviderSettings(provider, modelName);
+    },
+    [modelName, saveProviderSettings]
+  );
 
   const handleModelNameChange = useCallback((value: string) => {
     setModelName(value);
-    localStorage.setItem(STORAGE_KEY_MODEL, value);
+    // Debounce the API call - for now just update local state
+    // The save will happen on blur or when provider changes
   }, []);
 
-  const handleClearProviderSettings = useCallback(() => {
+  const handleModelNameBlur = useCallback(async () => {
+    await saveProviderSettings(selectedProvider, modelName);
+  }, [selectedProvider, modelName, saveProviderSettings]);
+
+  const handleClearProviderSettings = useCallback(async () => {
     setSelectedProvider(null);
     setModelName('');
-    localStorage.removeItem(STORAGE_KEY_PROVIDER);
-    localStorage.removeItem(STORAGE_KEY_MODEL);
-  }, []);
+    await saveProviderSettings(null, '');
+  }, [saveProviderSettings]);
+
+  // Load provider settings when account drawer opens
+  useEffect(() => {
+    if (showAccountDrawer && user) {
+      void loadProviderSettings();
+    }
+  }, [showAccountDrawer, user, loadProviderSettings]);
 
   const handleDesktopDownload = useCallback(async () => {
     try {
@@ -997,10 +1067,18 @@ export function AppPortalHomePage() {
                   <div className="flex items-center gap-2">
                     <Settings className="h-4 w-4 text-sky-400" />
                     <h3 className="text-sm font-semibold text-slate-100">Provider API</h3>
+                    {providerSettingsLoading && (
+                      <span className="text-xs text-slate-500">Loading...</span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-400">
                     Configure your preferred AI provider and model for remote sessions.
                   </p>
+
+                  {/* Error message when desktop is unreachable */}
+                  {providerSettingsError && (
+                    <p className="text-xs text-amber-400/80">{providerSettingsError}</p>
+                  )}
 
                   {/* Provider Dropdown */}
                   <div className="space-y-2">
@@ -1009,7 +1087,8 @@ export function AppPortalHomePage() {
                       <button
                         type="button"
                         onClick={() => setShowProviderDropdown(!showProviderDropdown)}
-                        className="flex w-full items-center justify-between rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 transition hover:border-slate-500/60"
+                        disabled={providerSettingsLoading}
+                        className="flex w-full items-center justify-between rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 transition hover:border-slate-500/60 disabled:opacity-50"
                       >
                         <span>
                           {selectedProvider
@@ -1047,13 +1126,15 @@ export function AppPortalHomePage() {
                       type="text"
                       value={modelName}
                       onChange={e => handleModelNameChange(e.target.value)}
+                      onBlur={handleModelNameBlur}
+                      disabled={providerSettingsLoading}
                       placeholder="e.g., gpt-4, claude-3-opus"
-                      className="w-full rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 transition focus:border-sky-400/60 focus:outline-none"
+                      className="w-full rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 transition focus:border-sky-400/60 focus:outline-none disabled:opacity-50"
                     />
                   </div>
 
                   {/* Clear Settings Button */}
-                  {(selectedProvider || modelName) && (
+                  {(selectedProvider || modelName) && !providerSettingsLoading && (
                     <button
                       type="button"
                       onClick={handleClearProviderSettings}

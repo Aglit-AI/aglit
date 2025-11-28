@@ -457,13 +457,17 @@ export class BrowserService {
 
   private suspendSession(session: BrowserSession): void {
     if (session.liveStream) {
-      console.log(`zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping live stream)`);
+      console.log(
+        `zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping live stream)`
+      );
       // Don't await - this is a background check
       this.stopLiveStream(session, 'Session suspended due to inactivity').catch(console.warn);
     }
-    
+
     if (session.recording) {
-      console.log(`zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping recording)`);
+      console.log(
+        `zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping recording)`
+      );
       this.stopScreenRecording(session.sessionId, session.agentId).catch(console.warn);
     }
 
@@ -1818,26 +1822,14 @@ export class BrowserService {
           );
         }
 
-        const recordingsDir = path.join(sessionPath, 'recordings');
-        try {
-          await fs.promises.mkdir(recordingsDir, { recursive: true });
-        } catch (mkdirError) {
-          console.warn(
-            `⚠️ [BrowserService] Unable to ensure recordings directory for ${sessionId}:`,
-            mkdirError
-          );
-        }
-
         const buildLaunchOptions = (executable: string) => ({
           headless: false,
           executablePath: executable,
           args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
           useWebSocket: true,
           viewport: null, // Use full window size
-          recordVideo: {
-            dir: recordingsDir,
-            size: { width: 1280, height: 720 },
-          },
+          // Video recording disabled - use screenshots instead to reduce CPU usage
+          // recordVideo was spawning ffmpeg which consumed 80%+ CPU continuously
           timeout: toolTimeout,
         });
 
@@ -5388,7 +5380,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
           setTimeout(() => {
             try {
               process.kill(session.browserPid!, 0);
-              console.warn(`⚠️ [BrowserService] Chrome process ${session.browserPid} still alive after close, sending SIGKILL`);
+              console.warn(
+                `⚠️ [BrowserService] Chrome process ${session.browserPid} still alive after close, sending SIGKILL`
+              );
               process.kill(session.browserPid!, 'SIGKILL');
             } catch {
               // Process gone
@@ -8235,47 +8229,47 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const streamId = deriveBrowserStreamId(session.sessionId, { browserId: session.browserId });
 
     try {
-    const pageTitle = await safePageTitle(session.page);
-    const pageUrl = safePageUrl(session.page);
+      const pageTitle = await safePageTitle(session.page);
+      const pageUrl = safePageUrl(session.page);
 
-    const windowName = resolveBrowserWindowName(pageTitle, pageUrl, null);
+      const windowName = resolveBrowserWindowName(pageTitle, pageUrl, null);
 
-    // Publish event without frame text - the UI will show a loading spinner
-    await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
-      streamId,
-      appId: 'browser',
-      appName: 'Browser',
-      windowId: session.browserId,
-      windowName,
-      timestamp: Date.now(),
-      status: 'running',
-    });
-
-    const now = Date.now();
-    await this.liveStreamControllerService.persistStreamSnapshot({
-      agentId: session.agentId,
-      sessionId: session.sessionId,
-      streamId,
-      streamType: 'browser',
-      snapshot: {
+      // Publish event without frame text - the UI will show a loading spinner
+      await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
         streamId,
         appId: 'browser',
         appName: 'Browser',
         windowId: session.browserId,
         windowName,
-        timestamp: now,
-        updatedAt: now,
+        timestamp: Date.now(),
         status: 'running',
-        media: {
-          kind: 'image',
-          path: '',
-          mimeType: 'image/jpeg',
-          metadata: {
-            url: safePageUrl(session.page),
+      });
+
+      const now = Date.now();
+      await this.liveStreamControllerService.persistStreamSnapshot({
+        agentId: session.agentId,
+        sessionId: session.sessionId,
+        streamId,
+        streamType: 'browser',
+        snapshot: {
+          streamId,
+          appId: 'browser',
+          appName: 'Browser',
+          windowId: session.browserId,
+          windowName,
+          timestamp: now,
+          updatedAt: now,
+          status: 'running',
+          media: {
+            kind: 'image',
+            path: '',
+            mimeType: 'image/jpeg',
+            metadata: {
+              url: safePageUrl(session.page),
+            },
           },
         },
-      },
-    });
+      });
 
       const unsubscribe = await this.startScreencast(
         session.sessionId,

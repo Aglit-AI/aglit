@@ -68,30 +68,32 @@ export const CodePreview = ({
   textSize = 'sm',
 }: CodePreviewProps) => {
   const resolvedLanguage = formatLanguage(language);
+  // Ensure value is a string to prevent hljs errors
+  const safeValue = typeof value === 'string' ? value : '';
   const highlighted = useMemo(() => {
-    if (!value) {
+    if (!safeValue) {
       return '';
     }
     try {
       if (resolvedLanguage) {
-        return hljs.highlight(value, { language: resolvedLanguage }).value;
+        return hljs.highlight(safeValue, { language: resolvedLanguage }).value;
       }
-      return hljs.highlightAuto(value).value;
+      return hljs.highlightAuto(safeValue).value;
     } catch {
-      return hljs.highlightAuto(value).value;
+      return hljs.highlightAuto(safeValue).value;
     }
-  }, [value, resolvedLanguage]);
+  }, [safeValue, resolvedLanguage]);
 
   const lineNumbers = useMemo(() => {
-    if (!showLineNumbers || !value) {
+    if (!showLineNumbers || !safeValue) {
       return null;
     }
-    return value.split('\n').map((_, index) => (
+    return safeValue.split('\n').map((_, index) => (
       <span key={`ln-${index}`} className="block px-3 text-right text-xs text-slate-500">
         {index + 1}
       </span>
     ));
-  }, [showLineNumbers, value]);
+  }, [showLineNumbers, safeValue]);
 
   const textSizeClass = (() => {
     switch (textSize) {

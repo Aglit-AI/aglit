@@ -92,8 +92,6 @@ const DESKTOP_REQUIREMENT_COPY =
   'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
-const PROVIDER_STORAGE_KEY = 'aglit_remote_provider';
-const MODEL_STORAGE_KEY = 'aglit_remote_model';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
@@ -586,6 +584,8 @@ export default function App(): JSX.Element {
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
   const [modelName, setModelName] = useState<string>('');
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
+  const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
+  const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const refreshingRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -668,54 +668,113 @@ export default function App(): JSX.Element {
     );
   }, [loaderGridPatternId, windowHeight, windowWidth, loaderProgress]);
 
-  // Load stored provider settings on mount
-  useEffect(() => {
-    const loadProviderSettings = async () => {
-      try {
-        const storedProvider = await SecureStore.getItemAsync(PROVIDER_STORAGE_KEY);
-        const storedModel = await SecureStore.getItemAsync(MODEL_STORAGE_KEY);
-        if (storedProvider) {
-          setSelectedProvider(storedProvider as Provider);
-        }
-        if (storedModel) {
-          setModelName(storedModel);
-        }
-      } catch (error) {
-        console.warn('Failed to load provider settings:', error);
+  // Load provider settings from desktop API
+  const loadProviderSettings = useCallback(async () => {
+    if (!hasSession) {
+      setSelectedProvider(null);
+      setModelName('');
+      return;
+    }
+
+    setProviderSettingsLoading(true);
+    setProviderSettingsError(null);
+
+    try {
+      const token = accessTokenRef.current;
+      if (!token) {
+        setProviderSettingsError('Not authenticated');
+        return;
       }
-    };
-    void loadProviderSettings();
-  }, []);
 
-  const handleProviderSelect = useCallback(async (provider: Provider) => {
-    setSelectedProvider(provider);
-    setShowProviderDropdown(false);
-    try {
-      await SecureStore.setItemAsync(PROVIDER_STORAGE_KEY, provider);
+      const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!response.ok) {
+        if (response.status === 404 || response.status >= 500) {
+          setProviderSettingsError('Desktop app not reachable');
+          return;
+        }
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      if (data.success) {
+        setSelectedProvider(data.provider || null);
+        setModelName(data.model || '');
+      }
     } catch (error) {
-      console.warn('Failed to save provider:', error);
+      console.warn('Failed to load provider settings:', error);
+      setProviderSettingsError('Unable to load settings');
+    } finally {
+      setProviderSettingsLoading(false);
+    }
+  }, [hasSession]);
+
+  // Save provider settings to desktop API
+  const saveProviderSettings = useCallback(async (provider: Provider | null, model: string) => {
+    try {
+      const token = accessTokenRef.current;
+      if (!token) {
+        return false;
+      }
+
+      const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ provider, model }),
+      });
+
+      if (!response.ok) {
+        console.warn('Failed to save provider settings:', response.status);
+        return false;
+      }
+
+      const data = await response.json();
+      return data.success === true;
+    } catch (error) {
+      console.warn('Failed to save provider settings:', error);
+      return false;
     }
   }, []);
 
-  const handleModelNameChange = useCallback(async (value: string) => {
+  // Load provider settings when account drawer opens
+  useEffect(() => {
+    if (showAccountDrawer && hasSession) {
+      void loadProviderSettings();
+    }
+  }, [showAccountDrawer, hasSession, loadProviderSettings]);
+
+  const handleProviderSelect = useCallback(
+    async (provider: Provider) => {
+      setSelectedProvider(provider);
+      setShowProviderDropdown(false);
+      await saveProviderSettings(provider, modelName);
+    },
+    [modelName, saveProviderSettings]
+  );
+
+  const handleModelNameChange = useCallback((value: string) => {
     setModelName(value);
-    try {
-      await SecureStore.setItemAsync(MODEL_STORAGE_KEY, value);
-    } catch (error) {
-      console.warn('Failed to save model name:', error);
-    }
+    // Save will happen on blur
   }, []);
+
+  const handleModelNameBlur = useCallback(async () => {
+    await saveProviderSettings(selectedProvider, modelName);
+  }, [selectedProvider, modelName, saveProviderSettings]);
 
   const handleClearProviderSettings = useCallback(async () => {
     setSelectedProvider(null);
     setModelName('');
-    try {
-      await SecureStore.deleteItemAsync(PROVIDER_STORAGE_KEY);
-      await SecureStore.deleteItemAsync(MODEL_STORAGE_KEY);
-    } catch (error) {
-      console.warn('Failed to clear provider settings:', error);
-    }
-  }, []);
+    await saveProviderSettings(null, '');
+  }, [saveProviderSettings]);
 
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
@@ -753,17 +812,31 @@ export default function App(): JSX.Element {
                 <View style={styles.providerSettingsHeader}>
                   <Settings size={16} color="#38bdf8" strokeWidth={2.2} />
                   <Text style={styles.providerSettingsTitle}>Provider API</Text>
+                  {providerSettingsLoading && (
+                    <Text style={styles.providerLoadingText}>Loading...</Text>
+                  )}
                 </View>
                 <Text style={styles.providerSettingsDescription}>
                   Configure your preferred AI provider and model for remote sessions.
                 </Text>
 
+                {/* Error message when desktop is unreachable */}
+                {providerSettingsError ? (
+                  <Text style={styles.providerErrorText}>{providerSettingsError}</Text>
+                ) : null}
+
                 {/* Provider Dropdown */}
                 <View style={styles.providerFieldContainer}>
                   <Text style={styles.providerFieldLabel}>Provider</Text>
                   <TouchableOpacity
-                    style={styles.providerDropdownButton}
-                    onPress={() => setShowProviderDropdown(!showProviderDropdown)}
+                    style={[
+                      styles.providerDropdownButton,
+                      providerSettingsLoading && styles.providerDisabled,
+                    ]}
+                    onPress={() =>
+                      !providerSettingsLoading && setShowProviderDropdown(!showProviderDropdown)
+                    }
+                    disabled={providerSettingsLoading}
                   >
                     <Text style={styles.providerDropdownText}>
                       {selectedProvider
@@ -800,16 +873,21 @@ export default function App(): JSX.Element {
                 <View style={styles.providerFieldContainer}>
                   <Text style={styles.providerFieldLabel}>Model Name</Text>
                   <TextInput
-                    style={styles.providerTextInput}
+                    style={[
+                      styles.providerTextInput,
+                      providerSettingsLoading && styles.providerDisabled,
+                    ]}
                     value={modelName}
                     onChangeText={handleModelNameChange}
+                    onBlur={handleModelNameBlur}
+                    editable={!providerSettingsLoading}
                     placeholder="e.g., gpt-4, claude-3-opus"
                     placeholderTextColor="#64748b"
                   />
                 </View>
 
                 {/* Clear Settings Button */}
-                {selectedProvider || modelName ? (
+                {(selectedProvider || modelName) && !providerSettingsLoading ? (
                   <TouchableOpacity onPress={handleClearProviderSettings}>
                     <Text style={styles.providerClearButton}>Clear settings</Text>
                   </TouchableOpacity>
@@ -3551,6 +3629,19 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 12,
     marginTop: 4,
+  },
+  providerLoadingText: {
+    color: '#64748b',
+    fontSize: 12,
+    marginLeft: 8,
+  },
+  providerErrorText: {
+    color: '#fbbf24',
+    fontSize: 12,
+    opacity: 0.9,
+  },
+  providerDisabled: {
+    opacity: 0.5,
   },
   legalRow: {
     flexDirection: 'row',

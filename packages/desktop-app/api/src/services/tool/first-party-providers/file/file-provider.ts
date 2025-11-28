@@ -176,13 +176,53 @@ export class FileProvider implements FirstPartyToolProvider {
               ]
             : undefined;
 
+          // Build file history entry for the UI
+          const mediaMetadata =
+            media && 'metadata' in media
+              ? (media.metadata as Record<string, unknown> | undefined)
+              : undefined;
+          const statusMessage = mediaMetadata?.statusMessage as string | undefined;
+          const operation = mediaMetadata?.operation as string | undefined;
+          const eventId = mediaMetadata?.eventId as string | undefined;
+          const snapshotText = media?.kind === 'text' ? (media.text ?? '') : '';
+          const snapshotFormat = media?.kind === 'text' ? (media.format ?? 'plain') : null;
+          const diffText = mediaMetadata?.diffText as string | undefined;
+          const diffFormat = mediaMetadata?.diffFormat as string | undefined;
+
+          const fileHistoryEntry = {
+            id: eventId ?? `${streamId}-${now}`,
+            summary:
+              statusMessage ?? (operation ? `${operation.replace(/_/g, ' ')}` : 'File updated'),
+            operation: operation ?? null,
+            updatedAt: now,
+            snapshotText,
+            snapshotFormat,
+            diffText: diffText ?? null,
+            diffFormat: diffFormat ?? null,
+            metadata: {
+              filePath: meta.filePath,
+              ...(mediaMetadata ?? {}),
+            },
+          };
+
+          // Add fileHistory to media metadata
+          const enrichedMedia = media
+            ? {
+                ...media,
+                metadata: {
+                  ...(mediaMetadata ?? {}),
+                  fileHistory: [fileHistoryEntry],
+                },
+              }
+            : undefined;
+
           const snapshot: LiveStreamEvent = {
             streamId,
             appId: 'file',
             appName: 'File',
             windowId: meta.filePath,
             windowName: fileName,
-            media,
+            media: enrichedMedia,
             frames,
             timestamp: now,
             updatedAt: now,
@@ -190,6 +230,7 @@ export class FileProvider implements FirstPartyToolProvider {
             metadata: {
               filePath: meta.filePath,
               action: meta.action,
+              fileHistory: [fileHistoryEntry],
             },
           };
           await this.liveStreamControllerService.publishEvent(
