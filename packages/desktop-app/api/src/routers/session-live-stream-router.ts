@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';

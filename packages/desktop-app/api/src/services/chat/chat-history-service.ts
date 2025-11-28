@@ -10,7 +10,7 @@ import {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
@@ -1479,4 +1479,3 @@ export function readSessionConfig(sessionPath: string): SessionConfigPayload | n
     return null;
   }
 }
-

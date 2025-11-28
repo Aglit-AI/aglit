@@ -77,6 +77,14 @@ const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 
 const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
 
+const PROVIDER_ICONS: Record<Provider, string> = {
+  claude: '/anthropic.png',
+  codex: '/chat-gpt.png',
+  gemini: '/google.png',
+  qwen: '/qwen.png',
+  mock: '/logo.png',
+};
+
 type IconComponent = ComponentType<{ className?: string }>;
 
 type BuildShortcut = {
@@ -829,12 +837,6 @@ export function AppPortalHomePage() {
     await saveProviderSettings(selectedProvider, modelName);
   }, [selectedProvider, modelName, saveProviderSettings]);
 
-  const handleClearProviderSettings = useCallback(async () => {
-    setSelectedProvider(null);
-    setModelName('');
-    await saveProviderSettings(null, '');
-  }, [saveProviderSettings]);
-
   // Load provider settings when account drawer opens
   useEffect(() => {
     if (showAccountDrawer && user) {
@@ -1090,7 +1092,14 @@ export function AppPortalHomePage() {
                         disabled={providerSettingsLoading}
                         className="flex w-full items-center justify-between rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 transition hover:border-slate-500/60 disabled:opacity-50"
                       >
-                        <span>
+                        <span className="flex items-center gap-2">
+                          {selectedProvider && (
+                            <img
+                              src={PROVIDER_ICONS[selectedProvider]}
+                              alt={providerDisplayLabel(selectedProvider)}
+                              className="h-5 w-5 rounded"
+                            />
+                          )}
                           {selectedProvider
                             ? providerDisplayLabel(selectedProvider)
                             : 'Select provider'}
@@ -1108,7 +1117,14 @@ export function AppPortalHomePage() {
                               onClick={() => handleProviderSelect(provider)}
                               className="flex w-full items-center justify-between px-4 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
                             >
-                              <span>{providerDisplayLabel(provider)}</span>
+                              <span className="flex items-center gap-2">
+                                <img
+                                  src={PROVIDER_ICONS[provider]}
+                                  alt={providerDisplayLabel(provider)}
+                                  className="h-5 w-5 rounded"
+                                />
+                                {providerDisplayLabel(provider)}
+                              </span>
                               {selectedProvider === provider && (
                                 <Check className="h-4 w-4 text-sky-400" />
                               )}
@@ -1132,17 +1148,6 @@ export function AppPortalHomePage() {
                       className="w-full rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 transition focus:border-sky-400/60 focus:outline-none disabled:opacity-50"
                     />
                   </div>
-
-                  {/* Clear Settings Button */}
-                  {(selectedProvider || modelName) && !providerSettingsLoading && (
-                    <button
-                      type="button"
-                      onClick={handleClearProviderSettings}
-                      className="text-xs text-slate-400 transition hover:text-slate-200"
-                    >
-                      Clear settings
-                    </button>
-                  )}
                 </div>
 
                 <button

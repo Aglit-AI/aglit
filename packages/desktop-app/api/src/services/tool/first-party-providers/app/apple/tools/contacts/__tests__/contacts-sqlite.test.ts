@@ -8,7 +8,7 @@ import {
   getContactDetailsByQuery,
   listContacts,
   searchContacts,
-  setContactsDatabasePathOverride
+  setContactsDatabasePathOverride,
 } from '../contacts-sqlite';
 
 const CONTACT_1_ID = 1;

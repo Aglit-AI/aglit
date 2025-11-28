@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ToolApprovalService } from '../services/agent/tool-approval-service';
 import { ApiKeyService } from '../services/auth/api-key-service';

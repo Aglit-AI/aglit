@@ -1,10 +1,7 @@
 import { useMemo } from 'react';
 
 import type { ToolExecutionRecord } from '@aglit-ai/types';
-import type {
-  FileStreamHistoryEntry,
-  LiveStreamFrameEntry,
-} from '@aglit-ai/types/dist/live-stream-types';
+import type { FileStreamHistoryEntry, LiveStreamFrameEntry } from '@aglit-ai/types';
 import { Play, ScreenShare, Sparkles, TerminalSquare, Wrench, X } from 'lucide-react';
 
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';

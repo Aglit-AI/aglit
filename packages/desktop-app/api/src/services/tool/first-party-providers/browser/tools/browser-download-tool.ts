@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -160,7 +160,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       fileUrl: string,
       initialFileName: string,
       fileMimeType?: string, // Add mimeType parameter
-      fileSize?: number, // Add fileSize parameter
+      fileSize?: number // Add fileSize parameter
     ): Promise<NormalizedDownloadTarget> => {
       const target = this.buildTargetPath({
         agentId,
@@ -174,27 +174,22 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       const writableStream = fs.createWriteStream(target.absolutePath);
 
       let totalBytesDownloaded = 0;
-      let totalBytesExpected = fileSize || 0; // Use provided fileSize or default to 0
+      const totalBytesExpected = fileSize || 0; // Use provided fileSize or default to 0
 
       const streamId = this.buildStreamId(target.fileName, target.absolutePath);
 
       const inferAndPublish = async (
         status: 'running' | 'ended',
         message?: string,
+        currentBytesDownloaded: number = 0, // New parameter
         currentFileUrl: string = fileUrl,
         currentFileName: string = target.fileName,
         currentMimeType: string = fileMimeType || inferMimeTypeFromPath(target.absolutePath),
-        currentTotalBytesExpected: number = totalBytesExpected,
+        currentTotalBytesExpected: number = totalBytesExpected
       ) => {
-        let currentStats;
-        try {
-          currentStats = await fs.promises.stat(target.absolutePath);
-          totalBytesDownloaded = currentStats.size;
-        } catch (e) {
-          console.warn(`[BrowserStreamDownloadTool] Could not stat file ${target.absolutePath}:`, e);
-        }
-
-        const sizeLabel = formatFileSize(totalBytesDownloaded);
+        // We no longer stat the file here for running updates to avoid ENOENT errors.
+        // For 'ended' status, we should ensure final size is correctly reflected if needed.
+        const sizeLabel = formatFileSize(currentBytesDownloaded);
         const isImage = (currentMimeType || '').startsWith('image/');
         const streamTimestamp = Date.now();
 
@@ -202,7 +197,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           filePath: target.absolutePath,
           sharedPath: target.sharedPath,
           url: currentFileUrl,
-          fileSize: totalBytesDownloaded,
+          fileSize: currentBytesDownloaded, // Use passed value
           totalBytesExpected: currentTotalBytesExpected > 0 ? currentTotalBytesExpected : undefined,
           reason: downloadReason,
         };
@@ -220,7 +215,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
               metadata: {
                 filePath: target.absolutePath,
                 sharedPath: target.sharedPath,
-                fileSize: totalBytesDownloaded,
+                fileSize: currentBytesDownloaded, // Use passed value
                 statusMessage: message || `Downloaded image (${sizeLabel})${reasonSuffix}`,
                 sessionAssetUri: target.sessionAssetUri,
                 fileName: currentFileName,
@@ -229,7 +224,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
                 previewUri: target.sessionAssetUri,
                 progress:
                   currentTotalBytesExpected > 0
-                    ? totalBytesDownloaded / currentTotalBytesExpected
+                    ? currentBytesDownloaded / currentTotalBytesExpected
                     : undefined,
               },
             },
@@ -242,12 +237,15 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             format: 'plain',
             metadata: {
               operation: 'browser_stream_download',
-              fileSize: totalBytesDownloaded,
-              totalBytesExpected: currentTotalBytesExpected > 0 ? currentTotalBytesExpected : undefined,
+              fileSize: currentBytesDownloaded, // Use passed value
+              totalBytesExpected:
+                currentTotalBytesExpected > 0 ? currentTotalBytesExpected : undefined,
               sessionAssetUri: target.sessionAssetUri,
               sharedPath: target.sharedPath,
               progress:
-                currentTotalBytesExpected > 0 ? totalBytesDownloaded / currentTotalBytesExpected : undefined,
+                currentTotalBytesExpected > 0
+                  ? currentBytesDownloaded / currentTotalBytesExpected
+                  : undefined,
             },
             title: currentFileName,
             status: status,
@@ -282,7 +280,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       };
 
       // Initial running event
-      await inferAndPublish('running', `Starting download of ${target.fileName}...`);
+      await inferAndPublish('running', `Starting download of ${target.fileName}...`, 0);
 
       // Progress updates
       readableStream.on('data', async (chunk: Buffer) => {
@@ -290,13 +288,21 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         // Throttle progress updates to avoid overwhelming the UI
         if (Date.now() % 500 < 50) {
           // roughly every 500ms
-          await inferAndPublish('running', `Downloading ${target.fileName}...`);
+          await inferAndPublish(
+            'running',
+            `Downloading ${target.fileName}...`,
+            totalBytesDownloaded
+          );
         }
       });
 
       return new Promise<NormalizedDownloadTarget>((res, rej) => {
         readableStream.on('end', async () => {
-          await inferAndPublish('ended', `Downloaded ${target.fileName} (${formatFileSize(totalBytesDownloaded)})${reasonSuffix}`);
+          await inferAndPublish(
+            'ended',
+            `Downloaded ${target.fileName} (${formatFileSize(totalBytesDownloaded)})${reasonSuffix}`,
+            totalBytesDownloaded
+          );
           res(target);
         });
 
@@ -315,64 +321,68 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     }; // End of streamContentToFile helper
 
     // --- Main execution flow ---
-    const downloadTimeoutPromise = new Promise<NormalizedDownloadTarget | null>(async (resolveDownloadDetection, rejectDownloadDetection) => {
-      let downloadOccurredInHandler = false;
-      const downloadCleanup = () => {
-        page.removeListener('download', onDownloadEvent);
-        clearTimeout(downloadTimer);
-      };
+    const downloadTimeoutPromise = new Promise<NormalizedDownloadTarget | null>(
+      (resolveDownloadDetection, rejectDownloadDetection) => {
+        let downloadOccurredInHandler = false;
+        const downloadCleanup = () => {
+          page.removeListener('download', onDownloadEvent);
+          clearTimeout(downloadTimer);
+        };
 
-      const onDownloadEvent = async (download: Download) => {
-        downloadOccurredInHandler = true;
-        downloadCleanup();
+        const onDownloadEvent = async (download: Download) => {
+          downloadOccurredInHandler = true;
+          downloadCleanup();
 
-        try {
-          const fileUrl = download.url();
-          const initialFileName = args.file_name || download.suggestedFilename();
-          const readableStream = await download.createReadStream();
-          if (!readableStream) {
-            throw new Error('Failed to create readable stream for download.');
+          try {
+            const fileUrl = download.url();
+            const initialFileName = args.file_name || download.suggestedFilename();
+            const readableStream = await download.createReadStream();
+            if (!readableStream) {
+              throw new Error('Failed to create readable stream for download.');
+            }
+
+            const fileMimeType = inferMimeTypeFromPath(initialFileName); // Use suggested filename for mime type
+            // Playwright's Download object might not give total size directly without response headers.
+            // We can't rely on download.suggestedFilename().endsWith('.crdownload') for totalBytesExpected.
+            // So we'll pass 0 for now and it will be updated by currentStats.size during streaming.
+            const downloadedTarget = await streamContentToFile(
+              readableStream,
+              fileUrl,
+              initialFileName,
+              fileMimeType,
+              0 // Initial fileSize, will be updated dynamically
+            );
+            resolveDownloadDetection(downloadedTarget); // Resolve the detection promise with the target
+          } catch (error) {
+            rejectDownloadDetection(error);
           }
+        };
 
-          const fileMimeType = inferMimeTypeFromPath(initialFileName); // Use suggested filename for mime type
-          // Playwright's Download object might not give total size directly without response headers.
-          // We can't rely on download.suggestedFilename().endsWith('.crdownload') for totalBytesExpected.
-          // So we'll pass 0 for now and it will be updated by currentStats.size during streaming.
-          const downloadedTarget = await streamContentToFile(
-            readableStream,
-            fileUrl,
-            initialFileName,
-            fileMimeType,
-            0 // Initial fileSize, will be updated dynamically
-          );
-          resolveDownloadDetection(downloadedTarget); // Resolve the detection promise with the target
-        } catch (error) {
-          rejectDownloadDetection(error);
-        }
-      };
+        page.on('download', onDownloadEvent);
 
-      page.on('download', onDownloadEvent);
+        // Navigate to the URL; this might trigger the download event
+        page.goto(args.url, { timeout: 60_000, waitUntil: 'domcontentloaded' }).catch(err => {
+          // If navigation failed and no download started, this catch block will trigger.
+          // If a download *did* start, onDownloadEvent would have set downloadOccurredInHandler to true,
+          // and we let the download stream handle its own errors.
+          if (!downloadOccurredInHandler) {
+            // It's crucial not to reject the main downloadPromise here, but the detection promise.
+            // This allows the fallback to kick in if no download was detected.
+            console.log(
+              `[BrowserStreamDownloadTool] Navigation to ${args.url} failed, but waiting for download timeout: ${err.message}`
+            );
+          }
+        });
 
-      // Navigate to the URL; this might trigger the download event
-      page.goto(args.url, { timeout: 60_000, waitUntil: 'domcontentloaded' }).catch(err => {
-        // If navigation failed and no download started, this catch block will trigger.
-        // If a download *did* start, onDownloadEvent would have set downloadOccurredInHandler to true,
-        // and we let the download stream handle its own errors.
-        if (!downloadOccurredInHandler) {
-          // It's crucial not to reject the main downloadPromise here, but the detection promise.
-          // This allows the fallback to kick in if no download was detected.
-          console.log(`[BrowserStreamDownloadTool] Navigation to ${args.url} failed, but waiting for download timeout: ${err.message}`);
-        }
-      });
-
-      // Set a timeout for detecting a download
-      const downloadTimer = setTimeout(() => {
-        if (!downloadOccurredInHandler) {
-          downloadCleanup(); // Clean up listener and timer
-          resolveDownloadDetection(null); // Resolve with null to indicate no download occurred automatically
-        }
-      }, 15000); // 15-second timeout to detect download
-    });
+        // Set a timeout for detecting a download
+        const downloadTimer = setTimeout(() => {
+          if (!downloadOccurredInHandler) {
+            downloadCleanup(); // Clean up listener and timer
+            resolveDownloadDetection(null); // Resolve with null to indicate no download occurred automatically
+          }
+        }, 15000); // 15-second timeout to detect download
+      }
+    );
 
     try {
       const downloadedTarget = await downloadTimeoutPromise;
@@ -383,7 +393,9 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         finalUrl = args.url; // Use original URL for logging if download occurred from it
       } else {
         // No automatic download detected, fall back to page.request.get()
-        console.log(`[BrowserStreamDownloadTool] No automatic download detected, falling back to page.request.get for ${args.url}`);
+        console.log(
+          `[BrowserStreamDownloadTool] No automatic download detected, falling back to page.request.get for ${args.url}`
+        );
         const response = await page.request.get(args.url, { timeout: 60_000 });
 
         if (!response.ok()) {
@@ -400,7 +412,9 @@ export class BrowserDownloadTool extends BaseBrowserTool {
 
         let initialFileName = args.file_name;
         if (!initialFileName && contentDisposition) {
-          const fileNameMatch = /filename\*?=['"]?(?:UTF-8''|'')?([^"'\r\n;]+)['"]?/i.exec(contentDisposition);
+          const fileNameMatch = /filename\*?=['"]?(?:UTF-8''|'')?([^"'\r\n;]+)['"]?/i.exec(
+            contentDisposition
+          );
           if (fileNameMatch && fileNameMatch[1]) {
             initialFileName = decodeURIComponent(fileNameMatch[1]);
           }
@@ -412,7 +426,9 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           throw new Error('Failed to get readable stream from response body.');
         }
 
-        const fileMimeType = contentType ? contentType.split(';')[0] : inferMimeTypeFromPath(initialFileName);
+        const fileMimeType = contentType
+          ? contentType.split(';')[0]
+          : inferMimeTypeFromPath(initialFileName);
         const fileSize = contentLength ? parseInt(contentLength, 10) : 0;
 
         target = await streamContentToFile(

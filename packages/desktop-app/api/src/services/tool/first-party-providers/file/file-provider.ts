@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { TerminalService } from '../../../core/terminal-service';
@@ -116,7 +116,7 @@ export class FileProvider implements FirstPartyToolProvider {
           (tool.description.length > 100
             ? `${tool.description.substring(0, 97)}...`
             : tool.description),
-        categories: tool.categories || ['File'],
+        categories: tool.categories || ['Shell'],
         providerId: providerType,
         providerType,
         providerName,
@@ -176,45 +176,54 @@ export class FileProvider implements FirstPartyToolProvider {
               ]
             : undefined;
 
-          // Build file history entry for the UI
+          // Build file history entry for the UI (only for operations that modify files)
           const mediaMetadata =
             media && 'metadata' in media
               ? (media.metadata as Record<string, unknown> | undefined)
               : undefined;
-          const statusMessage = mediaMetadata?.statusMessage as string | undefined;
           const operation = mediaMetadata?.operation as string | undefined;
-          const eventId = mediaMetadata?.eventId as string | undefined;
-          const snapshotText = media?.kind === 'text' ? (media.text ?? '') : '';
-          const snapshotFormat = media?.kind === 'text' ? (media.format ?? 'plain') : null;
-          const diffText = mediaMetadata?.diffText as string | undefined;
-          const diffFormat = mediaMetadata?.diffFormat as string | undefined;
 
-          const fileHistoryEntry = {
-            id: eventId ?? `${streamId}-${now}`,
-            summary:
-              statusMessage ?? (operation ? `${operation.replace(/_/g, ' ')}` : 'File updated'),
-            operation: operation ?? null,
-            updatedAt: now,
-            snapshotText,
-            snapshotFormat,
-            diffText: diffText ?? null,
-            diffFormat: diffFormat ?? null,
-            metadata: {
-              filePath: meta.filePath,
-              ...(mediaMetadata ?? {}),
-            },
-          };
+          // Skip history entries for read-only operations (file_view doesn't change the file)
+          const isReadOnlyOperation = operation === 'file_view';
 
-          // Add fileHistory to media metadata
-          const enrichedMedia = media
-            ? {
-                ...media,
-                metadata: {
-                  ...(mediaMetadata ?? {}),
-                  fileHistory: [fileHistoryEntry],
-                },
-              }
-            : undefined;
+          let enrichedMedia = media;
+          if (!isReadOnlyOperation) {
+            const statusMessage = mediaMetadata?.statusMessage as string | undefined;
+            const eventId = mediaMetadata?.eventId as string | undefined;
+            const snapshotText = media?.kind === 'text' ? (media.text ?? '') : '';
+            const snapshotFormat = media?.kind === 'text' ? (media.format ?? 'plain') : null;
+            const beforeSnapshot = mediaMetadata?.beforeSnapshot as string | undefined;
+            const diffText = mediaMetadata?.diffText as string | undefined;
+            const diffFormat = mediaMetadata?.diffFormat as string | undefined;
+
+            const fileHistoryEntry = {
+              id: eventId ?? `${streamId}-${now}`,
+              summary:
+                statusMessage ?? (operation ? `${operation.replace(/_/g, ' ')}` : 'File updated'),
+              operation: operation ?? null,
+              updatedAt: now,
+              snapshotText,
+              snapshotFormat,
+              beforeSnapshot: beforeSnapshot ?? null,
+              diffText: diffText ?? null,
+              diffFormat: diffFormat ?? null,
+              metadata: {
+                filePath: meta.filePath,
+                ...(mediaMetadata ?? {}),
+              },
+            };
+
+            // Add fileHistory to media metadata
+            enrichedMedia = media
+              ? {
+                  ...media,
+                  metadata: {
+                    ...(mediaMetadata ?? {}),
+                    fileHistory: [fileHistoryEntry],
+                  },
+                }
+              : undefined;
+          }
 
           const snapshot: LiveStreamEvent = {
             streamId,
@@ -230,7 +239,6 @@ export class FileProvider implements FirstPartyToolProvider {
             metadata: {
               filePath: meta.filePath,
               action: meta.action,
-              fileHistory: [fileHistoryEntry],
             },
           };
           await this.liveStreamControllerService.publishEvent(

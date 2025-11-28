@@ -8,12 +8,8 @@ import type {
   LiveStreamFrameEntry,
   LiveStreamMedia,
   StreamMetadata,
-} from '@aglit-ai/types/dist/live-stream-types';
-import {
-  WELL_KNOWN_APP_IDS,
-  getDefaultAppName,
-  getStreamTypeFromAppId,
-} from '@aglit-ai/types/dist/live-stream-types';
+} from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 
 import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
 import { buildReplaySnapshot } from '../../streams/replay-snapshot';
@@ -56,41 +52,6 @@ const getFileStreamIdentity = (
   };
 };
 
-const getDesktopStreamIdentity = (
-  metadata: StreamMetadata,
-  streamId: string
-): { appId: string; appName: string; windowId: string; windowName: string } => {
-  const displayId = metadata.displayId ?? metadata.display ?? metadata.screenId ?? '1';
-  const displayNum =
-    typeof displayId === 'number' ? displayId : parseInt(String(displayId), 10) || 1;
-  return {
-    appId: WELL_KNOWN_APP_IDS.DESKTOP,
-    appName: 'Desktop',
-    windowId: String(displayId),
-    windowName: `Display #${displayNum}`,
-  };
-};
-
-const getAppStreamIdentity = (
-  metadata: StreamMetadata,
-  streamId: string
-): { appId: string; appName: string; windowId: string; windowName: string } => {
-  const bundleId =
-    (metadata.bundleId as string) || (metadata.appBundleId as string) || 'unknown-app';
-  const appName = (metadata.appName as string) || getDefaultAppName(bundleId);
-  const windowId = String(metadata.windowId ?? metadata.windowNumber ?? streamId);
-  const windowName = (metadata.windowTitle as string) || appName;
-  return {
-    appId: bundleId,
-    appName,
-    windowId,
-    windowName,
-  };
-};
-
-/**
- * Derive stream identity from streamType and metadata for backwards compatibility
- */
 const deriveStreamIdentityFromMetadata = (
   streamType: string,
   streamId: string,
@@ -125,6 +86,38 @@ const deriveStreamIdentityFromMetadata = (
   }
 
   return getAppStreamIdentity(meta, streamId);
+};
+
+const getDesktopStreamIdentity = (
+  metadata: StreamMetadata,
+  streamId: string
+): { appId: string; appName: string; windowId: string; windowName: string } => {
+  const displayId = metadata.displayId ?? metadata.display ?? metadata.screenId ?? '1';
+  const displayNum =
+    typeof displayId === 'number' ? displayId : parseInt(String(displayId), 10) || 1;
+  return {
+    appId: WELL_KNOWN_APP_IDS.DESKTOP,
+    appName: 'Desktop',
+    windowId: String(displayId),
+    windowName: `Display #${displayNum}`,
+  };
+};
+
+const getAppStreamIdentity = (
+  metadata: StreamMetadata,
+  streamId: string
+): { appId: string; appName: string; windowId: string; windowName: string } => {
+  const bundleId =
+    (metadata.bundleId as string) || (metadata.appBundleId as string) || 'unknown-app';
+  const appName = (metadata.appName as string) || getDefaultAppName(bundleId);
+  const windowId = String(metadata.windowId ?? metadata.windowNumber ?? streamId);
+  const windowName = (metadata.windowTitle as string) || appName;
+  return {
+    appId: bundleId,
+    appName,
+    windowId,
+    windowName,
+  };
 };
 export type ReplayStreamType = LiveStreamType;
 
@@ -683,14 +676,15 @@ export class LiveStreamControllerService {
     sessionId: string,
     streamId: string
   ): string | null {
-    const browserIdFromStream = streamId.split(':').pop();
-    if (!browserIdFromStream) {
-      return null;
+    const parts = streamId.split(':');
+    // Expect streamId format: sessionId:browser:sanitizedBrowserId (e.g., uuid, not browser-uuid)
+    if (parts.length < 3 || parts[1] !== 'browser') {
+      return null; // Not a browser stream ID format we expect
     }
+    const sanitizedBrowserId = parts[2]; // This is the UUID part (e.g., 0123-abcd)
 
-    const browserIdWithPrefix = browserIdFromStream.startsWith('browser-')
-      ? browserIdFromStream
-      : `browser-${browserIdFromStream}`;
+    // The BrowserService's session folder path is constructed with 'browser-UUID'
+    const normalizedBrowserId = `browser-${sanitizedBrowserId}`;
 
     return this.storageManager.getFullFilePath(
       [
@@ -699,7 +693,7 @@ export class LiveStreamControllerService {
         'sessions',
         sessionId,
         'browsers',
-        browserIdWithPrefix,
+        normalizedBrowserId, // Use the consistently normalized ID
         'live-stream',
         'browser',
         streamId,
@@ -2197,6 +2191,7 @@ export class LiveStreamControllerService {
           hasExistingMedia &&
           ((typeof existingMedia.text === 'string' && existingMedia.text.trim().length > 0) ||
             (typeof existingMedia.label === 'string' && existingMedia.label.trim().length > 0) ||
+            (typeof existingMedia.path === 'string' && existingMedia.path.trim().length > 0) ||
             existingMedia.kind === 'video' ||
             existingMedia.kind === 'image');
 

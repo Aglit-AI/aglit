@@ -19,7 +19,7 @@ import type {
   FileStreamMetadata,
   LiveStreamFrameEntry,
   BrowserStreamMetadata,
-} from '@aglit-ai/types/dist/live-stream-types';
+} from '@aglit-ai/types';
 import {
   deriveStreamTitle,
   getStreamUrl,
@@ -28,7 +28,7 @@ import {
   getStreamThumbnailPath,
   WELL_KNOWN_APP_IDS,
   isNativeAppId,
-} from '@aglit-ai/types/dist/live-stream-types';
+} from '@aglit-ai/types';
 import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -665,8 +665,7 @@ const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean
   })();
 
   // Simple length check - frames are immutable so length change indicates update
-  const framesEqual =
-    (a.frames?.length ?? 0) === (b.frames?.length ?? 0);
+  const framesEqual = (a.frames?.length ?? 0) === (b.frames?.length ?? 0);
 
   return (
     a.streamId === b.streamId &&
@@ -1095,9 +1094,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       // Use appId directly - the unified identity model guarantees it's set
       const appId = event.appId;
       if (!appId) {
-        console.warn(
-          `[sessionStreamingStore] Skipping event with missing appId for ${streamId}`
-        );
+        console.warn(`[sessionStreamingStore] Skipping event with missing appId for ${streamId}`);
         return;
       }
 
@@ -1332,10 +1329,20 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         media,
         metadata: eventMetadataRecord ?? null,
         frames: mergedFrames,
-        fileHistory:
-          metadataFileHistory.length > 0
-            ? metadataFileHistory
-            : (existingEntry?.fileHistory ?? undefined),
+        fileHistory: (() => {
+          // Merge incoming file history entries with existing ones (append new entries, avoid duplicates)
+          const existingHistory = existingEntry?.fileHistory ?? [];
+          if (metadataFileHistory.length === 0) {
+            return existingHistory.length > 0 ? existingHistory : undefined;
+          }
+          if (existingHistory.length === 0) {
+            return metadataFileHistory;
+          }
+          // Dedupe by id, keeping new entries that don't already exist
+          const existingIds = new Set(existingHistory.map(e => e.id));
+          const newEntries = metadataFileHistory.filter(e => !existingIds.has(e.id));
+          return newEntries.length > 0 ? [...existingHistory, ...newEntries] : existingHistory;
+        })(),
         url: resolvedUrl,
       };
 
@@ -1354,13 +1361,20 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         return;
       }
       entries.forEach(rawEntry => {
-        if (!rawEntry || typeof rawEntry.streamId !== 'string' || rawEntry.streamId.trim().length === 0) {
+        if (
+          !rawEntry ||
+          typeof rawEntry.streamId !== 'string' ||
+          rawEntry.streamId.trim().length === 0
+        ) {
           return;
         }
         // Convert LiveStreamEvent to LiveStreamEntry if needed
         const entry: LiveStreamEntry = {
           ...rawEntry,
-          title: 'title' in rawEntry ? rawEntry.title : deriveStreamTitle(rawEntry.appName, rawEntry.windowName),
+          title:
+            'title' in rawEntry
+              ? rawEntry.title
+              : deriveStreamTitle(rawEntry.appName, rawEntry.windowName),
           media: rawEntry.media as LiveStreamMedia,
           timestamp: rawEntry.timestamp ?? Date.now(),
         };

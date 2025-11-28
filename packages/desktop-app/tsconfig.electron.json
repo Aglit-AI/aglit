@@ -6,32 +6,17 @@
     "moduleResolution": "Node",
     "useDefineForClassFields": false,
     "jsx": "react",
-    "lib": [
-      "ES2020",
-      "DOM",
-      "DOM.Iterable"
-    ],
-    "types": [
-      "node",
-      "react",
-      "react-dom"
-    ],
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "types": ["node", "react", "react-dom"],
     "sourceMap": false,
     "incremental": true,
     "tsBuildInfoFile": "dist-electron/.tsbuildinfo",
     "baseUrl": ".",
     "paths": {
-      "@aglit-ai/types": [
-        "../types/dist/index",
-        "../types/src/index"
-      ],
-      "@aglit-ai/types/*": [
-        "../types/dist/*",
-        "../types/src/*"
-      ],
-      "@electron/*": [
-        "electron/*"
-      ],
+      "@aglit-ai/types": ["../types/src/index"],
+      "@aglit-ai/types/*": ["../types/src/*"],
+      "@aglit-ai/crypto": ["../crypto/src/index"],
+      "@aglit-ai/crypto/*": ["../crypto/src/*"],
       "@modelcontextprotocol/sdk/server": [
         "../../node_modules/@modelcontextprotocol/sdk/dist/cjs/server/index"
       ],
@@ -43,11 +28,6 @@
       ]
     }
   },
-  "include": [
-    "electron",
-    "shared/**/*.ts"
-  ],
-  "exclude": [
-    "dist-electron"
-  ]
+  "include": ["electron", "shared/**/*.ts"],
+  "exclude": ["dist-electron"]
 }

@@ -47,7 +47,7 @@ export interface ManagedBrowserProfileDefinition {
   settings: BrowserProfileSettingsDefinition;
 }
 
-const GENERATED_BROWSER_PROFILES: ManagedBrowserProfileDefinition[] = Array.isArray(
+export const GENERATED_BROWSER_PROFILES: ManagedBrowserProfileDefinition[] = Array.isArray(
   generatedBrowserProfiles
 )
   ? (generatedBrowserProfiles as ManagedBrowserProfileDefinition[])

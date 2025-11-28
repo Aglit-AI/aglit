@@ -17,9 +17,10 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
-import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
+import type { FileStreamHistoryEntry } from '@aglit-ai/types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
+import { getRemoteUserAuthHeaders } from '../../../config/api';
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -44,7 +45,6 @@ import { ChatDialogHeader } from './ChatDialogHeader';
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
 import { useChatDialogController } from './useChatDialogController';
-import { getRemoteUserAuthHeaders } from '../../../config/api';
 
 const ENABLE_CHAT_DIALOG_DEBUG_LOGS = false;
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
@@ -2687,7 +2687,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!agentId) {
       return null;
     }
-    const hostname = typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
+    const hostname =
+      typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
     const baseUrl = `http://${hostname}:49118/remote-access/user`;
     const params = new URLSearchParams();
     params.set('agentId', agentId);

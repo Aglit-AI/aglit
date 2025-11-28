@@ -104,7 +104,7 @@ tell application "System Events"
     set computerName to computer name of (system info)
     return "{\\"osVersion\\": \\"" & osVersion & "\\", \\"computerName\\": \\"" & computerName & "\\"}"
 end tell
-`
+`,
 };
 
 /**
@@ -115,7 +115,7 @@ export const EXECUTION_TIMEOUTS = {
   MAKE_CALL: 5000,
   LOOKUP_CONTACT: 8000,
   GENERIC_SCRIPT: 15000,
-  SYSTEM_CHECK: 3000
+  SYSTEM_CHECK: 3000,
 };
 
 /**
@@ -123,7 +123,7 @@ export const EXECUTION_TIMEOUTS = {
  */
 export const CONTACT_PATTERNS = {
   PHONE_NUMBER: /^[\+]?[1-9][\d]{0,15}$/,
-  EMAIL: /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+  EMAIL: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
 };
 
 /**
@@ -132,11 +132,12 @@ export const CONTACT_PATTERNS = {
 export const ERROR_MESSAGES = {
   MESSAGES_NOT_AVAILABLE: 'Messages app is not available or not running',
   FACETIME_NOT_AVAILABLE: 'FaceTime app is not available or not running',
-  INVALID_RECIPIENT: 'Invalid recipient format. Please provide a valid phone number or contact name',
+  INVALID_RECIPIENT:
+    'Invalid recipient format. Please provide a valid phone number or contact name',
   SCRIPT_EXECUTION_FAILED: 'Apple Script execution failed',
   PERMISSION_DENIED: 'Permission denied. Please grant necessary permissions in System Preferences',
   TIMEOUT: 'Operation timed out',
-  INVALID_SCRIPT: 'Invalid Apple Script syntax'
+  INVALID_SCRIPT: 'Invalid Apple Script syntax',
 };
 
 /**
@@ -146,5 +147,5 @@ export const REQUIRED_PERMISSIONS = {
   CONTACTS: 'Contacts access for contact lookup',
   MESSAGES: 'Messages app automation for sending messages',
   FACETIME: 'FaceTime app automation for making calls',
-  SYSTEM_EVENTS: 'System Events access for system operations'
+  SYSTEM_EVENTS: 'System Events access for system operations',
 };

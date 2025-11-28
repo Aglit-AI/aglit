@@ -1,7 +1,9 @@
-import { inject, singleton } from 'tsyringe';
+import { inject, singleton, container, delay } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import * as fs from 'fs';
 import * as path from 'path';
+import { DesktopService } from './desktop-service';
+import { deriveDesktopStreamId } from '../provider/support/tool-event-service';
 
 export interface SessionInitializationOptions {
   agentId: string;
@@ -13,7 +15,10 @@ export interface SessionInitializationOptions {
 
 @singleton()
 export class SessionManager {
-  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject(delay(() => DesktopService)) private desktopService: DesktopService
+  ) {
     console.log('🔧 [SessionManager] Initialized for managing agent session folders');
   }
 
@@ -52,6 +57,26 @@ export class SessionManager {
         agentDescription,
         tools,
       });
+    }
+
+    // Auto-start default desktop stream
+    try {
+      const displays = await this.desktopService.getDisplays();
+      const primaryDisplay = displays.find(d => d.primary) ?? displays[0];
+      if (primaryDisplay) {
+        const streamId = deriveDesktopStreamId(sessionId, { displayId: primaryDisplay.id });
+        await this.desktopService.ensureDesktopStreamStarted({
+          agentId,
+          sessionId,
+          streamId,
+          label: `Default Desktop (${primaryDisplay.id})`,
+          streamType: 'desktop',
+          captureTarget: { type: 'display', displayId: primaryDisplay.id },
+        });
+        console.log(`🎥 [SessionManager] Auto-started desktop stream for display ${primaryDisplay.id}`);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [SessionManager] Failed to auto-start desktop stream:`, error);
     }
 
     console.log(`✅ [SessionManager] Session initialized at: ${sessionPath}`);

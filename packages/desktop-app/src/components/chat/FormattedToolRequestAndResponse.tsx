@@ -1,26 +1,26 @@
 import { memo, useMemo } from 'react';
 
 import { ToolExecutionRecord } from '@aglit-ai/types';
-import { ToolId } from '@aglit-ai/types/src/generated/tool-ids';
+import { ToolId } from '@aglit-ai/types';
 import {
-  FileText,
-  FilePlus,
-  FileEdit,
-  Trash2,
-  Eye,
-  Terminal,
-  Globe,
-  MousePointer,
-  Type,
-  Monitor,
   AppWindow,
-  Code,
   Camera,
-  Play,
-  Square,
-  Scroll,
-  Move,
+  Code,
   ExternalLink,
+  Eye,
+  FileEdit,
+  FilePlus,
+  FileText,
+  Globe,
+  Monitor,
+  MousePointer,
+  Move,
+  Play,
+  Scroll,
+  Square,
+  Terminal,
+  Trash2,
+  Type,
 } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
@@ -309,35 +309,23 @@ interface TerminalCommandPreviewProps {
   terminalId?: string;
 }
 
-const TerminalCommandPreview = memo(
-  ({ command, output }: TerminalCommandPreviewProps) => {
-    return (
-      <div className="space-y-3">
-        {command && (
-          <CodePreview
-            value={command}
-            language="bash"
-            textSize="sm"
-            className="max-h-[300px]"
-          />
-        )}
-        {output && (
-          <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-            <div className="px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
-              <span className="text-xs text-slate-400 uppercase tracking-wide">Output</span>
-            </div>
-            <CodePreview
-              value={output}
-              language="bash"
-              textSize="xs"
-              className="max-h-[300px]"
-            />
+const TerminalCommandPreview = memo(({ command, output }: TerminalCommandPreviewProps) => {
+  return (
+    <div className="space-y-3">
+      {command && (
+        <CodePreview value={command} language="bash" textSize="sm" className="max-h-[300px]" />
+      )}
+      {output && (
+        <div className="rounded-lg border border-slate-700/60 overflow-hidden">
+          <div className="px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
+            <span className="text-xs text-slate-400 uppercase tracking-wide">Output</span>
           </div>
-        )}
-      </div>
-    );
-  }
-);
+          <CodePreview value={output} language="bash" textSize="xs" className="max-h-[300px]" />
+        </div>
+      )}
+    </div>
+  );
+});
 TerminalCommandPreview.displayName = 'TerminalCommandPreview';
 
 interface TerminalOpenPreviewProps {
@@ -346,35 +334,37 @@ interface TerminalOpenPreviewProps {
   shell?: string;
 }
 
-const TerminalOpenPreview = memo(({ reason, workingDirectory, shell }: TerminalOpenPreviewProps) => {
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-emerald-300">
-        <Play size={16} />
-        <span className="font-medium">Opening Terminal</span>
+const TerminalOpenPreview = memo(
+  ({ reason, workingDirectory, shell }: TerminalOpenPreviewProps) => {
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 text-emerald-300">
+          <Play size={16} />
+          <span className="font-medium">Opening Terminal</span>
+        </div>
+        {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+          {workingDirectory && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Directory:</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                {workingDirectory}
+              </code>
+            </div>
+          )}
+          {shell && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Shell:</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                {shell}
+              </code>
+            </div>
+          )}
+        </div>
       </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {workingDirectory && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Directory:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {workingDirectory}
-            </code>
-          </div>
-        )}
-        {shell && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Shell:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {shell}
-            </code>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-});
+    );
+  }
+);
 TerminalOpenPreview.displayName = 'TerminalOpenPreview';
 
 interface TerminalSnapshotPreviewProps {
@@ -436,16 +426,14 @@ const ScreenshotPreview = memo(
           <span className="font-medium">{title}</span>
         </div>
         {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
-        {description && (
-          <div className="text-sm text-slate-300">{description}</div>
-        )}
+        {description && <div className="text-sm text-slate-300">{description}</div>}
         {screenshotUrl && (
           <div className="rounded-lg border border-slate-700/60 overflow-hidden bg-slate-950">
             <img
               src={screenshotUrl}
               alt={title}
               className="w-full h-auto max-h-[400px] object-contain"
-              onError={(e) => {
+              onError={e => {
                 (e.target as HTMLImageElement).style.display = 'none';
               }}
             />
@@ -486,11 +474,7 @@ const BrowserNavigatePreview = memo(
               {url}
             </a>
           </div>
-          {title && (
-            <div className="mt-2 text-xs text-slate-400">
-              Page title: {title}
-            </div>
-          )}
+          {title && <div className="mt-2 text-xs text-slate-400">Page title: {title}</div>}
         </div>
       </ScreenshotPreview>
     );
@@ -516,7 +500,7 @@ const BrowserClickPreview = memo(
         screenshotUrl={screenshotUrl}
       >
         <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-          {(x !== undefined && y !== undefined) && (
+          {x !== undefined && y !== undefined && (
             <div className="flex items-center gap-2 text-sm">
               <span className="text-slate-500">Coordinates:</span>
               <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
@@ -658,12 +642,7 @@ const BrowserJavaScriptPreview = memo(
             <div className="px-3 py-2 bg-emerald-500/20 border-b border-emerald-500/40">
               <span className="text-xs text-emerald-300 uppercase tracking-wide">Result</span>
             </div>
-            <CodePreview
-              value={result}
-              language="json"
-              textSize="xs"
-              className="max-h-[200px]"
-            />
+            <CodePreview value={result} language="json" textSize="xs" className="max-h-[200px]" />
           </div>
         )}
       </div>
@@ -722,18 +701,16 @@ interface DesktopViewPreviewProps {
   displayId?: number;
 }
 
-const DesktopViewPreview = memo(
-  ({ reason, screenshotUrl, displayId }: DesktopViewPreviewProps) => {
-    return (
-      <ScreenshotPreview
-        title={displayId !== undefined ? `Desktop View (Display ${displayId})` : 'Desktop View'}
-        icon={<Monitor size={16} />}
-        reason={reason}
-        screenshotUrl={screenshotUrl}
-      />
-    );
-  }
-);
+const DesktopViewPreview = memo(({ reason, screenshotUrl, displayId }: DesktopViewPreviewProps) => {
+  return (
+    <ScreenshotPreview
+      title={displayId !== undefined ? `Desktop View (Display ${displayId})` : 'Desktop View'}
+      icon={<Monitor size={16} />}
+      reason={reason}
+      screenshotUrl={screenshotUrl}
+    />
+  );
+});
 DesktopViewPreview.displayName = 'DesktopViewPreview';
 
 interface DesktopClickPreviewProps {
@@ -829,7 +806,7 @@ const DesktopDragPreview = memo(
         reason={reason}
         screenshotUrl={screenshotUrl}
       >
-        {(startX !== undefined && startY !== undefined) && (
+        {startX !== undefined && startY !== undefined && (
           <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
             <div className="flex items-center gap-2 text-sm">
               <span className="text-slate-500">From:</span>
@@ -837,7 +814,7 @@ const DesktopDragPreview = memo(
                 ({startX}, {startY})
               </code>
             </div>
-            {(endX !== undefined && endY !== undefined) && (
+            {endX !== undefined && endY !== undefined && (
               <div className="flex items-center gap-2 text-sm">
                 <span className="text-slate-500">To:</span>
                 <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">
@@ -921,7 +898,7 @@ const AppClickPreview = memo(
               </code>
             </div>
           )}
-          {(x !== undefined && y !== undefined) && (
+          {x !== undefined && y !== undefined && (
             <div className="flex items-center gap-2 text-sm">
               <span className="text-slate-500">Coordinates:</span>
               <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
@@ -976,7 +953,10 @@ AppTypePreview.displayName = 'AppTypePreview';
 // Helper to extract screenshot URL from result
 // =========================================
 
-const extractScreenshotUrl = (result: unknown, metadata?: Record<string, unknown>): string | undefined => {
+const extractScreenshotUrl = (
+  result: unknown,
+  metadata?: Record<string, unknown>
+): string | undefined => {
   // Try metadata first
   if (metadata) {
     const candidates = [
@@ -1192,9 +1172,15 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_app_screenshot': {
       const bundleId = args.bundleId || args.bundle_id;
       if (!bundleId) return null;
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
-      const appName = (execution.metadata?._meta as Record<string, unknown>)?.appName as string | undefined;
-      const windowTitle = (execution.metadata?._meta as Record<string, unknown>)?.windowTitle as string | undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
+      const appName = (execution.metadata?._meta as Record<string, unknown>)?.appName as
+        | string
+        | undefined;
+      const windowTitle = (execution.metadata?._meta as Record<string, unknown>)?.windowTitle as
+        | string
+        | undefined;
       return (
         <AppViewPreview
           bundleId={bundleId}
@@ -1207,8 +1193,12 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_app_click': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
-      const appName = (execution.metadata?._meta as Record<string, unknown>)?.appName as string | undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
+      const appName = (execution.metadata?._meta as Record<string, unknown>)?.appName as
+        | string
+        | undefined;
       return (
         <AppClickPreview
           bundleId={args.bundleId || args.bundle_id}
@@ -1224,8 +1214,12 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_app_type': {
       const text = args.text || args.input || '';
       if (!text) return null;
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
-      const appName = (execution.metadata?._meta as Record<string, unknown>)?.appName as string | undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
+      const appName = (execution.metadata?._meta as Record<string, unknown>)?.appName as
+        | string
+        | undefined;
       return (
         <AppTypePreview
           bundleId={args.bundleId || args.bundle_id}
@@ -1238,7 +1232,9 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_app_scroll': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <ScreenshotPreview
           title="App Scroll"
@@ -1345,7 +1341,9 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_browser_open_tab': {
       const url = args.url || '';
       if (!url) return null;
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       const resultObj = result as Record<string, unknown> | undefined;
       const metadata = resultObj?.metadata as Record<string, unknown> | undefined;
       const pageTitle = metadata?.title as string | undefined;
@@ -1360,7 +1358,9 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_browser_click': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <BrowserClickPreview
           reason={args.reason}
@@ -1375,7 +1375,9 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_browser_type': {
       const text = args.text || args.input || '';
       if (!text) return null;
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <BrowserTypePreview
           text={text}
@@ -1387,7 +1389,9 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_browser_scroll': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <BrowserScrollPreview
           reason={args.reason}
@@ -1409,14 +1413,16 @@ function FormattedToolRequestAndResponseComponent({
         const resultObj = result as Record<string, unknown> | undefined;
         // Check for error
         if (resultObj?.error) {
-          errorText = typeof resultObj.error === 'string'
-            ? resultObj.error
-            : JSON.stringify(resultObj.error, null, 2);
+          errorText =
+            typeof resultObj.error === 'string'
+              ? resultObj.error
+              : JSON.stringify(resultObj.error, null, 2);
         }
         if (resultObj?.stderr) {
-          errorText = typeof resultObj.stderr === 'string'
-            ? resultObj.stderr
-            : JSON.stringify(resultObj.stderr, null, 2);
+          errorText =
+            typeof resultObj.stderr === 'string'
+              ? resultObj.stderr
+              : JSON.stringify(resultObj.stderr, null, 2);
         }
         // Get result
         if (typeof result === 'string') {
@@ -1442,7 +1448,9 @@ function FormattedToolRequestAndResponseComponent({
 
     case 'p1_browser_snapshot':
     case 'p1_browser_view': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       const resultObj = result as Record<string, unknown> | undefined;
       const meta = resultObj?._meta as Record<string, unknown> | undefined;
       const snapshot = meta?.snapshot as Record<string, unknown> | undefined;
@@ -1494,7 +1502,9 @@ function FormattedToolRequestAndResponseComponent({
     // Desktop Tools
     // =========================================
     case 'p1_desktop_view': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <DesktopViewPreview
           reason={args.reason}
@@ -1508,7 +1518,9 @@ function FormattedToolRequestAndResponseComponent({
       const x = args.x;
       const y = args.y;
       if (x === undefined || y === undefined) return null;
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <DesktopClickPreview
           reason={args.reason}
@@ -1521,7 +1533,9 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_desktop_scroll': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <DesktopScrollPreview
           reason={args.reason}
@@ -1533,7 +1547,9 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_desktop_drag': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <DesktopDragPreview
           reason={args.reason}
@@ -1547,7 +1563,9 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_desktop_move_cursor': {
-      const screenshotUrl = showResponse ? extractScreenshotUrl(result, execution.metadata) : undefined;
+      const screenshotUrl = showResponse
+        ? extractScreenshotUrl(result, execution.metadata)
+        : undefined;
       return (
         <ScreenshotPreview
           title="Move Cursor"
@@ -1555,7 +1573,7 @@ function FormattedToolRequestAndResponseComponent({
           reason={args.reason}
           screenshotUrl={screenshotUrl}
         >
-          {(args.x !== undefined && args.y !== undefined) && (
+          {args.x !== undefined && args.y !== undefined && (
             <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3">
               <div className="flex items-center gap-2 text-sm">
                 <span className="text-slate-500">Target:</span>
@@ -1621,7 +1639,9 @@ function FormattedToolRequestAndResponseComponent({
     // Terminal Tools
     // =========================================
     case 'p1_terminal_open_terminal': {
-      const meta = (result as Record<string, unknown>)?._meta as Record<string, unknown> | undefined;
+      const meta = (result as Record<string, unknown>)?._meta as
+        | Record<string, unknown>
+        | undefined;
       return (
         <TerminalOpenPreview
           reason={args.reason}
@@ -1633,29 +1653,38 @@ function FormattedToolRequestAndResponseComponent({
 
     case 'p1_terminal_terminal_type': {
       // Get command from args (text_to_be_typed) or from result _meta
-      const meta = (result as Record<string, unknown>)?._meta as Record<string, unknown> | undefined;
-      const command = args.text_to_be_typed || args.command || args.input || args.text || (meta?.input as string) || '';
+      const meta = (result as Record<string, unknown>)?._meta as
+        | Record<string, unknown>
+        | undefined;
+      const command =
+        args.text_to_be_typed ||
+        args.command ||
+        args.input ||
+        args.text ||
+        (meta?.input as string) ||
+        '';
 
       // Get output from _meta.terminal.lastOutputPreview
       const terminalMeta = meta?.terminal as Record<string, unknown> | undefined;
-      const output = showResponse ? (terminalMeta?.lastOutputPreview as string | undefined) : undefined;
+      const output = showResponse
+        ? (terminalMeta?.lastOutputPreview as string | undefined)
+        : undefined;
 
-      return (
-        <TerminalCommandPreview
-          command={command}
-          output={output}
-        />
-      );
+      return <TerminalCommandPreview command={command} output={output} />;
     }
 
     case 'p1_terminal_terminal_snapshot':
     case 'p1_terminal_view_terminal': {
-      const meta = (result as Record<string, unknown>)?._meta as Record<string, unknown> | undefined;
+      const meta = (result as Record<string, unknown>)?._meta as
+        | Record<string, unknown>
+        | undefined;
       return (
         <TerminalSnapshotPreview
           reason={args.reason || args.description}
           commandCount={meta?.commandCount as number | undefined}
-          terminalId={args.terminal_id || args.terminalId || (meta?.terminalId as string | undefined)}
+          terminalId={
+            args.terminal_id || args.terminalId || (meta?.terminalId as string | undefined)
+          }
         />
       );
     }

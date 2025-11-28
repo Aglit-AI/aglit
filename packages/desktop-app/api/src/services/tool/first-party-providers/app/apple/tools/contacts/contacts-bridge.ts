@@ -20,7 +20,7 @@ async function ensurePythonEnvironment(): Promise<void> {
   if (fs.existsSync(VENV_PYTHON)) {
     const checkResult = spawnSync(VENV_PYTHON, ['-c', 'import objc'], {
       encoding: 'utf8',
-      timeout: 5000
+      timeout: 5000,
     });
 
     if (checkResult.status === 0) {
@@ -49,7 +49,7 @@ async function ensurePythonEnvironment(): Promise<void> {
       console.log('📦 Creating virtual environment...');
       const venvResult = spawnSync(systemPython, ['-m', 'venv', VENV_DIR], {
         encoding: 'utf8',
-        timeout: 30000
+        timeout: 30000,
       });
 
       if (venvResult.status !== 0) {
@@ -60,10 +60,17 @@ async function ensurePythonEnvironment(): Promise<void> {
       console.log('📥 Installing pyobjc (this may take a minute)...');
       const installResult = spawnSync(
         VENV_PYTHON,
-        ['-m', 'pip', 'install', '--quiet', 'pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],
+        [
+          '-m',
+          'pip',
+          'install',
+          '--quiet',
+          'pyobjc-framework-EventKit',
+          'pyobjc-framework-Contacts',
+        ],
         {
           encoding: 'utf8',
-          timeout: 120000 // 2 minutes for installation
+          timeout: 120000, // 2 minutes for installation
         }
       );
 
@@ -72,10 +79,14 @@ async function ensurePythonEnvironment(): Promise<void> {
       }
 
       // Verify installation
-      const verifyResult = spawnSync(VENV_PYTHON, ['-c', 'import objc; from Contacts import CNContactStore'], {
-        encoding: 'utf8',
-        timeout: 5000
-      });
+      const verifyResult = spawnSync(
+        VENV_PYTHON,
+        ['-c', 'import objc; from Contacts import CNContactStore'],
+        {
+          encoding: 'utf8',
+          timeout: 5000,
+        }
+      );
 
       if (verifyResult.status !== 0) {
         throw new Error(`Failed to verify pyobjc installation: ${verifyResult.stderr}`);
@@ -104,7 +115,7 @@ async function runPythonScript<T>(args: string[]): Promise<RunCommandResult<T>> 
     return { error: `Failed to set up Python environment: ${error.message}` };
   }
 
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     const python = spawn(VENV_PYTHON, [SCRIPT_PATH, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env },
@@ -114,16 +125,16 @@ async function runPythonScript<T>(args: string[]): Promise<RunCommandResult<T>> 
     let stderr = '';
 
     python.stdout.setEncoding('utf8');
-    python.stdout.on('data', (chunk) => {
+    python.stdout.on('data', chunk => {
       stdout += chunk;
     });
 
     python.stderr.setEncoding('utf8');
-    python.stderr.on('data', (chunk) => {
+    python.stderr.on('data', chunk => {
       stderr += chunk;
     });
 
-    python.on('close', (code) => {
+    python.on('close', code => {
       if (stderr.trim().length > 0) {
         console.warn('⚠️ [ContactsBridge] Python stderr:', stderr.trim());
       }
@@ -156,7 +167,7 @@ async function runPythonScript<T>(args: string[]): Promise<RunCommandResult<T>> 
       }
     });
 
-    python.on('error', (error) => {
+    python.on('error', error => {
       console.error('❌ [ContactsBridge] Failed to start Python process:', error);
       resolve({ error: String(error) });
     });
@@ -217,7 +228,10 @@ export async function searchContacts(options: {
 }
 
 export async function getMeContact(): Promise<RunCommandResult<ContactRecord | null>> {
-  const response = await runPythonScript<ContactsSearchResult & { is_me?: boolean }>(['contacts', '--me']);
+  const response = await runPythonScript<ContactsSearchResult & { is_me?: boolean }>([
+    'contacts',
+    '--me',
+  ]);
   if (response.error) {
     return { error: response.error };
   }

@@ -1,10 +1,10 @@
-import react from '@vitejs/plugin-react-swc'
-import { defineConfig } from 'vite'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import react from '@vitejs/plugin-react-swc';
+import { defineConfig } from 'vite';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = dirname(__filename)
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => ({
       ...(mode === 'production' && {
         jsxImportSource: undefined,
       }),
-    })
+    }),
   ],
   base: '/',
   server: {
@@ -52,23 +52,24 @@ export default defineConfig(({ mode }) => ({
   },
   resolve: {
     alias: {
+      '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
       react: resolve(__dirname, 'node_modules/react'),
       'react-dom': resolve(__dirname, 'node_modules/react-dom'),
       'react/jsx-runtime': resolve(__dirname, 'node_modules/react/jsx-runtime.js'),
-      'react/jsx-dev-runtime': resolve(__dirname, 'node_modules/react/jsx-dev-runtime.js')
-    }
+      'react/jsx-dev-runtime': resolve(__dirname, 'node_modules/react/jsx-dev-runtime.js'),
+    },
   },
   define: {
     // Ensure React production mode - critical for removing debug info
     'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
-    '__DEV__': JSON.stringify(mode !== 'production'),
+    __DEV__: JSON.stringify(mode !== 'production'),
   },
   build: {
     // Use esbuild for faster builds, it strips debug info automatically
     minify: 'esbuild',
     sourcemap: false, // Don't generate source maps in production
     commonjsOptions: {
-      include: [/node_modules/, /packages\/types\/dist/],
+      include: [/node_modules/],
     },
   },
   optimizeDeps: {
@@ -80,4 +81,4 @@ export default defineConfig(({ mode }) => ({
       drop: ['console', 'debugger'],
     }),
   },
-}))
+}));

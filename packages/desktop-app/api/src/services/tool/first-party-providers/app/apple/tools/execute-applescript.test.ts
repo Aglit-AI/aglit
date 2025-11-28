@@ -21,7 +21,7 @@ describe('ExecuteAppleScriptTool', () => {
       expect(tool.id).toBe('execute_applescript');
       expect(tool.name).toBe('Execute Apple Script');
       expect(tool.description).toContain('Execute custom Apple Script code');
-    expect(Array.isArray(tool.categories) ? tool.categories : []).toContain('Apple');
+      expect(Array.isArray(tool.categories) ? tool.categories : []).toContain('Apple');
     });
 
     it('should have proper input schema', () => {
@@ -36,27 +36,41 @@ describe('ExecuteAppleScriptTool', () => {
 
   describe('Argument Validation', () => {
     it('should validate required script parameter', () => {
-      expect(() => tool.validateArgs({})).toThrow('script parameter is required and must be a string');
-      expect(() => tool.validateArgs({ script: '' })).toThrow('script parameter is required and must be a string');
+      expect(() => tool.validateArgs({})).toThrow(
+        'script parameter is required and must be a string'
+      );
+      expect(() => tool.validateArgs({ script: '' })).toThrow(
+        'script parameter is required and must be a string'
+      );
       expect(() => tool.validateArgs({ script: '   ' })).toThrow('script cannot be empty');
     });
 
     it('should validate script length limits', () => {
       const longScript = 'a'.repeat(10001);
-      expect(() => tool.validateArgs({ script: longScript })).toThrow('script content cannot exceed 10,000 characters');
+      expect(() => tool.validateArgs({ script: longScript })).toThrow(
+        'script content cannot exceed 10,000 characters'
+      );
     });
 
     it('should validate return type enum', () => {
-      expect(() => tool.validateArgs({ script: 'test', returnType: 'invalid' })).toThrow('returnType must be one of');
+      expect(() => tool.validateArgs({ script: 'test', returnType: 'invalid' })).toThrow(
+        'returnType must be one of'
+      );
     });
 
     it('should validate timeout range', () => {
-      expect(() => tool.validateArgs({ script: 'test', timeout: 500 })).toThrow('timeout must be a number between 1000 and 60000');
-      expect(() => tool.validateArgs({ script: 'test', timeout: 70000 })).toThrow('timeout must be a number between 1000 and 60000');
+      expect(() => tool.validateArgs({ script: 'test', timeout: 500 })).toThrow(
+        'timeout must be a number between 1000 and 60000'
+      );
+      expect(() => tool.validateArgs({ script: 'test', timeout: 70000 })).toThrow(
+        'timeout must be a number between 1000 and 60000'
+      );
     });
 
     it('should accept valid arguments', () => {
-      expect(() => tool.validateArgs({ script: 'tell application "Finder" to get name' })).not.toThrow();
+      expect(() =>
+        tool.validateArgs({ script: 'tell application "Finder" to get name' })
+      ).not.toThrow();
       expect(() => tool.validateArgs({ script: 'test', returnType: 'string' })).not.toThrow();
       expect(() => tool.validateArgs({ script: 'test', timeout: 5000 })).not.toThrow();
     });
@@ -76,7 +90,7 @@ describe('ExecuteAppleScriptTool', () => {
       jest.spyOn(tool as any, 'executeAppleScript').mockResolvedValue({
         success: true,
         output: 'mocked output',
-        executionTime: 100
+        executionTime: 100,
       });
     });
 
@@ -86,7 +100,7 @@ describe('ExecuteAppleScriptTool', () => {
 
     it('should execute simple script successfully', async () => {
       const result = await tool.execute({
-        script: 'tell application "System Events" to return computer name'
+        script: 'tell application "System Events" to return computer name',
       });
 
       expect(result.isError).toBe(false);
@@ -96,7 +110,7 @@ describe('ExecuteAppleScriptTool', () => {
     it('should handle execution with different return types', async () => {
       const result = await tool.execute({
         script: 'return "test"',
-        returnType: 'string'
+        returnType: 'string',
       });
 
       expect(result.isError).toBe(false);
@@ -190,7 +204,7 @@ tell application "Spotify"
     set currentPos to player position
     set trackDuration to duration of current track
     return "{\\"state\\": \\"" & currentState & "\\", \\"position\\": " & currentPos & ", \\"duration\\": " & trackDuration & "}"
-end tell`
+end tell`,
     };
 
     // Test cases for each Spotify operation
@@ -203,10 +217,13 @@ end tell`
         expect(script.length).toBeLessThan(1000); // Within our tool limits
 
         // Test argument validation would pass
-        expect(() => tool.validateArgs({
-          script: script.trim(),
-          returnType: operation.includes('Info') || operation.includes('Track') ? 'json' : 'string'
-        })).not.toThrow();
+        expect(() =>
+          tool.validateArgs({
+            script: script.trim(),
+            returnType:
+              operation.includes('Info') || operation.includes('Track') ? 'json' : 'string',
+          })
+        ).not.toThrow();
       });
     });
 
@@ -216,14 +233,16 @@ end tell`
         { name: 'Check Status', script: spotifyScripts.checkSpotifyStatus },
         { name: 'Launch Spotify', script: spotifyScripts.launchSpotify },
         { name: 'Toggle Playback', script: spotifyScripts.togglePlayback },
-        { name: 'Get Current Track', script: spotifyScripts.getCurrentTrack, returnType: 'json' }
+        { name: 'Get Current Track', script: spotifyScripts.getCurrentTrack, returnType: 'json' },
       ];
 
       workflow.forEach(step => {
-        expect(() => tool.validateArgs({
-          script: step.script.trim(),
-          returnType: step.returnType || 'string'
-        })).not.toThrow();
+        expect(() =>
+          tool.validateArgs({
+            script: step.script.trim(),
+            returnType: step.returnType || 'string',
+          })
+        ).not.toThrow();
       });
     });
 
@@ -255,8 +274,8 @@ end tell`
     end if
 end tell`,
               returnType: 'string',
-              timeout: 5000
-            }
+              timeout: 5000,
+            },
           },
           {
             description: 'Play/pause Spotify with current track info',
@@ -273,8 +292,8 @@ end tell`,
     end if
 end tell`,
               returnType: 'string',
-              timeout: 10000
-            }
+              timeout: 10000,
+            },
           },
           {
             description: 'Get current track as JSON',
@@ -289,10 +308,10 @@ end tell`,
     end if
 end tell`,
               returnType: 'json',
-              timeout: 5000
-            }
-          }
-        ]
+              timeout: 5000,
+            },
+          },
+        ],
       };
 
       // Validate all examples
@@ -319,7 +338,7 @@ end tell`,
         'restart',
         'shutdown',
         'curl',
-        'wget'
+        'wget',
       ];
 
       // These are patterns that should be blocked by the security validation
@@ -335,7 +354,7 @@ end tell`,
         'tell application "Spotify" to play',
         'tell application "Spotify" to set sound volume to 50',
         'tell application "Spotify" to get name of current track',
-        'tell application "System Events" to get name of process "Spotify"'
+        'tell application "System Events" to get name of process "Spotify"',
       ];
 
       safeScripts.forEach(script => {

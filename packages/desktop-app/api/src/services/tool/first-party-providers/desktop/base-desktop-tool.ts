@@ -763,7 +763,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     const streamId = deriveDesktopStreamId(sessionId, {
       bundleId: options.bundleId,
-      display: options.displayId,
+      displayId: options.displayId,
       metadata: {
         desktopStreamMode: options.bundleId ? 'app' : 'desktop',
         ...(options.metadata || {}),

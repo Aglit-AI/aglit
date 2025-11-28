@@ -111,6 +111,9 @@ importers:
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types
+      '@anthropic-ai/claude-code':
+        specifier: ^2.0.55
+        version: 2.0.55
       '@google/gemini-cli':
         specifier: ^0.18.4
         version: 0.18.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)
@@ -132,6 +135,12 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.22.0
         version: 1.22.0
+      '@openai/codex':
+        specifier: ^0.63.0
+        version: 0.63.0
+      '@qwen-code/qwen-code':
+        specifier: ^0.2.3
+        version: 0.2.3
       '@tanstack/react-query':
         specifier: ^5.85.6
         version: 5.90.10(react@19.2.0)
@@ -223,6 +232,9 @@ importers:
         specifier: ^8.3.0
         version: 8.3.0
       playwright:
+        specifier: ^1.55.0
+        version: 1.56.1
+      playwright-core:
         specifier: ^1.55.0
         version: 1.56.1
       react:

@@ -11,7 +11,7 @@ import {
 } from 'react';
 import ReactDOM from 'react-dom';
 
-import type { FileStreamHistoryEntry } from '@aglit-ai/types/dist/live-stream-types';
+import type { FileStreamHistoryEntry } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
@@ -19,9 +19,7 @@ import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamMedia } from '../../../services/live-stream/presentation';
 import { useAgentStore } from '../../../stores/agentStore';
 import { usePageStore } from '../../../stores/pageStore';
-import {
-  useSessionStreamingStore
-} from '../../../stores/sessionStreamingStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
@@ -248,11 +246,16 @@ function ChatLiveStreamWindowComponent({
     offsetY: 0,
   });
   const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
-  const thumbnailSizeMap = useRef<
-    Map<number, { naturalWidth: number; naturalHeight: number }>
-  >(new Map());
+  const thumbnailSizeMap = useRef<Map<number, { naturalWidth: number; naturalHeight: number }>>(
+    new Map()
+  );
   const [thumbnailSizeVersion, setThumbnailSizeVersion] = useState(0);
-  const [imageRect, setImageRect] = useState<{ width: number; height: number; offsetX: number; offsetY: number } | null>(null);
+  const [imageRect, setImageRect] = useState<{
+    width: number;
+    height: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
   const highFpsStateRef = useRef<{ browser: boolean; desktop: boolean }>({
     browser: false,
     desktop: false,
@@ -376,14 +379,15 @@ function ChatLiveStreamWindowComponent({
     return null;
   }, [liveStreams, owningSessionId, streamLookupIds]);
 
-  const fallbackMedia = useMemo(() => {
+  const liveMediaMapped = useMemo(() => {
     if (!liveEntry?.media) {
       return null;
     }
     return mapLiveStreamMedia(liveEntry.media) ?? null;
   }, [liveEntry]);
 
-  const streamMedia = stream.media ?? fallbackMedia ?? null;
+  // Prefer live entry media (most recent from store) over stream prop media
+  const streamMedia = liveMediaMapped ?? stream.media ?? null;
   const streamMediaFormat = streamMedia && streamMedia.kind === 'text' ? streamMedia.format : null;
   const annotationImageSrc =
     streamMedia && (streamMedia.kind === 'image' || streamMedia.kind === 'video')
@@ -481,9 +485,7 @@ function ChatLiveStreamWindowComponent({
                 : stream.kind === 'video'
                   ? ('video' as const)
                   : (() => {
-                      console.error(
-                        `[ChatLiveStreamWindow] Unknown stream kind: ${stream.kind}`
-                      );
+                      console.error(`[ChatLiveStreamWindow] Unknown stream kind: ${stream.kind}`);
                       return 'file' as const; // Safe fallback for unknown types
                     })());
 
@@ -1277,17 +1279,16 @@ function ChatLiveStreamWindowComponent({
 
   const fileHistoryEntries = useMemo(() => {
     const sources: FileStreamHistoryEntry[] = [];
-    if (Array.isArray(stream.fileHistory) && stream.fileHistory.length > 0) {
-      sources.push(...stream.fileHistory);
-    }
+    // Prefer liveEntry (from store) as the authoritative accumulated source
+    // Fall back to stream.fileHistory (from prop) if live entry not available
+    // metadataFileHistoryEntries is redundant as it's already in liveEntry.fileHistory
     const liveHistory = Array.isArray(liveEntry?.fileHistory)
       ? (liveEntry?.fileHistory as FileStreamHistoryEntry[])
       : null;
     if (liveHistory && liveHistory.length > 0) {
       sources.push(...liveHistory);
-    }
-    if (metadataFileHistoryEntries.length > 0) {
-      sources.push(...metadataFileHistoryEntries);
+    } else if (Array.isArray(stream.fileHistory) && stream.fileHistory.length > 0) {
+      sources.push(...stream.fileHistory);
     }
 
     if (sources.length === 0 && streamMedia?.kind === 'text') {
@@ -1322,7 +1323,6 @@ function ChatLiveStreamWindowComponent({
     assetStatusMessage,
     headerDisplayTitle,
     liveEntry?.fileHistory,
-    metadataFileHistoryEntries,
     stream.fileHistory,
     stream.lastUpdatedAt,
     streamId,
@@ -1367,7 +1367,9 @@ function ChatLiveStreamWindowComponent({
     if (selectedHistoryIndex < 0) {
       return null;
     }
-    return fileHistoryEntries[selectedHistoryIndex + 1] ?? null;
+    // Array is sorted ascending by updatedAt (oldest first), so the "before" state
+    // is at a lower index (selectedHistoryIndex - 1), not a higher one
+    return fileHistoryEntries[selectedHistoryIndex - 1] ?? null;
   }, [fileHistoryEntries, selectedHistoryIndex]);
 
   const historyFilePath = extractHistoryFilePath(activeFileHistoryEntry);
@@ -3084,10 +3086,7 @@ function ChatLiveStreamWindowComponent({
           });
           highFpsStateRef.current.browser = shouldEnableBrowserHighFps;
         } catch (error) {
-          console.warn(
-            '[ChatLiveStreamWindow] Failed to adjust browser high FPS setting:',
-            error
-          );
+          console.warn('[ChatLiveStreamWindow] Failed to adjust browser high FPS setting:', error);
         }
       }
 
@@ -3116,10 +3115,7 @@ function ChatLiveStreamWindowComponent({
           highFpsStateRef.current.desktop = shouldEnableDesktopHighFps;
           activeDesktopWindowIdRef.current = shouldEnableDesktopHighFps ? targetWindowId : null;
         } catch (error) {
-          console.warn(
-            '[ChatLiveStreamWindow] Failed to adjust desktop high FPS setting:',
-            error
-          );
+          console.warn('[ChatLiveStreamWindow] Failed to adjust desktop high FPS setting:', error);
         }
       }
     };
@@ -3495,91 +3491,91 @@ function ChatLiveStreamWindowComponent({
                         key={idx}
                         onClick={() => setCurrentFrameIndex(idx)}
                         className={`flex-shrink-0 cursor-pointer transition-all ${
-                      isActive
-                        ? 'ring-2 ring-sky-500 scale-105'
-                        : 'opacity-60 hover:opacity-100 hover:scale-105'
-                    }`}
-                  >
-                    {/* Timestamp above thumbnail */}
-                    <div className="text-center text-[9px] text-slate-400 mb-0.5 font-mono">
-                      {formatTimestamp(frame.timestamp)}
-                    </div>
-                    <div
-                      className="relative"
-                      style={{ width: 128, height: 80 }}
-                      data-frame-index={originalFrameIndex}
-                    >
-                      <img
-                        src={frameSrc ?? ''}
-                        alt={`Frame ${idx + 1}`}
-                        className="h-20 w-32 object-contain rounded border border-slate-700 bg-black"
-                        draggable={false}
-                        onLoad={e => {
-                          if (frameAction && (frameAction as any).coordinates) {
-                            const img = e.currentTarget;
-                            img.setAttribute('data-natural-width', String(img.naturalWidth));
-                            img.setAttribute('data-natural-height', String(img.naturalHeight));
-                            thumbnailSizeMap.current.set(originalFrameIndex, {
-                              naturalWidth: img.naturalWidth,
-                              naturalHeight: img.naturalHeight,
-                            });
-                            setThumbnailSizeVersion(v => v + 1);
-                          }
-                        }}
-                      />
-                      {frameAction &&
-                      (frameAction as any).coordinates?.x !== undefined &&
-                      (frameAction as any).coordinates?.y !== undefined ? (
-                        <div
-                          className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                          style={(() => {
-                            const coords = (frameAction as any).coordinates;
-                            const bounds = coords.windowBounds ?? coords.bounds ?? null;
-                            const natural = thumbnailSizeMap.current.get(originalFrameIndex);
-                            const refWidth =
-                              (bounds && bounds.width) ||
-                              (natural && natural.naturalWidth) ||
-                              1280;
-                            const refHeight =
-                              (bounds && bounds.height) ||
-                              (natural && natural.naturalHeight) ||
-                              720;
-                            const normX = Math.min(
-                              Math.max((coords.x - (bounds?.x ?? 0)) / refWidth, 0),
-                              1
-                            );
-                            const normY = Math.min(
-                              Math.max((coords.y - (bounds?.y ?? 0)) / refHeight, 0),
-                              1
-                            );
-                            const containerW = 128;
-                            const containerH = 80;
-                            const aspect =
-                              natural && natural.naturalWidth > 0 && natural.naturalHeight > 0
-                                ? natural.naturalWidth / natural.naturalHeight
-                                : refWidth / refHeight;
-                            const containerAspect = containerW / containerH;
-                            const renderW =
-                              aspect > containerAspect ? containerW : containerH * aspect;
-                            const renderH =
-                              aspect > containerAspect ? containerW / aspect : containerH;
-                            const offsetX = (containerW - renderW) / 2;
-                            const offsetY = (containerH - renderH) / 2;
-
-                            return {
-                              left: offsetX + normX * renderW,
-                              top: offsetY + normY * renderH,
-                            };
-                          })()}
-                        >
-                          <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
-                          <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
-                          <div className="absolute inset-0 flex items-center justify-center">
-                            <div className="h-1 w-1 rounded-full bg-red-600 ring-1 ring-white" />
-                          </div>
+                          isActive
+                            ? 'ring-2 ring-sky-500 scale-105'
+                            : 'opacity-60 hover:opacity-100 hover:scale-105'
+                        }`}
+                      >
+                        {/* Timestamp above thumbnail */}
+                        <div className="text-center text-[9px] text-slate-400 mb-0.5 font-mono">
+                          {formatTimestamp(frame.timestamp)}
                         </div>
-                      ) : null}
-                    </div>
+                        <div
+                          className="relative"
+                          style={{ width: 128, height: 80 }}
+                          data-frame-index={originalFrameIndex}
+                        >
+                          <img
+                            src={frameSrc ?? ''}
+                            alt={`Frame ${idx + 1}`}
+                            className="h-20 w-32 object-contain rounded border border-slate-700 bg-black"
+                            draggable={false}
+                            onLoad={e => {
+                              if (frameAction && (frameAction as any).coordinates) {
+                                const img = e.currentTarget;
+                                img.setAttribute('data-natural-width', String(img.naturalWidth));
+                                img.setAttribute('data-natural-height', String(img.naturalHeight));
+                                thumbnailSizeMap.current.set(originalFrameIndex, {
+                                  naturalWidth: img.naturalWidth,
+                                  naturalHeight: img.naturalHeight,
+                                });
+                                setThumbnailSizeVersion(v => v + 1);
+                              }
+                            }}
+                          />
+                          {frameAction &&
+                          (frameAction as any).coordinates?.x !== undefined &&
+                          (frameAction as any).coordinates?.y !== undefined ? (
+                            <div
+                              className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                              style={(() => {
+                                const coords = (frameAction as any).coordinates;
+                                const bounds = coords.windowBounds ?? coords.bounds ?? null;
+                                const natural = thumbnailSizeMap.current.get(originalFrameIndex);
+                                const refWidth =
+                                  (bounds && bounds.width) ||
+                                  (natural && natural.naturalWidth) ||
+                                  1280;
+                                const refHeight =
+                                  (bounds && bounds.height) ||
+                                  (natural && natural.naturalHeight) ||
+                                  720;
+                                const normX = Math.min(
+                                  Math.max((coords.x - (bounds?.x ?? 0)) / refWidth, 0),
+                                  1
+                                );
+                                const normY = Math.min(
+                                  Math.max((coords.y - (bounds?.y ?? 0)) / refHeight, 0),
+                                  1
+                                );
+                                const containerW = 128;
+                                const containerH = 80;
+                                const aspect =
+                                  natural && natural.naturalWidth > 0 && natural.naturalHeight > 0
+                                    ? natural.naturalWidth / natural.naturalHeight
+                                    : refWidth / refHeight;
+                                const containerAspect = containerW / containerH;
+                                const renderW =
+                                  aspect > containerAspect ? containerW : containerH * aspect;
+                                const renderH =
+                                  aspect > containerAspect ? containerW / aspect : containerH;
+                                const offsetX = (containerW - renderW) / 2;
+                                const offsetY = (containerH - renderH) / 2;
+
+                                return {
+                                  left: offsetX + normX * renderW,
+                                  top: offsetY + normY * renderH,
+                                };
+                              })()}
+                            >
+                              <div className="absolute inset-0 animate-ping rounded-full bg-red-600 opacity-70" />
+                              <div className="absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-red-500" />
+                              <div className="absolute inset-0 flex items-center justify-center">
+                                <div className="h-1 w-1 rounded-full bg-red-600 ring-1 ring-white" />
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
                         {/* Action description below thumbnail */}
                         {frameAction ? (
                           <div
@@ -3698,8 +3694,14 @@ function ChatLiveStreamWindowComponent({
                       bounds.width > 0 &&
                       bounds.height > 0
                         ? {
-                            x: Math.min(Math.max((coords.x - (bounds.x || 0)) / bounds.width, 0), 1),
-                            y: Math.min(Math.max((coords.y - (bounds.y || 0)) / bounds.height, 0), 1),
+                            x: Math.min(
+                              Math.max((coords.x - (bounds.x || 0)) / bounds.width, 0),
+                              1
+                            ),
+                            y: Math.min(
+                              Math.max((coords.y - (bounds.y || 0)) / bounds.height, 0),
+                              1
+                            ),
                           }
                         : null;
                     const markerFromAnnotation = null;
@@ -3908,22 +3910,19 @@ function ChatLiveStreamWindowComponent({
 
         {showFileHistoryTimeline ? (
           <div className="border-t border-slate-800/70 bg-slate-900/80 px-4 py-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">
-                File History
+            <div className="mb-2">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">
+                History
               </span>
-              {isFileHistoryViewActive && activeFileHistoryEntry ? (
-                <span className="text-[11px] text-slate-500">
-                  Changed {formatRelativeTime(activeFileHistoryEntry.updatedAt)}
-                </span>
-              ) : null}
             </div>
-            <div className="flex gap-3 overflow-x-auto pb-1 pr-1">
+            <div className="flex gap-2 overflow-x-auto pb-1 pr-1">
               {fileHistoryEntries.map(entry => {
                 const isSelected =
                   isFileHistoryViewActive && activeFileHistoryEntry?.id === entry.id;
                 const operationLabel = formatHistoryOperationLabel(entry.operation);
+                const operationStyle = getHistoryOperationStyle(entry.operation);
                 const snippet = buildHistorySnippet(entry);
+                const diffStats = extractDiffStats(entry.diffText);
 
                 return (
                   <button
@@ -3933,32 +3932,43 @@ function ChatLiveStreamWindowComponent({
                       userFileHistorySelectionRef.current = true;
                       setSelectedFileHistoryId(entry.id);
                     }}
-                    className={`group flex min-w-[220px] flex-col overflow-hidden rounded-xl border text-left shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    className={`group flex min-w-[180px] max-w-[220px] flex-col overflow-hidden rounded-lg border text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                       isSelected
-                        ? 'border-sky-400/70 bg-sky-400/10'
-                        : 'border-slate-700/60 bg-slate-950/60 hover:border-slate-500/70'
+                        ? 'border-sky-400/70 bg-sky-500/10 shadow-[0_0_12px_rgba(56,189,248,0.15)]'
+                        : 'border-slate-700/50 bg-slate-900/60 hover:border-slate-600/70 hover:bg-slate-800/60'
                     }`}
                     title={entry.summary}
                   >
-                    <div className="flex flex-1 flex-col gap-2 px-4 py-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-xs font-semibold text-slate-100 line-clamp-2">
-                          {entry.summary}
-                        </p>
+                    <div className="flex flex-col gap-1.5 px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2">
                         {operationLabel ? (
-                          <span className="rounded-full border border-slate-600/50 bg-slate-900/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${operationStyle}`}
+                          >
                             {operationLabel}
                           </span>
                         ) : null}
+                        <span className="text-[9px] text-slate-500 whitespace-nowrap">
+                          {formatRelativeTime(entry.updatedAt)}
+                        </span>
                       </div>
                       {snippet ? (
-                        <pre className="line-clamp-4 whitespace-pre-wrap text-[11px] font-mono text-slate-400">
-                          {snippet}
-                        </pre>
+                        <div className="rounded bg-slate-950/80 px-2 py-1.5 border border-slate-800/50">
+                          <pre className="line-clamp-3 whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                            {formatDiffSnippet(snippet)}
+                          </pre>
+                        </div>
                       ) : null}
-                      <span className="text-[10px] text-slate-500">
-                        Changed {formatRelativeTime(entry.updatedAt)}
-                      </span>
+                      {diffStats ? (
+                        <div className="flex items-center gap-2 text-[9px]">
+                          {diffStats.added > 0 ? (
+                            <span className="text-emerald-400">+{diffStats.added}</span>
+                          ) : null}
+                          {diffStats.removed > 0 ? (
+                            <span className="text-rose-400">−{diffStats.removed}</span>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   </button>
                 );
@@ -3969,18 +3979,32 @@ function ChatLiveStreamWindowComponent({
                   userFileHistorySelectionRef.current = true;
                   setSelectedFileHistoryId(null);
                 }}
-                className={`flex min-w-[220px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                className={`group flex min-w-[180px] max-w-[220px] flex-col overflow-hidden rounded-lg border text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                   isFileHistoryViewActive
-                    ? 'border-slate-700/60 bg-slate-950/60 text-slate-300 hover:border-slate-500/70'
-                    : 'border-emerald-400/70 bg-emerald-400/15 text-emerald-50'
+                    ? 'border-slate-700/50 bg-slate-900/60 text-slate-300 hover:border-slate-600/70 hover:bg-slate-800/60'
+                    : 'border-emerald-500/50 bg-emerald-500/10 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.15)]'
                 }`}
               >
-                <div className="rounded-full border border-emerald-500/60 bg-emerald-500/15 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-emerald-100">
-                  View Latest
+                <div className="flex flex-col gap-1.5 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                        isFileHistoryViewActive
+                          ? 'bg-slate-700/60 text-slate-300'
+                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                      }`}
+                    >
+                      Latest
+                    </span>
+                  </div>
+                  {streamMediaText ? (
+                    <div className="rounded bg-slate-950/80 px-2 py-1.5 border border-slate-800/50">
+                      <pre className="line-clamp-3 whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                        {streamMediaText.split('\n').slice(0, 3).join('\n').trim() || '(empty)'}
+                      </pre>
+                    </div>
+                  ) : null}
                 </div>
-                <p className="mt-2 text-[12px] text-slate-400">
-                  See the most recent file contents.
-                </p>
               </button>
             </div>
           </div>
@@ -4295,14 +4319,99 @@ const formatHistoryOperationLabel = (operation?: string | null): string => {
   return formatted ? formatted.toUpperCase() : '';
 };
 
+const getHistoryOperationStyle = (operation?: string | null): string => {
+  if (!operation) {
+    return 'bg-slate-700/60 text-slate-300';
+  }
+  const normalized = operation.toLowerCase();
+  if (normalized.includes('create') || normalized.includes('write') || normalized.includes('new')) {
+    return 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+  }
+  if (normalized.includes('delete') || normalized.includes('remove')) {
+    return 'bg-rose-500/20 text-rose-300 border border-rose-500/30';
+  }
+  if (
+    normalized.includes('update') ||
+    normalized.includes('edit') ||
+    normalized.includes('modify')
+  ) {
+    return 'bg-amber-500/20 text-amber-300 border border-amber-500/30';
+  }
+  return 'bg-slate-700/60 text-slate-300';
+};
+
+const extractDiffStats = (diffText?: string | null): { added: number; removed: number } | null => {
+  if (!diffText || typeof diffText !== 'string') {
+    return null;
+  }
+  const lines = diffText.split('\n');
+  let added = 0;
+  let removed = 0;
+  for (const line of lines) {
+    if (line.startsWith('+') && !line.startsWith('+++')) {
+      added++;
+    } else if (line.startsWith('-') && !line.startsWith('---')) {
+      removed++;
+    }
+  }
+  if (added === 0 && removed === 0) {
+    return null;
+  }
+  return { added, removed };
+};
+
+const formatDiffSnippet = (snippet: string): string => {
+  // Colorize diff lines in the snippet for visual clarity
+  return snippet
+    .split('\n')
+    .map(line => {
+      if (line.startsWith('+') && !line.startsWith('+++')) {
+        return line; // Will be styled by parent
+      }
+      if (line.startsWith('-') && !line.startsWith('---')) {
+        return line; // Will be styled by parent
+      }
+      return line;
+    })
+    .join('\n');
+};
+
 const buildHistorySnippet = (entry: FileStreamHistoryEntry): string => {
-  const source =
-    typeof entry.diffText === 'string' && entry.diffText.trim().length > 0
-      ? entry.diffText
-      : (entry.snapshotText ?? '');
+  const hasDiff = typeof entry.diffText === 'string' && entry.diffText.trim().length > 0;
+
+  if (hasDiff) {
+    // For diffs, extract only the actual change lines (skip headers like ---, +++, @@)
+    const lines = entry.diffText!.split('\n');
+    const changeLines: string[] = [];
+    for (const line of lines) {
+      // Skip diff headers
+      if (line.startsWith('---') || line.startsWith('+++') || line.startsWith('@@')) {
+        continue;
+      }
+      // Include added, removed, and context lines
+      if (
+        line.startsWith('+') ||
+        line.startsWith('-') ||
+        line.startsWith(' ') ||
+        line.length === 0
+      ) {
+        changeLines.push(line);
+        if (changeLines.length >= 4) {
+          break;
+        }
+      }
+    }
+    return changeLines
+      .map(line => line.trimEnd())
+      .join('\n')
+      .trim();
+  }
+
+  // For snapshots without diff, show first few lines
+  const source = entry.snapshotText ?? '';
   return source
     .split('\n')
-    .slice(0, 4)
+    .slice(0, 3)
     .map(line => line.trimEnd())
     .join('\n')
     .trim();

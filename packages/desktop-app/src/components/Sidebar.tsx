@@ -1,34 +1,40 @@
 import {
-    type DependencySetupStatus,
-    type ProviderSetupStatus,
-    type SetupStepKey,
-    determineInitialSetupStep,
-    fetchDependencySetupStatus,
-    fetchProviderSetupStatus,
+  type DependencySetupStatus,
+  type ProviderSetupStatus,
+  type SetupStepKey,
+  determineInitialSetupStep,
+  fetchDependencySetupStatus,
+  fetchProviderSetupStatus,
 } from '@/utils/setupChecks';
 
 import React from 'react';
 
-import { Provider, SessionConversation, User as UserType, normalizeProviderInput, normalizeSessionProvider } from '@aglit-ai/types';
 import {
-    Bot,
-    CheckCircle,
-    ChevronDown,
-    ChevronLeft,
-    ChevronRight,
-    Container as ContainerIcon,
-    Cpu,
-    Crown,
-    Download,
-    Earth,
-    Home,
-    Puzzle,
-    Settings,
-    Shield,
-    Smartphone,
-    Terminal,
-    User,
-    Wrench,
+  Provider,
+  SessionConversation,
+  User as UserType,
+  normalizeProviderInput,
+  normalizeSessionProvider,
+} from '@aglit-ai/types';
+import {
+  Bot,
+  CheckCircle,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Container as ContainerIcon,
+  Cpu,
+  Crown,
+  Download,
+  Earth,
+  Home,
+  Puzzle,
+  Settings,
+  Shield,
+  Smartphone,
+  Terminal,
+  User,
+  Wrench,
 } from 'lucide-react';
 
 import api from '../hooks/api';
@@ -1018,11 +1024,13 @@ export function Sidebar({
                       <p className="text-xs text-blue-100/60">
                         {updateStatus.updateDownloaded
                           ? 'Update ready to install'
-                          : updateStatus.isChecking
-                            ? 'Checking for updates...'
-                            : updateStatus.version
-                              ? `Update available: v${updateStatus.version}`
-                              : 'Application is up to date'}
+                          : updateStatus.isDownloading
+                            ? 'Downloading update...'
+                            : updateStatus.isChecking
+                              ? 'Checking for updates...'
+                              : updateStatus.version
+                                ? `Update available: v${updateStatus.version}`
+                                : 'Application is up to date'}
                       </p>
                     </div>
                     {updateStatus.updateDownloaded && (
@@ -1040,7 +1048,9 @@ export function Sidebar({
                             }
                           : handleCheckForUpdates
                       }
-                      disabled={isCheckingUpdates || updateStatus.isChecking}
+                      disabled={
+                        isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
+                      }
                       className={`mt-auto pt-3 px-3 py-1.5 text-xs text-white rounded-md transition-all flex items-center gap-1.5 justify-center ${
                         updateStatus.version
                           ? 'bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 hover:from-blue-700 hover:via-purple-700 hover:to-pink-700 shadow-lg'
@@ -1050,14 +1060,18 @@ export function Sidebar({
                       <Download
                         size={12}
                         className={
-                          isCheckingUpdates || updateStatus.isChecking ? 'animate-pulse' : ''
+                          isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
+                            ? 'animate-pulse'
+                            : ''
                         }
                       />
                       {isCheckingUpdates || updateStatus.isChecking
                         ? 'Checking...'
-                        : updateStatus.version
-                          ? 'Update'
-                          : 'Check for Updates'}
+                        : updateStatus.isDownloading
+                          ? 'Downloading...'
+                          : updateStatus.version
+                            ? 'Update'
+                            : 'Check for Updates'}
                     </button>
                   )}
                 </div>

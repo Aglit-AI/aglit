@@ -21,12 +21,12 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
-import type { LiveStreamEvent, LiveStreamType } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent, LiveStreamType } from '@aglit-ai/types';
 import {
   getStreamRecordingPath,
   getStreamThumbnailPath,
   getStreamFileHistory,
-} from '@aglit-ai/types/dist/live-stream-types';
+} from '@aglit-ai/types';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
@@ -5254,6 +5254,8 @@ export function useChatDialogController({
     }
 
     setQueueSubmitting(true);
+    // Optimistically increment the pending count for immediate UI feedback
+    setQueuedPendingCount(prev => prev + 1);
     try {
       // Use context-aware path: IPC routes don't have remote-access prefix
       const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
@@ -5278,6 +5280,8 @@ export function useChatDialogController({
     } catch (error) {
       console.error('❌ [ChatDialog] Failed to enqueue checklist message:', error);
       showError('Failed to queue message. Please try again.');
+      // Revert optimistic count increment on failure
+      setQueuedPendingCount(prev => Math.max(0, prev - 1));
     } finally {
       setQueueSubmitting(false);
     }

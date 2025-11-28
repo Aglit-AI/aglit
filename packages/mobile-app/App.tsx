@@ -92,12 +92,21 @@ const DESKTOP_REQUIREMENT_COPY =
   'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
+const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
 const DEFAULT_AGENTS_PER_PAGE = 1;
 
 const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
+
+const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
+  claude: require('./assets/anthropic.png'),
+  codex: require('./assets/chat-gpt.png'),
+  gemini: require('./assets/google.png'),
+  qwen: require('./assets/qwen.png'),
+  mock: require('./assets/icon.png'),
+};
 
 // Function to detect if we're on a tablet
 const isTablet = () => {
@@ -770,12 +779,6 @@ export default function App(): JSX.Element {
     await saveProviderSettings(selectedProvider, modelName);
   }, [selectedProvider, modelName, saveProviderSettings]);
 
-  const handleClearProviderSettings = useCallback(async () => {
-    setSelectedProvider(null);
-    setModelName('');
-    await saveProviderSettings(null, '');
-  }, [saveProviderSettings]);
-
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
     const drawerWidth = Math.min(
@@ -838,11 +841,19 @@ export default function App(): JSX.Element {
                     }
                     disabled={providerSettingsLoading}
                   >
-                    <Text style={styles.providerDropdownText}>
-                      {selectedProvider
-                        ? providerDisplayLabel(selectedProvider)
-                        : 'Select provider'}
-                    </Text>
+                    <View style={styles.providerDropdownContent}>
+                      {selectedProvider && (
+                        <Image
+                          source={PROVIDER_ICONS[selectedProvider]}
+                          style={styles.providerIcon}
+                        />
+                      )}
+                      <Text style={styles.providerDropdownText}>
+                        {selectedProvider
+                          ? providerDisplayLabel(selectedProvider)
+                          : 'Select provider'}
+                      </Text>
+                    </View>
                     <ChevronDown
                       size={16}
                       color="#94a3b8"
@@ -857,9 +868,12 @@ export default function App(): JSX.Element {
                           style={styles.providerDropdownItem}
                           onPress={() => handleProviderSelect(provider)}
                         >
-                          <Text style={styles.providerDropdownItemText}>
-                            {providerDisplayLabel(provider)}
-                          </Text>
+                          <View style={styles.providerDropdownContent}>
+                            <Image source={PROVIDER_ICONS[provider]} style={styles.providerIcon} />
+                            <Text style={styles.providerDropdownItemText}>
+                              {providerDisplayLabel(provider)}
+                            </Text>
+                          </View>
                           {selectedProvider === provider && (
                             <Check size={16} color="#38bdf8" strokeWidth={2.2} />
                           )}
@@ -885,13 +899,6 @@ export default function App(): JSX.Element {
                     placeholderTextColor="#64748b"
                   />
                 </View>
-
-                {/* Clear Settings Button */}
-                {(selectedProvider || modelName) && !providerSettingsLoading ? (
-                  <TouchableOpacity onPress={handleClearProviderSettings}>
-                    <Text style={styles.providerClearButton}>Clear settings</Text>
-                  </TouchableOpacity>
-                ) : null}
               </View>
 
               <TouchableOpacity style={styles.signOutButton} onPress={handleAccountSignOut}>
@@ -1543,6 +1550,7 @@ true;
       setAuthError(message ?? null);
       setHasSession(false);
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(USER_EMAIL_STORAGE_KEY);
       updateAccessToken(null);
     },
     [cancelPendingChatSchedule, clearRefreshTimer, closeChatModal, updateAccessToken]
@@ -1553,6 +1561,9 @@ true;
       if (payload.userEmail || payload.user?.email) {
         const email = payload.userEmail ?? payload.user?.email ?? null;
         setUserEmail(email ?? null);
+        if (email) {
+          await SecureStore.setItemAsync(USER_EMAIL_STORAGE_KEY, email);
+        }
       }
 
       if (payload.refreshToken === null) {
@@ -1712,6 +1723,10 @@ true;
     const bootstrap = async () => {
       try {
         const storedRefreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+        const storedEmail = await SecureStore.getItemAsync(USER_EMAIL_STORAGE_KEY);
+        if (storedEmail) {
+          setUserEmail(storedEmail);
+        }
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
           setHasSession(true);
@@ -3596,6 +3611,16 @@ const styles = StyleSheet.create({
     color: '#e2e8f0',
     fontSize: 14,
   },
+  providerDropdownContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  providerIcon: {
+    width: 20,
+    height: 20,
+    borderRadius: 4,
+  },
   providerDropdownMenu: {
     marginTop: 4,
     borderRadius: 12,
@@ -3624,11 +3649,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(30,41,59,0.5)',
     color: '#e2e8f0',
     fontSize: 14,
-  },
-  providerClearButton: {
-    color: '#94a3b8',
-    fontSize: 12,
-    marginTop: 4,
   },
   providerLoadingText: {
     color: '#64748b',

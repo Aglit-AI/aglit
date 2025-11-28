@@ -7,7 +7,7 @@ import type {
   DesktopStreamMetadata,
   AppStreamMetadata,
   FileStreamMetadata,
-} from '@aglit-ai/types/dist/live-stream-types';
+} from '@aglit-ai/types';
 
 type LiveStreamRecordingAsset = {
   src: string;
