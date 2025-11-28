@@ -1290,6 +1290,24 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         ? eventTimestamp
         : (existingEntry?.activityUpdatedAt ?? existingEntry?.updatedAt ?? eventTimestamp);
 
+      // Merge incoming frames with existing ones (append only new paths to avoid refetch storms)
+      const existingFrames = existingEntry?.frames ?? [];
+      const incomingFrames = Array.isArray(event.frames) ? event.frames : [];
+      let mergedFrames = existingFrames;
+      if (incomingFrames.length > 0) {
+        const existingPaths = new Set(
+          existingFrames
+            .map(frame => frame?.path)
+            .filter((p): p is string => typeof p === 'string' && p.length > 0)
+        );
+        const newFrames = incomingFrames.filter(
+          frame => frame && typeof frame.path === 'string' && !existingPaths.has(frame.path)
+        );
+        if (newFrames.length > 0) {
+          mergedFrames = existingFrames.concat(newFrames);
+        }
+      }
+
       const entry: LiveStreamEntry = {
         // Core identity from event
         streamId,
@@ -1313,7 +1331,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         interaction,
         media,
         metadata: eventMetadataRecord ?? null,
-        frames: event.frames ?? existingEntry?.frames,
+        frames: mergedFrames,
         fileHistory:
           metadataFileHistory.length > 0
             ? metadataFileHistory

@@ -2659,7 +2659,7 @@ async function initializeServices() {
         sessionLiveStreamRouter,
         'Session Live Streams'
       );
-      validateAndMountRouter('/session-layouts', sessionLayoutRouter, 'Session Layouts');
+      // Session layouts router removed (deprecated)
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       validateAndMountRouter('/vms', vmRouter, 'VM');
       validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');

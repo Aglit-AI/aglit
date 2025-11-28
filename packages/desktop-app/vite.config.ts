@@ -53,7 +53,10 @@ export default defineConfig(async ({ mode }) => {
               typescript: true,
               overlay: {
                 initialIsOpen: false,
-                badgeStyle: 'background-color: #ef4444; color: white;',
+                position: 'bl',
+                badgeStyle:
+                  'background-color: #ef4444; color: white; cursor: pointer; z-index: 2147483648;',
+                panelStyle: 'pointer-events: auto; z-index: 2147483648;',
               },
             }),
           ]

@@ -114,7 +114,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   },
 }));
 
-const AUTO_REFRESH_INTERVAL_MS = 30000; // 30 seconds - reduced from 5s to avoid excessive filesystem scanning
+const AUTO_REFRESH_INTERVAL_MS = 10000; // keep UI up-to-date but avoid flooding backend
 let autoRefreshTimer: number | null = null;
 
 const startAutoRefresh = () => {

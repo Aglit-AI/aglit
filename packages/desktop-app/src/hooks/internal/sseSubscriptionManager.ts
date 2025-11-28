@@ -79,7 +79,7 @@ class SSESubscriptionManager {
   private retryTimer: number | null = null;
   private retryAttempt = 0;
   private connectionState: SSEConnectionState = 'connecting';
-  private readonly MIN_RETRY_DELAY_MS = 1000;
+  private readonly MIN_RETRY_DELAY_MS: number;
   private readonly MAX_RETRY_DELAY_MS = 30000;
   private recentHistoryRefreshTimer: number | null = null;
   private readonly RECENT_ENDED_TTL_MS = 5 * 60 * 1000;
@@ -87,6 +87,9 @@ class SSESubscriptionManager {
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+    // In browser/remote-chat mode, slow down reconnect attempts to avoid request floods when
+    // the backend is unreachable (e.g., tunnel down or 401).
+    this.MIN_RETRY_DELAY_MS = this.isElectron ? 1000 : 10000;
 
     // Subscribe to session events to track messageStreamActive
     sessionEventsManager.subscribe((sessionId: string) => {
