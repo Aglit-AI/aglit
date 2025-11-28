@@ -365,15 +365,34 @@ class SSESubscriptionManager {
 
     for (const snapshot of snapshots) {
       const sessionId = snapshot.sessionId ?? snapshot.streamId;
-      currentSessionIds.add(sessionId);
-      if (this.recentlyEndedSessions.has(sessionId)) {
-        this.recentlyEndedSessions.delete(sessionId);
-      }
 
       // Normalize 'completed' to 'ended' for backward compatibility with old persisted data
       // Cast to string to allow comparison with legacy 'completed' status that might exist in runtime data
       const normalizedStatus =
         (snapshot.status as string) === 'completed' ? 'ended' : snapshot.status;
+
+      // Fix: Check for stale active snapshots
+      // If we already marked this session as stopped/ended locally (e.g. via event),
+      // but the snapshot still says it's active/running with the SAME streamId,
+      // then the snapshot is stale and should be ignored to prevent zombie revival.
+      const previousSession = previousSessions.get(sessionId);
+      if (
+        previousSession &&
+        (previousSession.status === 'ended' || previousSession.status === 'stopped')
+      ) {
+        const isSnapshotActive = !normalizedStatus || normalizedStatus === 'active';
+        if (isSnapshotActive && snapshot.streamId === previousSession.streamId) {
+          debugLog(
+            `👻 [SSEManager] Ignoring stale active snapshot for locally stopped session: ${sessionId}`
+          );
+          continue;
+        }
+      }
+
+      currentSessionIds.add(sessionId);
+      if (this.recentlyEndedSessions.has(sessionId)) {
+        this.recentlyEndedSessions.delete(sessionId);
+      }
 
       if (normalizedStatus === 'ended' || normalizedStatus === 'stopped') {
         debugLog(`🛑 [SSEManager] Filtering ended session from active map:`, {
@@ -399,8 +418,6 @@ class SSESubscriptionManager {
         provider: snapshot.provider,
       };
       this.sessions.set(sessionId, session);
-
-      const previousSession = previousSessions.get(sessionId);
 
       // Handle new sessions - subscribe to events
       if (!previousSession && snapshot.agentId) {

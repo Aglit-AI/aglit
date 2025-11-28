@@ -107,6 +107,11 @@ export class ScrollTool extends BaseBrowserTool {
 
     const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 
+    // Build toolReason for scroll
+    const direction = deltaY > 0 ? 'down' : deltaY < 0 ? 'up' : deltaX > 0 ? 'right' : 'left';
+    const amount = Math.abs(deltaY) || Math.abs(deltaX);
+    const toolReason = `Scroll ${direction} ${amount}px`;
+
     const result: CallToolResult = {
       content: [
         {
@@ -123,6 +128,7 @@ export class ScrollTool extends BaseBrowserTool {
         deltaX,
         deltaY,
         source,
+        toolReason,
       },
       _meta: {
         sessionId: session.sessionId,
@@ -132,6 +138,7 @@ export class ScrollTool extends BaseBrowserTool {
         deltaX,
         deltaY,
         source,
+        toolReason,
       },
     };
 

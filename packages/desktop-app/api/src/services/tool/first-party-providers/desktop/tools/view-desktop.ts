@@ -71,7 +71,8 @@ export class DesktopViewTool extends BaseDesktopTool {
       return this.formatErrorResult('Session context is required to capture desktop screens.');
     }
 
-    const reason: string = extractReasonFromArgs(args, 'Desktop screenshot requested');
+    const reason: string = extractReasonFromArgs(args, '');
+    const toolReason = reason || 'View desktop';
 
     const reusedFrames = await this.collectLiveStreamFrames(context);
     const accessibilityTree = await this.fetchFrontmostAccessibilityTree().catch(() => null);
@@ -135,7 +136,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
         action: 'view_desktop',
         visualTarget: 'desktop',
-        reason,
+        toolReason,
         source: args?.initiatedBy === 'user' ? 'user' : 'automation',
         streamKind: 'desktop',
         desktopStreamMode: 'desktop',
@@ -152,11 +153,13 @@ export class DesktopViewTool extends BaseDesktopTool {
         ...(baseResult._meta ?? {}),
         action: 'view_desktop',
         visualTarget: 'desktop',
-        reason,
+        toolReason,
         displayIds,
+        // Include primary displayId at top level for frontend stream matching
+        displayId: displayIds[0],
+        display: displayIds[0],
         accessibilityTree,
       };
-      finalMeta.skipAutoAnnotation = true;
 
       const finalResult = {
         ...baseResult,
@@ -211,7 +214,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
 
     const captures = [] as Array<{
-      displayId: number;
+      displayId: string;
       primary: boolean;
       bounds: { x: number; y: number; width: number; height: number };
       screenshot: {
@@ -320,7 +323,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
       action: 'view_desktop',
       visualTarget: 'desktop',
-      reason,
+      toolReason,
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
       streamKind: 'desktop',
       desktopStreamMode: 'desktop',
@@ -339,7 +342,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       ...(baseResult._meta ?? {}),
       action: 'view_desktop',
       visualTarget: 'desktop',
-      reason,
+      toolReason,
       displayIds,
       accessibilityTree,
     };
@@ -347,7 +350,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       finalMeta.displayId = primaryDisplayId;
       finalMeta.screenId = primaryDisplayId;
     }
-    finalMeta.skipAutoAnnotation = true;
 
     const finalResult = {
       ...baseResult,

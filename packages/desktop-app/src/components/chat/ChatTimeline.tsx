@@ -17,6 +17,7 @@ import type {
 } from '@aglit-ai/types';
 import {
   AlertCircle,
+  AlertTriangle,
   Bot,
   ChevronLeft,
   ChevronRight,
@@ -182,6 +183,7 @@ interface ChatTimelineProps {
   onToolDialogToggle?: (isOpen: boolean) => void;
   exampleCarouselVariant?: 'default' | 'compact';
   isDialogOpen?: boolean;
+  onOpenApprovalDialog?: () => void;
 }
 
 const getToolResultText = (result: any): string | null => {
@@ -688,6 +690,8 @@ const MessageItem = memo(
     onToggleMessageCollapsed,
     formatTimestamp,
     onToolBadgeClick,
+    pendingToolApproval,
+    onOpenApprovalDialog,
   }: {
     item: ChatTimelineItem;
     index: number;
@@ -697,6 +701,8 @@ const MessageItem = memo(
     onToggleMessageCollapsed: (key: string) => void;
     formatTimestamp: (date: Date) => string;
     onToolBadgeClick?: (tool: ToolExecutionRecord) => void;
+    pendingToolApproval?: SessionPausedAction | null;
+    onOpenApprovalDialog?: () => void;
   }) => {
     const message = item.data;
     const tools = (message.tools || []) as ToolExecutionRecord[];
@@ -906,31 +912,61 @@ const MessageItem = memo(
                       approvalStatus !== 'approved' &&
                       approvalStatus !== 'rejected') ||
                     metadataStatus === 'pending';
-                  const isExecuting = metadata?.isExecuting === true || isPendingApproval;
+
+                  // Check if this tool matches the current pending approval
+                  const matchesPendingApproval =
+                    pendingToolApproval?.status === 'pending' &&
+                    pendingToolApproval?.id &&
+                    (tool.id === pendingToolApproval.id ||
+                      tool.id.endsWith(pendingToolApproval.id) ||
+                      pendingToolApproval.id.endsWith(tool.id));
+
+                  const isExecuting =
+                    metadata?.isExecuting === true ||
+                    (isPendingApproval && !matchesPendingApproval);
                   const isError = tool.isError === true;
                   const pillClass = [
                     'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
                     isError
                       ? 'border-red-500/60 bg-red-500/10 text-red-200'
-                      : isExecuting
-                        ? 'border-sky-500/60 bg-sky-500/10 text-sky-100'
-                        : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-200',
+                      : matchesPendingApproval
+                        ? 'border-amber-500/60 bg-amber-500/10 text-amber-100 hover:border-amber-400/80 hover:bg-amber-500/20'
+                        : isExecuting
+                          ? 'border-sky-500/60 bg-sky-500/10 text-sky-100'
+                          : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-200',
                   ].join(' ');
 
-                  const statusIcon = isExecuting ? (
+                  const statusIcon = matchesPendingApproval ? (
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
+                  ) : isExecuting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-200" />
                   ) : isError ? (
                     <AlertCircle className="h-3.5 w-3.5 text-red-300" />
                   ) : null;
 
+                  const handleClick = () => {
+                    if (matchesPendingApproval && onOpenApprovalDialog) {
+                      onOpenApprovalDialog();
+                    } else {
+                      onToolBadgeClick?.(tool);
+                    }
+                  };
+
                   return (
                     <button
                       key={executionKey}
-                      onClick={() => onToolBadgeClick?.(tool)}
+                      onClick={handleClick}
                       className={pillClass}
-                      title={tool.toolName || 'Tool'}
+                      title={
+                        matchesPendingApproval
+                          ? 'Approval Required - Click to review'
+                          : tool.toolName || 'Tool'
+                      }
                     >
-                      <Wrench size={11} className="text-slate-400" />
+                      <Wrench
+                        size={11}
+                        className={matchesPendingApproval ? 'text-amber-400' : 'text-slate-400'}
+                      />
                       <span className="font-medium">
                         {formattedName.length > 20
                           ? `${formattedName.slice(0, 20)}…`
@@ -996,6 +1032,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   onToolDialogToggle,
   exampleCarouselVariant = 'default',
   isDialogOpen,
+  onOpenApprovalDialog,
 }: ChatTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
@@ -1006,34 +1043,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   const [showRawResponse, setShowRawResponse] = useState(false);
   const [toolDialogTab, setToolDialogTab] = useState<'formatted' | 'json'>('formatted');
   const previousStreamingRef = useRef<boolean>(false);
-  const previousPendingApprovalIdRef = useRef<string | null>(null);
-
-  // Auto-open dialog when there's a pending tool approval
-  useEffect(() => {
-    if (
-      pendingToolApproval?.status === 'pending' &&
-      pendingToolApproval.id &&
-      pendingToolApproval.id !== previousPendingApprovalIdRef.current
-    ) {
-      // Find the matching tool execution
-      const toolExecutions = session.toolExecutions ?? [];
-      const matchingTool = toolExecutions.find(
-        execution =>
-          execution.id === pendingToolApproval.id ||
-          execution.id.endsWith(pendingToolApproval.id) ||
-          pendingToolApproval.id.endsWith(execution.id)
-      );
-
-      if (matchingTool) {
-        setSelectedTool(matchingTool);
-        setToolDialogTab('formatted');
-      }
-
-      previousPendingApprovalIdRef.current = pendingToolApproval.id;
-    } else if (!pendingToolApproval || pendingToolApproval.status !== 'pending') {
-      previousPendingApprovalIdRef.current = null;
-    }
-  }, [pendingToolApproval, session.toolExecutions]);
 
   const derivedAgentName = useMemo(() => {
     const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
@@ -1987,51 +1996,6 @@ export const ChatTimeline = memo(function ChatTimeline({
             </div>
           )
         )}
-
-        {showApprovalControls && !isExecuting && (
-          <div className="mt-3 flex gap-2">
-            <button
-              onClick={() => onApproveTool?.(execution.id)}
-              disabled={approvingToolId === execution.id}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500/80 px-3 py-2 text-xs font-semibold text-emerald-950 shadow hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {approvingToolId === execution.id ? (
-                <>
-                  <svg
-                    className="animate-spin h-4 w-4"
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle
-                      className="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                    />
-                    <path
-                      className="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                    />
-                  </svg>
-                  Approving...
-                </>
-              ) : (
-                'Approve'
-              )}
-            </button>
-            <button
-              onClick={() => onRejectTool?.(execution.id)}
-              disabled={approvingToolId === execution.id}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-500/80 px-3 py-2 text-xs font-semibold text-rose-50 shadow hover:bg-rose-400 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Reject
-            </button>
-          </div>
-        )}
       </div>
     );
   };
@@ -2048,6 +2012,8 @@ export const ChatTimeline = memo(function ChatTimeline({
           onToggleMessageCollapsed={onToggleMessageCollapsed}
           formatTimestamp={formatTimestamp}
           onToolBadgeClick={setSelectedTool}
+          pendingToolApproval={pendingToolApproval}
+          onOpenApprovalDialog={onOpenApprovalDialog}
         />
       );
     }
@@ -2772,51 +2738,6 @@ export const ChatTimeline = memo(function ChatTimeline({
               </div>
             )
           )}
-
-          {showApprovalControls && !isExecuting && (
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={() => onApproveTool?.(execution.id)}
-                disabled={approvingToolId === execution.id}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500/80 px-3 py-2 text-xs font-semibold text-emerald-950 shadow hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {approvingToolId === execution.id ? (
-                  <>
-                    <svg
-                      className="animate-spin h-4 w-4"
-                      xmlns="http://www.w3.org/2000/svg"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                    >
-                      <circle
-                        className="opacity-25"
-                        cx="12"
-                        cy="12"
-                        r="10"
-                        stroke="currentColor"
-                        strokeWidth="4"
-                      />
-                      <path
-                        className="opacity-75"
-                        fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                      />
-                    </svg>
-                    Approving...
-                  </>
-                ) : (
-                  'Approve'
-                )}
-              </button>
-              <button
-                onClick={() => onRejectTool?.(execution.id)}
-                disabled={approvingToolId === execution.id}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-500/80 px-3 py-2 text-xs font-semibold text-rose-50 shadow hover:bg-rose-400 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Reject
-              </button>
-            </div>
-          )}
         </div>
       </div>
     );
@@ -3071,13 +2992,6 @@ export const ChatTimeline = memo(function ChatTimeline({
           const showFormattedTab = hasFormattedView(selectedTool);
           const effectiveTab = showFormattedTab ? toolDialogTab : 'json';
 
-          const isPending =
-            (pendingToolApproval?.id === selectedTool.id ||
-              selectedTool.id.endsWith(pendingToolApproval?.id ?? '') ||
-              pendingToolApproval?.id?.endsWith(selectedTool.id)) &&
-            pendingToolApproval?.status === 'pending';
-          const showApprovalControls = isPending && onApproveTool && onRejectTool;
-
           return (
             <Dialog
               isOpen={true}
@@ -3122,57 +3036,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                 {/* Tab Content */}
                 <div className="flex-1 min-h-0 overflow-y-auto">
                   {effectiveTab === 'formatted' ? (
-                    <>
-                      <FormattedToolRequestAndResponse
-                        execution={selectedTool}
-                        showResponse={true}
-                      />
-                      {/* Show approval controls if pending */}
-                      {showApprovalControls && (
-                        <div className="mt-4 flex gap-2 pt-4 border-t border-slate-700/60">
-                          <button
-                            onClick={() => onApproveTool?.(selectedTool.id)}
-                            disabled={approvingToolId === selectedTool.id}
-                            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500/80 px-4 py-2.5 text-sm font-semibold text-emerald-950 shadow hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            {approvingToolId === selectedTool.id ? (
-                              <>
-                                <svg
-                                  className="animate-spin h-4 w-4"
-                                  xmlns="http://www.w3.org/2000/svg"
-                                  fill="none"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <circle
-                                    className="opacity-25"
-                                    cx="12"
-                                    cy="12"
-                                    r="10"
-                                    stroke="currentColor"
-                                    strokeWidth="4"
-                                  />
-                                  <path
-                                    className="opacity-75"
-                                    fill="currentColor"
-                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                  />
-                                </svg>
-                                Approving...
-                              </>
-                            ) : (
-                              'Approve'
-                            )}
-                          </button>
-                          <button
-                            onClick={() => onRejectTool?.(selectedTool.id)}
-                            disabled={approvingToolId === selectedTool.id}
-                            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-500/80 px-4 py-2.5 text-sm font-semibold text-rose-50 shadow hover:bg-rose-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      )}
-                    </>
+                    <FormattedToolRequestAndResponse execution={selectedTool} showResponse={true} />
                   ) : (
                     renderSingleTool(selectedTool, 'dialog-tool', true, true)
                   )}

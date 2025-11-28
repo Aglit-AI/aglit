@@ -333,7 +333,6 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         successResult._meta = {};
       }
       (successResult._meta as Record<string, unknown>).toolReason = reason;
-      (successResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
       // Annotate both app and desktop live streams with the type action
       if (context?.agentId && context?.sessionId && bundleId) {

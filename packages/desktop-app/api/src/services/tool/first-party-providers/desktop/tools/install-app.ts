@@ -26,7 +26,7 @@ export class InstallAppTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Install a macOS application from a DMG file or download URL. **IMPORTANT:** Use the browser to download the file first (ideally with the click tool rater than the file download tool as download links often have redirects). Only use this tool if the application is NOT already installed. First check if the app exists using `p1_desktop_list_applications`. This tool can: (1) Install from a local DMG file path, OR (2) Download a DMG from a URL and install it. Supports URLs (http/https), absolute paths, and paths with tilde (~) expansion. The tool mounts the DMG, copies the .app bundle to /Applications, and unmounts cleanly.';
+    return 'Install a macOS application from a DMG file. Only use this tool if the application is NOT already installed. First check if the app exists using `p1_desktop_list_applications`. This tool can: install from a local DMG file path and install it. Supports absolute paths and paths with tilde (~) expansion. The tool mounts the DMG, copies the .app bundle to /Applications, and unmounts cleanly.';
   }
 
   get shortDescription(): string {
@@ -53,7 +53,7 @@ export class InstallAppTool extends BaseDesktopTool {
         dmgPath: {
           type: 'string',
           description:
-            'DMG file path or download URL. Can be: (1) HTTP/HTTPS URL to download DMG (e.g., "https://download.gimp.org/pub/gimp/v3.0/macos/gimp-3.0.6-arm64.dmg"), (2) Local file path with ~ (e.g., "~/Downloads/MyApp.dmg"), or (3) Absolute path (e.g., "/Users/name/MyApp.dmg")',
+            'DMG file path. i.e. Local file path with ~ (e.g., "~/Downloads/MyApp.dmg"), or (3) Absolute path (e.g., "/Users/name/MyApp.dmg")',
         },
         appName: {
           type: 'string',

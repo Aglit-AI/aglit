@@ -304,6 +304,8 @@ export class AppViewTool extends BaseDesktopTool {
         `[Perf] Total app view execution took ${totalTime.toFixed(2)}ms for ${bundleId} (${captures.length} windows)`
       );
 
+      const toolReason = `View ${appName || bundleId}`;
+
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
         isError: false,
@@ -311,7 +313,7 @@ export class AppViewTool extends BaseDesktopTool {
           ...result,
           action: 'view_app',
           visualTarget: 'app',
-          skipAutoAnnotation: true,
+          toolReason,
         },
       };
     } catch (error: any) {

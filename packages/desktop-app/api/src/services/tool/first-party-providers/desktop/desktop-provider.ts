@@ -208,18 +208,50 @@ export class DesktopProvider {
         };
       }
 
-      // Check if automation is available on this platform
-      const isAvailable = await this.desktopService.isAvailable();
-      if (!isAvailable) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `❌ **Error**: Desktop automation is not yet implemented for ${process.platform}. Coming soon!`,
-            },
-          ],
-          isError: true,
-        };
+      // Check detailed availability status including permission state
+      const availabilityStatus = await this.desktopService.getAvailabilityStatus();
+      if (!availabilityStatus.available) {
+        // If permissions are denied, try to request and wait for them
+        if (availabilityStatus.reason === 'permission_denied') {
+          logger.log('🔐 [DesktopProvider] Accessibility permissions not granted, requesting...');
+
+          // Request permissions and wait up to 60 seconds
+          const granted = await this.desktopService.requestAndWaitForPermissions({
+            timeoutMs: 60000,
+            pollIntervalMs: 2000,
+          });
+
+          if (!granted) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    `❌ **Error**: ${availabilityStatus.message || 'Accessibility permissions are required.'}\n\n` +
+                    `Please grant Aglit AI accessibility permissions in **System Settings > Privacy & Security > Accessibility**, ` +
+                    `then try again.`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          logger.log('✅ [DesktopProvider] Accessibility permissions granted!');
+        } else {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `❌ **Error**: ${availabilityStatus.message || 'Desktop automation is not available.'}`,
+              },
+            ],
+            isError: true,
+          };
+        }
+      }
+
+      // Auto-start desktop stream for any tool execution if we have context
+      if (context?.agentId && context?.sessionId) {
+        await this.ensureDesktopStreamStarted(context);
       }
 
       // Dynamic tool lookup and execution
@@ -250,6 +282,46 @@ export class DesktopProvider {
         ],
         isError: true,
       };
+    }
+  }
+
+  /**
+   * Ensure a desktop stream is started for the primary display
+   */
+  private async ensureDesktopStreamStarted(context: ToolExecutionContext): Promise<void> {
+    if (!context.agentId || !context.sessionId) {
+      return;
+    }
+
+    try {
+      const displays = await this.desktopService.getDisplays();
+      const primaryDisplay = displays.find(d => d.primary) ?? displays[0];
+
+      if (!primaryDisplay) {
+        return;
+      }
+
+      const streamId = deriveDesktopStreamId(context.sessionId, {
+        displayId: primaryDisplay.id,
+      });
+
+      await this.desktopService.ensureDesktopStreamStarted({
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        streamId,
+        label: `Desktop #${primaryDisplay.id}`,
+        streamType: 'desktop',
+        captureTarget: {
+          type: 'display',
+          displayId: primaryDisplay.id,
+        },
+      });
+
+      providerLog(
+        `📺 [DesktopProvider] Auto-started desktop stream for display ${primaryDisplay.id}`
+      );
+    } catch (error) {
+      console.warn('⚠️ [DesktopProvider] Failed to auto-start desktop stream:', error);
     }
   }
 
@@ -320,9 +392,6 @@ export class DesktopProvider {
     context?: ToolExecutionContext
   ): Promise<void> {
     try {
-      if (result._meta && (result._meta as any).skipAutoAnnotation) {
-        return;
-      }
       const sessionId = context?.sessionId;
       const agentId = context?.agentId;
       if (!sessionId || !agentId) {
@@ -501,9 +570,7 @@ export class DesktopProvider {
       return metadata;
     }
     const baseMetadata =
-      metadata && typeof metadata === 'object'
-        ? { ...(metadata as Record<string, unknown>) }
-        : {};
+      metadata && typeof metadata === 'object' ? { ...(metadata as Record<string, unknown>) } : {};
     baseMetadata.toolReason = toolReason;
     return baseMetadata;
   }

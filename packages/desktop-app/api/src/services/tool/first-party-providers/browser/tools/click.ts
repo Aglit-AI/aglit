@@ -196,7 +196,7 @@ Session: ${metadata.sessionId}`;
         _meta: {
           metadata,
           action: 'click',
-          reason: extractReasonFromArgs(args, ''),
+          toolReason: extractReasonFromArgs(args, '') || `Click at (${args.x}, ${args.y})`,
           sessionId: metadata.sessionId,
           browserId,
           agentId: metadata.agentId,
@@ -242,10 +242,6 @@ Session: ${metadata.sessionId}`;
           : result
       ) as CallToolResult;
 
-      if (!finalResult._meta) {
-        finalResult._meta = {};
-      }
-      (finalResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
       // Annotate the browser live stream with the click action
       const annotationAgentId = agentId ?? context?.agentId;
       const annotationSessionId = sessionId ?? context?.sessionId;

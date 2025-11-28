@@ -34,7 +34,13 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 
 type DesktopStreamCaptureTarget =
   | { type: 'display'; displayId: number | string }
-  | { type: 'app'; bundleId: string; windowId: number | string; appName?: string; windowTitle?: string };
+  | {
+      type: 'app';
+      bundleId: string;
+      windowId: number | string;
+      appName?: string;
+      windowTitle?: string;
+    };
 
 /**
  * Derive stream identity fields from capture target
@@ -48,14 +54,17 @@ const deriveStreamIdentity = (
     // Fallback when no target specified
     return {
       appId: streamType === 'app' ? 'unknown-app' : 'desktop',
-      appName: streamType === 'app' ? (label || 'App') : 'Desktop',
+      appName: streamType === 'app' ? label || 'App' : 'Desktop',
       windowId: 'unknown',
       windowName: label || (streamType === 'app' ? 'App' : 'Desktop'),
     };
   }
 
   if (target.type === 'display') {
-    const displayNum = typeof target.displayId === 'number' ? target.displayId : parseInt(String(target.displayId), 10);
+    const displayNum =
+      typeof target.displayId === 'number'
+        ? target.displayId
+        : parseInt(String(target.displayId), 10);
     return {
       appId: 'desktop',
       appName: 'Desktop',
@@ -327,7 +336,11 @@ export class DesktopService {
     const identity = deriveStreamIdentity(captureTarget, streamType, label);
 
     // Update windowName from metadata if we have more specific info
-    const windowName = (metadata?.windowTitle as string) || (metadata?.appName as string) || identity.windowName;
+    const windowName =
+      (metadata?.windowTitle as string) || (metadata?.appName as string) || identity.windowName;
+
+    // Build frame entry for the live stream window's frame list
+    const frameEntry = { path: framePath, timestamp };
 
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
       streamId,
@@ -347,10 +360,11 @@ export class DesktopService {
           capturedAt: timestamp,
         },
       },
+      // Include frame entry for incremental frame list updates
+      frames: [frameEntry],
     });
 
-    // Note: Don't update media or paths here - continuous persistence manages everything
-    // Only update metadata like status
+    // Persist the frame path so we have a preview when reloading the session
     await this.liveStreamControllerService.persistStreamSnapshot({
       agentId,
       sessionId,
@@ -367,8 +381,8 @@ export class DesktopService {
         status: 'running',
         media: {
           kind: 'image',
-          path: '',
-          mimeType: 'image/png',
+          path: framePath,
+          mimeType,
           metadata: metadata ? { ...metadata } : undefined,
         },
       },
@@ -482,7 +496,7 @@ export class DesktopService {
     agentId: string;
     sessionId: string;
     streamId: string;
-    displayId: number;
+    displayId: string;
     label?: string;
   }): Promise<{ hostPath: string; timestamp: number } | null> {
     if (!this.desktopCapturerService) {
@@ -606,7 +620,9 @@ export class DesktopService {
     return false;
   }
 
-  private buildMetadataFromTarget(target?: DesktopStreamCaptureTarget | null): Record<string, unknown> | undefined {
+  private buildMetadataFromTarget(
+    target?: DesktopStreamCaptureTarget | null
+  ): Record<string, unknown> | undefined {
     if (!target) {
       return undefined;
     }
@@ -972,6 +988,47 @@ export class DesktopService {
    * Check if desktop automation is available on this platform
    */
   async isAvailable(): Promise<boolean> {
+    return await this.automation.isAvailable();
+  }
+
+  /**
+   * Get detailed availability status including permission state
+   */
+  async getAvailabilityStatus(): Promise<{
+    available: boolean;
+    reason?:
+      | 'permission_denied'
+      | 'permission_unknown'
+      | 'not_implemented'
+      | 'platform_unsupported';
+    message?: string;
+  }> {
+    if (this.automation.getAvailabilityStatus) {
+      return await this.automation.getAvailabilityStatus();
+    }
+    // Fallback for implementations that don't support detailed status
+    const available = await this.automation.isAvailable();
+    return {
+      available,
+      reason: available ? undefined : 'not_implemented',
+      message: available
+        ? undefined
+        : `Desktop automation is not available on ${process.platform}.`,
+    };
+  }
+
+  /**
+   * Request permissions and wait for them to be granted
+   * Returns true if permissions are granted within the timeout
+   */
+  async requestAndWaitForPermissions(options?: {
+    timeoutMs?: number;
+    pollIntervalMs?: number;
+  }): Promise<boolean> {
+    if (this.automation.requestAndWaitForPermissions) {
+      return await this.automation.requestAndWaitForPermissions(options);
+    }
+    // Fallback - just check if available
     return await this.automation.isAvailable();
   }
 

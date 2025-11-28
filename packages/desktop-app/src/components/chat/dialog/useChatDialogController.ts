@@ -1253,6 +1253,10 @@ const snapshotToLiveStreamEntry = (
     resolvedStreamId = `${appId}:${snapshotKind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
   }
 
+  // Pass through frames from snapshot if available
+  const snapshotFrames =
+    Array.isArray(snapshot.frames) && snapshot.frames.length > 0 ? snapshot.frames : undefined;
+
   return {
     // Required LiveStreamEvent fields (unified identity)
     streamId: resolvedStreamId,
@@ -1277,6 +1281,7 @@ const snapshotToLiveStreamEntry = (
     thumbnailPath: resolvedThumbnailPath ?? undefined,
     fileHistory: snapshotFileHistory,
     url: snapshotUrl ?? undefined,
+    frames: snapshotFrames,
   };
 };
 
@@ -2911,7 +2916,10 @@ export function useChatDialogController({
       return false;
     }
     if (!storeActiveSession) {
-      return liveStreamsRunning;
+      // If session is not in active list (and not explicitly ended),
+      // it implies either it hasn't started, or it ended and dropped off the list.
+      // If we rely on liveStreamsRunning here, background streams keep the UI in "Stop" mode.
+      return false;
     }
 
     const status = storeActiveSession.status;

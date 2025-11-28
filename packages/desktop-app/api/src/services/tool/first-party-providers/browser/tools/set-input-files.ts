@@ -384,10 +384,14 @@ Session: ${metadata.sessionId}`;
         },
       };
 
+      // Build toolReason for file upload
+      const toolReason = fileCount === 1 ? `Upload: ${fileNames[0]}` : `Upload ${fileCount} files`;
+
       const finalResult: CallToolResult = {
         ...result,
         _meta: {
           ...(result._meta ?? {}),
+          toolReason,
           annotation: {
             type: 'file_upload',
             fileCount,
@@ -396,11 +400,6 @@ Session: ${metadata.sessionId}`;
           },
         },
       };
-
-      if (!finalResult._meta) {
-        finalResult._meta = {};
-      }
-      (finalResult._meta as Record<string, unknown>).skipAutoAnnotation = true;
 
       // Annotate the browser live stream with the upload action
       const annotationAgentId = agentId ?? context?.agentId;

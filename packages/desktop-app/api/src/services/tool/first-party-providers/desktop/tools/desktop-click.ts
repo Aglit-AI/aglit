@@ -120,10 +120,10 @@ export class DesktopClickTool extends BaseDesktopTool {
 
   private resolveDisplay(
     displays: DisplayInfo[],
-    displayId?: number,
+    displayId?: string,
     screenIndex?: number
   ): DisplayInfo | null {
-    if (typeof displayId === 'number') {
+    if (typeof displayId === 'string') {
       const match = displays.find(display => display.id === displayId);
       if (match) {
         return match;
@@ -296,12 +296,16 @@ export class DesktopClickTool extends BaseDesktopTool {
       summaryLines.push(`**Display-relative coordinates:** (${inputX}, ${inputY})`);
     }
 
-    const reason: string = extractReasonFromArgs(args, 'Desktop click');
+    const reason: string = extractReasonFromArgs(args, '');
+    const toolReason = reason || `Click at (${screenX}, ${screenY})`;
 
     const result = this.formatSuccessResult(summaryLines.join('\n'), metadata, {
       action: 'desktop_click',
-      reason,
+      toolReason,
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
+      // Include displayId at top level for frontend stream matching
+      displayId: captureDisplay?.id ?? targetDisplay?.id,
+      display: captureDisplay?.id ?? targetDisplay?.id,
     });
 
     const annotation =

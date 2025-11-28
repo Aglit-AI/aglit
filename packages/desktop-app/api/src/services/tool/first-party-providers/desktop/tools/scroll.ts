@@ -132,7 +132,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
           );
 
           // Determine which display to capture based on scroll location
-          let displayId = 1; // Default to primary display
+          let displayId = '1'; // Default to primary display
           if (x !== undefined && y !== undefined) {
             const displays = await this.desktopService.getDisplays();
             for (const display of displays) {
@@ -162,6 +162,30 @@ export class DesktopScrollTool extends BaseDesktopTool {
       }
 
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
+      const toolReason = `Scroll ${direction} ${amount}px`;
+
+      // Determine displayId for frontend stream matching
+      let resolvedDisplayId: string | undefined;
+      if (x !== undefined && y !== undefined) {
+        const displays = await this.desktopService.getDisplays();
+        for (const display of displays) {
+          const bounds = display.bounds;
+          if (
+            x >= bounds.x &&
+            x < bounds.x + bounds.width &&
+            y >= bounds.y &&
+            y < bounds.y + bounds.height
+          ) {
+            resolvedDisplayId = display.id;
+            break;
+          }
+        }
+      }
+      if (!resolvedDisplayId) {
+        const displays = await this.desktopService.getDisplays();
+        const primary = displays.find(d => d.primary) ?? displays[0];
+        resolvedDisplayId = primary?.id ?? '1';
+      }
 
       return this.formatSuccessResult(
         `Scrolled ${direction} by ${amount}px ${locationSummary}\n\n` +
@@ -182,6 +206,10 @@ export class DesktopScrollTool extends BaseDesktopTool {
           direction,
           amount,
           source,
+          toolReason,
+          // Include displayId at top level for frontend stream matching
+          displayId: resolvedDisplayId,
+          display: resolvedDisplayId,
         }
       );
     } catch (error: any) {

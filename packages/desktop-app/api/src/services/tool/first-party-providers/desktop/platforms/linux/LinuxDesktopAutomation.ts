@@ -212,7 +212,7 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       // For multi-monitor support, would need to parse xrandr output
       return [
         {
-          id: 1,
+          id: '1',
           resolution: `${screenSize.width}x${screenSize.height}`,
           primary: true,
           bounds: {
@@ -228,7 +228,7 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       // Return default display on error
       return [
         {
-          id: 1,
+          id: '1',
           resolution: '1920x1080',
           primary: true,
           bounds: { x: 0, y: 0, width: 1920, height: 1080 },

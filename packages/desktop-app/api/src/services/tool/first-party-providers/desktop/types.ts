@@ -57,7 +57,7 @@ export interface DesktopSessionRecord {
  * Display information
  */
 export interface DisplayInfo {
-  id: number;
+  id: string;
   resolution: string;
   primary: boolean;
   bounds: {
@@ -78,14 +78,7 @@ export type ClickType = 'left' | 'right' | 'double';
  */
 export type ClickActionType = ClickType | 'touchpad_expand';
 
-export type MenuBarTarget =
-  | 'app'
-  | 'system'
-  | 'help'
-  | 'apple'
-  | 'services'
-  | 'window'
-  | number;
+export type MenuBarTarget = 'app' | 'system' | 'help' | 'apple' | 'services' | 'window' | number;
 
 export interface MenuSelectionRequest {
   bundleId?: string;

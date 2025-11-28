@@ -182,9 +182,6 @@ export class AppProvider implements FirstPartyToolProvider {
     context?: ToolExecutionContext
   ): Promise<void> {
     try {
-      if (result._meta && (result._meta as any).skipAutoAnnotation) {
-        return;
-      }
       const sessionId = context?.sessionId;
       const agentId = context?.agentId;
       if (!sessionId || !agentId) {
@@ -258,6 +255,17 @@ export class AppProvider implements FirstPartyToolProvider {
             appName: appNameValue || windowTitleValue || normalizedBundleId || 'App',
           },
         });
+      }
+
+      // Use existing toolReason if tool already set one, otherwise resolve from metadata
+      const existingToolReason = (result._meta as any)?.toolReason;
+      const toolReason =
+        existingToolReason ||
+        (metadata.x_aglit_ai_tool_reason as string) ||
+        (metadata.reason as string) ||
+        '';
+      if (toolReason) {
+        metadata.toolReason = toolReason;
       }
 
       const annotatedResult: CallToolResult = {
