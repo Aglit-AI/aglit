@@ -61,7 +61,8 @@ const getDesktopStreamIdentity = (
   streamId: string
 ): { appId: string; appName: string; windowId: string; windowName: string } => {
   const displayId = metadata.displayId ?? metadata.display ?? metadata.screenId ?? '1';
-  const displayNum = typeof displayId === 'number' ? displayId : parseInt(String(displayId), 10) || 1;
+  const displayNum =
+    typeof displayId === 'number' ? displayId : parseInt(String(displayId), 10) || 1;
   return {
     appId: WELL_KNOWN_APP_IDS.DESKTOP,
     appName: 'Desktop',
@@ -74,7 +75,8 @@ const getAppStreamIdentity = (
   metadata: StreamMetadata,
   streamId: string
 ): { appId: string; appName: string; windowId: string; windowName: string } => {
-  const bundleId = (metadata.bundleId as string) || (metadata.appBundleId as string) || 'unknown-app';
+  const bundleId =
+    (metadata.bundleId as string) || (metadata.appBundleId as string) || 'unknown-app';
   const appName = (metadata.appName as string) || getDefaultAppName(bundleId);
   const windowId = String(metadata.windowId ?? metadata.windowNumber ?? streamId);
   const windowName = (metadata.windowTitle as string) || appName;
@@ -443,7 +445,8 @@ export class LiveStreamControllerService {
     const inferredTypeFromAppId = normalizeManagedStreamType(
       event.appId ? getStreamTypeFromAppId(event.appId) : null
     );
-    event.type = (event.type as ManagedStreamType | undefined) ?? inferredTypeFromAppId ?? undefined;
+    event.type =
+      (event.type as ManagedStreamType | undefined) ?? inferredTypeFromAppId ?? undefined;
 
     // Debug logging to detect duplicate publications
     if (event.type === 'terminal') {
@@ -751,6 +754,13 @@ export class LiveStreamControllerService {
     streamId: string,
     streamType: 'browser' | 'desktop' | 'app'
   ): Promise<void> {
+    // Optimization: For browser streams, we use the direct frame paths from BrowserService
+    // to avoid double-writing files and causing cache-busting URL changes in the UI.
+    // BrowserService already persists frames to disk and updates the stream state.
+    if (streamType === 'browser') {
+      return;
+    }
+
     try {
       const cacheKey = `${agentId}:${sessionId}:${streamId}`;
       const now = Date.now();
@@ -771,23 +781,20 @@ export class LiveStreamControllerService {
       const sanitizedStreamId = StreamSnapshotService.sanitizeStreamId(streamId);
 
       // Find source frames directory based on stream type
-      const sourcePath =
-        streamType === 'browser'
-          ? this.resolveBrowserFrameSourcePath(agentId, sessionId, streamId)
-          : this.storageManager.getFullFilePath(
-              [
-                'agents',
-                agentId,
-                'sessions',
-                sessionId,
-                streamType,
-                resourceId,
-                'live-stream',
-                streamType,
-                streamId,
-              ],
-              { ensureDirectory: false }
-            );
+      const sourcePath = this.storageManager.getFullFilePath(
+        [
+          'agents',
+          agentId,
+          'sessions',
+          sessionId,
+          streamType,
+          resourceId,
+          'live-stream',
+          streamType,
+          streamId,
+        ],
+        { ensureDirectory: false }
+      );
 
       const missingKey = `${cacheKey}:missing-source`;
       if (!sourcePath || !fs.existsSync(sourcePath)) {
@@ -930,7 +937,11 @@ export class LiveStreamControllerService {
 
       if (updatedStream) {
         const frameEntries = this.collectFrameEntries(agentId, sessionId, streamId);
-        const identity = deriveStreamIdentityFromMetadata(streamType, streamId, updatedStream.media?.metadata as Record<string, unknown>);
+        const identity = deriveStreamIdentityFromMetadata(
+          streamType,
+          streamId,
+          updatedStream.media?.metadata as Record<string, unknown>
+        );
         const updateEvent: LiveStreamEvent = {
           streamId,
           appId: identity.appId,
@@ -964,7 +975,11 @@ export class LiveStreamControllerService {
     }
   }
 
-  private collectFrameEntries(agentId: string, sessionId: string, streamId: string): LiveStreamFrameEntry[] {
+  private collectFrameEntries(
+    agentId: string,
+    sessionId: string,
+    streamId: string
+  ): LiveStreamFrameEntry[] {
     const collected = this.streamStateRepository.collectFrameMetadata(agentId, sessionId, streamId);
     if (!collected.length) {
       this.lastBroadcastFrameIndex.delete(`${agentId}:${sessionId}:${streamId}`);
@@ -1594,7 +1609,11 @@ export class LiveStreamControllerService {
     const timestamp = update.updatedAt ?? Date.now();
 
     const frame = this.buildStatusFrame(streamType, update.status, statusMessage);
-    const identity = deriveStreamIdentityFromMetadata(streamType, streamId, update.media?.metadata as Record<string, unknown>);
+    const identity = deriveStreamIdentityFromMetadata(
+      streamType,
+      streamId,
+      update.media?.metadata as Record<string, unknown>
+    );
 
     const event: LiveStreamEvent = {
       streamId,
@@ -1941,7 +1960,8 @@ export class LiveStreamControllerService {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     // Derive streamType from appId if not present
     const entries = Object.entries(state).filter(([, entry]) => {
-      const streamType = entry?.streamType || (entry?.appId ? getStreamTypeFromAppId(entry.appId) : null);
+      const streamType =
+        entry?.streamType || (entry?.appId ? getStreamTypeFromAppId(entry.appId) : null);
       return streamType === 'browser';
     });
     if (entries.length === 0) {
