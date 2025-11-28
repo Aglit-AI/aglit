@@ -7,8 +7,10 @@ import {
   type BuilderShortcutKey,
   DEFAULT_BUILD_SHORTCUT_ORDER,
   HOME_PAGE_COPY,
+  type Provider,
   type RootAgentContextId,
   formatDesktopUnreachableError,
+  providerDisplayLabel,
 } from '@aglit-ai/types';
 
 import { LogoBadge } from '../components/LogoBadge';
@@ -16,12 +18,15 @@ import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilde
 import {
   ArrowRight,
   Bot,
+  Check,
+  ChevronDown,
   Container,
   Download,
   Globe,
   LogIn,
   LogOut,
   MessageSquare,
+  Settings,
   Sparkles,
   Wrench,
   X,
@@ -69,6 +74,10 @@ const CHAT_PAGE_SIZE = 10;
 const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
+
+const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
+const STORAGE_KEY_PROVIDER = 'aglit_remote_provider';
+const STORAGE_KEY_MODEL = 'aglit_remote_model';
 
 type IconComponent = ComponentType<{ className?: string }>;
 
@@ -148,6 +157,18 @@ export function AppPortalHomePage() {
 
   const [authError, setAuthError] = useState<string | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
+
+  // Provider API settings state
+  const [selectedProvider, setSelectedProvider] = useState<Provider | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const stored = localStorage.getItem(STORAGE_KEY_PROVIDER);
+    return stored as Provider | null;
+  });
+  const [modelName, setModelName] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return localStorage.getItem(STORAGE_KEY_MODEL) || '';
+  });
+  const [showProviderDropdown, setShowProviderDropdown] = useState(false);
 
   useStartupSplash(!authLoading && !agentsLoading);
 
@@ -733,6 +754,24 @@ export function AppPortalHomePage() {
     setShowNavDrawer(false);
   }, [signOut]);
 
+  const handleProviderSelect = useCallback((provider: Provider) => {
+    setSelectedProvider(provider);
+    localStorage.setItem(STORAGE_KEY_PROVIDER, provider);
+    setShowProviderDropdown(false);
+  }, []);
+
+  const handleModelNameChange = useCallback((value: string) => {
+    setModelName(value);
+    localStorage.setItem(STORAGE_KEY_MODEL, value);
+  }, []);
+
+  const handleClearProviderSettings = useCallback(() => {
+    setSelectedProvider(null);
+    setModelName('');
+    localStorage.removeItem(STORAGE_KEY_PROVIDER);
+    localStorage.removeItem(STORAGE_KEY_MODEL);
+  }, []);
+
   const handleDesktopDownload = useCallback(async () => {
     try {
       const response = await fetch(
@@ -953,6 +992,78 @@ export function AppPortalHomePage() {
           <div className="flex-1 overflow-y-auto px-6 pb-16 pt-6">
             {user ? (
               <div className="space-y-6">
+                {/* Provider API Settings */}
+                <div className="space-y-4 rounded-2xl border border-slate-700/60 bg-slate-900/70 p-5">
+                  <div className="flex items-center gap-2">
+                    <Settings className="h-4 w-4 text-sky-400" />
+                    <h3 className="text-sm font-semibold text-slate-100">Provider API</h3>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Configure your preferred AI provider and model for remote sessions.
+                  </p>
+
+                  {/* Provider Dropdown */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-slate-300">Provider</label>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowProviderDropdown(!showProviderDropdown)}
+                        className="flex w-full items-center justify-between rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 transition hover:border-slate-500/60"
+                      >
+                        <span>
+                          {selectedProvider
+                            ? providerDisplayLabel(selectedProvider)
+                            : 'Select provider'}
+                        </span>
+                        <ChevronDown
+                          className={`h-4 w-4 text-slate-400 transition ${showProviderDropdown ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                      {showProviderDropdown && (
+                        <div className="absolute left-0 right-0 top-full z-10 mt-1 rounded-xl border border-slate-600/60 bg-slate-800 py-1 shadow-lg">
+                          {PROVIDER_OPTIONS.map(provider => (
+                            <button
+                              key={provider}
+                              type="button"
+                              onClick={() => handleProviderSelect(provider)}
+                              className="flex w-full items-center justify-between px-4 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                            >
+                              <span>{providerDisplayLabel(provider)}</span>
+                              {selectedProvider === provider && (
+                                <Check className="h-4 w-4 text-sky-400" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Model Name Input */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-slate-300">Model Name</label>
+                    <input
+                      type="text"
+                      value={modelName}
+                      onChange={e => handleModelNameChange(e.target.value)}
+                      placeholder="e.g., gpt-4, claude-3-opus"
+                      className="w-full rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 transition focus:border-sky-400/60 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Clear Settings Button */}
+                  {(selectedProvider || modelName) && (
+                    <button
+                      type="button"
+                      onClick={handleClearProviderSettings}
+                      className="text-xs text-slate-400 transition hover:text-slate-200"
+                    >
+                      Clear settings
+                    </button>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={handleSignOut}

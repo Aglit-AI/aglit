@@ -20,6 +20,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   TouchableWithoutFeedback,
   View,
@@ -34,9 +35,11 @@ import {
   type BuilderShortcutKey,
   DEFAULT_BUILD_SHORTCUT_ORDER,
   HOME_PAGE_COPY,
+  type Provider,
   type RootAgentContextId,
   buildRootAgentSession,
   formatDesktopUnreachableError,
+  providerDisplayLabel,
 } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -47,6 +50,8 @@ import type { LucideIcon } from 'lucide-react-native';
 import {
   AlertTriangle,
   Bot,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Container,
@@ -55,6 +60,7 @@ import {
   LogOut,
   MessageSquare,
   Plug,
+  Settings,
   Smartphone,
   Sparkles as SparklesIcon,
   Terminal,
@@ -86,10 +92,14 @@ const DESKTOP_REQUIREMENT_COPY =
   'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
+const PROVIDER_STORAGE_KEY = 'aglit_remote_provider';
+const MODEL_STORAGE_KEY = 'aglit_remote_model';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
 const DEFAULT_AGENTS_PER_PAGE = 1;
+
+const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
 
 // Function to detect if we're on a tablet
 const isTablet = () => {
@@ -571,6 +581,11 @@ export default function App(): JSX.Element {
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Provider API settings state
+  const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
+  const [modelName, setModelName] = useState<string>('');
+  const [showProviderDropdown, setShowProviderDropdown] = useState(false);
   const refreshingRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -653,6 +668,55 @@ export default function App(): JSX.Element {
     );
   }, [loaderGridPatternId, windowHeight, windowWidth, loaderProgress]);
 
+  // Load stored provider settings on mount
+  useEffect(() => {
+    const loadProviderSettings = async () => {
+      try {
+        const storedProvider = await SecureStore.getItemAsync(PROVIDER_STORAGE_KEY);
+        const storedModel = await SecureStore.getItemAsync(MODEL_STORAGE_KEY);
+        if (storedProvider) {
+          setSelectedProvider(storedProvider as Provider);
+        }
+        if (storedModel) {
+          setModelName(storedModel);
+        }
+      } catch (error) {
+        console.warn('Failed to load provider settings:', error);
+      }
+    };
+    void loadProviderSettings();
+  }, []);
+
+  const handleProviderSelect = useCallback(async (provider: Provider) => {
+    setSelectedProvider(provider);
+    setShowProviderDropdown(false);
+    try {
+      await SecureStore.setItemAsync(PROVIDER_STORAGE_KEY, provider);
+    } catch (error) {
+      console.warn('Failed to save provider:', error);
+    }
+  }, []);
+
+  const handleModelNameChange = useCallback(async (value: string) => {
+    setModelName(value);
+    try {
+      await SecureStore.setItemAsync(MODEL_STORAGE_KEY, value);
+    } catch (error) {
+      console.warn('Failed to save model name:', error);
+    }
+  }, []);
+
+  const handleClearProviderSettings = useCallback(async () => {
+    setSelectedProvider(null);
+    setModelName('');
+    try {
+      await SecureStore.deleteItemAsync(PROVIDER_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(MODEL_STORAGE_KEY);
+    } catch (error) {
+      console.warn('Failed to clear provider settings:', error);
+    }
+  }, []);
+
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
     const drawerWidth = Math.min(
@@ -682,6 +746,74 @@ export default function App(): JSX.Element {
                 <View style={styles.userBadgeText}>
                   <Text style={styles.userBadgeLabel}>{userEmail || 'Signed in with Google'}</Text>
                 </View>
+              </View>
+
+              {/* Provider API Settings */}
+              <View style={styles.providerSettingsSection}>
+                <View style={styles.providerSettingsHeader}>
+                  <Settings size={16} color="#38bdf8" strokeWidth={2.2} />
+                  <Text style={styles.providerSettingsTitle}>Provider API</Text>
+                </View>
+                <Text style={styles.providerSettingsDescription}>
+                  Configure your preferred AI provider and model for remote sessions.
+                </Text>
+
+                {/* Provider Dropdown */}
+                <View style={styles.providerFieldContainer}>
+                  <Text style={styles.providerFieldLabel}>Provider</Text>
+                  <TouchableOpacity
+                    style={styles.providerDropdownButton}
+                    onPress={() => setShowProviderDropdown(!showProviderDropdown)}
+                  >
+                    <Text style={styles.providerDropdownText}>
+                      {selectedProvider
+                        ? providerDisplayLabel(selectedProvider)
+                        : 'Select provider'}
+                    </Text>
+                    <ChevronDown
+                      size={16}
+                      color="#94a3b8"
+                      style={{ transform: [{ rotate: showProviderDropdown ? '180deg' : '0deg' }] }}
+                    />
+                  </TouchableOpacity>
+                  {showProviderDropdown && (
+                    <View style={styles.providerDropdownMenu}>
+                      {PROVIDER_OPTIONS.map(provider => (
+                        <TouchableOpacity
+                          key={provider}
+                          style={styles.providerDropdownItem}
+                          onPress={() => handleProviderSelect(provider)}
+                        >
+                          <Text style={styles.providerDropdownItemText}>
+                            {providerDisplayLabel(provider)}
+                          </Text>
+                          {selectedProvider === provider && (
+                            <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                          )}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </View>
+
+                {/* Model Name Input */}
+                <View style={styles.providerFieldContainer}>
+                  <Text style={styles.providerFieldLabel}>Model Name</Text>
+                  <TextInput
+                    style={styles.providerTextInput}
+                    value={modelName}
+                    onChangeText={handleModelNameChange}
+                    placeholder="e.g., gpt-4, claude-3-opus"
+                    placeholderTextColor="#64748b"
+                  />
+                </View>
+
+                {/* Clear Settings Button */}
+                {selectedProvider || modelName ? (
+                  <TouchableOpacity onPress={handleClearProviderSettings}>
+                    <Text style={styles.providerClearButton}>Clear settings</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
 
               <TouchableOpacity style={styles.signOutButton} onPress={handleAccountSignOut}>
@@ -3336,6 +3468,89 @@ const styles = StyleSheet.create({
     color: '#fca5a5',
     fontWeight: '600',
     fontSize: 13,
+  },
+  // Provider Settings Styles
+  providerSettingsSection: {
+    marginTop: 16,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.4)',
+    backgroundColor: 'rgba(15,23,42,0.6)',
+    gap: 12,
+  },
+  providerSettingsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  providerSettingsTitle: {
+    color: '#f1f5f9',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  providerSettingsDescription: {
+    color: '#94a3b8',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  providerFieldContainer: {
+    gap: 6,
+  },
+  providerFieldLabel: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  providerDropdownButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.5)',
+    backgroundColor: 'rgba(30,41,59,0.5)',
+  },
+  providerDropdownText: {
+    color: '#e2e8f0',
+    fontSize: 14,
+  },
+  providerDropdownMenu: {
+    marginTop: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.5)',
+    backgroundColor: 'rgba(30,41,59,0.95)',
+    overflow: 'hidden',
+  },
+  providerDropdownItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  providerDropdownItemText: {
+    color: '#e2e8f0',
+    fontSize: 14,
+  },
+  providerTextInput: {
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.5)',
+    backgroundColor: 'rgba(30,41,59,0.5)',
+    color: '#e2e8f0',
+    fontSize: 14,
+  },
+  providerClearButton: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginTop: 4,
   },
   legalRow: {
     flexDirection: 'row',

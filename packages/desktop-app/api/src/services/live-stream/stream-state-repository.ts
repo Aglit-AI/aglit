@@ -331,6 +331,23 @@ export class StreamStateRepository {
    * Prevents actionHistory and other critical fields from being overwritten
    */
   private mergeStreamState(current: any, updates: any): any {
+    const scrubSnapshots = (value: any): any => {
+      if (!value || typeof value !== 'object') {
+        return value;
+      }
+      if (Array.isArray(value)) {
+        return value.map(scrubSnapshots);
+      }
+      const record: Record<string, any> = { ...(value as Record<string, any>) };
+      if ('snapshot' in record) {
+        delete record.snapshot;
+      }
+      for (const key of Object.keys(record)) {
+        record[key] = scrubSnapshots(record[key]);
+      }
+      return record;
+    };
+
     const merged = {
       ...current,
       ...updates,
@@ -357,6 +374,9 @@ export class StreamStateRepository {
             ...updates.media?.metadata?.frameTimestamps,
           };
         }
+
+        // Strip any nested snapshot payloads to avoid runaway object depth
+        merged.media.metadata = scrubSnapshots(merged.media.metadata);
       }
     }
 
@@ -375,7 +395,7 @@ export class StreamStateRepository {
       }
     }
 
-    return merged;
+    return scrubSnapshots(merged);
   }
 
   /**
@@ -703,7 +723,7 @@ export class StreamStateRepository {
         metadata:
           nextMedia && nextMedia.metadata
             ? (nextMedia.metadata as StreamMetadata)
-            : envelopeMetadata ?? null,
+            : (envelopeMetadata ?? null),
       };
 
       if (
@@ -955,12 +975,29 @@ export class StreamStateRepository {
   }
 
   private writeStateToDisk(agent: string, session: string, state: Record<string, any>): void {
+    const safeStringify = (value: any): string => {
+      const seen = new WeakSet();
+      return JSON.stringify(
+        value,
+        (_key, val) => {
+          if (val && typeof val === 'object') {
+            if (seen.has(val)) {
+              return undefined;
+            }
+            seen.add(val);
+          }
+          return val;
+        },
+        2
+      );
+    };
+
     const { statePath } = this.getStatePaths(agent, session);
     StreamStateRepository.enqueueFileWrite(
       `state:${statePath}`,
       async () => {
         const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-        const serialized = JSON.stringify(state, null, 2);
+        const serialized = safeStringify(state);
         await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
         await fs.promises.rename(tmpPath, statePath);
       },

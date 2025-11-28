@@ -1,13 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../../../../core/desktop-service';
-import { DESKTOP_CATEGORIES } from '../constants';
-import { ToolExecutionContext } from '../../../tool-provider-types';
 import * as fs from 'fs';
-import * as path from 'path';
-import * as https from 'https';
 import * as http from 'http';
+import * as https from 'https';
+import * as path from 'path';
 import { URL } from 'url';
+import { DesktopService } from '../../../../core/desktop-service';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseDesktopTool } from '../base-desktop-tool';
+import { DESKTOP_CATEGORIES } from '../constants';
 
 /**
  * InstallApp tool - installs applications from DMG files
@@ -26,7 +26,7 @@ export class InstallAppTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Install a macOS application from a DMG file or download URL. **IMPORTANT:** Only use this tool if the application is NOT already installed. First check if the app exists using `p1_desktop_list_applications`. This tool can: (1) Install from a local DMG file path, OR (2) Download a DMG from a URL and install it. Supports URLs (http/https), absolute paths, and paths with tilde (~) expansion. The tool mounts the DMG, copies the .app bundle to /Applications, and unmounts cleanly.';
+    return 'Install a macOS application from a DMG file or download URL. **IMPORTANT:** Use the browser to download the file first (ideally with the click tool rater than the file download tool as download links often have redirects). Only use this tool if the application is NOT already installed. First check if the app exists using `p1_desktop_list_applications`. This tool can: (1) Install from a local DMG file path, OR (2) Download a DMG from a URL and install it. Supports URLs (http/https), absolute paths, and paths with tilde (~) expansion. The tool mounts the DMG, copies the .app bundle to /Applications, and unmounts cleanly.';
   }
 
   get shortDescription(): string {

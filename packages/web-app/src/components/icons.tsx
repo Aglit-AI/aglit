@@ -231,3 +231,25 @@ export const X = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, 
   </svg>
 ));
 X.displayName = 'X';
+
+export const Settings = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
+  <svg ref={ref} {...svgProps} className={cn('lucide lucide-settings', className)} {...props}>
+    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+));
+Settings.displayName = 'Settings';
+
+export const ChevronDown = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
+  <svg ref={ref} {...svgProps} className={cn('lucide lucide-chevron-down', className)} {...props}>
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+));
+ChevronDown.displayName = 'ChevronDown';
+
+export const Check = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
+  <svg ref={ref} {...svgProps} className={cn('lucide lucide-check', className)} {...props}>
+    <path d="M20 6 9 17l-5-5" />
+  </svg>
+));
+Check.displayName = 'Check';
