@@ -14,6 +14,7 @@ import type {
   Page,
   Video,
 } from 'playwright';
+import type { VisualFrame } from '@aglit-ai/types';
 import { container, delay, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import { PathManager } from '../../utils/path-manager';
@@ -8202,14 +8203,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
           timestamp: now,
           updatedAt: now,
           status: 'running',
-          media: {
-            kind: 'image',
-            path: '',
-            mimeType: 'image/jpeg',
-            metadata: {
-              url: safePageUrl(session.page),
-            },
-          },
+          // No media - frames array is populated as frames arrive
+          frames: [],
         },
       });
 
@@ -8295,11 +8290,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         timestamp,
         updatedAt: timestamp,
         status: 'ended',
-        media: {
-          kind: 'image',
-          path: '',
-          mimeType: 'image/jpeg',
-        },
+        // No media - frames were accumulated during the stream
       },
     });
   }
@@ -8379,18 +8370,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const frameAssetPath = persistedFrame?.assetPath;
     const frameMimeType = persistedFrame?.mimeType ?? mimeType;
 
-    // Build the media object with the actual frame path
-    const frameMedia = frameAssetPath
-      ? {
-          kind: 'image' as const,
-          path: frameAssetPath,
-          mimeType: frameMimeType,
-          metadata: {
-            url: currentUrl,
-            previewFramePath: frameAssetPath,
-          },
-        }
-      : undefined;
+    // Build frame entry for the frames array (new architecture)
+    const frameEntry: VisualFrame | null = frameAssetPath
+      ? { type: 'visual', path: frameAssetPath, timestamp }
+      : null;
 
     // Fetch page title and get current stream state for windowName preservation
     const pageTitle = await safePageTitle(session.page).catch(() => null);
@@ -8399,44 +8382,28 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const windowName = resolveBrowserWindowName(pageTitle, currentUrl, existingStream?.windowName);
 
     // Update stream state with the frame and windowName
+    // Frames are accumulated by updateStream's smart merge logic
     streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
       updatedAt: timestamp,
       url: currentUrl,
       windowName,
-      media: frameMedia ?? {
-        metadata: {
-          url: currentUrl,
-        },
-      },
+      frames: frameEntry ? [frameEntry] : undefined,
     });
 
-    // Broadcast a single event with the frame media included
-    // This avoids the race condition where an empty-frame event arrives before the media update
+    // Get current stream state for status
     const state = streamStateRepository.loadState(session.agentId, session.sessionId);
     const currentStream = state[streamId];
 
-    // Build frames array with the current frame entry (VisualFrame type)
-    // The frontend merges frames incrementally, so we only need to send new frames
-    const frameEntry = frameAssetPath
-      ? { type: 'visual' as const, path: frameAssetPath, timestamp }
-      : null;
-
+    // Build the live event with frames array (new architecture - no media object)
     const liveEvent = {
       streamId,
       appId: 'browser',
       appName: 'Browser',
       windowId: session.browserId,
       windowName,
-      frame: '', // Empty - media object carries the actual frame path
       timestamp,
       status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
-      media: currentStream?.media ?? frameMedia, // Include media directly in the event
-      metadata: {
-        ...(currentStream?.media?.metadata ?? {}),
-        url: currentUrl,
-        snapshot: currentStream,
-      },
-      // Include frame entry for the live stream window's frame list
+      // Content via frames array - frontend renders directly from this
       frames: frameEntry ? [frameEntry] : undefined,
     };
 

@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { VisualFrame } from '@aglit-ai/types';
 import { container, delay, inject, singleton } from 'tsyringe';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -249,12 +250,8 @@ export class DesktopService {
           timestamp: now,
           updatedAt: now,
           status: 'running',
-          media: {
-            kind: 'image',
-            path: '',
-            mimeType: 'image/png',
-            metadata: params.url ? { url: params.url } : undefined,
-          },
+          // No media - frames array is populated as frames arrive
+          frames: [],
         },
       });
     }
@@ -350,7 +347,7 @@ export class DesktopService {
       (metadata?.windowTitle as string) || (metadata?.appName as string) || identity.windowName;
 
     // Build frame entry for the live stream window's frame list (VisualFrame type)
-    const frameEntry = { type: 'visual' as const, path: framePath, timestamp };
+    const frameEntry: VisualFrame = { type: 'visual', path: framePath, timestamp };
 
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
       streamId,
@@ -358,19 +355,8 @@ export class DesktopService {
       appName: identity.appName,
       windowId: identity.windowId,
       windowName,
-      frame: framePath,
       timestamp,
-      media: {
-        kind: 'image',
-        path: framePath,
-        mimeType,
-        metadata: {
-          ...metadata,
-          previewFramePath: framePath,
-          capturedAt: timestamp,
-        },
-      },
-      // Include frame entry for incremental frame list updates
+      // Content via frames array - frontend renders directly from this
       frames: [frameEntry],
     });
 
@@ -389,12 +375,8 @@ export class DesktopService {
         timestamp,
         updatedAt: timestamp,
         status: 'running',
-        media: {
-          kind: 'image',
-          path: framePath,
-          mimeType,
-          metadata: metadata ? { ...metadata } : undefined,
-        },
+        // Frame stored for persistence - frontend merges frames incrementally
+        frames: [frameEntry],
       },
     });
   }
@@ -448,12 +430,7 @@ export class DesktopService {
         timestamp: now,
         updatedAt: now,
         status: reason === 'error' ? 'error' : 'ended',
-        media: {
-          kind: 'image',
-          path: '',
-          mimeType: 'image/png',
-          metadata: this.buildMetadataFromTarget(captureTarget) ?? undefined,
-        },
+        // No media - frames were accumulated during the stream
       },
     });
   }

@@ -293,7 +293,7 @@ export class StreamStateRepository {
 
   /**
    * Load state with frames for each stream.
-   * Populates media.path with the last frame if missing.
+   * For visual streams without frames in state, discovers frame files from disk.
    */
   loadStateWithFrames(agent: string, session: string): Record<string, any> {
     const state = this.loadState(agent, session);
@@ -306,19 +306,17 @@ export class StreamStateRepository {
       }
 
       const appId = (entry as Record<string, unknown>).appId as string | undefined;
-      const entryMedia = (entry as Record<string, unknown>).media as Record<string, unknown> | null;
-      const hasMediaPath =
-        entryMedia?.path &&
-        typeof entryMedia.path === 'string' &&
-        entryMedia.path.trim().length > 0;
+      const hasFrames = Array.isArray(entry.frames) && entry.frames.length > 0;
 
-      // Only look for frames if we need a preview (visual stream without media.path)
-      if (!hasMediaPath && (appId === 'desktop' || appId === 'browser' || appId === 'app')) {
+      // For visual streams without frames, try to find frame files on disk
+      if (!hasFrames && (appId === 'desktop' || appId === 'browser' || appId === 'app')) {
         const lastFramePath = this.findLastFramePath(agent, session, streamId, appId);
         if (lastFramePath) {
           augmentedState[streamId] = {
             ...entry,
-            media: { ...entryMedia, path: lastFramePath },
+            frames: [
+              { type: 'visual', path: lastFramePath, timestamp: entry.updatedAt || Date.now() },
+            ],
           };
           continue;
         }
@@ -814,6 +812,29 @@ export class StreamStateRepository {
         existingFinalized && desiredStatus === 'running' ? existingStatusNormalized : desiredStatus;
 
       const now = update.updatedAt ?? update.timestamp ?? Date.now();
+
+      // Merge frames: accumulate visual frames, replace terminal frames
+      let mergedFrames: any[] | undefined;
+      const existingFrames = Array.isArray(existing.frames) ? existing.frames : [];
+      const incomingFrames = Array.isArray(update.frames) ? update.frames : [];
+
+      if (incomingFrames.length > 0) {
+        const isTerminalFrame = incomingFrames[0]?.type === 'terminal';
+        if (isTerminalFrame) {
+          // Terminal frames replace previous (full snapshot)
+          mergedFrames = incomingFrames;
+        } else {
+          // Visual/file frames accumulate (dedupe by timestamp)
+          const existingTimestamps = new Set(existingFrames.map((f: any) => f.timestamp));
+          const uniqueNewFrames = incomingFrames.filter(
+            (f: any) => !existingTimestamps.has(f.timestamp)
+          );
+          mergedFrames = [...existingFrames, ...uniqueNewFrames];
+        }
+      } else if (existingFrames.length > 0) {
+        mergedFrames = existingFrames;
+      }
+
       const next: LiveStreamEvent = {
         streamId: normalizedStreamId,
         appId,
@@ -831,6 +852,7 @@ export class StreamStateRepository {
           nextMedia && nextMedia.metadata
             ? (nextMedia.metadata as StreamMetadata)
             : (envelopeMetadata ?? null),
+        frames: mergedFrames,
       };
 
       if (

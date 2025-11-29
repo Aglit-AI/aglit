@@ -3,16 +3,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type {
-  LiveStreamEvent,
-  LiveStreamFrameEntry,
-  LiveStreamMedia,
-  StreamMetadata,
-} from '@aglit-ai/types';
+import type { LiveStreamEvent, StreamMetadata, TerminalFrame } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 
-import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
-import { buildReplaySnapshot } from '../../streams/replay-snapshot';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import { StreamSnapshotService } from './stream-snapshot-service';
 import type { BrowserService } from '../core/browser-service';
@@ -166,19 +159,6 @@ const deriveDesktopLabelFromMetadata = (metadata: Record<string, unknown> | null
   return 'Desktop';
 };
 
-export interface ReplaySnapshotOptions {
-  agentId: string;
-  sessionId: string;
-  streamId: string;
-  streamType: ReplayStreamType;
-  status?: StreamStatus;
-  existingMedia?: Record<string, unknown> | null;
-  statusMessage?: string | null;
-  timestampMs?: number;
-  turnIndex?: number | null;
-  recordingInfo?: { recordingPath?: string; thumbnailPath?: string } | null;
-}
-
 export interface FinalizeSessionBeforeCancelOptions {
   sessionId: string;
   agentId?: string;
@@ -222,7 +202,7 @@ abstract class BaseStreamController implements StreamController {
     const identity = deriveStreamIdentityFromMetadata(
       context.streamType,
       context.streamId,
-      (payload.media?.metadata as Record<string, unknown> | null | undefined) ?? null
+      (payload.metadata as Record<string, unknown> | null | undefined) ?? null
     );
 
     return {
@@ -367,44 +347,9 @@ export class LiveStreamControllerService {
     event.createdAt = createdAt;
     event.updatedAt = timestamp;
 
-    const scrubFrameTimestamps = (value: unknown): unknown => {
-      if (!value || typeof value !== 'object') {
-        return value;
-      }
-      if (Array.isArray(value)) {
-        return value.map(scrubFrameTimestamps);
-      }
-      const record = { ...(value as Record<string, unknown>) };
-      if ('frameTimestamps' in record) {
-        delete record.frameTimestamps;
-      }
-      for (const key of Object.keys(record)) {
-        record[key] = scrubFrameTimestamps(record[key]);
-      }
-      return record;
-    };
-
-    const mediaMetadata =
-      event.media && typeof event.media === 'object' && 'metadata' in event.media
-        ? ((event.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-        : null;
-    const envelopeMetadata = scrubFrameTimestamps({
-      ...(mediaMetadata ?? {}),
-      ...(event.metadata ?? {}),
-    }) as Record<string, unknown> | null;
-
-    // Scrub frame timestamps from media metadata as well
-    if (event.media && typeof event.media === 'object' && 'metadata' in event.media) {
-      (event.media as { metadata?: Record<string, unknown> | null }).metadata = envelopeMetadata;
-    }
-
-    event.metadata = envelopeMetadata;
-
     // For visual frame events, enforce a minimum broadcast interval (2s) to avoid flooding
     const isVisualFrameEvent =
-      (event.media && (event.media as { kind?: string }).kind === 'image') ||
-      (typeof (event as { frame?: unknown }).frame === 'string' &&
-        (event as { frame?: string }).frame?.length);
+      Array.isArray(event.frames) && event.frames.length > 0 && event.frames[0]?.type === 'visual';
     const canBroadcastFrame =
       !isVisualFrameEvent ||
       timestamp - (this.lastFrameBroadcastTime.get(key) ?? 0) >=
@@ -469,21 +414,13 @@ export class LiveStreamControllerService {
         normalizeManagedStreamType(event.type as LiveStreamType | string | undefined);
 
       if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app') {
-        const hasImageMedia = event.media?.kind === 'image';
-        const frameLooksLikeAsset =
-          typeof event.frame === 'string' &&
-          event.frame.length > 0 &&
-          (event.frame.startsWith('aglit-session://') ||
-            event.frame.includes('/live-stream/') ||
-            /\.(png|jpe?g|webp)$/i.test(event.frame));
-        const isBrowserFrameEvent =
-          streamType === 'browser' &&
-          typeof event.frame === 'string' &&
-          event.frame.length === 0 &&
-          !event.media;
-        const shouldPersistFrame = hasImageMedia || frameLooksLikeAsset || isBrowserFrameEvent;
+        // Visual streams persist frames continuously
+        const hasVisualFrames =
+          Array.isArray(event.frames) &&
+          event.frames.length > 0 &&
+          event.frames[0]?.type === 'visual';
 
-        if (shouldPersistFrame) {
+        if (hasVisualFrames) {
           await this.persistVisualStreamFrameContinuously(
             agentId,
             sessionId,
@@ -639,14 +576,8 @@ export class LiveStreamControllerService {
       timestamp: now,
       status: currentStream.status,
       updatedAt: now,
-      media: {
-        ...currentStream.media,
-        metadata: {
-          ...currentStream.media?.metadata,
-          statusMessage: undefined,
-          lastAction: undefined,
-        },
-      },
+      // Preserve existing frames
+      frames: currentStream.frames,
     });
   }
 
@@ -762,13 +693,12 @@ export class LiveStreamControllerService {
     try {
       const terminalService = container.resolve<TerminalService>('TerminalService');
 
-      // Extract raw terminal ID from stream metadata
+      // Extract raw terminal ID from stream state
       // streamId is sanitized (terminal_uuid), but storage expects raw format (terminal-uuid)
       const state = this.streamStateRepository.loadState(agentId, sessionId);
       const currentStream = state[streamId];
-      const metadata = (currentStream?.media as any)?.metadata ?? {};
       const rawTerminalId =
-        metadata.terminalSessionId || // Prefer raw terminal ID from metadata
+        currentStream?.windowId || // windowId stores the terminal ID
         terminalService.normalizeTerminalId(streamId); // Fallback: convert sanitized to raw
 
       // console.log(
@@ -803,13 +733,11 @@ export class LiveStreamControllerService {
       // Write backlog to file
       fs.writeFileSync(backlogPath, backlog, 'utf-8');
 
-      // Update stream state with backlog path
+      // Update stream state with backlog as a terminal frame
       const updatedState = this.streamStateRepository.loadState(agentId, sessionId);
       const streamToUpdate = updatedState[streamId];
 
       if (streamToUpdate) {
-        const backlogPathUrl = this.buildTerminalBacklogPath(agentId, sessionId, streamId);
-
         if (!streamToUpdate.appId) {
           console.warn(
             `[LiveStreamControllerService] Cannot update terminal backlog - missing appId: ${streamId}`
@@ -817,40 +745,15 @@ export class LiveStreamControllerService {
           return;
         }
 
-        const existingMedia = streamToUpdate.media as LiveStreamMedia | undefined;
-        const existingMetadata =
-          existingMedia && typeof existingMedia === 'object' && existingMedia.metadata
-            ? (existingMedia.metadata as Record<string, unknown>)
-            : {};
-        const mergedMetadata: Record<string, unknown> = {
-          ...existingMetadata,
-          terminalBacklogPath: backlogPathUrl,
-          terminalSnapshot: truncatedBacklog,
-        };
-        if (
-          rawTerminalId &&
-          (typeof mergedMetadata.terminalSessionId !== 'string' ||
-            mergedMetadata.terminalSessionId.length === 0)
-        ) {
-          mergedMetadata.terminalSessionId = rawTerminalId;
-        }
-
-        const mergedMedia: LiveStreamMedia =
-          existingMedia && existingMedia.kind === 'text'
-            ? {
-                ...existingMedia,
-                text: truncatedBacklog,
-                format: existingMedia.format ?? 'ansi',
-                metadata: mergedMetadata,
-              }
-            : {
-                kind: 'text',
-                text: truncatedBacklog,
-                format: 'ansi',
-                metadata: mergedMetadata,
-              };
-
         const now = Date.now();
+        // Create terminal frame with the backlog text
+        const terminalFrame: TerminalFrame = {
+          type: 'terminal',
+          text: truncatedBacklog,
+          format: 'ansi',
+          timestamp: now,
+        };
+
         await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamId,
           appId: streamToUpdate.appId,
@@ -860,7 +763,8 @@ export class LiveStreamControllerService {
           timestamp: now,
           status: streamToUpdate.status,
           updatedAt: now,
-          media: mergedMedia,
+          // Terminal frames replace rather than accumulate
+          frames: [terminalFrame],
         });
       }
     } catch (error) {
@@ -927,12 +831,7 @@ export class LiveStreamControllerService {
           ? toolResult._meta.windowTitle.trim()
           : null;
 
-      // Create placeholder with appropriate media type based on stream type
-      const isVisualStream =
-        inferredStreamType === 'browser' ||
-        inferredStreamType === 'desktop' ||
-        inferredStreamType === 'app';
-
+      // Create placeholder stream with empty frames array
       currentStream = {
         streamId: resolvedStreamId,
         streamType: inferredStreamType,
@@ -943,19 +842,8 @@ export class LiveStreamControllerService {
         updatedAt: Date.now(),
         recordingPath: null,
         thumbnailPath: null,
-        media: isVisualStream
-          ? {
-              kind: 'image',
-              path: '',
-              mimeType: 'image/jpeg',
-              metadata: {},
-            }
-          : {
-              kind: 'text',
-              text: '',
-              format: inferredStreamType === 'terminal' ? 'ansi' : 'plain',
-              metadata: {},
-            },
+        // Empty frames array - frames will be populated as they arrive
+        frames: [],
         interaction: null,
         recording: null,
       } as any;
@@ -964,8 +852,9 @@ export class LiveStreamControllerService {
       this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, currentStream);
     }
 
-    const currentStatusMessage = currentStream.media?.metadata?.statusMessage;
-    if (currentStatusMessage === statusLabel) {
+    // Skip duplicate annotations - check last annotation's toolReason
+    const lastAnnotation = currentStream.annotations?.[currentStream.annotations.length - 1];
+    if (lastAnnotation?.toolReason === statusLabel) {
       return;
     }
 
@@ -1024,7 +913,7 @@ export class LiveStreamControllerService {
     // Update stream state with new annotation
     this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, updatePayload);
 
-    if (!streamExisted && !currentStream.media) {
+    if (!streamExisted) {
       return;
     }
 
@@ -1110,14 +999,16 @@ export class LiveStreamControllerService {
   private resolveStreamMetadata(
     entry: Record<string, any> | null | undefined
   ): Record<string, any> | null {
-    if (!entry || !entry.media || typeof entry.media !== 'object') {
+    if (!entry) {
       return null;
     }
-    const metadata =
-      entry.media.metadata && typeof entry.media.metadata === 'object'
-        ? (entry.media.metadata as Record<string, any>)
-        : null;
-    return metadata ?? null;
+    // Stream identity fields are now stored directly on the entry
+    return {
+      windowId: entry.windowId,
+      windowName: entry.windowName,
+      appId: entry.appId,
+      appName: entry.appName,
+    };
   }
 
   private extractBundleIdentifiers(record?: Record<string, unknown> | null): string[] {
@@ -1281,147 +1172,6 @@ export class LiveStreamControllerService {
         error
       );
     }
-  }
-
-  private async broadcastSnapshotEvent(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    streamType: ReplayStreamType,
-    update: BuildReplaySnapshotResult['update'],
-    statusMessage: string | null
-  ): Promise<void> {
-    if (!agentId || !sessionId || !streamId) {
-      return;
-    }
-
-    const media = this.snapshotMediaToLiveMedia(update.media);
-    const eventType = this.resolveEventType(streamType, update.status);
-    const timestamp = update.updatedAt ?? Date.now();
-
-    const frame = this.buildStatusFrame(streamType, update.status, statusMessage);
-    const identity = deriveStreamIdentityFromMetadata(
-      streamType,
-      streamId,
-      update.media?.metadata as Record<string, unknown>
-    );
-
-    // Build frames array from media (new format)
-    const frames = this.mediaToFrames(media, timestamp, streamType);
-
-    const event: LiveStreamEvent = {
-      streamId,
-      appId: identity.appId,
-      appName: identity.appName,
-      windowId: identity.windowId,
-      windowName: identity.windowName,
-      frame, // deprecated
-      media, // deprecated - kept for backwards compatibility
-      frames, // new format
-      timestamp,
-      type: eventType, // deprecated
-    };
-
-    await this.publishEvent(agentId, sessionId, event);
-  }
-
-  persistReplaySnapshot(options: ReplaySnapshotOptions) {
-    const {
-      agentId,
-      sessionId,
-      streamId,
-      streamType,
-      status = 'ended',
-      existingMedia,
-      statusMessage,
-      timestampMs,
-      turnIndex: turnIndexOverride,
-    } = options;
-
-    const normalizedStreamType = LiveStreamControllerService.normalizeReplayStreamType(streamType);
-    const resolvedTimestamp = typeof timestampMs === 'number' ? timestampMs : Date.now();
-    const resolvedTurnIndex =
-      typeof turnIndexOverride === 'number'
-        ? turnIndexOverride
-        : this.resolveTurnIndex(agentId, sessionId, resolvedTimestamp);
-
-    const snapshotResult = buildReplaySnapshot({
-      streamType: normalizedStreamType,
-      statusWithoutRecording: status,
-      statusMessage: statusMessage ?? undefined,
-      existingMedia: existingMedia ?? undefined,
-      timestampMs: resolvedTimestamp,
-      turnIndex: resolvedTurnIndex ?? undefined,
-    });
-
-    const currentState = this.streamStateRepository.loadState(agentId, sessionId);
-    const currentSnapshot = currentState?.[streamId];
-    const currentMediaKind = currentSnapshot?.media?.kind;
-    const newMediaKind = snapshotResult.update.media?.kind;
-
-    if (
-      currentMediaKind === 'video' &&
-      newMediaKind === 'text' &&
-      !snapshotResult.update.media?.text?.includes('Unable to generate')
-    ) {
-      console.warn(
-        `⚠️  [LiveStreamControllerService] Preventing regression from video to text for ${streamId}. ` +
-          `Current: ${currentMediaKind}, New: ${newMediaKind}. Preserving existing video.`
-      );
-      return snapshotResult;
-    }
-
-    // Merge with existing state to preserve fields not handled by buildReplaySnapshot
-    const existingState = currentState?.[streamId] ?? {};
-
-    // Derive identity from existing state or stream type
-    const identity = deriveStreamIdentityFromMetadata(
-      normalizedStreamType,
-      streamId,
-      existingState.media?.metadata as Record<string, unknown> | null
-    );
-
-    // Now that we flush before finalization and pass recordingInfo correctly,
-    // buildReplaySnapshot returns the authoritative state.
-    this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-      streamId,
-      appId: existingState.appId ?? identity.appId,
-      appName: existingState.appName ?? identity.appName,
-      windowId: existingState.windowId ?? identity.windowId,
-      windowName: existingState.windowName ?? identity.windowName,
-      timestamp: snapshotResult.update.updatedAt,
-      status: snapshotResult.update.status,
-      updatedAt: snapshotResult.update.updatedAt,
-      media: snapshotResult.update.media,
-    });
-
-    void this.broadcastSnapshotEvent(
-      agentId,
-      sessionId,
-      streamId,
-      normalizedStreamType,
-      snapshotResult.update,
-      statusMessage ?? null
-    ).catch(error => {
-      console.warn(
-        `⚠️ [LiveStreamControllerService] Failed to broadcast live stream snapshot for ${agentId}/${sessionId}/${streamId}:`,
-        error
-      );
-    });
-
-    if (agentId) {
-      const remoteAccessService = this.tryResolveRemoteAccessService();
-      if (remoteAccessService) {
-        void remoteAccessService.forceFlushPendingMappings(agentId).catch(error => {
-          console.debug(
-            `ℹ️  [LiveStreamControllerService] Pending remote mapping flush failed for ${agentId}:`,
-            error instanceof Error ? error.message : error
-          );
-        });
-      }
-    }
-
-    return snapshotResult;
   }
 
   async finalizeSessionBeforeCancel(options: FinalizeSessionBeforeCancelOptions): Promise<void> {
@@ -1675,58 +1425,13 @@ export class LiveStreamControllerService {
       const browserNumber = i + 1; // Always number browsers
 
       const baseTitle =
-        (typeof entry?.title === 'string' && entry.title.trim().length > 0
-          ? entry.title.trim()
-          : undefined) ??
-        (entry?.media &&
-        typeof entry.media?.label === 'string' &&
-        entry.media.label.trim().length > 0
-          ? entry.media.label.trim()
-          : undefined) ??
-        `Browser #${browserNumber}`;
+        (typeof entry?.windowName === 'string' && entry.windowName.trim().length > 0
+          ? entry.windowName.trim()
+          : undefined) ?? `Browser #${browserNumber}`;
 
       // Copy browser frames to numbered sequence for playback
-      const framesResult = await this.finalizeBrowserFrames(agentId, sessionId, streamId, entry);
-
-      // Update media paths if frames were created
-      let updatedMedia = entry.media;
-      if (framesResult && framesResult.frameCount > 0) {
-        const metadata = (entry.media as any)?.metadata || {};
-        const lastFrameIndex = framesResult.frameCount - 1;
-
-        updatedMedia = {
-          kind: 'image',
-          path: framesResult.framePaths[lastFrameIndex],
-          mimeType: 'image/jpeg',
-          label: baseTitle,
-          metadata: {
-            ...metadata,
-            previewFramePath: framesResult.framePaths[lastFrameIndex],
-            previewFrameLocalPath: framesResult.localPaths[lastFrameIndex],
-            recordingPath: framesResult.framePaths[0],
-            recordingUpdatedAt: Date.now(),
-            // Note: frameTimestamps are read from metadata.json by collectFrameMetadata
-          },
-        };
-      }
-
-      this.persistReplaySnapshot({
-        agentId,
-        sessionId,
-        streamId,
-        streamType: 'browser',
-        status: 'ended',
-        statusMessage,
-        existingMedia: updatedMedia,
-        // Pass recordingInfo so buildReplaySnapshot knows to create image media
-        recordingInfo:
-          framesResult && framesResult.frameCount > 0
-            ? {
-                recordingPath: framesResult.framePaths[0], // First frame for playback
-                thumbnailPath: framesResult.framePaths[framesResult.frameCount - 1], // Last frame for preview
-              }
-            : undefined,
-      });
+      // Frames are continuously persisted, just organize them for replay
+      await this.finalizeBrowserFrames(agentId, sessionId, streamId, entry);
     }
   }
 
@@ -1802,14 +1507,9 @@ export class LiveStreamControllerService {
 
       // Handle terminal streams specially with backlog
       if (streamType === 'terminal') {
-        // Extract terminal ID from stream metadata or streamId
-        const metadata = (entry.media as any)?.metadata ?? {};
-        let terminalId =
-          metadata.terminalSessionId || metadata.terminalStreamId || streamId.split(':').pop();
-
-        // Ensure terminal ID is in raw format (terminal-uuid) for backlog lookup
-        // terminalBacklogs Map is indexed by raw IDs from getTerminalIdsFromStorage
+        // Extract terminal ID from windowId or streamId
         const terminalService = container.resolve<TerminalService>('TerminalService');
+        let terminalId = entry.windowId || streamId.split(':').pop();
         terminalId = terminalService.normalizeTerminalId(terminalId || streamId);
 
         verboseLog(`🔍 [LiveStreamControllerService] Finalizing terminal stream ${streamId}:`, {
@@ -1818,19 +1518,11 @@ export class LiveStreamControllerService {
           backlogLength: terminalBacklogs.get(terminalId)?.length ?? 0,
         });
 
-        // Check if terminal is effectively empty (ghost stream)
-        const hasHistory =
-          (entry.recording?.history && entry.recording.history.length > 0) ||
-          (entry.fileHistory && entry.fileHistory.length > 0);
-        const currentText =
-          entry.media && typeof entry.media === 'object'
-            ? ((entry.media as Record<string, unknown>).text as string)
-            : '';
-        // Check for meaningful content (more than just whitespace/prompts)
-        // Simple check: is it longer than a typical empty prompt?
-        const hasContent = currentText && currentText.replace(/\s/g, '').length > 5;
+        // Check if terminal has frames (content)
+        const hasFrames = Array.isArray(entry.frames) && entry.frames.length > 0;
+        const hasBacklog = terminalBacklogs.has(terminalId);
 
-        if (!hasHistory && !hasContent && !terminalBacklogs.has(terminalId)) {
+        if (!hasFrames && !hasBacklog) {
           verboseLog(
             `👻 [LiveStreamControllerService] treating ${streamId} as ghost terminal (empty) - marking ended without snapshot`
           );
@@ -1846,7 +1538,7 @@ export class LiveStreamControllerService {
         continue;
       }
 
-      // Handle desktop/app streams - clean up metadata
+      // Handle desktop/app streams - stop capture and mark ended
       if (streamType === 'desktop' || streamType === 'app') {
         if (desktopService) {
           try {
@@ -1865,124 +1557,12 @@ export class LiveStreamControllerService {
             );
           }
         }
-
-        const existingMedia = entry.media as Record<string, unknown> | null | undefined;
-        const hasExistingMedia =
-          existingMedia && typeof existingMedia === 'object' && existingMedia !== null;
-
-        // Extract metadata for label derivation
-        const mediaMetadata =
-          existingMedia &&
-          typeof existingMedia === 'object' &&
-          existingMedia.metadata &&
-          typeof existingMedia.metadata === 'object'
-            ? (existingMedia.metadata as Record<string, unknown>)
-            : null;
-
-        // Derive default label: for desktop streams, try to get "Desktop #X" from metadata
-        const defaultLabel =
-          streamType === 'app' ? 'App' : deriveDesktopLabelFromMetadata(mediaMetadata);
-
-        // Check if existing media has meaningful content
-        const hasMeaningfulContent =
-          hasExistingMedia &&
-          ((typeof existingMedia.text === 'string' && existingMedia.text.trim().length > 0) ||
-            (typeof existingMedia.label === 'string' && existingMedia.label.trim().length > 0) ||
-            (typeof existingMedia.path === 'string' && existingMedia.path.trim().length > 0) ||
-            existingMedia.kind === 'video' ||
-            existingMedia.kind === 'image');
-
-        let sanitizedExistingMedia: Record<string, unknown> | undefined;
-        if (existingMedia && typeof existingMedia === 'object' && hasMeaningfulContent) {
-          sanitizedExistingMedia = { ...existingMedia };
-          if (
-            sanitizedExistingMedia.metadata &&
-            typeof sanitizedExistingMedia.metadata === 'object' &&
-            sanitizedExistingMedia.metadata !== null
-          ) {
-            const metadata = {
-              ...(sanitizedExistingMedia.metadata as Record<string, unknown>),
-            };
-            delete metadata.recordingPending;
-            sanitizedExistingMedia.metadata = metadata;
-          }
-        }
-
-        if (!hasMeaningfulContent) {
-          const statusMessage = 'Desktop stream ended.';
-          const existingMetadata =
-            existingMedia &&
-            typeof existingMedia.metadata === 'object' &&
-            existingMedia.metadata !== null
-              ? (existingMedia.metadata as Record<string, unknown>)
-              : {};
-
-          if (streamType === 'app' || streamType === 'desktop') {
-            sanitizedExistingMedia = {
-              kind: 'image',
-              path:
-                typeof existingMedia?.path === 'string' && existingMedia.path.length > 0
-                  ? existingMedia.path
-                  : '',
-              mimeType:
-                typeof existingMedia?.mimeType === 'string' && existingMedia.mimeType.length > 0
-                  ? existingMedia.mimeType
-                  : 'image/jpeg',
-              metadata: {
-                ...existingMetadata,
-                statusMessage,
-              },
-            };
-          } else {
-            sanitizedExistingMedia = {
-              kind: 'text',
-              text: statusMessage ?? 'Desktop recording unavailable for this stream.',
-              format: 'plain',
-              metadata: existingMetadata,
-            };
-          }
-        }
-
-        this.persistReplaySnapshot({
-          agentId,
-          sessionId,
-          streamId,
-          streamType,
-          status: 'ended',
-          statusMessage: 'Desktop stream ended.',
-          existingMedia: sanitizedExistingMedia,
-          timestampMs: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
-          turnIndex,
-        });
-        continue;
       }
 
-      // Handle other stream types (browser, image, video, etc.)
-      const media = entry.media as Record<string, unknown> | null | undefined;
-      const mediaPath =
-        media &&
-        (media.kind === 'image' || media.kind === 'video') &&
-        typeof media.path === 'string'
-          ? media.path
-          : (entry.recording?.current?.src ?? entry.recordingPath ?? undefined);
-
-      // Derive display name from stream type for status messages
-      const streamDisplayName = streamType.charAt(0).toUpperCase() + streamType.slice(1);
-      this.persistReplaySnapshot({
-        agentId,
-        sessionId,
-        streamId,
-        streamType,
+      // Frames are continuously persisted - just update status to 'ended'
+      this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
         status: 'ended',
-        statusMessage:
-          status === 'error'
-            ? `${streamDisplayName} stream encountered an error and was finalized automatically.`
-            : `${streamDisplayName} stream ended without additional frames.`,
-        existingMedia: media ?? undefined,
-        timestampMs: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
-        turnIndex,
-        // Pass recordingInfo for visual streams
-        recordingInfo: mediaPath ? { recordingPath: mediaPath } : undefined,
+        updatedAt: Date.now(),
       });
     }
   }
@@ -1991,105 +1571,20 @@ export class LiveStreamControllerService {
     agentId: string,
     sessionId: string,
     streamId: string,
-    entry: any,
+    _entry: any,
     backlog: string | undefined
   ): Promise<void> {
-    const existingMediaRecord =
-      entry.media && typeof entry.media === 'object'
-        ? (entry.media as Record<string, unknown>)
-        : null;
-
-    const baseMetadata =
-      existingMediaRecord &&
-      typeof existingMediaRecord.metadata === 'object' &&
-      existingMediaRecord.metadata !== null
-        ? { ...(existingMediaRecord.metadata as Record<string, unknown>) }
-        : {};
-
-    const metadata = (entry.media as any)?.metadata ?? {};
-    const terminalId =
-      metadata.terminalSessionId || metadata.terminalStreamId || streamId.split(':').pop();
-    const sanitizedTerminalId = terminalId
-      ? StreamSnapshotService.sanitizeStreamId(terminalId)
-      : null;
-
-    const terminalMetadata: Record<string, unknown> = {
-      ...baseMetadata,
-      isTerminalStream: true,
-      streamSubtype:
-        typeof baseMetadata.streamSubtype === 'string'
-          ? baseMetadata.streamSubtype
-          : 'terminal_log',
-    };
-
-    if (terminalId) {
-      terminalMetadata.terminalSessionId = terminalId;
-    }
-    if (sanitizedTerminalId) {
-      terminalMetadata.terminalStreamId = sanitizedTerminalId;
-    }
-
-    let combinedMedia: Record<string, unknown> | null = null;
+    // Persist terminal backlog as asset file if available
+    // (frames with terminal text are already continuously persisted during streaming)
     const normalizedBacklog = backlog && backlog.trim().length > 0 ? backlog : undefined;
-
     if (normalizedBacklog) {
-      const backlogAsset = await this.persistTerminalBacklogAsset(
-        agentId,
-        sessionId,
-        streamId,
-        normalizedBacklog
-      );
-      verboseLog(`🔍 [LiveStreamControllerService] backlogAsset for ${streamId}:`, backlogAsset);
-
-      if (backlogAsset && backlogAsset.assetUri) {
-        terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
-      }
-      const truncatedSnapshot = this.truncateTerminalBacklog(normalizedBacklog);
-      terminalMetadata.terminalSnapshot = truncatedSnapshot;
-
-      combinedMedia = {
-        kind: 'text',
-        text: truncatedSnapshot,
-        label: entry.title ?? 'Terminal',
-        format:
-          typeof existingMediaRecord?.format === 'string'
-            ? (existingMediaRecord.format as string)
-            : 'ansi',
-        metadata: terminalMetadata,
-      };
-    } else if (existingMediaRecord) {
-      combinedMedia = {
-        ...existingMediaRecord,
-        metadata: terminalMetadata,
-      };
-    } else {
-      combinedMedia = {
-        kind: 'text',
-        text: 'Terminal exited.',
-        label: entry.title ?? 'Terminal',
-        format: 'ansi',
-        metadata: terminalMetadata,
-      };
+      await this.persistTerminalBacklogAsset(agentId, sessionId, streamId, normalizedBacklog);
     }
 
-    const metadataRecord =
-      combinedMedia?.metadata && typeof combinedMedia.metadata === 'object'
-        ? (combinedMedia.metadata as Record<string, unknown>)
-        : null;
-    verboseLog(`🔍 [LiveStreamControllerService] Final combined media metadata for ${streamId}:`, {
-      hasTerminalBacklogPath: Boolean(metadataRecord?.terminalBacklogPath),
-      terminalBacklogPath: metadataRecord?.terminalBacklogPath,
-      metadataKeys: metadataRecord ? Object.keys(metadataRecord) : [],
-    });
-
-    this.persistReplaySnapshot({
-      agentId,
-      sessionId,
-      streamId,
-      streamType: 'terminal',
+    // Frames are continuously persisted - just update status to 'ended'
+    this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
       status: 'ended',
-      statusMessage: 'Terminal exited.',
-      existingMedia: combinedMedia ?? undefined,
+      updatedAt: Date.now(),
     });
   }
 
@@ -2159,145 +1654,6 @@ export class LiveStreamControllerService {
       encodeURIComponent(segment).replace(/%2F/gi, '/')
     );
     return `/session-assets/${encodedAgent}/${encodedSession}/${encodedSegments.join('/')}`;
-  }
-
-  private snapshotMediaToLiveMedia(media: any): LiveStreamMedia | null {
-    if (!media || typeof media !== 'object') {
-      return null;
-    }
-
-    if ((media.kind === 'video' || media.kind === 'image') && typeof media.path === 'string') {
-      return {
-        kind: media.kind,
-        path: media.path,
-        mimeType:
-          typeof media.mimeType === 'string'
-            ? media.mimeType
-            : media.kind === 'video'
-              ? 'video/mp4'
-              : 'image/png',
-        metadata:
-          media.metadata && typeof media.metadata === 'object'
-            ? (media.metadata as Record<string, unknown>)
-            : null,
-      };
-    }
-
-    if (media.kind === 'text' && typeof media.text === 'string') {
-      return {
-        kind: 'text',
-        text: media.text,
-        format: typeof media.format === 'string' ? media.format : 'plain',
-        metadata:
-          media.metadata && typeof media.metadata === 'object'
-            ? (media.metadata as Record<string, unknown>)
-            : null,
-      };
-    }
-
-    return null;
-  }
-
-  /**
-   * Convert deprecated media object to new frames array format.
-   */
-  private mediaToFrames(
-    media: LiveStreamMedia | null,
-    timestamp: number,
-    streamType: string
-  ): LiveStreamFrameEntry[] | undefined {
-    if (!media) {
-      return undefined;
-    }
-
-    if (media.kind === 'image' || media.kind === 'video') {
-      if (!media.path) {
-        return undefined;
-      }
-      return [
-        {
-          type: 'visual' as const,
-          path: media.path,
-          timestamp,
-        },
-      ];
-    }
-
-    if (media.kind === 'text') {
-      if (streamType === 'terminal') {
-        return [
-          {
-            type: 'terminal' as const,
-            text: media.text ?? '',
-            format: (media.format === 'ansi' ? 'ansi' : 'plain') as 'ansi' | 'plain',
-            timestamp,
-          },
-        ];
-      }
-      // For file streams, create a file frame
-      if (streamType === 'file') {
-        const metadata = media.metadata as Record<string, unknown> | null;
-        return [
-          {
-            type: 'file' as const,
-            operation: ((metadata?.operation as string) ?? 'update') as
-              | 'create'
-              | 'update'
-              | 'delete'
-              | 'read'
-              | 'replace'
-              | 'insert'
-              | 'append',
-            summary: (metadata?.statusMessage as string) ?? 'File updated',
-            before: (metadata?.beforeSnapshot as string) ?? null,
-            after: media.text ?? '',
-            diff: (metadata?.diffText as string) ?? null,
-            timestamp,
-          },
-        ];
-      }
-    }
-
-    return undefined;
-  }
-
-  private resolveEventType(streamType: ReplayStreamType, _status: StreamStatus): string {
-    // Simple stream types - no granular event types needed
-    if (
-      streamType === 'browser' ||
-      streamType === 'desktop' ||
-      streamType === 'app' ||
-      streamType === 'terminal'
-    ) {
-      return streamType;
-    }
-    // For other types (file, image, video, etc.), return as-is
-    return streamType;
-  }
-
-  private buildStatusFrame(
-    streamType: ReplayStreamType,
-    status: StreamStatus,
-    statusMessage: string | null
-  ): string {
-    if (streamType === 'terminal') {
-      return '';
-    }
-
-    if (statusMessage && statusMessage.trim().length > 0) {
-      return statusMessage;
-    }
-
-    // Use generic stream type name - frontend derives display labels dynamically
-    const streamTypeName = streamType.charAt(0).toUpperCase() + streamType.slice(1);
-    switch (status) {
-      case 'ended':
-        return `${streamTypeName} stream ended.`;
-      case 'error':
-        return `${streamTypeName} stream encountered an error.`;
-      default:
-        return `${streamTypeName} stream update.`;
-    }
   }
 
   private resolveTurnIndex(agentId: string, sessionId: string, timestampMs: number): number | null {
