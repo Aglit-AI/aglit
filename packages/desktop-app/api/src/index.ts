@@ -26,6 +26,7 @@ export { createRemoteAccessUserChatRouters } from './routers/remote-access-user-
 export { createLiveStreamInteractionRouter } from './routers/live-stream-interaction-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 export { createPublicApiRouter } from './routers/public-api-router';
+export { createPushNotificationRouter } from './routers/push-notification-router';
 export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
 export { createRemoteUserAccessRouter } from './routers/remote-user-access-router';
 export { createSessionAssetsRouter } from './routers/session-assets-router';
@@ -75,6 +76,7 @@ export { TerminalProfileService } from './services/profile/terminal-profile-serv
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export { ChatOrchestratorService } from './services/chat/chat-orchestrator-service';
 export { ChatHistoryService } from './services/chat/chat-history-service';
+export { ConversationSearchService } from './services/chat/conversation-search-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 export { SystemSettingsService } from './services/system-settings-service';
 export { TaskSchedulerService } from './services/task/task-scheduler-service';
@@ -91,6 +93,7 @@ export { VmRemoteExecutionService } from './services/vm/vm-remote-execution-serv
 export { VmTunnelManager } from './services/vm/vm-tunnel-manager';
 // RSA services
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
+export { PushNotificationService } from './services/remote/push-notification-service';
 export { RemoteAccessService } from './services/remote/remote-access-service';
 export { RemoteSessionService } from './services/remote/remote-session-service';
 export {

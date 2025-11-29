@@ -173,7 +173,8 @@ let BrowserWindow: any,
   ipcMain: any,
   BrowserView: any,
   protocol: any,
-  systemPreferences: any;
+  systemPreferences: any,
+  powerSaveBlocker: any;
 
 try {
   // Only import Electron if we're in an Electron context
@@ -206,6 +207,7 @@ try {
     }
   }
   systemPreferences = electron.systemPreferences;
+  powerSaveBlocker = electron.powerSaveBlocker;
 } catch (error) {
   // Running as pure Node.js (Claude Desktop scenario)
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
@@ -420,6 +422,9 @@ import {
   BrowserProvider,
   BrowserService,
   ChatGPTDesktopManager,
+  ChatHistoryService,
+  ChatOrchestratorService,
+  ConversationSearchService,
   ClaudeDesktopManager,
   ContainerBackendManager,
   createAgentRouter,
@@ -430,6 +435,7 @@ import {
   createPerformanceMetricsRouter,
   createProviderInvocationRouter,
   createPublicApiRouter,
+  createPushNotificationRouter,
   createRemoteAccessManagementRouter,
   createRemoteUserAccessRouter,
   createSessionAssetsRouter,
@@ -458,12 +464,11 @@ import {
   OAuthCredentialService,
   OAuthManager,
   PdfConversionService,
+  PushNotificationService,
   RemoteAccessService,
   RemoteTunnelService,
   RouteRegistry,
   SessionManager,
-  ChatOrchestratorService,
-  ChatHistoryService,
   setupCSRFMiddleware,
   startRemoteAccessServer,
   StorageManager,
@@ -790,8 +795,7 @@ import { RSAKeyManagerService } from '../api/src';
 import { ToolApprovalService } from '../api/src/services/agent/tool-approval-service';
 
 // Live stream orchestration
-import type { LiveStreamEvent } from '@aglit-ai/types';
-import { LiveStreamControllerService } from '../api/src/services/live-stream/live-stream-controller-service';
+import type { LiveStream } from '@aglit-ai/types';
 import {
   emitEventToSession,
   getActiveProviderInvocations,
@@ -799,6 +803,7 @@ import {
   removePersistedInvocationsForSession,
   waitForSessionCompletion,
 } from '../api/src/services/chat/chat-orchestrator-service';
+import { LiveStreamControllerService } from '../api/src/services/live-stream/live-stream-controller-service';
 
 const resolveEnvPreset = (): 'development' | 'production' => {
   if (process.env.NODE_ENV === 'production') {
@@ -1035,6 +1040,44 @@ let executionSwitchInProgress = false;
 let servicesInitialized = false;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
+let sleepBlockerId: number | null = null;
+
+/**
+ * Prevent display from sleeping when Anywhere Access is active.
+ * This ensures screen streaming and app automation continue working
+ * when the device would otherwise go to sleep.
+ */
+function preventDisplaySleep(): void {
+  if (!powerSaveBlocker) {
+    console.log('⚠️ [SleepPrevention] powerSaveBlocker not available (non-Electron context)');
+    return;
+  }
+  if (sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId)) {
+    console.log('ℹ️ [SleepPrevention] Display sleep prevention already active');
+    return;
+  }
+  sleepBlockerId = powerSaveBlocker.start('prevent-display-sleep');
+  console.log(
+    `🔋 [SleepPrevention] Display sleep prevention enabled (blocker ID: ${sleepBlockerId})`
+  );
+}
+
+/**
+ * Allow display to sleep again when Anywhere Access is disabled.
+ */
+function allowDisplaySleep(): void {
+  if (!powerSaveBlocker) {
+    return;
+  }
+  if (sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId)) {
+    powerSaveBlocker.stop(sleepBlockerId);
+    console.log(
+      `🔋 [SleepPrevention] Display sleep prevention disabled (blocker ID: ${sleepBlockerId})`
+    );
+    sleepBlockerId = null;
+  }
+}
+
 const activeProviderInvocationStreams = new Map<
   string,
   {
@@ -1669,6 +1712,12 @@ async function initializeServices() {
       container.registerInstance('SessionService', sessionService);
       console.log('✅ SessionService initialized and registered');
 
+      // Initialize and register ConversationSearchService (depends on StorageManager)
+      const conversationSearchService =
+        container.resolve<ConversationSearchService>(ConversationSearchService);
+      container.registerInstance('ConversationSearchService', conversationSearchService);
+      console.log('✅ ConversationSearchService initialized and registered');
+
       // Initialize and register BrowserProfileService (needed by BrowserService)
       const browserProfileService = container.resolve<BrowserProfileService>(BrowserProfileService);
       container.registerInstance('BrowserProfileService', browserProfileService);
@@ -1784,6 +1833,17 @@ async function initializeServices() {
       container.registerInstance('RemoteAccessService', remoteAccessService);
       console.log('✅ Remote access service initialized');
 
+      // Listen for tunnel lifecycle events to manage display sleep prevention
+      // When Anywhere Access tunnels are active, prevent display sleep for screen streaming
+      remoteAccessService.on('tunnel-started', () => {
+        console.log('🔗 [RemoteAccess] Tunnel started - enabling display sleep prevention');
+        preventDisplaySleep();
+      });
+      remoteAccessService.on('tunnel-stopped', () => {
+        console.log('🔗 [RemoteAccess] Tunnel stopped - disabling display sleep prevention');
+        allowDisplaySleep();
+      });
+
       const remoteSessionService = container.resolve(RemoteSessionService);
       container.registerInstance('RemoteSessionService', remoteSessionService);
       container.registerInstance(RemoteSessionService, remoteSessionService);
@@ -1894,6 +1954,15 @@ async function initializeServices() {
         agentManagementService.setUserInformationService(userInformationService);
       }
       console.log('✅ User information service initialized');
+
+      // Initialize and register PushNotificationService
+      const pushNotificationService =
+        container.resolve<PushNotificationService>(PushNotificationService);
+      container.registerInstance('PushNotificationService', pushNotificationService);
+      if (agentManagementService?.setPushNotificationService) {
+        agentManagementService.setPushNotificationService(pushNotificationService);
+      }
+      console.log('✅ Push notification service initialized');
 
       // UserToolsService already initialized before ToolsProviderService.initialize() above
 
@@ -2205,6 +2274,15 @@ async function initializeServices() {
       });
       console.log('✅ Remote user access router created');
 
+      // Create push notification router (OAuth-authenticated device registration)
+      console.log('🔧 Creating push notification router...');
+      const pushNotificationRouter = createPushNotificationRouter({
+        userService: userInformationService,
+        storageManager: storageManager,
+        pushNotificationService,
+      });
+      console.log('✅ Push notification router created');
+
       // Create and mount the system router
       const systemRouter = createSystemRouter({ storageManager });
 
@@ -2256,8 +2334,14 @@ async function initializeServices() {
       console.log('🔧 Creating session history router...');
       const sessionHistoryRouter = createSessionHistoryRouter({
         sessionHistoryService: sessionService,
+        conversationSearchService,
       });
       console.log('✅ Session history router created');
+
+      // Trigger background indexing of conversations for search
+      conversationSearchService.indexAllConversations().catch(error => {
+        console.warn('⚠️ Background conversation indexing failed:', error);
+      });
 
       console.log('🔧 Creating session assets router...');
       const sessionAssetsRouter = createSessionAssetsRouter(
@@ -2633,6 +2717,7 @@ async function initializeServices() {
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
       validateAndMountRouter('/public', publicApiRouter, 'Public API');
       validateAndMountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');
+      validateAndMountRouter('/me/push', pushNotificationRouter, 'Push Notifications');
       // Mount setup routes before the broader /system router so the specific
       // /system/setup paths aren't swallowed by the generic handler.
       validateAndMountRouter('/system/setup', setupRouter, 'Setup');
@@ -2767,7 +2852,7 @@ async function initializeServices() {
 
                   // Record session_stop event
                   const stopTimestamp = Date.now();
-                  const stopEvent: LiveStreamEvent = {
+                  const stopEvent: LiveStream = {
                     type: 'session_stop',
                     streamId: session.sessionId,
                     appId: 'session',
@@ -2776,6 +2861,8 @@ async function initializeServices() {
                     windowName: 'Session',
                     status: 'ended',
                     timestamp: stopTimestamp,
+                    sessionId: session.sessionId,
+                    agentId: session.agentId,
                   };
 
                   await liveStreamEventStore.appendEvent(

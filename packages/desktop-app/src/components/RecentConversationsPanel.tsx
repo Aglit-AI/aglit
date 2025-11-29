@@ -1,6 +1,10 @@
 import React, { memo } from 'react';
 
-import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
+import {
+  ConversationSearchResult,
+  ConversationSummary,
+  SessionPausedAction,
+} from '@aglit-ai/types';
 import {
   AlertTriangle,
   Bot,
@@ -10,8 +14,10 @@ import {
   Globe,
   MessageCircle,
   Plug,
+  Search,
   Sparkles,
   StopCircle,
+  X,
 } from 'lucide-react';
 
 import api from '../hooks/api';
@@ -279,6 +285,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [showApprovalDialog, setShowApprovalDialog] = React.useState(false);
   const [approvalPage, setApprovalPage] = React.useState(0);
   const [isLoadingMoreHistory, setIsLoadingMoreHistory] = React.useState(false);
+
+  // Search state
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [searchResults, setSearchResults] = React.useState<ConversationSearchResult[]>([]);
+  const [isSearching, setIsSearching] = React.useState(false);
+  const [showSearchResults, setShowSearchResults] = React.useState(false);
+  const searchDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
 
   // Load conversations on mount
   React.useEffect(() => {
@@ -660,6 +673,101 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     streamingSessionEntries,
   ]);
 
+  // Search functionality
+  const handleSearchChange = React.useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const query = e.target.value;
+    setSearchQuery(query);
+
+    // Clear previous debounce
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+    }
+
+    if (!query.trim()) {
+      setSearchResults([]);
+      setShowSearchResults(false);
+      setIsSearching(false);
+      return;
+    }
+
+    setIsSearching(true);
+
+    // Debounce search requests
+    searchDebounceRef.current = setTimeout(async () => {
+      try {
+        const result = await api.call<{
+          success: boolean;
+          results: ConversationSearchResult[];
+        }>({
+          method: 'GET',
+          path: `/sessions/search?q=${encodeURIComponent(query)}&limit=20`,
+        });
+
+        if (result?.success && result.results) {
+          setSearchResults(result.results);
+          setShowSearchResults(true);
+        } else {
+          setSearchResults([]);
+        }
+      } catch (error) {
+        console.warn('Search failed:', error);
+        setSearchResults([]);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 300);
+  }, []);
+
+  const clearSearch = React.useCallback(() => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setShowSearchResults(false);
+    setIsSearching(false);
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+    }
+  }, []);
+
+  // Cleanup debounce on unmount
+  React.useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+      }
+    };
+  }, []);
+
+  const handleSearchResultClick = React.useCallback(
+    (result: ConversationSearchResult) => {
+      // Convert search result to ConversationSummary format
+      const summary: ConversationSummary = {
+        id: result.sessionId,
+        agentId: result.agentId,
+        agentName: result.agentId, // Will be resolved by the click handler
+        title: result.title,
+        lastActivity: new Date(result.lastActivity),
+        messageCount: 0,
+        toolExecutionCount: 0,
+        hasErrors: false,
+        preview: result.snippet.replace(/<\/?mark>/g, ''), // Strip HTML tags
+      };
+
+      const context: RecentConversationContext = {
+        isActive: false,
+        isSynthetic: false,
+        source: 'history',
+      };
+
+      if (onConversationClick) {
+        onConversationClick(summary, context);
+      }
+
+      // Clear search after selection
+      clearSearch();
+    },
+    [clearSearch, onConversationClick]
+  );
+
   const handleConversationClick = (
     item: ConversationSummary,
     context: RecentConversationContext
@@ -718,123 +826,210 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
       )}
 
-      {/* Conversations List */}
-      <div ref={conversationListRef} className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
-        {loading && displaySummaries.length === 0 ? (
-          <div className="py-2 text-center text-xs text-slate-400">Loading...</div>
-        ) : displaySummaries.length === 0 ? (
-          <div className="py-2 text-center text-xs text-slate-400">{emptyStateMessage}</div>
-        ) : (
-          <div className="space-y-1">
-            {displaySummaries.map(entry => {
-              const {
-                summary,
-                isActive,
-                isSynthetic,
-                activeEntry,
-                source,
-                customTag,
-                metadata,
-                disabled,
-              } = entry;
-              const context: RecentConversationContext = {
-                isActive,
-                isSynthetic,
-                activeEntry,
-                source,
-                customTag,
-                metadata,
-                disabled,
-              };
-              const channelType = resolveConversationChannel(metadata, activeEntry);
-              const defaultIcon = renderChannelIcon(
-                channelType,
-                'mt-0.5 flex-shrink-0 text-slate-400'
-              );
-
-              return (
-                <button
-                  key={summary.id}
-                  onClick={() => handleConversationClick(summary, context)}
-                  className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
-                  disabled={disabled}
-                >
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-start gap-2">
-                      {summary.hasPendingApproval ? (
-                        <AlertTriangle
-                          size={14}
-                          className="mt-[2px] flex-shrink-0 text-amber-300"
-                        />
-                      ) : customTag === 'agent-test' ? (
-                        <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
-                      ) : customTag === 'tool-test' ? (
-                        <FlaskConical size={14} className="mt-[2px] flex-shrink-0 text-sky-300" />
-                      ) : customTag === 'delegation-child' || customTag === 'delegation-parent' ? (
-                        <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
-                      ) : isActive ? (
-                        <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
-                          <span
-                            className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                            style={{ animationDelay: '0ms', animationDuration: '900ms' }}
-                          />
-                          <span
-                            className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                            style={{ animationDelay: '220ms', animationDuration: '900ms' }}
-                          />
-                          <span
-                            className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                            style={{ animationDelay: '440ms', animationDuration: '900ms' }}
-                          />
-                        </div>
-                      ) : (
-                        defaultIcon
-                      )}
-                      <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                        {summary.title || (isActive ? 'Active session' : 'Session')}
-                      </div>
-                      {metadata?.badge ? (
-                        <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
-                          {metadata.badge}
-                        </span>
-                      ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
-                        <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                      <span className="flex-shrink-0">{summary.agentName}</span>
-                      <span className="flex-shrink-0">•</span>
-                      <span className="flex-shrink-0">
-                        {formatRelativeTime(summary.lastActivity)}
-                      </span>
-                      {metadata?.statusLabel && (
-                        <>
-                          <span className="flex-shrink-0">•</span>
-                          <span className="flex-shrink-0">{metadata.statusLabel}</span>
-                        </>
-                      )}
-                    </div>
-                    {summary.preview && (
-                      <div className="text-[10px] text-slate-400/80 line-clamp-2">
-                        {summary.preview}
-                      </div>
-                    )}
-                    {summary.hasErrors && (
-                      <div className="text-[10px] text-red-400">Has errors</div>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-            {isLoadingMoreHistory ? (
-              <div className="py-2 text-center text-xs text-slate-400">Loading more…</div>
-            ) : null}
-          </div>
-        )}
+      {/* Search Bar */}
+      <div className="px-2 pb-2 flex-shrink-0">
+        <div className="relative">
+          <Search
+            size={14}
+            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={handleSearchChange}
+            placeholder="Search..."
+            className="w-full h-8 pl-8 pr-8 text-xs bg-slate-800/50 border border-slate-700/50 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600 focus:ring-1 focus:ring-slate-600/50 transition-colors"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={clearSearch}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
+            >
+              <X size={14} />
+            </button>
+          )}
+          {isSearching && (
+            <div className="absolute right-2 top-1/2 -translate-y-1/2">
+              <div className="w-3 h-3 border border-slate-500 border-t-transparent rounded-full animate-spin" />
+            </div>
+          )}
+        </div>
       </div>
 
+      {/* Search Results */}
+      {showSearchResults && searchResults.length > 0 && (
+        <div className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
+          <div className="text-[10px] text-slate-500 px-2 pb-1">
+            {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "{searchQuery}"
+          </div>
+          <div className="space-y-1">
+            {searchResults.map(result => (
+              <button
+                key={`${result.sessionId}-${result.score}`}
+                onClick={() => handleSearchResultClick(result)}
+                className="group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40"
+              >
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-start gap-2">
+                    <Search size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
+                    <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
+                      {result.title}
+                    </div>
+                  </div>
+                  <div
+                    className="text-[10px] text-slate-400/80 line-clamp-2 pl-5"
+                    dangerouslySetInnerHTML={{
+                      __html: result.snippet
+                        .replace(
+                          /<mark>/g,
+                          '<span class="bg-yellow-500/30 text-yellow-200 rounded px-0.5">'
+                        )
+                        .replace(/<\/mark>/g, '</span>'),
+                    }}
+                  />
+                  <div className="flex items-center gap-2 text-[10px] text-slate-500 pl-5">
+                    <span>{result.agentId}</span>
+                    <span>•</span>
+                    <span>{formatRelativeTime(result.lastActivity)}</span>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* No Search Results */}
+      {showSearchResults && searchResults.length === 0 && !isSearching && searchQuery && (
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center text-xs text-slate-500">
+            <Search size={24} className="mx-auto mb-2 opacity-50" />
+            <div>No results for "{searchQuery}"</div>
+          </div>
+        </div>
+      )}
+
+      {/* Conversations List */}
+      {!showSearchResults && (
+        <div ref={conversationListRef} className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
+          {loading && displaySummaries.length === 0 ? (
+            <div className="py-2 text-center text-xs text-slate-400">Loading...</div>
+          ) : displaySummaries.length === 0 ? (
+            <div className="py-2 text-center text-xs text-slate-400">{emptyStateMessage}</div>
+          ) : (
+            <div className="space-y-1">
+              {displaySummaries.map(entry => {
+                const {
+                  summary,
+                  isActive,
+                  isSynthetic,
+                  activeEntry,
+                  source,
+                  customTag,
+                  metadata,
+                  disabled,
+                } = entry;
+                const context: RecentConversationContext = {
+                  isActive,
+                  isSynthetic,
+                  activeEntry,
+                  source,
+                  customTag,
+                  metadata,
+                  disabled,
+                };
+                const channelType = resolveConversationChannel(metadata, activeEntry);
+                const defaultIcon = renderChannelIcon(
+                  channelType,
+                  'mt-0.5 flex-shrink-0 text-slate-400'
+                );
+
+                return (
+                  <button
+                    key={summary.id}
+                    onClick={() => handleConversationClick(summary, context)}
+                    className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
+                    disabled={disabled}
+                  >
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-start gap-2">
+                        {summary.hasPendingApproval ? (
+                          <AlertTriangle
+                            size={14}
+                            className="mt-[2px] flex-shrink-0 text-amber-300"
+                          />
+                        ) : customTag === 'agent-test' ? (
+                          <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
+                        ) : customTag === 'tool-test' ? (
+                          <FlaskConical size={14} className="mt-[2px] flex-shrink-0 text-sky-300" />
+                        ) : customTag === 'delegation-child' ||
+                          customTag === 'delegation-parent' ? (
+                          <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
+                        ) : isActive ? (
+                          <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
+                            <span
+                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                              style={{ animationDelay: '0ms', animationDuration: '900ms' }}
+                            />
+                            <span
+                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                              style={{ animationDelay: '220ms', animationDuration: '900ms' }}
+                            />
+                            <span
+                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                              style={{ animationDelay: '440ms', animationDuration: '900ms' }}
+                            />
+                          </div>
+                        ) : (
+                          defaultIcon
+                        )}
+                        <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
+                          {summary.title || (isActive ? 'Active session' : 'Session')}
+                        </div>
+                        {metadata?.badge ? (
+                          <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
+                            {metadata.badge}
+                          </span>
+                        ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
+                          <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                        <span className="flex-shrink-0">{summary.agentName}</span>
+                        <span className="flex-shrink-0">•</span>
+                        <span className="flex-shrink-0">
+                          {formatRelativeTime(summary.lastActivity)}
+                        </span>
+                        {metadata?.statusLabel && (
+                          <>
+                            <span className="flex-shrink-0">•</span>
+                            <span className="flex-shrink-0">{metadata.statusLabel}</span>
+                          </>
+                        )}
+                      </div>
+                      {summary.preview && (
+                        <div className="text-[10px] text-slate-400/80 line-clamp-2">
+                          {summary.preview}
+                        </div>
+                      )}
+                      {summary.hasErrors && (
+                        <div className="text-[10px] text-red-400">Has errors</div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+              {isLoadingMoreHistory ? (
+                <div className="py-2 text-center text-xs text-slate-400">Loading more…</div>
+              ) : null}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Bottom fade effect to indicate scrollable content */}
-      {displaySummaries.length > 0 && (
+      {!showSearchResults && displaySummaries.length > 0 && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18" />
       )}
 
