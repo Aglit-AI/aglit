@@ -1,12 +1,14 @@
 /**
  * Chats Sidebar - Slide-out panel showing user's conversation history
+ * with real-time status indicators for active and pending sessions.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { API_BASE_URL } from '../config';
+import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
-import { AlertCircle, Clock, Hash, Loader2, MessageSquare, X } from './icons';
+import { AlertCircle, AlertTriangle, Clock, Hash, Loader2, MessageSquare, X } from './icons';
 
 interface ConversationSummary {
   id: string;
@@ -21,6 +23,10 @@ interface ConversationSummary {
   hasPendingApproval?: boolean;
 }
 
+interface DisplayConversation extends ConversationSummary {
+  isActive: boolean;
+}
+
 interface ChatsSidebarProps {
   isOpen: boolean;
   onClose: () => void;
@@ -29,6 +35,28 @@ interface ChatsSidebarProps {
 const CHATS_PAGE_SIZE = 20;
 const SCROLL_THRESHOLD_PX = 160;
 const ROOT_AGENT_ID = 'root-agent';
+
+/**
+ * Animated bouncing dots indicator for active sessions
+ */
+function ActiveIndicator() {
+  return (
+    <div className="flex items-center gap-[2px]">
+      <span
+        className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce"
+        style={{ animationDelay: '0ms', animationDuration: '900ms' }}
+      />
+      <span
+        className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce"
+        style={{ animationDelay: '220ms', animationDuration: '900ms' }}
+      />
+      <span
+        className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce"
+        style={{ animationDelay: '440ms', animationDuration: '900ms' }}
+      />
+    </div>
+  );
+}
 
 export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -39,6 +67,12 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fetchInFlightRef = useRef(false);
+
+  // Subscribe to active sessions stream for real-time status
+  const { sessions: activeSessions } = useActiveSessionsStream({
+    agentId: ROOT_AGENT_ID,
+    enabled: isOpen,
+  });
 
   const loadConversations = useCallback(
     async (limit?: number, options: { incremental?: boolean } = {}) => {
@@ -139,6 +173,18 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     setTotalCount(0);
     void loadConversations(CHATS_PAGE_SIZE);
   }, [isOpen, loadConversations]);
+
+  // Merge conversations with active session state
+  const displayConversations = useMemo((): DisplayConversation[] => {
+    return conversations.map(conv => {
+      const activeSession = activeSessions.get(conv.id);
+      const isActive = activeSession?.status === 'active';
+      return {
+        ...conv,
+        isActive,
+      };
+    });
+  }, [conversations, activeSessions]);
 
   const hasMoreConversations = useMemo(() => {
     if (totalCount > 0) {
@@ -270,7 +316,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                 Retry
               </button>
             </div>
-          ) : conversations.length === 0 ? (
+          ) : displayConversations.length === 0 ? (
             <div className="text-center py-16">
               <MessageSquare className="w-16 h-16 text-gray-600 mx-auto mb-4" />
               <h3 className="text-xl font-semibold text-gray-400 mb-2">No Conversations Found</h3>
@@ -278,16 +324,28 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             </div>
           ) : (
             <div className="space-y-3">
-              {conversations.map(conversation => (
+              {displayConversations.map(conversation => (
                 <button
                   key={conversation.id}
                   onClick={() => handleConversationClick(conversation)}
                   className="w-full text-left p-4 rounded-lg border bg-gray-800/50 border-blue-400/20 hover:border-blue-400/50 hover:bg-gray-800 transition-all"
                 >
                   <div className="flex items-start justify-between mb-2">
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-semibold text-white truncate">{conversation.title}</h3>
-                      <p className="text-sm text-gray-400 mt-1">{conversation.agentName}</p>
+                    <div className="flex items-start gap-2 flex-1 min-w-0">
+                      {/* Status indicator */}
+                      <div className="flex-shrink-0 mt-1">
+                        {conversation.hasPendingApproval ? (
+                          <AlertTriangle className="w-4 h-4 text-amber-400" />
+                        ) : conversation.isActive ? (
+                          <ActiveIndicator />
+                        ) : (
+                          <MessageSquare className="w-4 h-4 text-slate-400" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <h3 className="font-semibold text-white truncate">{conversation.title}</h3>
+                        <p className="text-sm text-gray-400 mt-1">{conversation.agentName}</p>
+                      </div>
                     </div>
                     <div className="flex items-center space-x-2 text-xs text-gray-500 ml-4">
                       <Clock className="w-3 h-3" />
@@ -296,12 +354,12 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                   </div>
 
                   {conversation.preview && (
-                    <p className="text-sm text-gray-500 line-clamp-2 mb-2">
+                    <p className="text-sm text-gray-500 line-clamp-2 mb-2 ml-6">
                       {conversation.preview}
                     </p>
                   )}
 
-                  <div className="flex items-center space-x-4 text-xs text-gray-500">
+                  <div className="flex items-center space-x-4 text-xs text-gray-500 ml-6">
                     <div className="flex items-center space-x-1">
                       <MessageSquare className="w-3 h-3" />
                       <span>{conversation.messageCount} messages</span>
@@ -310,9 +368,12 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                       <Hash className="w-3 h-3" />
                       <span>{conversation.toolExecutionCount} tools</span>
                     </div>
-                    {conversation.hasErrors && <span className="text-red-400">⚠ Errors</span>}
+                    {conversation.hasErrors && <span className="text-red-400">Errors</span>}
                     {conversation.hasPendingApproval && (
-                      <span className="text-amber-400">⏸ Pending</span>
+                      <span className="text-amber-400">Pending approval</span>
+                    )}
+                    {conversation.isActive && !conversation.hasPendingApproval && (
+                      <span className="text-emerald-400">Running</span>
                     )}
                   </div>
                 </button>

@@ -3,25 +3,25 @@ import * as path from 'path';
 
 import { inject, singleton } from 'tsyringe';
 
-import type { LiveStreamEvent } from '@aglit-ai/types';
+import type { LiveStream } from '@aglit-ai/types';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 
 @singleton()
 export class LiveStreamEventStore {
-  private readonly eventCache = new Map<string, LiveStreamEvent[]>();
+  private readonly eventCache = new Map<string, LiveStream[]>();
   private readonly writeQueues = new Map<string, Promise<void>>();
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
-  async appendEvent(agentId: string, sessionId: string, event: LiveStreamEvent): Promise<void> {
+  async appendEvent(agentId: string, sessionId: string, event: LiveStream): Promise<void> {
     const key = this.cacheKey(agentId, sessionId);
 
     const eventType = event.type ?? event.appId ?? '';
     const shouldTrimFrame =
       typeof event?.frame === 'string' && event.frame.length > 0 && /_frame$/.test(eventType);
     // Drop heavy snapshot payloads and inline preview paths from events; state.json tracks current state.
-    const { metadata, ...rest } = event as LiveStreamEvent & { metadata?: Record<string, unknown> };
+    const { metadata, ...rest } = event as LiveStream & { metadata?: Record<string, unknown> };
     const sanitizedMetadata =
       metadata && typeof metadata === 'object'
         ? (() => {
@@ -30,9 +30,9 @@ export class LiveStreamEventStore {
           })()
         : metadata;
 
-    const eventToPersist: LiveStreamEvent = shouldTrimFrame
-      ? ({ ...rest, metadata: sanitizedMetadata, frame: undefined } as LiveStreamEvent)
-      : ({ ...rest, metadata: sanitizedMetadata } as LiveStreamEvent);
+    const eventToPersist: LiveStream = shouldTrimFrame
+      ? ({ ...rest, metadata: sanitizedMetadata, frame: undefined } as LiveStream)
+      : ({ ...rest, metadata: sanitizedMetadata } as LiveStream);
 
     const events = this.eventCache.get(key) ?? [];
     events.push(eventToPersist);
@@ -47,7 +47,7 @@ export class LiveStreamEventStore {
     await this.enqueueWrite(logPath, JSON.stringify(eventToPersist) + '\n');
   }
 
-  loadEvents(agentId: string, sessionId: string): LiveStreamEvent[] {
+  loadEvents(agentId: string, sessionId: string): LiveStream[] {
     const key = this.cacheKey(agentId, sessionId);
     if (this.eventCache.has(key)) {
       return [...(this.eventCache.get(key) ?? [])];
@@ -65,12 +65,12 @@ export class LiveStreamEventStore {
       const parsed = lines
         .map(line => {
           try {
-            return JSON.parse(line) as LiveStreamEvent;
+            return JSON.parse(line) as LiveStream;
           } catch {
             return null;
           }
         })
-        .filter((entry): entry is LiveStreamEvent => entry !== null);
+        .filter((entry): entry is LiveStream => entry !== null);
       this.eventCache.set(key, parsed);
       return [...parsed];
     } catch (error) {

@@ -61,6 +61,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
       <LiveStreamWindow
         event={deferredEntry}
         variant="preview"
+        placement={placement}
         showControls={true}
         onClose={onClose}
         onMinimize={onMinimize}

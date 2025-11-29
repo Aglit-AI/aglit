@@ -2,10 +2,10 @@
  * Live Stream Store
  *
  * Dedicated Zustand store for live stream state management.
- * Stores LiveStreamEvent objects directly - the frontend is a simple presentation layer.
+ * Stores LiveStream objects directly - the frontend is a simple presentation layer.
  *
  * Key design principles:
- * - Store holds LiveStreamEvent directly (no custom entry type)
+ * - Store holds LiveStream directly (no custom entry type)
  * - Components render from event.frames array
  * - Derived values (title, etc.) computed via utility functions
  */
@@ -14,12 +14,12 @@ import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
 import type {
-  LiveStreamEvent,
+  FileFrame,
+  LiveStream,
   LiveStreamFrameEntry,
   TerminalFrame,
   ToolAnnotation,
   VisualFrame,
-  FileFrame,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
@@ -28,9 +28,9 @@ import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 // ============================================================================
 
 /**
- * Map of streamId -> LiveStreamEvent for a session
+ * Map of streamId -> LiveStream for a session
  */
-export type SessionStreamMap = Record<string, LiveStreamEvent>;
+export type SessionStreamMap = Record<string, LiveStream>;
 
 /**
  * Terminal chunk snapshot for incremental updates
@@ -48,7 +48,7 @@ interface TerminalChunkSnapshot {
 
 interface LiveStreamState {
   // ---- Stream data ----
-  /** Map of sessionId -> streamId -> LiveStreamEvent */
+  /** Map of sessionId -> streamId -> LiveStream */
   streams: Record<string, SessionStreamMap>;
   /** Sessions that have ended (for cleanup) */
   endedSessions: Record<string, boolean>;
@@ -57,13 +57,13 @@ interface LiveStreamState {
 
   // ---- Actions ----
   /** Ingest a new live stream event (merges with existing) */
-  ingestEvent: (sessionId: string, event: LiveStreamEvent, agentId?: string) => void;
+  ingestEvent: (sessionId: string, event: LiveStream, agentId?: string) => void;
   /** Update or replace a stream */
-  updateStream: (sessionId: string, event: LiveStreamEvent) => void;
+  updateStream: (sessionId: string, event: LiveStream, agentId?: string) => void;
   /** Clear a specific stream or all streams for a session */
   clearStream: (sessionId: string, streamId?: string) => void;
   /** Hydrate streams from persisted/fetched data */
-  hydrateStreams: (sessionId: string, events: LiveStreamEvent[]) => void;
+  hydrateStreams: (sessionId: string, events: LiveStream[], agentId?: string) => void;
   /** Mark a session as ended */
   markSessionEnded: (sessionId: string) => void;
 
@@ -80,9 +80,9 @@ interface LiveStreamState {
 
   // ---- Utilities ----
   /** Get all streams for a session */
-  getSessionStreams: (sessionId: string) => LiveStreamEvent[];
+  getSessionStreams: (sessionId: string) => LiveStream[];
   /** Get a specific stream */
-  getStream: (sessionId: string, streamId: string) => LiveStreamEvent | null;
+  getStream: (sessionId: string, streamId: string) => LiveStream | null;
   /** Clear all state */
   clearAll: () => void;
 }
@@ -140,10 +140,7 @@ function mergeAnnotations(
 /**
  * Merge incoming event with existing event
  */
-function mergeEvents(
-  existing: LiveStreamEvent | undefined,
-  incoming: LiveStreamEvent
-): LiveStreamEvent {
+function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): LiveStream {
   if (!existing) {
     return {
       ...incoming,
@@ -162,6 +159,10 @@ function mergeEvents(
     windowId: incoming.windowId,
     windowName: incoming.windowName,
 
+    // Context - preserve from existing if not in incoming
+    sessionId: incoming.sessionId || existing.sessionId,
+    agentId: incoming.agentId || existing.agentId,
+
     // Merge frames and annotations
     frames: mergeFrames(existing.frames, incoming.frames),
     annotations: mergeAnnotations(existing.annotations, incoming.annotations),
@@ -179,7 +180,7 @@ function mergeEvents(
 /**
  * Get activity timestamp for sorting (most recent frame/annotation)
  */
-function getActivityTimestamp(event: LiveStreamEvent): number {
+function getActivityTimestamp(event: LiveStream): number {
   const frames = event.frames || [];
   const annotations = event.annotations || [];
 
@@ -215,11 +216,22 @@ export const useLiveStreamStore = create<LiveStreamState>()(
 
     // ---- Actions ----
 
-    ingestEvent: (sessionId, event, _agentId) => {
+    ingestEvent: (sessionId, event, agentId) => {
+      // Skip session_stop pseudo-events - they shouldn't appear as streams
+      if (event.appId === 'session' || (event as any).type === 'session_stop') {
+        return;
+      }
+
       set(state => {
         const sessionStreams = state.streams[sessionId] || {};
         const existing = sessionStreams[event.streamId];
         const merged = mergeEvents(existing, event);
+
+        // Add context fields for interaction support
+        merged.sessionId = sessionId;
+        if (agentId) {
+          merged.agentId = agentId;
+        }
 
         return {
           streams: {
@@ -233,15 +245,21 @@ export const useLiveStreamStore = create<LiveStreamState>()(
       });
     },
 
-    updateStream: (sessionId, event) => {
+    updateStream: (sessionId, event, agentId) => {
       set(state => {
         const sessionStreams = state.streams[sessionId] || {};
+        // Add context fields for interaction support
+        const updatedEvent = { ...event };
+        updatedEvent.sessionId = sessionId;
+        if (agentId) {
+          updatedEvent.agentId = agentId;
+        }
         return {
           streams: {
             ...state.streams,
             [sessionId]: {
               ...sessionStreams,
-              [event.streamId]: event,
+              [event.streamId]: updatedEvent,
             },
           },
         };
@@ -268,11 +286,17 @@ export const useLiveStreamStore = create<LiveStreamState>()(
       });
     },
 
-    hydrateStreams: (sessionId, events) => {
+    hydrateStreams: (sessionId, events, agentId) => {
       set(state => {
         const sessionStreams: SessionStreamMap = {};
         for (const event of events) {
-          sessionStreams[event.streamId] = event;
+          // Add context fields for interaction support
+          const updatedEvent = { ...event };
+          updatedEvent.sessionId = sessionId;
+          if (agentId) {
+            updatedEvent.agentId = agentId;
+          }
+          sessionStreams[event.streamId] = updatedEvent;
         }
         return {
           streams: {
@@ -361,14 +385,14 @@ export const useLiveStreamStore = create<LiveStreamState>()(
 /**
  * Get derived title for display
  */
-export function getStreamTitle(event: LiveStreamEvent): string {
+export function getStreamTitle(event: LiveStream): string {
   return deriveStreamTitle(event.appName, event.windowName);
 }
 
 /**
  * Get the latest visual frame path for a stream
  */
-export function getLatestVisualPath(event: LiveStreamEvent): string | null {
+export function getLatestVisualPath(event: LiveStream): string | null {
   const frames = event.frames;
   if (!frames || frames.length === 0) return null;
 
@@ -384,7 +408,7 @@ export function getLatestVisualPath(event: LiveStreamEvent): string | null {
 /**
  * Get the latest terminal text for a stream
  */
-export function getLatestTerminalText(event: LiveStreamEvent): string | null {
+export function getLatestTerminalText(event: LiveStream): string | null {
   const frames = event.frames;
   if (!frames || frames.length === 0) return null;
 
@@ -400,7 +424,7 @@ export function getLatestTerminalText(event: LiveStreamEvent): string | null {
 /**
  * Get the latest file frame for a stream
  */
-export function getLatestFileFrame(event: LiveStreamEvent): FileFrame | null {
+export function getLatestFileFrame(event: LiveStream): FileFrame | null {
   const frames = event.frames;
   if (!frames || frames.length === 0) return null;
 
@@ -416,48 +440,48 @@ export function getLatestFileFrame(event: LiveStreamEvent): FileFrame | null {
 /**
  * Get all file frames for history navigation
  */
-export function getFileFrames(event: LiveStreamEvent): FileFrame[] {
+export function getFileFrames(event: LiveStream): FileFrame[] {
   return (event.frames || []).filter((f): f is FileFrame => f.type === 'file');
 }
 
 /**
  * Get all visual frames for playback
  */
-export function getVisualFrames(event: LiveStreamEvent): VisualFrame[] {
+export function getVisualFrames(event: LiveStream): VisualFrame[] {
   return (event.frames || []).filter((f): f is VisualFrame => f.type === 'visual');
 }
 
 /**
  * Check if stream is a terminal stream
  */
-export function isTerminalStream(event: LiveStreamEvent): boolean {
+export function isTerminalStream(event: LiveStream): boolean {
   return event.appId === WELL_KNOWN_APP_IDS.TERMINAL;
 }
 
 /**
  * Check if stream is a browser stream
  */
-export function isBrowserStream(event: LiveStreamEvent): boolean {
+export function isBrowserStream(event: LiveStream): boolean {
   return event.appId === WELL_KNOWN_APP_IDS.BROWSER;
 }
 
 /**
  * Check if stream is a file stream
  */
-export function isFileStream(event: LiveStreamEvent): boolean {
+export function isFileStream(event: LiveStream): boolean {
   return event.appId === WELL_KNOWN_APP_IDS.FILE;
 }
 
 /**
  * Check if stream is a desktop stream
  */
-export function isDesktopStream(event: LiveStreamEvent): boolean {
+export function isDesktopStream(event: LiveStream): boolean {
   return event.appId === WELL_KNOWN_APP_IDS.DESKTOP;
 }
 
 /**
  * Check if stream is running
  */
-export function isStreamRunning(event: LiveStreamEvent): boolean {
+export function isStreamRunning(event: LiveStream): boolean {
   return event.status === 'running';
 }

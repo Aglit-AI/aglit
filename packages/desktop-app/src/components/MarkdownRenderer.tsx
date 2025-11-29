@@ -235,13 +235,7 @@ const baseComponents: Components = {
     </li>
   ),
   pre: ({ className, children, ...props }) => (
-    <pre
-      className={cn(
-        'overflow-x-auto rounded-xl border border-slate-800/80 bg-slate-950/80 text-slate-100 shadow p-4',
-        className
-      )}
-      {...props}
-    >
+    <pre className={cn('overflow-x-auto rounded-xl text-slate-100 p-4', className)} {...props}>
       {children}
     </pre>
   ),
@@ -255,7 +249,6 @@ const baseComponents: Components = {
     const isInline = (typeof inline === 'boolean' ? inline : undefined) ?? inferredInline;
 
     const normalizedBlockContent = rawContent.replace(/\n$/, '');
-    const inlineContent = isInline ? rawContent : normalizedBlockContent;
 
     // Check if this is a mermaid code block
     const match = /language-(\w+)/.exec(className || '');
@@ -274,17 +267,18 @@ const baseComponents: Components = {
           )}
           {...props}
         >
-          {inlineContent}
+          {children}
         </code>
       );
     }
 
+    // For block code, use children (processed by react-markdown) instead of raw extracted text
     return (
       <code
         className={cn('font-mono text-sm leading-relaxed text-white', 'bg-transparent', className)}
         {...props}
       >
-        {normalizedBlockContent}
+        {children}
       </code>
     );
   },

@@ -562,7 +562,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 </button>
               </div>
             </div>
-          ) : (
+          ) : featuredAgents.length <= 3 ? (
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {featuredAgents.map(agent => (
                 <AgentCard
@@ -574,6 +574,21 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     agent.id === AGLIT_ASSISTANT_ID ? ('hero' as const) : undefined
                   }
                 />
+              ))}
+            </div>
+          ) : (
+            <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
+              {featuredAgents.map(agent => (
+                <div key={agent.id} className="w-72 flex-shrink-0">
+                  <AgentCard
+                    agent={agent}
+                    onLaunchAgent={handleLaunchAgent}
+                    onNavigateToAgent={handleNavigateToAgent}
+                    examplePhraseTagFilter={
+                      agent.id === AGLIT_ASSISTANT_ID ? ('hero' as const) : undefined
+                    }
+                  />
+                </div>
               ))}
             </div>
           )}

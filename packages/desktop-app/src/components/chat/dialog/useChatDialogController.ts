@@ -11,7 +11,7 @@ import {
 
 import type {
   AgentConfig,
-  AgentExamplePhrase,
+  LiveStream,
   Provider,
   SessionConversation,
   SessionMessage,
@@ -21,38 +21,36 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
-import type { LiveStreamEvent, LiveStreamType } from '@aglit-ai/types';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
+import {
+  examplePhrasesToStrings,
+  ExamplePhraseWithTags,
+  filterExamplePhrasesByTags,
+  normalizeExamplePhraseList,
+} from '@aglit-ai/types';
+import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
 import api from '../../../hooks/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
 import type { Agent } from '../../../stores/agentStore';
 import { useAgentStore } from '../../../stores/agentStore';
-import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
+  getLatestTerminalText,
   useLiveStreamStore,
   type SessionStreamMap,
-  getLatestTerminalText,
 } from '../../../stores/liveStreamStore';
-import { ensureAskPrefix } from '../../../utils/messagePrefix';
-import {
-  ExamplePhraseWithTags,
-  filterExamplePhrasesByTags,
-  normalizeExamplePhraseList,
-  examplePhrasesToStrings,
-} from '@aglit-ai/types';
-import { resolveSessionAssetSrc, buildSessionAssetUrl } from '../../../utils/sessionAssetUtils';
-import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
-import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
+import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
-import { resolveTerminalTitle } from './terminalTitle';
+import { ensureAskPrefix } from '../../../utils/messagePrefix';
+import { buildSessionAssetUrl } from '../../../utils/sessionAssetUtils';
+import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 
 const ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS = false;
 
-const isTerminalLiveStreamEvent = (event: LiveStreamEvent | null | undefined): boolean => {
+const isTerminalLiveStreamEvent = (event: LiveStream | null | undefined): boolean => {
   if (!event) {
     return false;
   }
@@ -159,7 +157,7 @@ const extractUrlFromSnapshotRecord = (record?: Record<string, unknown> | null): 
 };
 
 const resolveSnapshotUrl = (
-  snapshot: LiveStreamEvent,
+  snapshot: LiveStream,
   mediaMetadata?: Record<string, unknown> | null
 ): string | null => {
   const snapshotRecord = snapshot as unknown as Record<string, unknown>;
@@ -365,7 +363,7 @@ type SessionContextSnapshot = {
   startTime: Date;
   sessionContext?: SessionConversation['sessionContext'];
   title?: string;
-  liveStreamSnapshots?: Record<string, LiveStreamEvent>;
+  liveStreamSnapshots?: Record<string, LiveStream>;
 };
 
 const ensureDate = (value: Date | string | number): Date => {
@@ -874,23 +872,21 @@ const deriveSessionAssetCandidate = (value: string): string | undefined => {
 };
 
 /**
- * Validate and normalize a LiveStreamEvent snapshot.
- * Pass-through function - backend sends LiveStreamEvent with frames[].
+ * Validate and normalize a LiveStream snapshot.
+ * Pass-through function - backend sends LiveStream with frames[].
  */
 const snapshotToLiveStreamEvent = (
-  snapshot: LiveStreamEvent,
-  sessionId?: string | null,
+  snapshot: LiveStream,
+  sessionId: string,
+  agentId: string,
   options?: { assumeFinalized?: boolean }
-): LiveStreamEvent | null => {
+): LiveStream | null => {
   // Validate required fields
   if (!snapshot.appId || !snapshot.appName) {
     return null;
   }
 
-  // Must have frames to be renderable
-  if (!Array.isArray(snapshot.frames) || snapshot.frames.length === 0) {
-    return null;
-  }
+  // Note: Don't require frames to exist - they arrive via SSE events after initial hydration
 
   // Ensure streamId exists
   const streamId =
@@ -900,7 +896,7 @@ const snapshotToLiveStreamEvent = (
 
   // Normalize status
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
-  let status: LiveStreamEvent['status'] =
+  let status: LiveStream['status'] =
     rawStatus === 'running' ? 'running' : rawStatus === 'error' ? 'error' : 'ended';
   if (options?.assumeFinalized && status === 'running') {
     status = 'ended';
@@ -920,12 +916,13 @@ const snapshotToLiveStreamEvent = (
     windowId: snapshot.windowId ?? '',
     windowName: snapshot.windowName ?? '',
     timestamp,
-    sessionId: sessionId ?? snapshot.sessionId,
+    sessionId,
+    agentId,
     createdAt: snapshot.createdAt ?? timestamp,
     updatedAt: snapshot.updatedAt ?? timestamp,
     status,
-    frames: snapshot.frames,
-    annotations: snapshot.annotations,
+    frames: snapshot.frames ?? [],
+    annotations: snapshot.annotations ?? [],
   };
 };
 
@@ -1477,7 +1474,7 @@ type ChatDialogController = {
   errorBanner: string | null;
   pendingToolApproval: SessionPausedAction | null;
   approvingToolId: string | null;
-  liveStreams: LiveStreamEvent[];
+  liveStreams: LiveStream[];
   hasMessages: boolean;
   canSend: boolean;
   sessionMessages: SessionConversation['messages'];
@@ -1856,20 +1853,21 @@ export function useChatDialogController({
   const applySnapshotsToLiveStreamStore = useCallback(
     (
       targetSessionId: string | null | undefined,
-      snapshots?: Record<string, LiveStreamEvent> | null,
+      targetAgentId: string | null | undefined,
+      snapshots?: Record<string, LiveStream> | null,
       options: { force?: boolean; assumeFinalized?: boolean } = {}
     ) => {
-      if (!targetSessionId || !snapshots || Object.keys(snapshots).length === 0) {
+      if (!targetSessionId || !targetAgentId || !snapshots || Object.keys(snapshots).length === 0) {
         return;
       }
 
       const snapshotEntries = Object.values(snapshots)
         .map(snapshot =>
-          snapshotToLiveStreamEvent(snapshot, targetSessionId, {
+          snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId, {
             assumeFinalized: options.assumeFinalized,
           })
         )
-        .filter((entry): entry is LiveStreamEvent => Boolean(entry));
+        .filter((entry): entry is LiveStream => Boolean(entry));
 
       if (snapshotEntries.length === 0) {
         if (!options.force) {
@@ -1880,7 +1878,7 @@ export function useChatDialogController({
 
       const liveStreamStoreState = useLiveStreamStore.getState();
       const sessionStreams = liveStreamStoreState.streams[targetSessionId] ?? {};
-      const entriesToHydrate: LiveStreamEvent[] = [];
+      const entriesToHydrate: LiveStream[] = [];
 
       snapshotEntries.forEach(entry => {
         let mergedEntry = entry;
@@ -2196,9 +2194,14 @@ export function useChatDialogController({
       const existingEvents = sessionEventsManager.getSessionEvents(normalized.id);
       processedEventCountsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
-      applySnapshotsToLiveStreamStore(normalized.id, normalized.liveStreamSnapshots ?? undefined, {
-        assumeFinalized: true,
-      });
+      applySnapshotsToLiveStreamStore(
+        normalized.id,
+        normalized.agentId,
+        normalized.liveStreamSnapshots ?? undefined,
+        {
+          assumeFinalized: true,
+        }
+      );
     },
     [appendPendingMessages, rebuildConversationFromEvents, applySnapshotsToLiveStreamStore]
     // markActive is a Zustand store method and is stable, no need to include in deps
@@ -2324,8 +2327,8 @@ export function useChatDialogController({
         const encodedSession = encodeURIComponent(targetSessionId);
         const response = await api.call<{
           success: boolean;
-          events?: LiveStreamEvent[];
-          snapshots?: Record<string, LiveStreamEvent>;
+          events?: LiveStream[];
+          snapshots?: Record<string, LiveStream>;
         }>({
           method: 'GET',
           path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
@@ -2342,7 +2345,7 @@ export function useChatDialogController({
         const events = Array.isArray(response?.events) ? [...response.events] : [];
         let snapshotValues =
           response?.snapshots && typeof response.snapshots === 'object'
-            ? Object.values(response.snapshots as Record<string, LiveStreamEvent>)
+            ? Object.values(response.snapshots as Record<string, LiveStream>)
             : [];
 
         if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -2355,8 +2358,8 @@ export function useChatDialogController({
         const endedSessions = storeState.endedSessions;
 
         let snapshotEntries = snapshotValues
-          .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId))
-          .filter((entry): entry is LiveStreamEvent => Boolean(entry));
+          .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId))
+          .filter((entry): entry is LiveStream => Boolean(entry));
 
         // Always merge persisted state.json snapshots to recover ended streams
         // (handles cases where backend returns no snapshots).
@@ -2372,15 +2375,17 @@ export function useChatDialogController({
             { credentials: 'include' }
           );
           if (response.ok) {
-            const json = (await response.json()) as Record<string, LiveStreamEvent>;
+            const json = (await response.json()) as Record<string, LiveStream>;
             const fallbackSnapshots = Object.values(json ?? {});
             if (fallbackSnapshots.length > 0) {
               const fallbackEntries = fallbackSnapshots
-                .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId))
-                .filter((entry): entry is LiveStreamEvent => Boolean(entry));
+                .map(snapshot =>
+                  snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId)
+                )
+                .filter((entry): entry is LiveStream => Boolean(entry));
               if (fallbackEntries.length > 0) {
                 // Merge by streamId, preferring newer updatedAt
-                const mergedMap = new Map<string, LiveStreamEvent>();
+                const mergedMap = new Map<string, LiveStream>();
                 snapshotEntries.forEach(entry => mergedMap.set(entry.streamId, entry));
                 fallbackEntries.forEach(entry => {
                   const existing = mergedMap.get(entry.streamId);
@@ -2425,13 +2430,15 @@ export function useChatDialogController({
               { credentials: 'include' }
             );
             if (response.ok) {
-              const json = (await response.json()) as Record<string, LiveStreamEvent>;
+              const json = (await response.json()) as Record<string, LiveStream>;
               const fallbackSnapshots = Object.values(json ?? {});
               if (fallbackSnapshots.length > 0) {
                 snapshotValues = fallbackSnapshots;
                 snapshotEntries = fallbackSnapshots
-                  .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId))
-                  .filter((entry): entry is LiveStreamEvent => Boolean(entry));
+                  .map(snapshot =>
+                    snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId)
+                  )
+                  .filter((entry): entry is LiveStream => Boolean(entry));
                 if (ENABLE_SESSION_DEBUG_LOGS) {
                   console.log(
                     `🔄 [ChatDialog] Hydrated ${snapshotEntries.length} snapshot(s) from state.json fallback for ${targetSessionId}`
@@ -2480,7 +2487,7 @@ export function useChatDialogController({
           );
 
           snapshotEntries.forEach(entry => {
-            useLiveStreamStore.getState().updateStream(targetSessionId, entry);
+            useLiveStreamStore.getState().updateStream(targetSessionId, entry, targetAgentId);
           });
 
           if (hasRunningEntry) {
@@ -2512,7 +2519,7 @@ export function useChatDialogController({
               if (!event || typeof event.streamId !== 'string' || !event.streamId.trim()) {
                 return;
               }
-              useLiveStreamStore.getState().ingestEvent(targetSessionId, event);
+              useLiveStreamStore.getState().ingestEvent(targetSessionId, event, targetAgentId);
               appliedSnapshotState = true;
             });
         }
@@ -2629,7 +2636,7 @@ export function useChatDialogController({
         return;
       }
 
-      const entries: LiveStreamEvent[] = [];
+      const entries: LiveStream[] = [];
       const coerceTimestamp = (value: Date | string | number | undefined): number => {
         if (value instanceof Date) {
           return value.getTime();
@@ -2647,7 +2654,7 @@ export function useChatDialogController({
       };
 
       // Tool executions no longer create live stream entries directly
-      // Backend sends LiveStreamEvent with frames[] via SSE
+      // Backend sends LiveStream with frames[] via SSE
 
       entries.forEach(entry => {
         updateLiveStream(sourceSessionId, entry);
@@ -3188,7 +3195,7 @@ export function useChatDialogController({
 
       if (event.type === 'live_stream_event') {
         const envelope = event as unknown as {
-          event?: LiveStreamEvent | null;
+          event?: LiveStream | null;
           sessionId?: string | null;
           agentId?: string | null;
         };
@@ -3205,10 +3212,11 @@ export function useChatDialogController({
           return;
         }
 
+        // agentId from envelope, or fall back to current agent context
         const envelopeAgentId =
           typeof envelope?.agentId === 'string' && envelope.agentId.trim().length > 0
             ? envelope.agentId.trim()
-            : undefined;
+            : agentId; // Fall back to current agent context
 
         if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
           terminalControllerLog('Live terminal event received', {
@@ -3895,6 +3903,11 @@ export function useChatDialogController({
           activeStreamControllerRef.current = null;
         }
         setIsStreamActive(false);
+        // IMPORTANT: Set loading=false here as a fallback.
+        // The session_stop event should normally set loading=false, but there's a race condition
+        // where the IPC listener is removed before the session_stop message arrives from main process.
+        // This ensures the stop button correctly transitions to play button when the stream ends.
+        setLoading(false);
       }
     },
     [
@@ -4026,237 +4039,81 @@ export function useChatDialogController({
   }, [autoLaunch, handleStream, isOpen]);
 
   const liveStreams = useMemo(() => {
-    const resolveActivityTimestamp = (entry: LiveStreamEvent): number => {
+    // Resolve activity timestamp for sorting streams by recency
+    const resolveActivityTimestamp = (entry: LiveStream): number => {
+      // First, check annotations for the most recent tool interaction
+      if (entry.annotations && entry.annotations.length > 0) {
+        const latestAnnotation = entry.annotations[entry.annotations.length - 1];
+        if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
+          return latestAnnotation.timestamp;
+        }
+      }
+
+      // Next, check frames for the most recent frame timestamp
+      if (entry.frames && entry.frames.length > 0) {
+        const latestFrame = entry.frames[entry.frames.length - 1];
+        if (latestFrame && typeof latestFrame.timestamp === 'number') {
+          return latestFrame.timestamp;
+        }
+      }
+
+      // Fall back to updatedAt
       if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
         return entry.updatedAt;
       }
+
+      // Finally fall back to createdAt
       return typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
         ? entry.createdAt
         : Date.now();
     };
 
-    const normalizeAndSort = (entries: LiveStreamEvent[]): LiveStreamEvent[] =>
-      entries.sort((a, b) => {
-        const aActivity = resolveActivityTimestamp(a);
-        const bActivity = resolveActivityTimestamp(b);
-        if (aActivity !== bActivity) {
-          return bActivity - aActivity;
-        }
-        const aCreated =
-          typeof a.createdAt === 'number' && Number.isFinite(a.createdAt)
-            ? a.createdAt
-            : resolveActivityTimestamp(a);
-        const bCreated =
-          typeof b.createdAt === 'number' && Number.isFinite(b.createdAt)
-            ? b.createdAt
-            : resolveActivityTimestamp(b);
-        return bCreated - aCreated;
-      });
-
-    const getTextLength = (entry: LiveStreamEvent): number => {
-      const text = getLatestTerminalText(entry);
-      return text?.length ?? 0;
-    };
-
-    const coerceDesktopOrdinal = (value: unknown): number | null => {
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        const normalized = Math.trunc(value);
-        return normalized > 0 ? normalized : null;
-      }
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        if (!trimmed) {
-          return null;
-        }
-        const parsed = Number.parseInt(trimmed, 10);
-        if (Number.isFinite(parsed) && parsed > 0) {
-          return parsed;
-        }
-      }
-      return null;
-    };
-
-    /**
-     * Derive a stable key for stream deduplication.
-     * Uses top-level identity fields (appId, windowId, appName, windowName).
-     */
-    const deriveStreamKey = (entry: LiveStreamEvent): string => {
-      // For terminal streams, use windowId (which contains terminalSessionId)
-      if (entry.appId === 'terminal') {
-        if (entry.windowId?.trim()) {
-          return `terminal:${entry.windowId.trim()}`;
-        }
-      }
-
-      // For desktop streams, use windowId (which contains displayId)
-      if (entry.appId === 'desktop') {
-        const displayOrdinal = coerceDesktopOrdinal(entry.windowId);
-        if (displayOrdinal !== null) {
-          return `desktop:display:${displayOrdinal}`;
-        }
-        // Fall back to windowName if available
-        if (entry.windowName?.trim()) {
-          return `desktop:${entry.windowName.trim().toLowerCase()}`;
-        }
-      }
-
-      // For app streams, use appId (bundleId) and windowName
-      if (
-        entry.appId === 'app' ||
-        (entry.appId && !['terminal', 'desktop', 'browser', 'file'].includes(entry.appId))
-      ) {
-        const appName = entry.appName?.trim() || null;
-        const windowName = entry.windowName?.trim() || null;
-        const bundleId = entry.appId?.trim() || null;
-        if (appName || windowName || bundleId) {
-          const labelParts = [appName, windowName].filter(Boolean) as string[];
-          const label =
-            labelParts.length === 2 && labelParts[0].toLowerCase() !== labelParts[1].toLowerCase()
-              ? `${labelParts[0]}: ${labelParts[1]}`
-              : (labelParts[0] ?? bundleId);
-          if (label) {
-            return `app:${label.toLowerCase()}`;
-          }
-        }
-      }
-
-      // For browser streams, use windowId (which contains browserId)
-      if (entry.appId === 'browser') {
-        if (entry.windowId?.trim()) {
-          return `browser:${entry.windowId.trim()}`;
-        }
-      }
-
-      return entry.streamId;
-    };
-
-    const shouldPreferIncomingEntry = (
-      existing: LiveStreamEvent,
-      incoming: LiveStreamEvent
-    ): boolean => {
-      if (existing.appId === 'terminal' && incoming.appId === 'terminal') {
-        const existingText = getTextLength(existing);
-        const incomingText = getTextLength(incoming);
-        if (incomingText > existingText + 50) {
-          return true;
-        }
-        if (existing.status === 'running' && incoming.status !== 'running') {
-          return true;
-        }
-      }
-
-      // If incoming has frames but existing doesn't, prefer incoming
-      if (
-        (!existing.frames || existing.frames.length === 0) &&
-        (incoming.frames?.length ?? 0) > 0
-      ) {
-        return true;
-      }
-      if (
-        incoming.status !== 'running' &&
-        (incoming.updatedAt ?? 0) > (existing.updatedAt ?? 0) + 750 &&
-        existing.status === 'running'
-      ) {
-        return true;
-      }
-
-      return false;
-    };
-
-    const mergeStreamEntries = (
-      existing: LiveStreamEvent,
-      incoming: LiveStreamEvent
-    ): LiveStreamEvent => {
-      // For terminals, preserve frames with more content
-      let mergedFrames = incoming.frames?.length ? incoming.frames : existing.frames;
-      if (existing.appId === 'terminal' && incoming.appId === 'terminal') {
-        const existingTextLen = getTextLength(existing);
-        const incomingTextLen = getTextLength(incoming);
-        // Keep the frames with more content
-        if (existingTextLen > incomingTextLen) {
-          mergedFrames = existing.frames ?? mergedFrames;
-        }
-      }
-
-      const merged: LiveStreamEvent = {
-        ...existing,
-        ...incoming,
-        streamId: existing.streamId,
-        frames: mergedFrames,
-      };
-
-      const latestUpdated = Math.max(
-        typeof existing.updatedAt === 'number' ? existing.updatedAt : -Infinity,
-        typeof incoming.updatedAt === 'number' ? incoming.updatedAt : -Infinity
-      );
-      if (Number.isFinite(latestUpdated)) {
-        merged.updatedAt = latestUpdated;
-      }
-
-      const earliestCreated = Math.min(
-        typeof existing.createdAt === 'number' ? existing.createdAt : Infinity,
-        typeof incoming.createdAt === 'number' ? incoming.createdAt : Infinity
-      );
-      if (Number.isFinite(earliestCreated)) {
-        merged.createdAt = earliestCreated;
-      }
-
-      return merged;
-    };
-
-    // Use liveStreamMap (which has caching logic) instead of deferredLiveStreamMap directly
-    // This ensures streams are preserved when the session stops
+    // Simply use the live stream store as the source of truth
+    // The store is updated via SSE events and handles all merging internally
     const storeEntries = liveStreamMap ? Object.values(liveStreamMap) : [];
-    const snapshotEntries =
-      currentSession?.liveStreamSnapshots && currentSession?.id
-        ? Object.values(currentSession.liveStreamSnapshots)
-            .map(snapshot => snapshotToLiveStreamEvent(snapshot, currentSession.id))
-            .filter((entry): entry is LiveStreamEvent => Boolean(entry))
-        : [];
 
-    const merged = new Map<string, LiveStreamEvent>();
-
-    const insertEntry = (entry: LiveStreamEvent) => {
-      const key = deriveStreamKey(entry);
-
-      const existing = merged.get(key);
-      if (!existing) {
-        merged.set(key, entry);
-        return;
-      }
-
-      if (shouldPreferIncomingEntry(existing, entry)) {
-        merged.set(key, mergeStreamEntries(existing, entry));
-      }
-    };
-
-    storeEntries.forEach(insertEntry);
-    snapshotEntries.forEach(insertEntry);
-
-    const finalStreams = merged.size > 0 ? normalizeAndSort(Array.from(merged.values())) : [];
-
-    if (finalStreams.length > 0) {
-      return finalStreams;
+    if (storeEntries.length === 0) {
+      return [];
     }
 
-    // No live streams available
-
-    return [];
-  }, [liveStreamMap, currentSession?.liveStreamSnapshots, sessionId, currentSession?.id]);
+    // Sort by most recent activity first
+    return [...storeEntries].sort((a, b) => {
+      const aActivity = resolveActivityTimestamp(a);
+      const bActivity = resolveActivityTimestamp(b);
+      return bActivity - aActivity;
+    });
+  }, [liveStreamMap]);
 
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
-    if (!targetSessionId || !currentSession?.liveStreamSnapshots) {
+    const targetAgentId = currentSession?.agentId ?? agentId ?? null;
+    if (!targetSessionId || !targetAgentId || !currentSession?.liveStreamSnapshots) {
       return;
     }
-    applySnapshotsToLiveStreamStore(targetSessionId, currentSession.liveStreamSnapshots, {
-      assumeFinalized: true,
-    });
+    // Only apply snapshots for historical/ended sessions, not live ones
+    // Live sessions get their data from SSE events directly
+    const isLiveSession = storeActiveSession && !storeSessionEnded && !storeSessionStopped;
+    if (isLiveSession) {
+      return;
+    }
+    applySnapshotsToLiveStreamStore(
+      targetSessionId,
+      targetAgentId,
+      currentSession.liveStreamSnapshots,
+      {
+        assumeFinalized: true,
+      }
+    );
   }, [
     applySnapshotsToLiveStreamStore,
     sessionId,
+    agentId,
     currentSession?.id,
+    currentSession?.agentId,
     currentSession?.liveStreamSnapshots,
+    storeActiveSession,
+    storeSessionEnded,
+    storeSessionStopped,
   ]);
 
   useEffect(() => {

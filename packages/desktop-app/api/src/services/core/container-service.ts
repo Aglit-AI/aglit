@@ -1029,7 +1029,9 @@ export class PodmanContainerBackend implements ContainerBackend {
     const agentVersionLabelValue = this.encodeLabelValue(agentVersionKey);
 
     const resolveApiUrlForContainer = () => {
-      const rawUrl = process.env.AGLIT_API_URL || 'http://localhost:49117';
+      // Use AGLIT_API_URL if set, otherwise construct from SERVER_PORT
+      const port = process.env.SERVER_PORT || '49117';
+      const rawUrl = process.env.AGLIT_API_URL || `http://localhost:${port}`;
       try {
         const parsed = new URL(rawUrl);
         if (['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname)) {

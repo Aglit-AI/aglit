@@ -121,6 +121,7 @@ interface DesktopScrollRequest extends DesktopInteractionContext {
 interface DesktopCaptureSettingsRequest {
   windowId: string;
   quality?: number;
+  intervalMs?: number; // Capture interval in ms (default 2000 = 0.5 FPS, use 500 for 2 FPS)
 }
 
 export function createLiveStreamInteractionRouter(
@@ -819,7 +820,7 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/capture-settings',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { windowId, quality } = req.body as DesktopCaptureSettingsRequest;
+        const { windowId, quality, intervalMs } = req.body as DesktopCaptureSettingsRequest;
 
         if (!windowId || typeof windowId !== 'string') {
           return res.status(400).json({
@@ -836,14 +837,22 @@ export function createLiveStreamInteractionRouter(
         }
 
         try {
-          await desktopCapturerService.updateCaptureSettings(windowId, {
-            quality,
+          const updated = desktopCapturerService.updateCaptureSettings(windowId, {
+            intervalMs,
           });
+
+          if (!updated) {
+            return res.status(404).json({
+              success: false,
+              error: 'No active capture session for this window',
+            });
+          }
 
           return res.json({
             success: true,
             windowId,
             quality,
+            intervalMs,
           });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Failed to update capture settings:', error);

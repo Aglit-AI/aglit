@@ -15,6 +15,7 @@ import {
   userChatSecurity,
 } from '../middleware/remote-api-access-security-middleware.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
+import { ConversationSearchService } from '../services/chat/conversation-search-service.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import {
   REMOTE_SESSION_COOKIE,
@@ -722,6 +723,65 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         res.status(500).json({
           success: false,
           error: error?.message || 'Failed to load conversation summaries',
+        });
+      }
+    })
+  );
+
+  // Search conversations endpoint - full-text search across conversation history
+  apiRouter.get(
+    '/sessions/search',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /sessions/search', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const agentId = req.agentId;
+        if (!agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent context is required',
+          });
+        }
+
+        const query = typeof req.query?.q === 'string' ? req.query.q.trim() : '';
+        if (!query || query.length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'Search query parameter "q" is required',
+          });
+        }
+
+        const parsedLimit =
+          typeof req.query?.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
+        const limit =
+          Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
+
+        const searchService = container.resolve(ConversationSearchService);
+        const allResults = await searchService.search(query, limit * 2); // Fetch more to filter
+
+        // Filter results to only include sessions belonging to the current agent
+        const filteredResults = allResults
+          .filter(result => result.agentId === agentId)
+          .slice(0, limit);
+
+        res.json({
+          success: true,
+          results: filteredResults.map(result => ({
+            sessionId: result.sessionId,
+            agentId: result.agentId,
+            title: result.title,
+            snippet: result.snippet,
+            lastActivity: result.lastActivity,
+            score: result.score,
+          })),
+          query,
+          total: filteredResults.length,
+        });
+      } catch (error: any) {
+        console.error('❌ [UserChat] Failed to search conversations:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to search conversations',
         });
       }
     })

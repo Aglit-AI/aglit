@@ -7,20 +7,14 @@
 
 import { useCallback, useMemo } from 'react';
 
-import type {
-  LiveStreamEvent,
-  LiveStreamFrameEntry,
-  TerminalFrame,
-  VisualFrame,
-  FileFrame,
-} from '@aglit-ai/types';
+import type { FileFrame, LiveStream, TerminalFrame, VisualFrame } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
 import {
-  useLiveStreamStore,
-  getLatestVisualPath,
-  getLatestTerminalText,
   getLatestFileFrame,
+  getLatestTerminalText,
+  getLatestVisualPath,
+  useLiveStreamStore,
 } from '../stores/liveStreamStore';
 
 // ============================================================================
@@ -30,15 +24,15 @@ import {
 export interface LiveStreamController {
   // ---- Event Ingestion ----
   /** Ingest a live stream event from SSE */
-  ingestEvent: (sessionId: string, event: LiveStreamEvent, agentId?: string) => void;
+  ingestEvent: (sessionId: string, event: LiveStream, agentId?: string) => void;
   /** Hydrate streams from persisted/fetched data */
-  hydrateStreams: (sessionId: string, events: LiveStreamEvent[]) => void;
+  hydrateStreams: (sessionId: string, events: LiveStream[], agentId?: string) => void;
 
   // ---- Stream Access ----
   /** Get all streams for a session (sorted by activity) */
-  getSessionStreams: (sessionId: string) => LiveStreamEvent[];
+  getSessionStreams: (sessionId: string) => LiveStream[];
   /** Get a specific stream */
-  getStream: (sessionId: string, streamId: string) => LiveStreamEvent | null;
+  getStream: (sessionId: string, streamId: string) => LiveStream | null;
 
   // ---- Terminal Operations ----
   /** Record a terminal chunk for incremental updates */
@@ -68,15 +62,15 @@ export function useLiveStreamController(): LiveStreamController {
   const store = useLiveStreamStore();
 
   const ingestEvent = useCallback(
-    (sessionId: string, event: LiveStreamEvent, agentId?: string) => {
+    (sessionId: string, event: LiveStream, agentId?: string) => {
       store.ingestEvent(sessionId, event, agentId);
     },
     [store]
   );
 
   const hydrateStreams = useCallback(
-    (sessionId: string, events: LiveStreamEvent[]) => {
-      store.hydrateStreams(sessionId, events);
+    (sessionId: string, events: LiveStream[], agentId?: string) => {
+      store.hydrateStreams(sessionId, events, agentId);
     },
     [store]
   );
@@ -157,67 +151,67 @@ export function useLiveStreamController(): LiveStreamController {
 // Utility Functions (re-exported for convenience)
 // ============================================================================
 
-export { getLatestVisualPath, getLatestTerminalText, getLatestFileFrame };
+export { getLatestFileFrame, getLatestTerminalText, getLatestVisualPath };
 
 /**
  * Get derived title for a stream
  */
-export function getStreamTitle(event: LiveStreamEvent): string {
+export function getStreamTitle(event: LiveStream): string {
   return deriveStreamTitle(event.appName, event.windowName);
 }
 
 /**
  * Check if stream is a terminal stream
  */
-export function isTerminalStream(event: LiveStreamEvent): boolean {
+export function isTerminalStream(event: LiveStream): boolean {
   return event.appId === WELL_KNOWN_APP_IDS.TERMINAL;
 }
 
 /**
  * Check if stream is a browser stream
  */
-export function isBrowserStream(event: LiveStreamEvent): boolean {
+export function isBrowserStream(event: LiveStream): boolean {
   return event.appId === WELL_KNOWN_APP_IDS.BROWSER;
 }
 
 /**
  * Check if stream is a file stream
  */
-export function isFileStream(event: LiveStreamEvent): boolean {
+export function isFileStream(event: LiveStream): boolean {
   return event.appId === WELL_KNOWN_APP_IDS.FILE;
 }
 
 /**
  * Check if stream is a desktop stream
  */
-export function isDesktopStream(event: LiveStreamEvent): boolean {
+export function isDesktopStream(event: LiveStream): boolean {
   return event.appId === WELL_KNOWN_APP_IDS.DESKTOP;
 }
 
 /**
  * Check if stream is running
  */
-export function isStreamRunning(event: LiveStreamEvent): boolean {
+export function isStreamRunning(event: LiveStream): boolean {
   return event.status === 'running';
 }
 
 /**
  * Get all visual frames from a stream
  */
-export function getVisualFrames(event: LiveStreamEvent): VisualFrame[] {
+export function getVisualFrames(event: LiveStream): VisualFrame[] {
   return (event.frames || []).filter((f): f is VisualFrame => f.type === 'visual');
 }
 
 /**
  * Get all file frames from a stream
  */
-export function getFileFrames(event: LiveStreamEvent): FileFrame[] {
+export function getFileFrames(event: LiveStream): FileFrame[] {
   return (event.frames || []).filter((f): f is FileFrame => f.type === 'file');
 }
 
 /**
  * Get all terminal frames from a stream
  */
-export function getTerminalFrames(event: LiveStreamEvent): TerminalFrame[] {
+export function getTerminalFrames(event: LiveStream): TerminalFrame[] {
   return (event.frames || []).filter((f): f is TerminalFrame => f.type === 'terminal');
 }

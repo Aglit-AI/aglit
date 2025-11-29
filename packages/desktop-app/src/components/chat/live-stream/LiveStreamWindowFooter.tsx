@@ -23,9 +23,10 @@ export const LiveStreamWindowFooter = memo(function LiveStreamWindowFooter({
   const isPreview = variant === 'preview';
 
   // Footer classes based on variant
+  // Full variant uses bg-slate-950 to match the container/header background
   const footerClasses = isPreview
     ? 'flex items-center border-t border-slate-800/80 bg-slate-900/60 px-3 text-xs text-slate-200 shrink-0 rounded-b-xl'
-    : 'flex items-center border-t border-slate-800/70 bg-slate-900/60 px-4 py-2 shrink-0';
+    : 'flex items-center border-t border-slate-800/70 bg-slate-950 px-4 py-2 shrink-0 min-h-[36px] rounded-b-2xl';
 
   return (
     <div

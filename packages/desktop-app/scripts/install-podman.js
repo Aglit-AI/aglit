@@ -5,7 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const PODMAN_MAC_INSTALLER_URL = 'https://github.com/containers/podman-mac-installer/releases/latest/download/podman-installer.pkg';
+const PODMAN_MAC_INSTALLER_URL =
+  'https://github.com/containers/podman-mac-installer/releases/latest/download/podman-installer.pkg';
 
 class PodmanInstaller {
   constructor(options = {}) {
@@ -76,7 +77,11 @@ class PodmanInstaller {
       child.on('error', error => {
         if (settled) return;
         if (allowFail) {
-          resolve({ stdout: '', stderr: error.message || '', code: typeof error.code === 'number' ? error.code : 1 });
+          resolve({
+            stdout: '',
+            stderr: error.message || '',
+            code: typeof error.code === 'number' ? error.code : 1,
+          });
         } else {
           reject(error);
         }
@@ -90,23 +95,45 @@ class PodmanInstaller {
     const result = await this.runCommand(check, { quiet: true, allowFail: true });
     return result.code === 0;
   }
-
   async isPodmanAvailable() {
-    const result = await this.runCommand('podman info --format json', { quiet: true, allowFail: true });
+    const result = await this.runCommand('podman info --format json', {
+      quiet: true,
+      allowFail: true,
+    });
     return result.code === 0;
   }
 
+  async isPodmanInstalled() {
+    // Check if podman binary exists (doesn't require machine to be running)
+    return this.commandExists('podman');
+  }
+
   async install() {
-    if (await this.isPodmanAvailable()) {
-      this.log('Podman already available.');
+    // First check if podman binary is already installed
+    const podmanInstalled = await this.isPodmanInstalled();
+
+    if (podmanInstalled) {
+      this.log('Podman binary found.');
+      // If podman is installed, try to start the machine instead of reinstalling
       if (this.options.autoStartMachine) {
-        await this.ensureMachineRunning();
+        const machineStarted = await this.ensureMachineRunning();
+        if (machineStarted && (await this.isPodmanAvailable())) {
+          this.log('Podman is available.');
+          return true;
+        }
+      } else if (await this.isPodmanAvailable()) {
+        this.log('Podman already available.');
+        return true;
       }
-      return true;
+      // Podman is installed but machine couldn't start - don't reinstall
+      this.warn(
+        'Podman is installed but machine could not be started. Try running: podman machine start'
+      );
+      return false;
     }
 
+    // Podman is not installed - proceed with installation
     let installed = false;
-
     if (this.platform === 'darwin') {
       installed = await this.installOnMac();
     } else if (this.platform === 'win32') {
@@ -114,7 +141,9 @@ class PodmanInstaller {
     } else if (this.platform === 'linux') {
       installed = await this.installOnLinux();
     } else {
-      this.warn(`Unsupported platform: ${this.platform}-${this.arch}. Install Podman manually: https://podman.io/docs/installation`);
+      this.warn(
+        `Unsupported platform: ${this.platform}-${this.arch}. Install Podman manually: https://podman.io/docs/installation`
+      );
       return false;
     }
 
@@ -138,9 +167,12 @@ class PodmanInstaller {
 
     try {
       this.log('📥 Downloading Podman installer for macOS...');
-      const downloadResult = await this.runCommand(`curl -L -o "${downloadPath}" "${PODMAN_MAC_INSTALLER_URL}"`, {
-        allowFail: true,
-      });
+      const downloadResult = await this.runCommand(
+        `curl -L -o "${downloadPath}" "${PODMAN_MAC_INSTALLER_URL}"`,
+        {
+          allowFail: true,
+        }
+      );
 
       if (downloadResult.code !== 0) {
         this.warn('Failed to download Podman installer.');
@@ -148,9 +180,12 @@ class PodmanInstaller {
       }
 
       this.log('📦 Running Podman installer (may prompt for your password)...');
-      const installResult = await this.runCommand(`sudo /usr/sbin/installer -pkg "${downloadPath}" -target /`, {
-        allowFail: true,
-      });
+      const installResult = await this.runCommand(
+        `sudo /usr/sbin/installer -pkg "${downloadPath}" -target /`,
+        {
+          allowFail: true,
+        }
+      );
 
       if (installResult.code === 0) {
         this.log('Podman installation completed.');
@@ -173,9 +208,12 @@ class PodmanInstaller {
   async installOnWindows() {
     if (await this.commandExists('winget')) {
       this.log('Installing Podman via winget...');
-      const result = await this.runCommand('winget install --id RedHat.Podman -e --accept-package-agreements --accept-source-agreements', {
-        allowFail: true,
-      });
+      const result = await this.runCommand(
+        'winget install --id RedHat.Podman -e --accept-package-agreements --accept-source-agreements',
+        {
+          allowFail: true,
+        }
+      );
 
       if (result.code === 0) {
         return true;
@@ -211,13 +249,17 @@ class PodmanInstaller {
       this.warn('Chocolatey not found; skipping Chocolatey-based installation.');
     }
 
-    this.warn('Automatic Podman installation on Windows failed. Install manually: https://podman.io/docs/installation');
+    this.warn(
+      'Automatic Podman installation on Windows failed. Install manually: https://podman.io/docs/installation'
+    );
     return false;
   }
 
   async installOnLinux() {
     this.warn('Automatic Podman installation on Linux is not supported by this script.');
-    this.warn('Use your distribution package manager (apt, dnf, pacman, etc.) following https://podman.io/docs/installation');
+    this.warn(
+      'Use your distribution package manager (apt, dnf, pacman, etc.) following https://podman.io/docs/installation'
+    );
     return false;
   }
 
@@ -262,7 +304,10 @@ class PodmanInstaller {
     }
 
     let machines = [];
-    const listResult = await this.runCommand('podman machine ls --format json', { quiet: true, allowFail: true });
+    const listResult = await this.runCommand('podman machine ls --format json', {
+      quiet: true,
+      allowFail: true,
+    });
     if (listResult.code === 0) {
       machines = this.parseMachineList(listResult.stdout);
     }
@@ -273,7 +318,9 @@ class PodmanInstaller {
     }
 
     if (!target) {
-      this.log('No Podman machine detected. Initializing default machine (this may take a minute)...');
+      this.log(
+        'No Podman machine detected. Initializing default machine (this may take a minute)...'
+      );
 
       const initCommands = [
         'podman machine init --name podman-machine-default --now',
@@ -301,10 +348,14 @@ class PodmanInstaller {
         return false;
       }
 
-      const postInit = await this.runCommand('podman machine ls --format json', { quiet: true, allowFail: true });
+      const postInit = await this.runCommand('podman machine ls --format json', {
+        quiet: true,
+        allowFail: true,
+      });
       if (postInit.code === 0) {
         machines = this.parseMachineList(postInit.stdout);
-        target = machines.find(machine => machine?.Name === 'podman-machine-default') || machines[0];
+        target =
+          machines.find(machine => machine?.Name === 'podman-machine-default') || machines[0];
       }
     }
 
@@ -319,7 +370,9 @@ class PodmanInstaller {
     }
 
     this.log(`Starting Podman machine "${target.Name}"...`);
-    const startResult = await this.runCommand(`podman machine start ${target.Name}`, { allowFail: true });
+    const startResult = await this.runCommand(`podman machine start ${target.Name}`, {
+      allowFail: true,
+    });
 
     if (startResult.code !== 0) {
       const combined = `${startResult.stdout}\n${startResult.stderr}`;

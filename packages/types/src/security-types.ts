@@ -90,3 +90,82 @@ export interface RemoteChallengeVerificationResult {
   reason?: RemoteChallengeVerificationFailure;
   message?: string;
 }
+
+// ===============================
+// PUSH NOTIFICATION TYPES
+// ===============================
+
+export type PushNotificationPlatform = 'ios' | 'android' | 'web';
+
+export type PushNotificationService = 'apns' | 'fcm' | 'expo';
+
+export type PushNotificationStatus = 'active' | 'revoked' | 'expired';
+
+export interface RegisteredPushDevice {
+  deviceId: string;
+  userEmail: string;
+  pushToken: string;
+  platform: PushNotificationPlatform;
+  service: PushNotificationService;
+  deviceLabel: string;
+  deviceFingerprint?: string | null;
+  appVersion?: string | null;
+  osVersion?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastNotificationAt?: string | null;
+  status: PushNotificationStatus;
+}
+
+export type PushNotificationType =
+  | 'tool_approval_required'
+  | 'session_completed'
+  | 'session_error'
+  | 'session_paused';
+
+export interface PushNotificationPayload {
+  type: PushNotificationType;
+  title: string;
+  body: string;
+  data?: {
+    agentId?: string;
+    agentName?: string;
+    sessionId?: string;
+    toolExecutionId?: string;
+    toolName?: string;
+    deepLink?: string;
+  };
+}
+
+export interface PushNotificationDeliveryResult {
+  deviceId: string;
+  success: boolean;
+  error?: string;
+  timestamp: string;
+}
+
+export interface DeviceRegistrationRequest {
+  pushToken: string;
+  platform: PushNotificationPlatform;
+  service?: PushNotificationService;
+  deviceLabel: string;
+  deviceFingerprint?: string;
+  appVersion?: string;
+  osVersion?: string;
+}
+
+export interface DeviceRegistrationResponse {
+  success: boolean;
+  deviceId?: string;
+  error?: string;
+}
+
+export interface DeviceUnregistrationResponse {
+  success: boolean;
+  error?: string;
+}
+
+export interface UserDevicesResponse {
+  success: boolean;
+  devices: RegisteredPushDevice[];
+}

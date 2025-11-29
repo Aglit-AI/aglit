@@ -15,7 +15,7 @@ interface UseTerminalStreamParams {
   terminalSessionId?: string | null;
   metadata?: Record<string, unknown> | null;
   enabled?: boolean;
-  agentId?: string | null;
+  agentId: string;
 }
 
 interface UseTerminalStreamResult {
@@ -227,7 +227,9 @@ export function useTerminalStream({
     );
     // Use & if URL already has query params, otherwise use ?
     const separator = baseUrl.includes('?') ? '&' : '?';
-    const url = sessionId ? `${baseUrl}${separator}sessionId=${encodeURIComponent(sessionId)}` : baseUrl;
+    const url = sessionId
+      ? `${baseUrl}${separator}sessionId=${encodeURIComponent(sessionId)}`
+      : baseUrl;
 
     console.log('[useTerminalStream] Connecting to SSE:', url);
 
@@ -310,6 +312,8 @@ export function useTerminalStream({
       const { content: messageContent, truncated } = buildUserInputMessage(rawInput);
 
       const body: Record<string, unknown> = {
+        sessionId,
+        agentId: resolvedAgentId,
         content: messageContent,
         metadata: {
           source: 'user',
@@ -321,10 +325,6 @@ export function useTerminalStream({
           truncated,
         },
       };
-
-      if (resolvedAgentId) {
-        body.agentId = resolvedAgentId;
-      }
 
       void apiClient
         .call({
@@ -405,6 +405,7 @@ export function useTerminalStream({
               arguments: {
                 text_to_be_typed: data,
                 terminal_id: resolvedTerminalSessionId,
+                x_aglit_ai_tool_reason: 'User typed in terminal',
                 __userInitiated: true,
               },
             },

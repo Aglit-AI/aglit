@@ -35,29 +35,40 @@ interface LegacyAuthenticatedUserSession {
 
 @injectable()
 export class UserOAuthRouter {
-  public static readonly DEFAULT_REDIRECT_URI = 'http://localhost:49117/oauth/google/callback';
+  /**
+   * Get the redirect URI dynamically based on SERVER_PORT.
+   * This is critical for bundled apps where the port may differ from dev (49117).
+   */
+  public static get DEFAULT_REDIRECT_URI(): string {
+    const port = process.env.SERVER_PORT || '49117';
+    return `http://localhost:${port}/oauth/google/callback`;
+  }
 
-  private googleAuth: GoogleAuthProvider;
+  private static readonly GOOGLE_CLIENT_ID =
+    '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
-    // Initialize Google OAuth provider
-    // Note: In development, we should use production OAuth credentials from Cloudflare Worker
-    const clientId = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-    console.log('🔐 [OAuth] Initializing GoogleAuthProvider with client ID:', clientId);
-
-    this.googleAuth = new GoogleAuthProvider(
-      clientId, // Production client ID
-      '', // Secret not needed in local backend
-      UserOAuthRouter.DEFAULT_REDIRECT_URI // Local callback for desktop app
-    );
-
     // Load unified OAuth storage on startup
     this.loadUnifiedStorage();
 
     // Disable automatic periodic cleanup - only cleanup when refresh tokens are confirmed invalid
     // setInterval(() => this.cleanupExpiredSessions(), 2 * 60 * 60 * 1000);
+  }
+
+  /**
+   * Get GoogleAuthProvider instance with current redirect URI.
+   * Created lazily to ensure SERVER_PORT is set correctly (especially in bundled apps).
+   */
+  private getGoogleAuthProvider(): GoogleAuthProvider {
+    const redirectUri = UserOAuthRouter.DEFAULT_REDIRECT_URI;
+    console.log('🔐 [OAuth] Creating GoogleAuthProvider with redirect URI:', redirectUri);
+    return new GoogleAuthProvider(
+      UserOAuthRouter.GOOGLE_CLIENT_ID,
+      '', // Secret not needed in local backend
+      redirectUri
+    );
   }
 
   /**
@@ -296,7 +307,9 @@ export class UserOAuthRouter {
       }
 
       // Generate OAuth URL locally (only needs client ID, not secret)
-      const authUrl = this.googleAuth.getAuthUrl(state);
+      // Use getGoogleAuthProvider() to ensure redirect URI uses current SERVER_PORT
+      const googleAuth = this.getGoogleAuthProvider();
+      const authUrl = googleAuth.getAuthUrl(state);
       console.log('🔐 [OAuth] Generated auth URL:', authUrl);
 
       res.json({ authUrl });
