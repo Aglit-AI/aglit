@@ -4,10 +4,6 @@ import type { LiveStreamEvent, ToolAnnotation, VisualFrame } from '@aglit-ai/typ
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
-import {
-  computeNormalizedAnnotationBox,
-  extractAnnotationMetadata,
-} from '../../../utils/annotationMetadata';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader, type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
@@ -109,7 +105,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   showControls = true,
   className,
 }: VisualLiveStreamWindowProps) {
-  const { streamId, appName, windowName, frames, annotations, status, metadata } = event;
+  const { streamId, appName, windowName, frames, annotations, status } = event;
 
   const isPreview = variant === 'preview';
 
@@ -280,14 +276,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return null;
   }, [annotations, currentFrame]);
 
-  // Extract annotation metadata for bounding box display
-  const annotationMetadata = useMemo(() => extractAnnotationMetadata(metadata), [metadata]);
-  const annotationBox = useMemo(
-    () => computeNormalizedAnnotationBox(annotationMetadata),
-    [annotationMetadata]
-  );
-  const annotationLabel = annotationMetadata?.label ?? annotationMetadata?.text ?? null;
-
   const isRunning = status === 'running';
   const isError = status === 'error';
   const hasContent = frameSrc != null;
@@ -424,80 +412,33 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         {hasContent ? (
           <>
             {/* Main image display */}
-            {annotationBox ? (
-              <div className="relative flex h-full w-full items-center justify-center">
-                <img
-                  ref={mediaElementRef as React.RefObject<HTMLImageElement>}
-                  src={frameSrc}
-                  alt={annotationLabel ?? title}
-                  className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
-                  draggable={false}
-                  onLoad={handleImageLoad}
+            <div className="relative flex h-full w-full items-center justify-center p-2">
+              <img
+                ref={mediaElementRef as React.RefObject<HTMLImageElement>}
+                src={frameSrc}
+                alt={title}
+                className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                draggable={false}
+                onLoad={handleImageLoad}
+              />
+              {/* Click location indicator */}
+              {clickIndicator && (
+                <div
+                  className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
+                  style={{
+                    left: clickIndicator.left,
+                    top: clickIndicator.top,
+                    transform: 'translate(-50%, -50%)',
+                  }}
                 />
-                {/* Annotation bounding box overlay */}
-                {(() => {
-                  const layout = annotationLayout;
-                  const hasValidLayout = layout.imageWidth > 0 && layout.imageHeight > 0;
-                  const box = annotationBox;
-                  const computedStyle = hasValidLayout
-                    ? {
-                        left: `${layout.offsetX + box.minX * layout.imageWidth}px`,
-                        top: `${layout.offsetY + box.minY * layout.imageHeight}px`,
-                        width: `${box.width * layout.imageWidth}px`,
-                        height: `${box.height * layout.imageHeight}px`,
-                      }
-                    : {
-                        left: `${box.minX * 100}%`,
-                        top: `${box.minY * 100}%`,
-                        width: `${box.width * 100}%`,
-                        height: `${box.height * 100}%`,
-                      };
-                  return (
-                    <div
-                      className="pointer-events-none absolute border-[4px] border-amber-400/90 bg-amber-200/15 shadow-[0_0_25px_rgba(245,179,66,0.45)]"
-                      style={{
-                        ...computedStyle,
-                        zIndex: 30,
-                      }}
-                    >
-                      {annotationLabel && (
-                        <span className="absolute -top-8 left-0 rounded bg-amber-400 px-3 py-1 text-[12px] font-semibold uppercase tracking-wide text-slate-900 shadow-lg">
-                          {annotationLabel}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-            ) : (
-              <div className="relative flex h-full w-full items-center justify-center p-2">
-                <img
-                  ref={mediaElementRef as React.RefObject<HTMLImageElement>}
-                  src={frameSrc}
-                  alt={title}
-                  className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
-                  draggable={false}
-                  onLoad={handleImageLoad}
-                />
-                {/* Click location indicator */}
-                {clickIndicator && (
-                  <div
-                    className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
-                    style={{
-                      left: clickIndicator.left,
-                      top: clickIndicator.top,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                  />
-                )}
-                {/* Action description overlay */}
-                {currentAction?.toolReason && (
-                  <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
-                    {currentAction.toolReason}
-                  </div>
-                )}
-              </div>
-            )}
+              )}
+              {/* Action description overlay */}
+              {currentAction?.toolReason && (
+                <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
+                  {currentAction.toolReason}
+                </div>
+              )}
+            </div>
           </>
         ) : isRunning ? (
           <div className="flex h-full w-full items-center justify-center">

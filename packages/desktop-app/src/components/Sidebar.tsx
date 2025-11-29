@@ -857,7 +857,7 @@ export function Sidebar({
                     title: summary.title || 'Active session',
                     messages: [],
                     toolExecutions: [],
-                    metadata: {
+                    sessionContext: {
                       provider: fallbackProvider,
                     },
                   });

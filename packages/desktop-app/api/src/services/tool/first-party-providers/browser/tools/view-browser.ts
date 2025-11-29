@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser-service';
@@ -54,29 +55,35 @@ export class BrowserViewTool extends BaseBrowserTool {
         entry = fallback[1] as any;
       }
 
-      const media = entry?.media as Record<string, any> | undefined;
-      if (!media || media.kind !== 'image') {
+      // Get the latest visual frame from the stream
+      const entryFrames = Array.isArray(entry?.frames) ? entry.frames : [];
+      const lastVisualFrame = entryFrames.filter((f: any) => f.type === 'visual').pop();
+      if (!lastVisualFrame || !lastVisualFrame.path) {
         return null;
       }
 
-      const metadata =
-        media.metadata && typeof media.metadata === 'object'
-          ? (media.metadata as Record<string, unknown>)
-          : ((entry.media?.metadata as Record<string, unknown> | undefined) ?? {});
+      const sessionAssetUri = lastVisualFrame.path as string;
 
-      const localPath =
-        (metadata?.previewFrameLocalPath as string | undefined)?.trim?.() ||
-        (metadata?.localPath as string | undefined)?.trim?.();
-
-      const sessionAssetUri =
-        (metadata?.previewFramePath as string | undefined)?.trim?.() ||
-        (metadata?.sessionAssetUri as string | undefined)?.trim?.() ||
-        (typeof media.path === 'string' ? media.path : undefined);
-
-      const resourceUri = sessionAssetUri ?? localPath;
-      if (!resourceUri) {
-        return null;
+      // Resolve local path from session asset URI
+      let localPath: string | undefined;
+      if (sessionAssetUri.startsWith('aglit-session://')) {
+        const relativePath = sessionAssetUri.replace('aglit-session://', '');
+        const segments = relativePath.split('/').map((s: string) => decodeURIComponent(s));
+        if (segments.length >= 3) {
+          const [agentId, sessionId, ...rest] = segments;
+          localPath = path.join(
+            os.homedir(),
+            '.aglit-ai',
+            'agents',
+            agentId,
+            'sessions',
+            sessionId,
+            ...rest
+          );
+        }
       }
+
+      const resourceUri = sessionAssetUri;
 
       if (localPath) {
         try {
@@ -107,11 +114,11 @@ export class BrowserViewTool extends BaseBrowserTool {
           description: 'Latest browser stream frame.',
           _meta: {
             'x-type-subtype': 'image',
-            sessionAssetUri: sessionAssetUri ?? resourceUri,
+            sessionAssetUri: sessionAssetUri,
             browserId: params.browserId,
             sessionId: params.sessionId,
-            screenshotPath: localPath ?? sessionAssetUri ?? resourceUri,
-            mimeType: media.mimeType ?? 'image/jpeg',
+            screenshotPath: localPath ?? sessionAssetUri,
+            mimeType: 'image/jpeg',
             url: params.currentUrl,
             title: params.title,
             streamId: resolvedStreamId,

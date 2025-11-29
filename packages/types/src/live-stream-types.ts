@@ -687,15 +687,6 @@ export interface LiveStreamEvent {
    */
   annotations?: ToolAnnotation[];
 
-  // ---- Additional Metadata ----
-
-  /**
-   * @deprecated Use `frames` array and `annotations` instead. Will be removed in a future version.
-   * All stream content should be in frames (VisualFrame, TerminalFrame, FileFrame).
-   * All tool interaction data should be in annotations.
-   */
-  metadata?: StreamMetadata | null;
-
   // ---- Context (optional, from envelope) ----
 
   /** Session ID (populated from envelope context) */
@@ -743,52 +734,6 @@ export interface FileStreamHistoryEntry {
   diffFormat?: string | null;
   metadata?: Record<string, unknown> | null;
 }
-
-// ============================================================================
-// Metadata Accessor Helpers
-// ============================================================================
-
-/**
- * Get URL from stream event metadata (for browser streams)
- */
-export const getStreamUrl = (event: LiveStreamEvent): string | undefined => {
-  const meta = event.metadata as BrowserStreamMetadata | undefined;
-  return meta?.url ?? meta?.pageUrl ?? meta?.currentUrl;
-};
-
-/**
- * Get file history from stream event metadata (for file streams)
- */
-export const getStreamFileHistory = (
-  event: LiveStreamEvent
-): FileStreamHistoryEntry[] | undefined => {
-  const meta = event.metadata as FileStreamMetadata | undefined;
-  return meta?.fileHistory;
-};
-
-/**
- * Get recording path from stream event metadata
- */
-export const getStreamRecordingPath = (event: LiveStreamEvent): string | undefined => {
-  const meta = event.metadata as
-    | BrowserStreamMetadata
-    | DesktopStreamMetadata
-    | AppStreamMetadata
-    | undefined;
-  return meta?.recordingPath;
-};
-
-/**
- * Get thumbnail path from stream event metadata
- */
-export const getStreamThumbnailPath = (event: LiveStreamEvent): string | undefined => {
-  const meta = event.metadata as
-    | BrowserStreamMetadata
-    | DesktopStreamMetadata
-    | AppStreamMetadata
-    | undefined;
-  return meta?.thumbnailPath;
-};
 
 // ============================================================================
 // Label Derivation

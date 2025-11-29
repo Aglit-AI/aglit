@@ -1,5 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { LiveStreamMedia } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
@@ -426,26 +425,22 @@ export class AppViewTool extends BaseDesktopTool {
           metadata: { desktopAppleBundleId: bundleId, windowId },
         });
 
+        const now = Date.now();
+
+        // Create error annotation
+        const errorAnnotation = {
+          type: 'error' as const,
+          message,
+          timestamp: now,
+          metadata: { desktopAppleBundleId: bundleId, windowId },
+        };
+
         const state = liveStreamStateService.loadState(context.agentId, context.sessionId);
         const existingSnapshot = state?.[streamId] ?? null;
-        const existingMedia = existingSnapshot?.media as LiveStreamMedia | undefined;
+        const existingAnnotations = Array.isArray(existingSnapshot?.annotations)
+          ? existingSnapshot.annotations
+          : [];
 
-        const metadataBase =
-          existingMedia?.metadata && typeof existingMedia.metadata === 'object'
-            ? { ...(existingMedia.metadata as Record<string, unknown>) }
-            : { desktopAppleBundleId: bundleId, windowId };
-
-        const mediaPayload: LiveStreamMedia =
-          existingMedia && existingMedia.kind !== 'text'
-            ? { ...existingMedia, metadata: { ...metadataBase, statusMessage: message } }
-            : {
-                kind: 'text',
-                text: message,
-                format: 'plain',
-                metadata: { ...metadataBase, statusMessage: message },
-              };
-
-        const now = Date.now();
         liveStreamStateService.persistLiveStreamSnapshot(
           context.agentId,
           context.sessionId,
@@ -459,7 +454,7 @@ export class AppViewTool extends BaseDesktopTool {
             timestamp: now,
             status: 'error',
             updatedAt: now,
-            media: mediaPayload,
+            annotations: [...existingAnnotations, errorAnnotation],
           }
         );
       }

@@ -2800,9 +2800,9 @@ export const ChatTimeline = memo(function ChatTimeline({
       if (agentShortDescription && agentShortDescription.trim()) {
         return agentShortDescription.trim();
       }
-      const metadata = session.metadata;
-      if (metadata && typeof metadata === 'object') {
-        const metaRecord = metadata as Record<string, unknown>;
+      const sessionContext = session.sessionContext;
+      if (sessionContext && typeof sessionContext === 'object') {
+        const metaRecord = sessionContext as unknown as Record<string, unknown>;
         const candidate =
           (typeof metaRecord['agentShortDescription'] === 'string'
             ? (metaRecord['agentShortDescription'] as string)

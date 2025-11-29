@@ -63,6 +63,23 @@ export interface SessionRecording {
 }
 
 /**
+ * Session-level context information
+ */
+export interface SessionContext {
+  project?: string; // Working directory/project path
+  totalToolCalls?: number; // Total number of tool executions
+  hasError?: boolean; // Whether any tool execution failed
+  hasPendingApproval?: boolean; // Whether any tool execution is awaiting approval
+  provider: string; // LLM provider used (claude, codex, etc.)
+  model?: string; // Model name (undefined = "default")
+  agentVersion?: number; // Agent version used in this session
+  profiles?: {
+    browserProfileId?: string;
+    terminalProfileId?: string;
+  };
+}
+
+/**
  * Represents a complete conversation session reconstructed from filesystem data
  */
 export interface SessionConversation {
@@ -77,20 +94,9 @@ export interface SessionConversation {
   toolExecutions: ToolExecutionRecord[]; // Tool execution history
   pausedAction?: SessionPausedAction | null; // Currently paused action awaiting approval (if any)
   recordings?: SessionRecording[]; // Video recordings from browser/desktop sessions
-  metadata: {
-    // Session metadata
-    project?: string; // Working directory/project path
-    totalToolCalls?: number; // Total number of tool executions
-    hasError?: boolean; // Whether any tool execution failed
-    hasPendingApproval?: boolean; // Whether any tool execution is awaiting approval
-    provider: string; // LLM provider used (claude, codex, etc.)
-    model?: string; // Model name (undefined = "default")
-    agentVersion?: number; // Agent version used in this session
-    profiles?: {
-      browserProfileId?: string;
-      terminalProfileId?: string;
-    };
-  };
+  sessionContext: SessionContext;
+  /** @deprecated Use sessionContext instead */
+  metadata?: SessionContext;
   liveStreamSnapshots?: Record<string, LiveStreamEvent>;
 }
 
@@ -125,6 +131,21 @@ export interface SessionQueuedMessage {
 }
 
 /**
+ * Status of a tool execution
+ */
+export type ToolExecutionStatus = 'pending' | 'executing' | 'completed' | 'error';
+
+/**
+ * Context for tool execution state tracking
+ */
+export interface ToolExecutionContext {
+  callId?: string; // Unique call identifier from provider
+  resolvedToolId?: string; // Canonical tool identifier (e.g., p1_browser_navigate)
+  status: ToolExecutionStatus; // Current execution status
+  source?: string; // Tool source (mcp, first-party, etc.)
+}
+
+/**
  * Tool execution record from session tool-use logs
  */
 export interface ToolExecutionRecord {
@@ -136,6 +157,8 @@ export interface ToolExecutionRecord {
   timestamp: Date; // When tool was executed
   filePath: string; // Path to the JSON file
   duration?: number; // Execution time in milliseconds (if available)
+  toolExecutionContext?: ToolExecutionContext; // Execution state context
+  /** @deprecated Use toolExecutionContext instead */
   metadata?: Record<string, any>; // Metadata captured alongside the tool execution
   fullToolData?: any; // Original tool-use payload for debugging/JSON view
   requiresApproval?: boolean; // Whether this tool requires user approval before execution

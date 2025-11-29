@@ -1232,12 +1232,10 @@ export class RemoteAccessService extends EventEmitter {
       return null;
     }
 
-    // Basic shape validation for media
-    if (
-      !snapshot.media ||
-      !('kind' in snapshot.media) ||
-      !['image', 'video', 'text'].includes(snapshot.media.kind)
-    ) {
+    // Basic shape validation - require frames or annotations
+    const hasFrames = Array.isArray(snapshot.frames) && snapshot.frames.length > 0;
+    const hasAnnotations = Array.isArray(snapshot.annotations) && snapshot.annotations.length > 0;
+    if (!hasFrames && !hasAnnotations) {
       return null;
     }
 
@@ -2314,13 +2312,6 @@ export class RemoteAccessService extends EventEmitter {
 
       const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
       for (const key of keys) {
-        if (key === 'metadata') {
-          if (!shallowObjectEqual(a.metadata as any, b.metadata as any)) {
-            return false;
-          }
-          continue;
-        }
-
         if (!Object.is((a as any)[key], (b as any)[key])) {
           return false;
         }
@@ -2427,14 +2418,14 @@ export class RemoteAccessService extends EventEmitter {
 
         sessionMap[streamKey] = nextSnapshot;
         dirty = true;
-        if (
-          target === 'browser' &&
-          (nextSnapshot.media?.kind === 'video' ||
-            (nextSnapshot.media?.metadata &&
-              typeof (nextSnapshot.media.metadata as Record<string, unknown>).recordingPath ===
-                'string'))
-        ) {
-          flushAfterSave = true;
+        // Check if this snapshot contains a video frame (for flush optimization)
+        if (target === 'browser') {
+          const hasVideoFrame =
+            Array.isArray(nextSnapshot.frames) &&
+            nextSnapshot.frames.some((f: any) => f.type === 'video');
+          if (hasVideoFrame) {
+            flushAfterSave = true;
+          }
         }
 
         if (process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1') {
