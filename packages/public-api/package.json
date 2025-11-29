@@ -11,7 +11,8 @@
     "build:workers": "pnpm run build:worker-public-api && pnpm run build:worker-subdomain",
     "build:worker-public-api": "wrangler deploy --dry-run --outdir dist/bundle/public-api",
     "build:worker-subdomain": "wrangler deploy --dry-run --outdir dist/bundle/subdomain --config wrangler-subdomain-proxy.toml",
-    "dev": "wrangler dev",
+    "dev": "node infra/scripts/dev-local.js",
+    "dev:prod": "node infra/scripts/dev-local.js --prod",
     "type-check": "tsc --noEmit",
     "test": "jest",
     "lint": "eslint src/**/*.ts",
@@ -21,7 +22,6 @@
     "deploy:wrangler": "wrangler deploy && wrangler deploy --config wrangler-subdomain-proxy.toml",
     "deploy:staging": "pnpm run build && node infra/scripts/deploy-hybrid.js",
     "deploy:production": "pnpm run build && node infra/scripts/deploy-hybrid.js",
-    "dev:worker": "wrangler dev",
     "tail": "wrangler tail",
     "types": "wrangler types"
   },
@@ -52,9 +52,9 @@
   },
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "require": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "require": "./dist/index.js"
     }
   }
 }

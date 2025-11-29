@@ -17,9 +17,16 @@ function log(message) {
   console.log(`🚀 [Deploy] ${message}`);
 }
 
-// Load environment variables from .env.local
+// Load environment variables from .env.development or .env.production
 function loadEnvFile() {
-  const envPath = path.join(__dirname, '..', '.env.local');
+  let envPath = path.join(__dirname, '..', '.env.development');
+  let envName = '.env.development';
+
+  if (!fs.existsSync(envPath)) {
+    envPath = path.join(__dirname, '..', '.env.production');
+    envName = '.env.production';
+  }
+
   if (fs.existsSync(envPath)) {
     const envContent = fs.readFileSync(envPath, 'utf8');
     envContent.split('\n').forEach(line => {
@@ -30,9 +37,9 @@ function loadEnvFile() {
         process.env[key] = value;
       }
     });
-    log('Loaded environment from .env.local');
+    log(`Loaded environment from ${envName}`);
   } else {
-    log('No .env.local file found - code signing may be disabled');
+    log('No .env.development or .env.production file found - code signing may be disabled');
   }
 }
 

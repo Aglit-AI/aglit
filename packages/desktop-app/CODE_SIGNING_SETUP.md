@@ -38,9 +38,9 @@ export CSC_NAME="Apple Development: allen@aglit.ai (X77UU8KR98)"
 
 ## Setup Steps
 
-### 1. Create `.env.local` file
+### 1. Create `.env.development` file
 
-Create a `.env.local` file in the `packages/desktop-app` directory:
+Create a `.env.development` file in the `packages/desktop-app` directory:
 
 ```bash
 # Apple Developer Configuration
@@ -54,10 +54,10 @@ CSC_NAME=Apple Development: allen@aglit.ai (X77UU8KR98)
 
 ### 2. Add to `.gitignore`
 
-The `.env.local` file should already be in `.gitignore`, but verify:
+The `.env.development` file should already be in `.gitignore`, but verify:
 
 ```bash
-echo ".env.local" >> .gitignore
+echo ".env.development" >> .gitignore
 ```
 
 ### 3. Test Code Signing
@@ -130,7 +130,7 @@ For GitHub Actions, add these secrets:
 
 ## Security Notes
 
-- Never commit `.env.local` to git
+- Never commit `.env.development` or `.env.production` to git
 - Store app-specific password securely
 - Rotate app-specific passwords periodically
 - For production builds, use a Distribution certificate instead of Development

@@ -547,6 +547,14 @@ class SSESubscriptionManager {
     }
   }
 
+  /**
+   * Force notify all listeners to refresh their state from current data.
+   * Useful when reopening a dialog to ensure latest session status is shown.
+   */
+  forceRefresh(): void {
+    this.notifyListeners(true);
+  }
+
   private resetRetryState(): void {
     if (this.retryTimer !== null) {
       clearTimeout(this.retryTimer);

@@ -102,13 +102,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
 
         const host = req.get('Host') ?? undefined;
-        const allowLocalBypass =
-          process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
-          (host?.startsWith('localhost') ||
-            host?.startsWith('127.0.0.1') ||
-            host?.startsWith('::1'));
-
-        const requireApiKey = allowLocalBypass ? false : chatConfig?.requireApiKey !== false;
+        const requireApiKey = chatConfig?.requireApiKey !== false;
 
         if (!requireApiKey) {
           RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
@@ -168,13 +162,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
         const host = req.get('Host') ?? undefined;
-        const allowLocalBypass =
-          process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
-          (host?.startsWith('localhost') ||
-            host?.startsWith('127.0.0.1') ||
-            host?.startsWith('::1'));
-
-        const requireApiKey = allowLocalBypass ? false : chatConfig?.requireApiKey !== false;
+        const requireApiKey = chatConfig?.requireApiKey !== false;
 
         if (!requireApiKey) {
           RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);

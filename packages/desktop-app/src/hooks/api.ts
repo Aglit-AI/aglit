@@ -1,9 +1,11 @@
 import {
   getApiUrl,
   getPublicChatApiKey,
+  getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
 } from '../config/api';
+import { getSigningHeaders } from '../utils/requestSigning';
 
 // Extend Window interface for stream handling
 declare global {
@@ -181,6 +183,25 @@ class UnifiedAPIService {
       } else {
         // No body
         body = undefined;
+      }
+
+      // Add request signing headers for mutating requests in remote session mode
+      const isMutatingRequest =
+        request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
+      const remoteSessionId = getRemoteSessionId();
+
+      if (isMutatingRequest && remoteSessionId && !request.isFormData) {
+        try {
+          // Sign the original body object (not stringified) - server does the same
+          const signingHeaders = await getSigningHeaders(remoteSessionId, request.body ?? null);
+          if (signingHeaders) {
+            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+          }
+        } catch (signingError) {
+          // Non-fatal: request proceeds without signing (server may reject if it requires signing)
+          console.warn('[API] Failed to sign request:', signingError);
+        }
       }
 
       const fetchOptions: RequestInit = {

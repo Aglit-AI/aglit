@@ -7,6 +7,7 @@
     "predev": "node ./scripts/install-expo-client.js",
     "start": "node ./scripts/start-expo.js --clear",
     "dev": "node ./scripts/start-expo.js",
+    "dev:prod": "node ./scripts/start-expo.js --prod",
     "dev:client": "node ./scripts/start-expo.js",
     "dev:go": "node ./scripts/start-expo.js --expo-go",
     "android": "expo run:android",

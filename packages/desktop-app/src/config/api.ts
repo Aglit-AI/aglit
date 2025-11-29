@@ -307,6 +307,7 @@ const readMetaContent = (name: string): string | null => {
 
 const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
+const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
 
 export const setPublicChatApiKey = (apiKey: string | null | undefined): void => {
@@ -443,6 +444,71 @@ export const clearRemoteSessionToken = (): void => {
     window.localStorage.removeItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
   } catch (error) {
     console.warn('⚠️ Failed to clear remote session token:', error);
+  }
+};
+
+/**
+ * Set the remote session ID (used for request signing key lookup).
+ */
+export const setRemoteSessionId = (sessionId: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
+    const trimmed = sessionId.trim();
+    (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
+    try {
+      window.localStorage.setItem(REMOTE_SESSION_ID_STORAGE_KEY, trimmed);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist remote session ID:', error);
+    }
+    return;
+  }
+
+  clearRemoteSessionId();
+};
+
+/**
+ * Get the remote session ID (used for request signing key lookup).
+ */
+export const getRemoteSessionId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const cached = sanitizeToken((window as any).__AGLIT_REMOTE_SESSION_ID__);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(REMOTE_SESSION_ID_STORAGE_KEY);
+    if (stored && stored.trim()) {
+      const trimmed = stored.trim();
+      (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
+      return trimmed;
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read remote session ID from storage:', error);
+  }
+
+  return null;
+};
+
+/**
+ * Clear the remote session ID.
+ */
+export const clearRemoteSessionId = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  delete (window as any).__AGLIT_REMOTE_SESSION_ID__;
+  try {
+    window.localStorage.removeItem(REMOTE_SESSION_ID_STORAGE_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear remote session ID:', error);
   }
 };
 

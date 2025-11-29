@@ -70,7 +70,10 @@ const getManagedDefaultById = (type: DefaultAssetType, id: string): any | null =
 
 @singleton()
 export class AgentSyncService {
-  private readonly publicApiBase = getManagementApiBaseUrl();
+  // Get public API base lazily to ensure env vars are loaded
+  private get publicApiBase(): string {
+    return getManagementApiBaseUrl();
+  }
   private readonly fetchPromise = getFetch();
 
   static getManagedDefaults(type: DefaultAssetType): any[] {

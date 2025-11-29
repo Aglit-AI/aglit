@@ -11,7 +11,8 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserOAuthRouter } from './user-oauth-router';
 import { getManagementApiBaseUrl } from '../config/remote-config';
 
-const MANAGEMENT_API_BASE = getManagementApiBaseUrl();
+// Get management API base URL lazily to ensure env vars are loaded
+const getManagementApiBase = () => getManagementApiBaseUrl();
 const COMMON_FREE_EMAIL_DOMAINS = new Set([
   'gmail.com',
   'yahoo.com',
@@ -200,7 +201,7 @@ export function createSubscriptionRouter(
 
       // Attempt user sync with the valid access token
       try {
-        const syncResponse = await fetch(`${MANAGEMENT_API_BASE}/users/create-with-oauth`, {
+        const syncResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -234,7 +235,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API for subscription
-      const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/checkout`, {
+      const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/checkout`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -300,7 +301,7 @@ export function createSubscriptionRouter(
       };
 
       try {
-        const syncResponse = await fetch(`${MANAGEMENT_API_BASE}/users/create-with-oauth`, {
+        const syncResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -322,7 +323,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/upgrade`, {
+      const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/upgrade`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -384,7 +385,7 @@ export function createSubscriptionRouter(
       };
 
       try {
-        const syncResponse = await fetch(`${MANAGEMENT_API_BASE}/users/create-with-oauth`, {
+        const syncResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -406,7 +407,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/cancel`, {
+      const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/cancel`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -472,7 +473,7 @@ export function createSubscriptionRouter(
       }
 
       // Proxy to public API with authorization header
-      const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/status`, {
+      const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/status`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -521,7 +522,7 @@ export function createSubscriptionRouter(
 
       // Proxy to public API
       const publicApiResponse = await fetch(
-        `${MANAGEMENT_API_BASE}/subscriptions/${currentUser.user.id}/receipts`,
+        `${getManagementApiBase()}/subscriptions/${currentUser.user.id}/receipts`,
         {
           method: 'GET',
           headers: {

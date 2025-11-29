@@ -15,6 +15,7 @@ import { Request, Response } from 'express';
 import { SessionHistoryQuery } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
+import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
@@ -33,6 +34,7 @@ import {
 export interface PublicApiRouterDependencies {
   agentManagementService: AgentManagementService;
   sessionsService: ChatHistoryService;
+  conversationSearchService?: ConversationSearchService;
   userService: UserInformationService;
   storageManager: FileStorageManager;
   remoteAccessService?: RemoteAccessService;
@@ -45,7 +47,13 @@ export function createPublicApiRouter(
   deps: PublicApiRouterDependencies,
   config?: BaseRouterConfig
 ) {
-  const { agentManagementService, sessionsService, storageManager, remoteAccessService } = deps;
+  const {
+    agentManagementService,
+    sessionsService,
+    conversationSearchService,
+    storageManager,
+    remoteAccessService,
+  } = deps;
 
   const baseRouter = new BaseRouter({
     ...config,
@@ -304,6 +312,69 @@ export function createPublicApiRouter(
   };
 
   /**
+   * GET /public/chats/search
+   * Search conversations using full-text search
+   *
+   * Query parameters:
+   * - q: search query (required)
+   * - limit: number of results to return (default: 20)
+   */
+  const searchChatsHandler = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const query = req.query.q as string;
+      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+
+      console.log(
+        `🔍 [PublicAPI] Searching chats for OAuth user: ${req.userEmail}, query: ${query}`
+      );
+
+      if (!query || query.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Search query (q) is required',
+        });
+      }
+
+      // Verify OAuth email matches the desktop app owner
+      const currentUserEmail = await getCurrentUserEmail();
+      if (currentUserEmail && currentUserEmail !== req.userEmail) {
+        console.error(
+          `❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`
+        );
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: OAuth email does not match desktop app owner',
+        });
+      }
+
+      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
+
+      if (!conversationSearchService) {
+        return res.status(503).json({
+          success: false,
+          error: 'Search service is not available',
+        });
+      }
+
+      const results = await conversationSearchService.search(query, limit);
+
+      res.json({
+        success: true,
+        results,
+        query,
+        count: results.length,
+        userEmail: req.userEmail,
+      });
+    } catch (error: any) {
+      console.error('❌ [PublicAPI] Failed to search chats:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to search conversations',
+      });
+    }
+  };
+
+  /**
    * GET /public/health
    * Health check endpoint (no authentication required)
    */
@@ -321,6 +392,9 @@ export function createPublicApiRouter(
   router.get('/agents', rateLimitMiddleware, authMiddleware, getPublicAgentsHandler as any);
 
   router.get('/chats', rateLimitMiddleware, authMiddleware, getPublicChatsHandler as any);
+
+  // Search must be registered before :sessionId to avoid route conflicts
+  router.get('/chats/search', rateLimitMiddleware, authMiddleware, searchChatsHandler as any);
 
   router.get(
     '/chats/:sessionId',

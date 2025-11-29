@@ -1619,7 +1619,6 @@ const serveStaticChatPage = async (
       window.__API_BASE_URL__ = ${safeJson(apiBaseUrl)};
       window.__AGENT_CONFIG__ = ${safeJson(agentData)};
       window.__PUBLIC_CHAT_CONFIG__ = ${safeJson(chatConfig)};
-      window.__ALLOW_LOCAL_REMOTE_CHAT__ = false;
     </script>`;
   const agentMetaTag = `<meta name="aglit-remote-agent-id" content="${escapeHtml(agentId)}">`;
 

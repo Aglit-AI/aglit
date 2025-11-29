@@ -158,8 +158,8 @@ export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
-const AGENT_HEARTBEAT_INTERVAL_MS = 30 * 1000;
-const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000;
+const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
+const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
 
 const shallowObjectEqual = (
   a: Record<string, unknown> | null | undefined,
@@ -308,8 +308,6 @@ export class RemoteAccessService extends EventEmitter {
   // Agent-based heartbeat storage (independent of tunnel entries)
   private agentHeartbeats: Map<string, NodeJS.Timeout> = new Map();
   private agentHeartbeatInFlight: Set<string> = new Set();
-  private agentStatusRefreshInFlight: Set<string> = new Set();
-  private agentStatusRefreshLastRun: Map<string, number> = new Map();
   private agentTunnelCooldowns: Map<string, number> = new Map();
   private agentTunnelProvisioningAllowed = false;
   private remoteChatServer: { server: Server; port: number } | null = null;
@@ -623,7 +621,12 @@ export class RemoteAccessService extends EventEmitter {
 
   private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
     // Enable dedicated tunnels for MCP and public chat since shared user tunnel is not implemented
-    return mapping.remoteMcpEnabled === true || mapping.publicChatEnabled === true;
+    // But only if the features are globally enabled
+    const mcpNeedsTunnel =
+      mapping.remoteMcpEnabled === true && this.remoteInfraConfig.features.remoteMcpEnabled;
+    const publicChatNeedsTunnel =
+      mapping.publicChatEnabled === true && this.remoteInfraConfig.features.publicChatEnabled;
+    return mcpNeedsTunnel || publicChatNeedsTunnel;
   }
 
   private async shouldProvisionUserTunnel(
@@ -1674,11 +1677,8 @@ export class RemoteAccessService extends EventEmitter {
         subdomainHash: mapping.subdomainHash,
         allowedPlatforms: ['desktop', 'web'],
       });
-      if (!options?.skipVerification) {
-        await this.refreshAgentStatus(agentId);
-      } else {
-        this.evaluateAgentTimeout(agentId);
-      }
+      // Status is verified via tunnel reachability checks, no separate API call needed
+      this.evaluateAgentTimeout(agentId);
       return { ...status };
     }
 
@@ -1700,26 +1700,9 @@ export class RemoteAccessService extends EventEmitter {
     };
   }
 
-  public requestAgentStatusRefresh(agentId: string, minIntervalMs = 15000): void {
-    if (this.agentStatusRefreshInFlight.has(agentId)) {
-      return;
-    }
-
-    const now = Date.now();
-    const lastRun = this.agentStatusRefreshLastRun.get(agentId) ?? 0;
-    if (now - lastRun < minIntervalMs) {
-      return;
-    }
-
-    this.agentStatusRefreshInFlight.add(agentId);
-    void this.refreshAgentStatus(agentId)
-      .catch(error => {
-        console.warn(`⚠️ [RemoteAccess] Failed to refresh status for ${agentId}:`, error);
-      })
-      .finally(() => {
-        this.agentStatusRefreshInFlight.delete(agentId);
-        this.agentStatusRefreshLastRun.set(agentId, Date.now());
-      });
+  public requestAgentStatusRefresh(agentId: string, _minIntervalMs = 15000): void {
+    // Status refresh via API is no longer needed - tunnel reachability checks handle this
+    this.evaluateAgentTimeout(agentId);
   }
 
   private markAgentOnline(agentId: string, metadata?: any): void {
@@ -1777,51 +1760,6 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private async checkAgentStatus(agentId: string): Promise<boolean> {
-    const status = this.agentStatus.get(agentId);
-    if (!status || !status.subdomainHash) {
-      return false;
-    }
-
-    try {
-      const fetch = await getFetch();
-      const managementServiceUrl = this.managementServiceUrl;
-      const response = await fetch(`${managementServiceUrl}/subdomains/status`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          subdomain: status.subdomainHash,
-        }),
-        // Abort after 10 seconds to prevent hanging
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success) {
-          this.markAgentOnline(agentId, data.data);
-          return true;
-        }
-      }
-
-      this.markAgentOffline(agentId);
-      return false;
-    } catch (error: any) {
-      console.warn(`⚠️ Failed to check status for agent ${agentId}:`, error);
-      this.markAgentOffline(agentId, {
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-      return false;
-    }
-  }
-
-  private async refreshAgentStatus(agentId: string): Promise<void> {
-    await this.checkAgentStatus(agentId);
-    this.evaluateAgentTimeout(agentId);
-  }
-
   /**
    * Enable remote access for an agent
    * Simplified: just get/generate app RSA key, calculate subdomain, add to enabled agents
@@ -1868,7 +1806,6 @@ export class RemoteAccessService extends EventEmitter {
 
           try {
             await this.monitorAgentTunnel(agentId);
-            await this.refreshAgentStatus(agentId);
             console.log(`✅ [RemoteAccess] Tunnel creation completed for existing mapping`);
           } catch (error) {
             console.error(`❌ [RemoteAccess] Tunnel creation failed:`, error);
@@ -1999,7 +1936,6 @@ export class RemoteAccessService extends EventEmitter {
         );
         try {
           await this.monitorAgentTunnel(agentId);
-          await this.refreshAgentStatus(agentId);
           verboseLog(`✅ [RemoteAccess] Immediate tunnel creation completed for ${agentId}`);
         } catch (error) {
           console.error(
@@ -2437,12 +2373,6 @@ export class RemoteAccessService extends EventEmitter {
           if (hasVideoFrame) {
             flushAfterSave = true;
           }
-        }
-
-        if (process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1') {
-          this.log(
-            `📝 [RemoteAccess] Stored ${target} snapshot ${streamKey} for session ${targetSessionId}`
-          );
         }
       }
     };
@@ -4208,6 +4138,17 @@ export class RemoteAccessService extends EventEmitter {
    * Heartbeat continues running for enabled agents even when tunnels die
    */
   private startAgentHeartbeat(agentId: string): void {
+    // Skip heartbeat if both public chat and remote MCP features are globally disabled
+    if (
+      !this.remoteInfraConfig.features.publicChatEnabled &&
+      !this.remoteInfraConfig.features.remoteMcpEnabled
+    ) {
+      verboseLog(
+        `⏭️ [Heartbeat] Skipping agent heartbeat for ${agentId} - publicChat and remoteMcp features are disabled`
+      );
+      return;
+    }
+
     const existingHeartbeat = this.agentHeartbeats.get(agentId);
     if (existingHeartbeat) {
       clearInterval(existingHeartbeat);
@@ -5037,7 +4978,7 @@ export class RemoteAccessService extends EventEmitter {
 
     this.userRemoteAccessHeartbeat = setInterval(() => {
       void this.monitorUserRemoteAccessTunnel();
-    }, 60000);
+    }, 60000); // 1 minute
 
     verboseLog(
       `🔄 [Heartbeat] Started user remote access heartbeat for ${this.userRemoteAccessUserId}`

@@ -15,7 +15,8 @@ import { GoogleAuthProvider } from '../services/tool/first-party-providers/googl
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { getManagementApiBaseUrl } from '../config/remote-config';
 
-const MANAGEMENT_API_BASE = getManagementApiBaseUrl();
+// Get management API base URL lazily to ensure env vars are loaded
+const getManagementApiBase = () => getManagementApiBaseUrl();
 
 interface OAuthRequestSession {
   state: string;
@@ -142,7 +143,7 @@ export class UserOAuthRouter {
 
       try {
         // Use Cloudflare Worker public API to refresh token (has client secrets)
-        const refreshResponse = await fetch(`${MANAGEMENT_API_BASE}/users/refresh-token`, {
+        const refreshResponse = await fetch(`${getManagementApiBase()}/users/refresh-token`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -373,7 +374,7 @@ export class UserOAuthRouter {
       };
 
       console.log('📤 [UserOAuth] Sending to Cloudflare Worker:', {
-        url: `${MANAGEMENT_API_BASE}/users/create-with-oauth`,
+        url: `${getManagementApiBase()}/users/create-with-oauth`,
         payload: {
           hasAuthCode: !!requestPayload.authorizationCode,
           authCodeLength: requestPayload.authorizationCode?.length,
@@ -384,7 +385,7 @@ export class UserOAuthRouter {
 
       try {
         // Call Cloudflare Worker with authorization code - it will handle token exchange
-        const workerResponse = await fetch(`${MANAGEMENT_API_BASE}/users/create-with-oauth`, {
+        const workerResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -722,7 +723,7 @@ export class UserOAuthRouter {
         );
 
         // Use Cloudflare Worker public API to refresh token (has client secrets)
-        const refreshResponse = await fetch(`${MANAGEMENT_API_BASE}/users/refresh-token`, {
+        const refreshResponse = await fetch(`${getManagementApiBase()}/users/refresh-token`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -773,7 +774,7 @@ export class UserOAuthRouter {
             errorText
           );
           console.log('🔍 [UserOAuth] Refresh request details:', {
-            url: `${MANAGEMENT_API_BASE}/users/refresh-token`,
+            url: `${getManagementApiBase()}/users/refresh-token`,
             userEmail: sessionToRefresh.user.email,
             hasRefreshToken: !!sessionToRefresh.tokens.refreshToken,
           });

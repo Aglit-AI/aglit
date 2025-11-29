@@ -9,6 +9,14 @@ export {
   type RSAVerificationResult,
 } from './rsa-operations';
 
+// Ed25519 Operations (for request signing)
+export {
+  Ed25519Operations,
+  type Ed25519KeyPair,
+  type Ed25519SignResult,
+  type Ed25519VerifyResult,
+} from './ed25519-operations';
+
 // Crypto Key helpers
 import { CryptoKeyService } from './crypto-key-service';
 export { CryptoKeyService };

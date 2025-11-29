@@ -32,6 +32,7 @@ import {
 import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
 import api from '../../../hooks/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
+import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
 import type { Agent } from '../../../stores/agentStore';
@@ -2920,6 +2921,8 @@ export function useChatDialogController({
 
     if (isOpen && targetSessionId) {
       if (!wasOpen) {
+        // Force refresh SSE manager to ensure latest session status is shown
+        sseSubscriptionManager.forceRefresh();
         hydratedSessionsRef.current.delete(targetSessionId);
         void hydrateSession(targetSessionId, { force: true });
       } else if (!hydratedSessionsRef.current.has(targetSessionId)) {
@@ -3860,7 +3863,7 @@ export function useChatDialogController({
       };
 
       // No cleanup needed - backend manages session lifecycle via SSE
-      try {
+      const invokeProvider = async () => {
         const shouldEnableDesktopStream = streamPreferences.app || streamPreferences.desktop;
 
         await streamProviderInvocation({
@@ -3892,11 +3895,43 @@ export function useChatDialogController({
           },
           onEvent: processEventWrapper,
         });
+      };
+
+      try {
+        await invokeProvider();
         await hydrateSession(resolvedSessionId, { force: true });
 
         // Backend manages session completion via SSE
       } catch (error) {
-        handleError(error);
+        // Check if this is an abort error - don't retry those
+        const domExceptionCtor: typeof DOMException | undefined =
+          typeof DOMException !== 'undefined' ? DOMException : undefined;
+        const isAbortError =
+          (domExceptionCtor && error instanceof domExceptionCtor && error.name === 'AbortError') ||
+          (error instanceof Error && error.name === 'AbortError');
+
+        if (isAbortError) {
+          handleError(error);
+        } else {
+          // Retry once after 10 seconds for transient errors
+          console.warn(
+            '⚠️ [ChatDialogController] Provider invocation failed, retrying in 10s...',
+            error
+          );
+          await new Promise(resolve => setTimeout(resolve, 10000));
+
+          // Check if aborted during wait
+          if (controller.signal.aborted) {
+            return;
+          }
+
+          try {
+            await invokeProvider();
+            await hydrateSession(resolvedSessionId, { force: true });
+          } catch (retryError) {
+            handleError(retryError);
+          }
+        }
         // Backend manages session completion via SSE
       } finally {
         if (activeStreamControllerRef.current === controller) {
@@ -4384,6 +4419,18 @@ export function useChatDialogController({
     await hydrateSession(targetSessionId, { force: true });
     setErrorBanner(null);
   }, [hydrateSession, storeSessionKey]);
+
+  // Auto-reconnect when error banner is set (for public/remote chat)
+  useEffect(() => {
+    if (!errorBanner || !isOpen) {
+      return;
+    }
+    // Delay auto-reconnect to avoid rapid retry loops
+    const timer = setTimeout(() => {
+      void reconnectSession();
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [errorBanner, isOpen, reconnectSession]);
 
   return {
     message,

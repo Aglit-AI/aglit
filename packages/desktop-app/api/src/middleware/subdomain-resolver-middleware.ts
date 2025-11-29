@@ -340,56 +340,6 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
     const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
     if (!agent) {
-      if (
-        process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
-        (hostWithoutPort === 'localhost' ||
-          hostWithoutPort === '127.0.0.1' ||
-          hostWithoutPort === '::1')
-      ) {
-        const headerAgentIdRaw = req.headers['x-aglit-agent-id'];
-        const headerAgentId = Array.isArray(headerAgentIdRaw)
-          ? headerAgentIdRaw[0]
-          : headerAgentIdRaw;
-        const queryAgentId =
-          typeof (req.query as any)?.agentId === 'string'
-            ? ((req.query as any).agentId as string).trim()
-            : null;
-        let refererAgentId: string | null = null;
-        const refererHeader = req.get('Referer');
-        if (refererHeader) {
-          try {
-            const refererUrl = new URL(refererHeader);
-            const param = refererUrl.searchParams.get('agentId');
-            if (param && param.trim().length > 0) {
-              refererAgentId = param.trim();
-            }
-          } catch {
-            // ignore malformed referer
-          }
-        }
-
-        const fallbackAgentId =
-          typeof headerAgentId === 'string' && headerAgentId.trim()
-            ? headerAgentId.trim()
-            : queryAgentId && queryAgentId.length > 0
-              ? queryAgentId
-              : refererAgentId && refererAgentId.length > 0
-                ? refererAgentId
-                : null;
-
-        if (fallbackAgentId) {
-          console.warn(
-            `⚠️ [Subdomain] Bypassing host resolution for ${hostWithoutPort} using agentId=${fallbackAgentId} (AGLIT_ALLOW_LOCAL_REMOTE_CHAT=1)`
-          );
-          req.resolvedAgent = {
-            agentId: fallbackAgentId,
-            subdomainHash: 'local-bypass',
-            isVerified: false,
-          };
-          return fallbackAgentId;
-        }
-      }
-
       throw new Error(
         'No agent resolved from subdomain. Subdomain resolution is required for external requests.'
       );

@@ -694,6 +694,64 @@ class CodexInvocationRuntime {
       return { handled: true };
     }
 
+    // Handle turn.failed - this includes usage limit errors
+    if (event.type === 'turn.failed' && event.error) {
+      const errorMessage =
+        typeof event.error === 'string'
+          ? event.error
+          : typeof event.error.message === 'string'
+            ? event.error.message
+            : JSON.stringify(event.error);
+
+      verboseLog('❌ [Codex] Turn failed:', errorMessage);
+
+      // Check if this is a usage limit error
+      const isUsageLimitError =
+        errorMessage.includes('usage limit') ||
+        errorMessage.includes('purchase more credits') ||
+        errorMessage.includes('try again at');
+
+      // Create a user-friendly message
+      let userMessage: string;
+      if (isUsageLimitError) {
+        userMessage = `⚠️ **Codex Usage Limit Reached**\n\n${errorMessage}\n\nYou can purchase more credits or wait until your limit resets to continue using Codex.`;
+      } else {
+        userMessage = `⚠️ **Codex Error**\n\n${errorMessage}`;
+      }
+
+      // Emit this as an assistant message so the user sees it in the chat
+      this.hasEmittedAssistantMessage = true;
+      logAssistantMessage(userMessage);
+      this.appendStreamingOutput(userMessage + '\n');
+      safeWrite({
+        type: 'message_added',
+        message: {
+          role: 'assistant',
+          content: userMessage,
+          timestamp: new Date(),
+        },
+      });
+
+      return { handled: true };
+    }
+
+    // Handle error events (these may come before turn.failed for transient errors like reconnecting)
+    if (event.type === 'error' && event.message) {
+      const errorMessage =
+        typeof event.message === 'string' ? event.message : JSON.stringify(event.message);
+
+      // Skip "Reconnecting..." messages as they're transient
+      if (errorMessage.includes('Reconnecting...')) {
+        verboseLog('🔄 [Codex] Reconnecting:', errorMessage);
+        return { handled: true };
+      }
+
+      verboseLog('⚠️ [Codex] Error event:', errorMessage);
+      // Don't emit error events as messages - they'll be followed by turn.failed
+      // which we handle above with a proper user message
+      return { handled: true };
+    }
+
     if (event.type === 'item.completed' && event.item) {
       const item = event.item;
       const rawItemType =

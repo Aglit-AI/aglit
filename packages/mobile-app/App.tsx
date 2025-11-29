@@ -60,6 +60,7 @@ import {
   LogOut,
   MessageSquare,
   Plug,
+  Search,
   Settings,
   Smartphone,
   Sparkles as SparklesIcon,
@@ -79,15 +80,20 @@ if (Platform.OS !== 'web') {
   });
 }
 
-const API_BASE_URL = 'https://app.aglit.ai/api';
-const CHAT_HOST_URL = 'https://app.aglit.ai';
+// API Configuration - loaded from environment variables with production defaults
+// Set EXPO_PUBLIC_* variables in .env.development or .env.production
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.ai/api';
+const CHAT_HOST_URL = process.env.EXPO_PUBLIC_CHAT_HOST_URL || 'https://app.aglit.ai';
 const GOOGLE_WEB_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
 const GOOGLE_IOS_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
 
-const AGLIT_LOGO_URI = 'https://aglit.ai/logo.png';
-const GOOGLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
+const AGLIT_LOGO_URI = process.env.EXPO_PUBLIC_LOGO_URI || 'https://aglit.ai/logo.png';
+const GOOGLE_OAUTH_REDIRECT_URI =
+  process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/oauth/callback';
 const DESKTOP_REQUIREMENT_COPY =
   'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
 
@@ -226,6 +232,15 @@ type ConversationSummary = {
   hasPendingApproval?: boolean;
 };
 
+type SearchResult = {
+  sessionId: string;
+  agentId: string;
+  title: string;
+  snippet: string;
+  lastActivity: string;
+  score: number;
+};
+
 type ActiveSession = {
   streamId: string;
   agentId: string;
@@ -283,7 +298,14 @@ const ROOT_AGENT_CONTEXT_IDS = {
   mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,
 } as const;
 
-const WEB_BACK_HOSTS = new Set(['aglit.ai', 'www.aglit.ai', 'app.aglit.ai']);
+// Build WEB_BACK_HOSTS dynamically based on environment
+const WEB_BACK_HOSTS = (() => {
+  const domain = process.env.EXPO_PUBLIC_DOMAIN || 'aglit.ai';
+  if (domain.includes('localhost')) {
+    return new Set([domain, 'localhost']);
+  }
+  return new Set([domain, `www.${domain}`, `app.${domain}`]);
+})();
 
 const shouldInterceptWebBackNavigation = (url: string): boolean => {
   if (!url) {
@@ -668,6 +690,13 @@ export default function App(): JSX.Element {
   const [isLoadingMoreChats, setIsLoadingMoreChats] = useState(false);
   const chatFetchInFlightRef = useRef(false);
   const [chatPage, setChatPage] = useState(0);
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [showSearchResults, setShowSearchResults] = useState(false);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Active sessions state for real-time status indicators
   const [activeSessions, setActiveSessions] = useState<Map<string, ActiveSession>>(new Map());
@@ -1358,6 +1387,42 @@ export default function App(): JSX.Element {
     }
   };
 
+  // Forward WebView console logs to React Native
+  if (!window.__aglitConsoleForwarded) {
+    window.__aglitConsoleForwarded = true;
+    const originalConsole = {
+      log: console.log,
+      warn: console.warn,
+      error: console.error,
+      info: console.info,
+      debug: console.debug,
+    };
+    const forwardLog = (level, args) => {
+      try {
+        const message = args.map(arg => {
+          if (arg === null) return 'null';
+          if (arg === undefined) return 'undefined';
+          if (typeof arg === 'object') {
+            try { return JSON.stringify(arg); } catch { return String(arg); }
+          }
+          return String(arg);
+        }).join(' ');
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'console',
+            level: level,
+            message: message,
+          }));
+        }
+      } catch {}
+    };
+    console.log = (...args) => { originalConsole.log.apply(console, args); forwardLog('log', args); };
+    console.warn = (...args) => { originalConsole.warn.apply(console, args); forwardLog('warn', args); };
+    console.error = (...args) => { originalConsole.error.apply(console, args); forwardLog('error', args); };
+    console.info = (...args) => { originalConsole.info.apply(console, args); forwardLog('info', args); };
+    console.debug = (...args) => { originalConsole.debug.apply(console, args); forwardLog('debug', args); };
+  }
+
   if (window.__aglitMobileBridgeInitialized) {
     apply();
     return true;
@@ -1415,6 +1480,30 @@ true;
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      // Forward WebView console logs to React Native console
+      if (parsed.type === 'console') {
+        const level = parsed.level || 'log';
+        const message = parsed.message || '';
+        const prefix = '[WebView]';
+        switch (level) {
+          case 'error':
+            console.error(prefix, message);
+            break;
+          case 'warn':
+            console.warn(prefix, message);
+            break;
+          case 'info':
+            console.info(prefix, message);
+            break;
+          case 'debug':
+            console.debug(prefix, message);
+            break;
+          default:
+            console.log(prefix, message);
+        }
         return;
       }
 
@@ -2212,15 +2301,107 @@ true;
     [buildAuthHeaders, chatFetchLimit, hasSession, refreshAccessTokenSafely]
   );
 
+  // Search conversations
+  const searchChats = useCallback(
+    async (query: string) => {
+      if (!hasSession) {
+        return;
+      }
+
+      if (!query.trim()) {
+        setSearchResults([]);
+        setShowSearchResults(false);
+        setIsSearching(false);
+        return;
+      }
+
+      setIsSearching(true);
+
+      try {
+        const response = await fetchWithRetry(
+          `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+          () => ({
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders(),
+            },
+            credentials: 'include',
+          }),
+          {
+            onRetry: async (_, res) => {
+              if (res?.status === 401) {
+                await refreshAccessTokenSafely();
+              }
+            },
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const data = await response.json();
+        const results = Array.isArray(data?.results) ? (data.results as SearchResult[]) : [];
+        setSearchResults(results);
+        setShowSearchResults(true);
+      } catch (error) {
+        console.error('Failed to search chats', error);
+        setSearchResults([]);
+      } finally {
+        setIsSearching(false);
+      }
+    },
+    [buildAuthHeaders, hasSession, refreshAccessTokenSafely]
+  );
+
+  const handleSearchChange = useCallback(
+    (text: string) => {
+      setSearchQuery(text);
+
+      // Clear previous debounce
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+      }
+
+      if (!text.trim()) {
+        setSearchResults([]);
+        setShowSearchResults(false);
+        setIsSearching(false);
+        return;
+      }
+
+      // Debounce search requests
+      searchDebounceRef.current = setTimeout(() => {
+        void searchChats(text);
+      }, 300);
+    },
+    [searchChats]
+  );
+
+  const clearSearch = useCallback(() => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setShowSearchResults(false);
+    setIsSearching(false);
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+    }
+  }, []);
+
   const openNavDrawer = useCallback(() => {
     setChatPage(0);
+    setSearchQuery('');
+    setSearchResults([]);
+    setShowSearchResults(false);
     setShowNavDrawer(true);
     void loadChats(chatFetchLimit);
   }, [chatFetchLimit, loadChats]);
 
   const closeNavDrawer = useCallback(() => {
     setShowNavDrawer(false);
-  }, []);
+    clearSearch();
+  }, [clearSearch]);
 
   // SSE connection for active sessions - provides real-time status for conversations
   const connectToActiveSessionsStream = useCallback(async () => {
@@ -2776,14 +2957,14 @@ true;
   const handlePrivacyPress = useCallback(() => {
     setInfoModal({
       title: 'Privacy Policy',
-      url: 'https://app.aglit.ai/privacy?client=mobile',
+      url: `${CHAT_HOST_URL}/privacy?client=mobile`,
     });
   }, []);
 
   const handleTermsPress = useCallback(() => {
     setInfoModal({
       title: 'Terms of Service',
-      url: 'https://app.aglit.ai/terms?client=mobile',
+      url: `${CHAT_HOST_URL}/terms?client=mobile`,
     });
   }, []);
 
@@ -2813,7 +2994,7 @@ true;
               <View style={styles.drawerSectionHeaderRow}>
                 <View style={styles.drawerSectionHeader}>
                   <Text style={styles.drawerSectionTitle}>Conversations</Text>
-                  {displayedChatTotal > 0 ? (
+                  {displayedChatTotal > 0 && !showSearchResults ? (
                     <Text style={styles.drawerSectionSubtitle}>{displayedChatTotal} total</Text>
                   ) : null}
                 </View>
@@ -2831,7 +3012,83 @@ true;
                 </TouchableOpacity>
               </View>
 
-              {chatsLoading ? (
+              {/* Search Bar */}
+              <View style={styles.searchContainer}>
+                <View style={styles.searchInputWrapper}>
+                  <Search size={16} color="#64748b" style={styles.searchIcon} />
+                  <TextInput
+                    style={styles.searchInput}
+                    placeholder="Search conversations..."
+                    placeholderTextColor="#64748b"
+                    value={searchQuery}
+                    onChangeText={handleSearchChange}
+                    returnKeyType="search"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  {searchQuery ? (
+                    <TouchableOpacity onPress={clearSearch} style={styles.searchClearButton}>
+                      <X size={16} color="#64748b" />
+                    </TouchableOpacity>
+                  ) : null}
+                  {isSearching ? (
+                    <ActivityIndicator size="small" color="#64748b" style={styles.searchSpinner} />
+                  ) : null}
+                </View>
+              </View>
+
+              {/* Search Results */}
+              {showSearchResults ? (
+                searchResults.length > 0 ? (
+                  <View style={styles.menuItems}>
+                    <Text style={styles.searchResultsLabel}>
+                      {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "
+                      {searchQuery}"
+                    </Text>
+                    {searchResults.map(result => (
+                      <TouchableOpacity
+                        key={`search-${result.sessionId}`}
+                        style={styles.menuItem}
+                        onPress={() => {
+                          const summary: ConversationSummary = {
+                            id: result.sessionId,
+                            agentId: result.agentId,
+                            agentName: result.agentId,
+                            title: result.title,
+                            lastActivity: result.lastActivity,
+                            messageCount: 0,
+                            preview: result.snippet.replace(/<\/?mark>/g, ''),
+                          };
+                          openConversationChat(summary);
+                          clearSearch();
+                        }}
+                      >
+                        <View style={styles.menuItemIcon}>
+                          <Search size={18} color="#38bdf8" strokeWidth={2.2} />
+                        </View>
+                        <View style={styles.menuItemContent}>
+                          <Text style={styles.menuItemTitle}>{result.title}</Text>
+                          <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                            {result.snippet.replace(/<\/?mark>/g, '')}
+                          </Text>
+                          <View style={styles.menuItemMetaRow}>
+                            <Text style={styles.menuItemMeta}>
+                              {result.agentId} • {formatRelativeTime(result.lastActivity)}
+                            </Text>
+                          </View>
+                        </View>
+                        <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ) : !isSearching ? (
+                  <View style={styles.menuEmpty}>
+                    <Search size={24} color="#64748b" />
+                    <Text style={styles.menuEmptyTitle}>No results</Text>
+                    <Text style={styles.menuEmptyBody}>No conversations match "{searchQuery}"</Text>
+                  </View>
+                ) : null
+              ) : chatsLoading ? (
                 <View style={styles.menuLoader}>
                   <ActivityIndicator size="small" color="#38bdf8" />
                   <Text style={styles.menuLoaderLabel}>Loading chats…</Text>
@@ -4813,5 +5070,42 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+  },
+  // Search styles
+  searchContainer: {
+    paddingHorizontal: 10,
+    paddingBottom: 12,
+  },
+  searchInputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(15,23,42,0.75)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.12)',
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  searchIcon: {
+    marginRight: 8,
+  },
+  searchInput: {
+    flex: 1,
+    color: '#f8fafc',
+    fontSize: 14,
+    paddingVertical: 0,
+  },
+  searchClearButton: {
+    padding: 4,
+    marginLeft: 4,
+  },
+  searchSpinner: {
+    marginLeft: 8,
+  },
+  searchResultsLabel: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginBottom: 8,
+    paddingHorizontal: 2,
   },
 });

@@ -6,7 +6,17 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
-import { BookOpen, Laptop, MapPin, RefreshCcw, Smartphone, Sparkles, Tablet } from 'lucide-react';
+import {
+  BookOpen,
+  Key,
+  Laptop,
+  MapPin,
+  RefreshCcw,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Tablet,
+} from 'lucide-react';
 
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
@@ -213,6 +223,51 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
         </DetailSectionCard>
       )}
 
+      <DetailSectionCard
+        title="Request signing"
+        description="Cryptographic signatures prevent unauthorized command execution."
+      >
+        <div className="space-y-3">
+          {session.signingPublicKey ? (
+            <>
+              <div className="flex items-center gap-2 text-sm font-medium text-emerald-400">
+                <ShieldCheck className="h-4 w-4" />
+                <span>Request signing enabled</span>
+              </div>
+              <div className="rounded-xl border border-neutral-200/60 bg-white/70 p-3 dark:border-neutral-700/60 dark:bg-neutral-900/40">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <InfoRow label="Algorithm" value={session.signingKeyAlgorithm ?? 'Ed25519'} />
+                  <InfoRow
+                    label="Public key"
+                    value={
+                      <span className="font-mono text-xs break-all">
+                        {session.signingPublicKey.substring(0, 16)}…
+                        {session.signingPublicKey.substring(session.signingPublicKey.length - 8)}
+                      </span>
+                    }
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                All mutating requests from this device are cryptographically signed. Invalid
+                signatures are automatically rejected.
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 text-sm font-medium text-amber-400">
+                <Key className="h-4 w-4" />
+                <span>Request signing not configured</span>
+              </div>
+              <p className="text-xs text-neutral-500">
+                This session was created before request signing was enabled, or the client browser
+                does not support Ed25519. Requests are authenticated by session token only.
+              </p>
+            </>
+          )}
+        </div>
+      </DetailSectionCard>
+
       {!twoFactorRequired ? (
         <DetailSectionCard title="Two-factor status">
           <p className="text-xs text-neutral-500">
@@ -277,10 +332,7 @@ export function SecuritySessionsPage() {
     return '49117';
   }, []);
 
-  const sessionsApiBaseUrl = useMemo(
-    () => `http://localhost:${serverPortHint}`,
-    [serverPortHint]
-  );
+  const sessionsApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
 
   const listSessionsCurl = useMemo(
     () => `curl -X GET ${sessionsApiBaseUrl}/system/security/remote-sessions`,
@@ -543,8 +595,15 @@ export function SecuritySessionsPage() {
             >
               {resolveDeviceIcon(item.session)}
             </div>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold leading-tight">{item.name}</p>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <p className="text-sm font-semibold leading-tight">{item.name}</p>
+                {item.session.signingPublicKey && (
+                  <span title="Request signing enabled">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
                 Last active {lastActiveText}
               </p>
@@ -762,6 +821,19 @@ export function SecuritySessionsPage() {
                     </li>
                   </ul>
                 </section>
+                <section>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">Request signing</h3>
+                  <p>
+                    Sessions created after 2FA verification include an Ed25519 signing key. The
+                    client generates a keypair during authentication—the private key stays in the
+                    browser's IndexedDB (non-extractable), while the public key is registered with
+                    the session. Every mutating request is signed with a unique nonce, preventing
+                    replay attacks and ensuring only the original authenticated browser can issue
+                    commands. Sessions with signing enabled show a{' '}
+                    <ShieldCheck className="inline-block h-3.5 w-3.5 text-emerald-400" /> shield
+                    icon.
+                  </p>
+                </section>
                 <p className="text-xs text-slate-400">
                   Historical entries stay until the device signs out or you revoke it manually. Use
                   the refresh icon if you pause the SSE connection during heavy debugging.
@@ -796,7 +868,8 @@ export function SecuritySessionsPage() {
                   <h3 className="text-base font-semibold text-sky-200">Revoke a session</h3>
                   <p>
                     Immediately terminate a device session and invalidate its authentication token.
-                    Replace <code className="text-sky-200">SESSION_ID</code> with the target session.
+                    Replace <code className="text-sky-200">SESSION_ID</code> with the target
+                    session.
                   </p>
                   <CopyableCodeSnippet code={revokeSessionCurl} language="bash" />
                   <p className="text-xs text-slate-400">

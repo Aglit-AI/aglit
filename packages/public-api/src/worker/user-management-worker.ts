@@ -429,8 +429,12 @@ app.post('/create-with-oauth', async c => {
       'https://app.aglit.ai',
       'http://localhost:49117',
       'http://127.0.0.1:49117',
+      'http://localhost:49217',
+      'http://127.0.0.1:49217',
       'http://localhost:6173',
       'http://127.0.0.1:6173',
+      'http://localhost:8787', // Local dev public-api worker
+      'http://127.0.0.1:8787',
     ]);
 
     const redirectOrigin = redirectUri ? new URL(redirectUri).origin : null;
@@ -1566,6 +1570,118 @@ app.get('/me/chats', requireAuth, async c => {
       {
         error: 'Internal Server Error',
         message: error instanceof Error ? error.message : 'Failed to proxy request',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * GET /me/chats/search
+ * Proxy search request to user's desktop /sessions/search endpoint
+ *
+ * Validates OAuth email matches user, looks up tunnel URL, proxies search request
+ */
+app.get('/me/chats/search', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+
+    console.log(`🔍 [Proxy] Chat search: userId=${userId}, email=${oauthEmail}`);
+
+    if (!userId || !oauthEmail) {
+      console.error(`❌ [Security] Missing auth data`);
+      return c.json({ error: 'Forbidden', message: 'Missing authentication data' }, 403);
+    }
+
+    // Look up user's tunnel URL
+    const tunnelRecord = await loadUserTunnelRecord(c, userId);
+
+    if (!tunnelRecord) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message:
+            'No remote access tunnel registered. Please enable remote access in desktop app.',
+        },
+        404
+      );
+    }
+
+    if (!tunnelRecord.enabled) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled',
+        },
+        403
+      );
+    }
+
+    // Forward query parameters (q, limit)
+    const queryParams = c.req.query();
+    const queryString = new URLSearchParams(queryParams).toString();
+    const relativePath = `/public/chats/search${queryString ? `?${queryString}` : ''}`;
+    const baseHeaders = {
+      Authorization: c.req.header('Authorization') || '',
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail,
+    };
+
+    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+      url: buildTunnelPath(tunnelUrl, relativePath),
+      init: {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+    }));
+
+    if (!proxyResult.ok) {
+      if (proxyResult.reason === 'missing') {
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
+      }
+
+      if (proxyResult.reason === 'disabled') {
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Remote access is disabled',
+          },
+          403
+        );
+      }
+
+      console.error(
+        `❌ [Proxy] Failed to search chats from desktop tunnel after retries for user ${userId}:`,
+        proxyResult.details
+      );
+
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+        },
+        502
+      );
+    }
+
+    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+  } catch (error) {
+    console.error('Chat search proxy error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy search request',
       },
       500
     );

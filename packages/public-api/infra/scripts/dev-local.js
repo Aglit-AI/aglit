@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Local development script that runs all Cloudflare workers locally.
+ *
+ * Usage:
+ *   node dev-local.js          # Local mode: in-memory KV, localhost endpoints
+ *   node dev-local.js --prod   # Prod mode: connects to production KV
+ *
+ * This script:
+ * 1. Loads environment from .env.development (local) or .env.production (prod)
+ * 2. Starts multiple wrangler dev instances for each worker
+ * 3. Assigns different ports to avoid conflicts
+ */
+
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+
+// Parse command line arguments
+const args = process.argv.slice(2);
+const isProdMode = args.includes('--prod') || args.includes('--remote');
+
+// Worker configurations - use production wrangler.toml files but with local/remote mode
+// Each worker needs a unique port AND inspector port to avoid conflicts
+const WORKERS = [
+  {
+    name: 'public-api',
+    config: 'wrangler.toml',
+    port: 8787,
+    inspectorPort: 9229,
+    color: '\x1b[36m', // cyan
+  },
+  {
+    name: 'subdomain-proxy',
+    config: 'wrangler-subdomain-proxy.toml',
+    port: 8788,
+    inspectorPort: 9230,
+    color: '\x1b[35m', // magenta
+  },
+];
+
+// Secrets that need to be passed via --var flags (not in wrangler.toml for security)
+const SECRET_VARS = [
+  'GOOGLE_CLIENT_SECRET',
+  'STRIPE_SECRET_KEY',
+  'STRIPE_WEBHOOK_SECRET',
+  'APNS_KEY',
+  'APNS_KEY_ID',
+  'APNS_TEAM_ID',
+  'APNS_BUNDLE_ID',
+];
+
+// Non-secret vars to override for local dev
+const LOCAL_OVERRIDES = {
+  ENVIRONMENT: 'development',
+  DOMAIN_NAME: 'localhost',
+  DEV_APP_HOST: 'localhost:8787',
+  DEV_ALLOWED_ORIGINS:
+    'http://localhost:8787,http://localhost:6173,http://localhost:5173,http://127.0.0.1:8787,http://localhost:49117',
+  APNS_USE_SANDBOX: 'true', // Use sandbox APNs for iOS simulator
+};
+const RESET = '\x1b[0m';
+const YELLOW = '\x1b[33m';
+const GREEN = '\x1b[32m';
+
+function loadEnvFile(envFileName) {
+  const envPath = path.resolve(__dirname, '..', '..', envFileName);
+  if (!fs.existsSync(envPath)) {
+    return false;
+  }
+
+  const contents = fs.readFileSync(envPath, 'utf8');
+  contents.split(/\r?\n/).forEach(line => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      return;
+    }
+    const equalsIndex = trimmed.indexOf('=');
+    if (equalsIndex === -1) {
+      return;
+    }
+    const key = trimmed.slice(0, equalsIndex).trim();
+    if (!key || process.env[key]) {
+      return;
+    }
+    const rawValue = trimmed.slice(equalsIndex + 1).trim();
+    const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
+    process.env[key] = unquoted;
+  });
+  return true;
+}
+
+function loadEnvironment() {
+  if (isProdMode) {
+    // Production mode: load .env.production for secrets
+    if (loadEnvFile('.env.production')) {
+      console.log(`${GREEN}Loaded environment from .env.production${RESET}`);
+      return;
+    }
+    if (loadEnvFile('.env.local')) {
+      console.log(`${YELLOW}Loaded environment from .env.local (deprecated)${RESET}`);
+      return;
+    }
+    console.log(`${YELLOW}Warning: No .env.production found${RESET}`);
+  } else {
+    // Local mode: load .env.development
+    if (loadEnvFile('.env.development')) {
+      console.log(`${GREEN}Loaded environment from .env.development${RESET}`);
+      return;
+    }
+    console.log(`${YELLOW}Warning: No .env.development found${RESET}`);
+  }
+}
+
+function prefixOutput(prefix, color, stream) {
+  let buffer = '';
+  stream.on('data', data => {
+    buffer += data.toString();
+    const lines = buffer.split('\n');
+    buffer = lines.pop(); // Keep incomplete line in buffer
+    lines.forEach(line => {
+      if (line.trim()) {
+        console.log(`${color}[${prefix}]${RESET} ${line}`);
+      }
+    });
+  });
+}
+
+function loadAPNsKey() {
+  // Load APNs key from secrets folder
+  const keyId = process.env.APNS_KEY_ID;
+  if (!keyId) {
+    return null;
+  }
+  const keyPath = path.resolve(__dirname, '..', '..', 'secrets', `AuthKey_${keyId}.p8`);
+  if (!fs.existsSync(keyPath)) {
+    console.log(`${YELLOW}Warning: APNs key not found at ${keyPath}${RESET}`);
+    return null;
+  }
+  return fs.readFileSync(keyPath, 'utf8');
+}
+
+function startWorker(worker) {
+  const cwd = path.resolve(__dirname, '..', '..');
+
+  console.log(`${worker.color}[${worker.name}]${RESET} Starting on port ${worker.port}...`);
+
+  const wranglerArgs = [
+    'dev',
+    '--config',
+    worker.config,
+    '--port',
+    String(worker.port),
+    '--inspector-port',
+    String(worker.inspectorPort),
+  ];
+
+  if (isProdMode) {
+    // Production mode: connect to remote KV namespaces
+    wranglerArgs.push('--remote');
+  } else {
+    // Local mode: use local/in-memory storage
+    wranglerArgs.push('--local');
+    wranglerArgs.push('--persist-to', '.wrangler/state/dev');
+
+    // Add local overrides via --var flags
+    for (const [key, value] of Object.entries(LOCAL_OVERRIDES)) {
+      wranglerArgs.push('--var', `${key}:${value}`);
+    }
+  }
+
+  // Load APNs key from secrets folder
+  const apnsKey = loadAPNsKey();
+  if (apnsKey) {
+    process.env.APNS_KEY = apnsKey;
+  }
+
+  // Pass secrets via --var flags (wrangler doesn't read from process.env for bindings)
+  for (const secretName of SECRET_VARS) {
+    const value = process.env[secretName];
+    if (value) {
+      wranglerArgs.push('--var', `${secretName}:${value}`);
+    }
+  }
+
+  const child = spawn('wrangler', wranglerArgs, {
+    cwd,
+    env: process.env,
+  });
+
+  prefixOutput(worker.name, worker.color, child.stdout);
+  prefixOutput(worker.name, worker.color, child.stderr);
+
+  child.on('error', err => {
+    console.error(`${worker.color}[${worker.name}]${RESET} Error: ${err.message}`);
+  });
+
+  child.on('close', code => {
+    console.log(`${worker.color}[${worker.name}]${RESET} Exited with code ${code}`);
+  });
+
+  return child;
+}
+
+async function main() {
+  loadEnvironment();
+
+  const modeLabel = isProdMode ? 'PRODUCTION DATA' : 'LOCAL (in-memory KV)';
+  const modeColor = isProdMode ? YELLOW : GREEN;
+
+  console.log('='.repeat(60));
+  console.log(`LOCAL DEVELOPMENT: Running Cloudflare Workers`);
+  console.log(`Mode: ${modeColor}${modeLabel}${RESET}`);
+  console.log('='.repeat(60));
+  console.log('');
+  console.log('Workers will be available at:');
+  WORKERS.forEach(worker => {
+    console.log(`  ${worker.color}${worker.name}${RESET}: http://localhost:${worker.port}`);
+  });
+  console.log('');
+  if (isProdMode) {
+    console.log(`${YELLOW}WARNING: Connected to PRODUCTION KV namespaces!${RESET}`);
+    console.log(`${YELLOW}Changes will affect real data.${RESET}`);
+    console.log('');
+  } else {
+    console.log('Using local in-memory KV storage (persisted to .wrangler/state/dev)');
+    console.log('');
+  }
+  console.log('Press Ctrl+C to stop all workers.');
+  console.log('='.repeat(60));
+  console.log('');
+
+  const children = WORKERS.map(startWorker);
+
+  // Handle graceful shutdown
+  process.on('SIGINT', () => {
+    console.log('\nShutting down workers...');
+    children.forEach(child => {
+      child.kill('SIGINT');
+    });
+    process.exit(0);
+  });
+
+  process.on('SIGTERM', () => {
+    console.log('\nShutting down workers...');
+    children.forEach(child => {
+      child.kill('SIGTERM');
+    });
+    process.exit(0);
+  });
+}
+
+main().catch(error => {
+  console.error('\n❌ Dev server failed:', error.message);
+  process.exit(1);
+});
