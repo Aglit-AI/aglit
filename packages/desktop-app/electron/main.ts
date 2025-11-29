@@ -851,7 +851,7 @@ while (currentDir !== path.dirname(currentDir)) {
 }
 
 const envPreset = resolveEnvPreset();
-const presetFileName = envPreset === 'production' ? 'production.env' : 'development.env';
+const presetFileName = envPreset === 'production' ? '.env.production' : '.env.development';
 
 const candidateDirs = new Set<string>();
 if (projectRoot) {
@@ -892,6 +892,7 @@ console.log('🌐 [Env] Remote config loaded:', {
   managementApiUrl: remoteConfig.managementApiUrl,
   domainRoot: remoteConfig.domainRoot,
   appHostname: remoteConfig.appHostname,
+  tunnelProvider: remoteConfig.tunnelProviderId,
 });
 
 // Initialize self-automation AFTER env files are loaded so AGLIT_SELF_AUTOMATION is respected

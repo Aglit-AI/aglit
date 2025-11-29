@@ -2,7 +2,7 @@ import path from 'path';
 
 export type RemoteInfraProviderId = 'cloudflare' | 'aws' | 'gcp' | 'custom';
 
-export type TunnelProviderId = 'trycloudflare' | 'aws' | 'gcp' | 'custom' | 'disabled';
+export type TunnelProviderId = 'trycloudflare' | 'local' | 'aws' | 'gcp' | 'custom' | 'disabled';
 
 export interface RemoteFeatureFlags {
   /**
@@ -125,6 +125,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
     : false;
 
   const tunnelProviderEnv = process.env.AGLIT_TUNNEL_PROVIDER?.toLowerCase();
+  // Use 'local' provider when AGLIT_TUNNEL_PROVIDER=local (for dev without cloudflared)
   const tunnelProviderId: TunnelProviderId = tunnelsEnabled
     ? (tunnelProviderEnv as TunnelProviderId) ||
       (providerId === 'cloudflare' ? 'trycloudflare' : 'custom')

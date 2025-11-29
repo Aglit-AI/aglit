@@ -202,7 +202,8 @@
       "dist/**",
       "dist-electron/runtime/**",
       "dist-electron/desktop-app/standalone/**",
-      "dist-electron/desktop-app/electron/bin/**"
+      "dist-electron/desktop-app/electron/bin/**",
+      "dist-electron/desktop-app/scripts/**"
     ],
     "extraResources": [
       {
@@ -220,12 +221,12 @@
         ]
       },
       {
-        "from": "../../production.env",
-        "to": "production.env"
+        "from": "../../.env.production",
+        "to": ".env.production"
       },
       {
-        "from": "../../development.env",
-        "to": "development.env"
+        "from": "../../.env.development",
+        "to": ".env.development"
       }
     ],
     "files": [

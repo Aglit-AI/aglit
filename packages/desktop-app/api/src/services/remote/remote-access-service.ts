@@ -22,7 +22,11 @@ import { SystemSettingsService } from '../system-settings-service';
 import { RemoteChatGatewayService } from './remote-chat-gateway-service';
 import { RemoteTunnelService } from './remote-tunnel-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
-import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
+import {
+  LocalTunnelProvider,
+  TryCloudflareTunnelProvider,
+  TunnelProvider,
+} from './tunnel-providers';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -957,6 +961,16 @@ export class RemoteAccessService extends EventEmitter {
             warn: (...args: any[]) => console.warn('[TryCloudflare]', ...args),
             error: (...args: any[]) => console.error('[TryCloudflare]', ...args),
             debug: (message: string) => this.debug(`🌐 [TryCloudflare] ${message}`),
+          },
+        });
+      case 'local':
+        return new LocalTunnelProvider({
+          hostname: process.env.AGLIT_LOCAL_TUNNEL_HOST || 'localhost',
+          logger: {
+            log: (message: string) => this.log(`🏠 [LocalTunnel] ${message}`),
+            warn: (...args: any[]) => console.warn('[LocalTunnel]', ...args),
+            error: (...args: any[]) => console.error('[LocalTunnel]', ...args),
+            debug: (message: string) => this.debug(`🏠 [LocalTunnel] ${message}`),
           },
         });
       case 'disabled':
