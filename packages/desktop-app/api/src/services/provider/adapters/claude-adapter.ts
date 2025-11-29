@@ -608,21 +608,69 @@ export class ClaudeAdapter implements ProviderAdapter {
         `[ClaudeAdapter] Updated Claude config at ${configPath} for session ${params.sessionId}`
       );
 
-      // DISABLED: Synchronous Keychain access was causing significant slowdown (~100-500ms blocking)
-      // compared to other providers. Claude Code CLI handles its own credential management,
-      // so this copy from Keychain is not strictly necessary.
-      // TODO: If credentials syncing is needed, implement async version using exec() instead of execSync()
-      // See: https://github.com/anthropics/claude-code/issues/XXX
-      //
-      // try {
-      //   const { execSync } = require('child_process');
-      //   const username = os.userInfo().username;
-      //   const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
-      //   const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
-      //   ... credential syncing logic ...
-      // } catch (error) {
-      //   console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);
-      // }
+      // Copy OAuth credentials from macOS Keychain to .credentials.json
+      const endKeychainSync = timeStart('keychainCredentialsSync');
+      try {
+        const { execSync } = require('child_process');
+        // Use both service name (-s) and account name (-a) for exact matching
+        const username = os.userInfo().username;
+        const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
+        const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+
+        if (credentialsJson) {
+          const credentialsPath = path.join(configDir, '.credentials.json');
+          const extractExpiry = (content: string): number | null => {
+            try {
+              const parsed = JSON.parse(content);
+              const expiresAt = parsed?.claudeAiOauth?.expiresAt;
+              return typeof expiresAt === 'number' ? expiresAt : null;
+            } catch {
+              return null;
+            }
+          };
+
+          const credentialsPathExists = fs.existsSync(credentialsPath);
+          let existingExpiry: number | null = null;
+          if (credentialsPathExists) {
+            try {
+              const existingContent = fs.readFileSync(credentialsPath, 'utf8');
+              existingExpiry = extractExpiry(existingContent);
+            } catch (readError) {
+              console.warn(
+                `⚠️ [ClaudeAdapter] Failed to read existing credentials at ${credentialsPath}:`,
+                readError
+              );
+            }
+          }
+
+          const keychainExpiry = extractExpiry(credentialsJson);
+          // Prefer whichever credential blob has the furthest expiration so we don't overwrite
+          // freshly refreshed CLI tokens with stale Keychain copies.
+          let shouldOverwrite = false;
+
+          if (!credentialsPathExists) {
+            shouldOverwrite = true;
+          } else if (keychainExpiry === null) {
+            shouldOverwrite = existingExpiry === null;
+          } else if (existingExpiry === null || keychainExpiry > existingExpiry) {
+            shouldOverwrite = true;
+          }
+
+          if (shouldOverwrite) {
+            fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
+            console.log(
+              `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`
+            );
+          } else {
+            console.log(
+              `ℹ️ [ClaudeAdapter] Skipped Keychain credentials; existing ${credentialsPath} appears newer`
+            );
+          }
+        }
+      } catch (error) {
+        console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);
+      }
+      endKeychainSync();
 
       const projectLogPath = params.env?.CLAUDE_PROJECT_LOG_PATH;
       if (projectLogPath) {

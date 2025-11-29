@@ -8,7 +8,16 @@ import { API_BASE_URL } from '../config';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
-import { AlertCircle, AlertTriangle, Clock, Hash, Loader2, MessageSquare, X } from './icons';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Clock,
+  Hash,
+  Loader2,
+  MessageSquare,
+  Search,
+  X,
+} from './icons';
 
 interface ConversationSummary {
   id: string;
@@ -25,6 +34,15 @@ interface ConversationSummary {
 
 interface DisplayConversation extends ConversationSummary {
   isActive: boolean;
+}
+
+interface SearchResult {
+  sessionId: string;
+  agentId: string;
+  title: string;
+  snippet: string;
+  lastActivity: string;
+  score: number;
 }
 
 interface ChatsSidebarProps {
@@ -67,6 +85,13 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fetchInFlightRef = useRef(false);
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [showSearchResults, setShowSearchResults] = useState(false);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Subscribe to active sessions stream for real-time status
   const { sessions: activeSessions } = useActiveSessionsStream({
@@ -174,6 +199,86 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     void loadConversations(CHATS_PAGE_SIZE);
   }, [isOpen, loadConversations]);
 
+  // Search conversations
+  const searchChats = useCallback(async (query: string) => {
+    if (!query.trim()) {
+      setSearchResults([]);
+      setShowSearchResults(false);
+      return;
+    }
+
+    setIsSearching(true);
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+        {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`Search failed: ${response.status}`);
+      }
+
+      const data: { success?: boolean; results?: SearchResult[] } = await response.json();
+      if (data.success && Array.isArray(data.results)) {
+        setSearchResults(data.results);
+        setShowSearchResults(true);
+      } else {
+        setSearchResults([]);
+        setShowSearchResults(true);
+      }
+    } catch (err) {
+      console.error('Search error:', err);
+      setSearchResults([]);
+      setShowSearchResults(true);
+    } finally {
+      setIsSearching(false);
+    }
+  }, []);
+
+  const handleSearchChange = useCallback(
+    (value: string) => {
+      setSearchQuery(value);
+
+      // Clear previous debounce timer
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+      }
+
+      if (!value.trim()) {
+        setSearchResults([]);
+        setShowSearchResults(false);
+        return;
+      }
+
+      // Debounce search
+      searchDebounceRef.current = setTimeout(() => {
+        void searchChats(value);
+      }, 300);
+    },
+    [searchChats]
+  );
+
+  const clearSearch = useCallback(() => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setShowSearchResults(false);
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+  }, []);
+
+  // Clear search when sidebar closes
+  useEffect(() => {
+    if (!isOpen) {
+      clearSearch();
+    }
+  }, [isOpen, clearSearch]);
+
   // Merge conversations with active session state
   const displayConversations = useMemo((): DisplayConversation[] => {
     return conversations.map(conv => {
@@ -261,6 +366,25 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     window.location.assign(buildUserChatPath(conversation.agentId, conversation.id));
   };
 
+  const handleSearchResultClick = useCallback(
+    (result: SearchResult) => {
+      clearSearch();
+      const builderContext = getBuilderContextForAgentId(result.agentId);
+      if (builderContext) {
+        const contextPayload = resolveRootAgentContext(builderContext.contextId);
+        const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
+          sessionId: result.sessionId,
+          context: contextPayload.sessionContext,
+          examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+        });
+        window.location.assign(builderPath);
+        return;
+      }
+      window.location.assign(buildUserChatPath(result.agentId, result.sessionId));
+    },
+    [clearSearch]
+  );
+
   const timeAgo = (date: Date | string) => {
     const now = new Date();
     const lastActivity = new Date(date);
@@ -298,9 +422,72 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           </button>
         </div>
 
+        {/* Search Bar */}
+        <div className="px-6 py-3 border-b border-blue-400/10">
+          <div className="relative flex items-center">
+            <Search className="absolute left-3 w-4 h-4 text-gray-500 pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Search conversations..."
+              value={searchQuery}
+              onChange={e => handleSearchChange(e.target.value)}
+              className="w-full pl-10 pr-10 py-2.5 bg-gray-800/50 border border-blue-400/20 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-400/50 text-sm"
+            />
+            {searchQuery && (
+              <button
+                onClick={clearSearch}
+                className="absolute right-8 p-1 hover:bg-gray-700 rounded transition-colors"
+              >
+                <X className="w-4 h-4 text-gray-400" />
+              </button>
+            )}
+            {isSearching && (
+              <Loader2 className="absolute right-3 w-4 h-4 animate-spin text-blue-400" />
+            )}
+          </div>
+        </div>
+
         {/* Content */}
         <div ref={containerRef} className="flex-1 overflow-y-auto p-6">
-          {isLoading ? (
+          {showSearchResults ? (
+            // Search Results
+            searchResults.length > 0 ? (
+              <div className="space-y-3">
+                <p className="text-sm text-gray-400 mb-3">
+                  {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "
+                  {searchQuery}"
+                </p>
+                {searchResults.map(result => (
+                  <button
+                    key={result.sessionId}
+                    onClick={() => handleSearchResultClick(result)}
+                    className="w-full text-left p-4 rounded-lg border bg-gray-800/50 border-blue-400/20 hover:border-blue-400/50 hover:bg-gray-800 transition-all"
+                  >
+                    <div className="flex items-start gap-2">
+                      <Search className="w-4 h-4 text-blue-400 flex-shrink-0 mt-1" />
+                      <div className="flex-1 min-w-0">
+                        <h3 className="font-semibold text-white truncate">{result.title}</h3>
+                        <p className="text-sm text-gray-500 line-clamp-2 mt-1">
+                          {result.snippet.replace(/<\/?mark>/g, '')}
+                        </p>
+                        <div className="flex items-center gap-2 text-xs text-gray-500 mt-2">
+                          <span>{result.agentId}</span>
+                          <span>•</span>
+                          <span>{timeAgo(result.lastActivity)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : !isSearching ? (
+              <div className="text-center py-16">
+                <Search className="w-12 h-12 text-gray-600 mx-auto mb-4" />
+                <h3 className="text-lg font-semibold text-gray-400 mb-2">No Results</h3>
+                <p className="text-gray-500">No conversations match "{searchQuery}"</p>
+              </div>
+            ) : null
+          ) : isLoading ? (
             <div className="flex items-center justify-center py-16">
               <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
               <span className="ml-3 text-gray-400">Loading conversations...</span>

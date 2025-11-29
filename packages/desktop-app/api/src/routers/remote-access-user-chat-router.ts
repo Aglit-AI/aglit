@@ -2,8 +2,10 @@ import type {
   ActiveSessionSnapshot,
   ConversationSummary,
   RemoteClientSession,
+  RemoteSessionFailureReason,
   RemoteTwoFactorChallenge,
   SessionHistoryQuery,
+  SigningKeyAlgorithm,
 } from '@aglit-ai/types';
 import { Request, RequestHandler, Response, Router } from 'express';
 import * as fs from 'fs';
@@ -32,6 +34,8 @@ const AUTH_ROUTE = '/sessions/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
+const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
+const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 
 const isTruthyQueryValue = (value: unknown): boolean => {
   if (typeof value === 'string') {
@@ -84,6 +88,16 @@ const getClientInstanceId = (req: RemoteAccessRequest): string | null =>
 
 const getDeviceLabel = (req: RemoteAccessRequest): string | null =>
   getHeaderValue(req, HEADER_DEVICE_LABEL);
+
+interface SignatureInfo {
+  nonce: string | null;
+  signature: string | null;
+}
+
+const getSignatureInfo = (req: RemoteAccessRequest): SignatureInfo => ({
+  nonce: getHeaderValue(req, HEADER_REQUEST_NONCE),
+  signature: getHeaderValue(req, HEADER_REQUEST_SIGNATURE),
+});
 
 const getSessionTokenDetails = (
   req: RemoteAccessRequest
@@ -211,32 +225,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const remoteReq = req as RemoteAccessRequest;
     const response = res as Response;
 
-    const hostHeader = remoteReq.get('Host') || '';
-    const host = hostHeader.split(':')[0]?.toLowerCase() ?? '';
-    const isLocalHost =
-      process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
-      (host === 'localhost' || host === '127.0.0.1' || host === '::1');
-
-    // In local debug mode, short-circuit two-factor/session validation.
-    if (isLocalHost) {
-      remoteReq.remoteSession = {
-        sessionId: 'local-dev-session',
-        userEmail: remoteReq.remoteUser?.email || 'local-dev@localhost',
-        deviceFingerprint: 'local-dev',
-        deviceLabel: 'Local Dev',
-        userAgent: remoteReq.headers['user-agent'] as string | undefined,
-        userAgentSummary: 'local-dev',
-        ipAddress: '127.0.0.1',
-        location: null,
-        createdAt: new Date().toISOString(),
-        lastAccessedAt: new Date().toISOString(),
-        expiresAt: null,
-        revokedAt: null,
-        status: 'active',
-      };
-      return next();
-    }
-
     const twoFactorRequired = await resolveTwoFactorRequirement();
     if (!twoFactorRequired) {
       return next();
@@ -262,6 +250,46 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       if (source === 'header' && token) {
         const host = remoteReq.get('Host') ?? undefined;
         RemoteAccessChatPageService.setRemoteSessionCookie(response, token, host);
+      }
+
+      // For mutating requests (non-GET), verify request signature if session has a signing key
+      const isMutatingRequest =
+        req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS';
+
+      if (
+        isMutatingRequest &&
+        (await remoteSessionService.sessionHasSigningKey(session.sessionId))
+      ) {
+        const { nonce, signature } = getSignatureInfo(remoteReq);
+
+        if (!nonce || !signature) {
+          console.warn(
+            `⚠️ [UserChat] Missing signature for mutating request (session=${session.sessionId}, path=${req.path})`
+          );
+          return response.status(401).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'signature_required' as RemoteSessionFailureReason,
+          });
+        }
+
+        const verificationResult = await remoteSessionService.verifyRequestSignature(
+          session.sessionId,
+          req.body,
+          nonce,
+          signature
+        );
+
+        if (!verificationResult.valid) {
+          console.warn(
+            `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, path=${req.path}, reason=${verificationResult.reason})`
+          );
+          return response.status(401).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: verificationResult.reason ?? 'invalid_signature',
+          });
+        }
       }
 
       return next();
@@ -356,6 +384,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           code?: string;
           deviceLabel?: string;
           clientInstanceId?: string;
+          /** Base64-encoded Ed25519 public key (SPKI DER format) for request signing */
+          signingPublicKey?: string;
         };
 
         const rawChallengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : '';
@@ -380,12 +410,19 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         const remoteSessionService = container.resolve(RemoteSessionService);
         const clientIp = getClientIpAddress(req as Request);
+
+        // Extract and validate signing public key if provided
+        const rawSigningPublicKey =
+          typeof body.signingPublicKey === 'string' ? body.signingPublicKey.trim() : undefined;
+
         const verification = await remoteSessionService.verifyChallenge({
           challengeId: rawChallengeId,
           code: rawCode,
           userEmail: remoteReq.remoteUser.email,
           userAgent: req.get('user-agent') ?? undefined,
           ipAddress: clientIp,
+          signingPublicKey: rawSigningPublicKey,
+          signingKeyAlgorithm: rawSigningPublicKey ? 'Ed25519' : undefined,
         });
 
         if (verification.success && verification.sessionToken && verification.session) {
@@ -402,6 +439,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             sessionId: verification.session.sessionId,
             sessionToken: verification.sessionToken,
             challenge: null,
+            // Indicate if request signing is active for this session
+            signingKeyRegistered: Boolean(verification.session.signingPublicKey),
           });
         }
 

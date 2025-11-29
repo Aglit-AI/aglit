@@ -14,6 +14,7 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
 import type { RemoteAccessServerConfig } from '../api/src/remote-access-server';
+import { resetRemoteInfraConfigCache, getRemoteInfraConfig } from '../api/src/config/remote-config';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
@@ -882,6 +883,16 @@ for (const file of candidateFiles) {
 if (!envLoaded) {
   console.warn('⚠️ [Env] No environment file could be loaded. Using defaults.');
 }
+
+// Reset remote config cache to pick up newly loaded env vars
+// This must happen BEFORE any code calls getManagementApiBaseUrl()
+resetRemoteInfraConfigCache();
+const remoteConfig = getRemoteInfraConfig();
+console.log('🌐 [Env] Remote config loaded:', {
+  managementApiUrl: remoteConfig.managementApiUrl,
+  domainRoot: remoteConfig.domainRoot,
+  appHostname: remoteConfig.appHostname,
+});
 
 // Initialize self-automation AFTER env files are loaded so AGLIT_SELF_AUTOMATION is respected
 ensureSelfAutomationDebugging();
@@ -2257,6 +2268,7 @@ async function initializeServices() {
       const publicApiRouter = createPublicApiRouter({
         agentManagementService,
         sessionsService: sessionService,
+        conversationSearchService,
         userService: userInformationService,
         storageManager: storageManager,
         remoteAccessService,

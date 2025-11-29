@@ -11,7 +11,8 @@ dist-electron
 dist-test
 out
 *.log
-.env.local
+.env.production
+.env.development
 oauth-tokens.json
 logs/
 # Local data directory (contains credentials.json with OAuth tokens)
@@ -84,7 +85,6 @@ coverage.xml
 .hypothesis/
 
 # Virtual environments
-.env.local
 .venv
 env/
 venv/
@@ -100,6 +100,10 @@ venv.bak/
 google-play-key.json
 **/google-play-key.json
 packages/mobile-app/google-play-key.json
+
+# APNs Push Notification secrets
+*.p8
+packages/public-api/secrets/
 
 # Jupyter Notebook
 .ipynb_checkpoints

@@ -5,8 +5,10 @@ import {
   RemoteSessionLocation,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
+  SignatureVerificationResult,
+  SigningKeyAlgorithm,
 } from '@aglit-ai/types';
-import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
+import { createHash, createPublicKey, randomBytes, randomInt, randomUUID, verify } from 'crypto';
 import { inject, singleton } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -16,6 +18,8 @@ const PRIVATE_IPV4_PREFIXES = ['10.', '127.', '169.254.', '192.168.'];
 type StoredSession = RemoteClientSession & {
   tokenHash: string;
   location?: RemoteSessionLocation | null;
+  signingPublicKey?: string | null;
+  signingKeyAlgorithm?: SigningKeyAlgorithm | null;
 };
 
 type StoredChallenge = RemoteTwoFactorChallenge & {
@@ -34,6 +38,8 @@ const STORAGE_KEY = 'twoFactorState';
 const SESSION_LIFETIME_MS = Number.POSITIVE_INFINITY;
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
+const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes - nonces expire after this time
+const NONCE_CLEANUP_INTERVAL_MS = 60 * 1000; // Clean up expired nonces every minute
 
 export const REMOTE_SESSION_COOKIE = 'aglit_remote_session';
 export const REMOTE_SESSION_COOKIE_MAX_AGE_MS = Number.isFinite(SESSION_LIFETIME_MS)
@@ -62,6 +68,16 @@ interface ChallengeVerificationContext {
   userEmail: string;
   userAgent?: string | null;
   ipAddress?: string | null;
+  /** Base64 encoded public key for request signing (Ed25519 SPKI DER format) */
+  signingPublicKey?: string | null;
+  /** Algorithm for the signing key (default: Ed25519) */
+  signingKeyAlgorithm?: SigningKeyAlgorithm | null;
+}
+
+/** Tracking record for used nonces to prevent replay attacks */
+interface NonceRecord {
+  sessionId: string;
+  expiresAt: number;
 }
 
 @singleton()
@@ -72,7 +88,22 @@ export class RemoteSessionService {
   private stateDirty = false;
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
 
-  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+  /**
+   * In-memory nonce tracking to prevent replay attacks.
+   * Nonces are NOT persisted - they expire after NONCE_LIFETIME_MS.
+   * This means after a restart, old nonces could theoretically be reused,
+   * but the window is small (5 minutes) and requires the attacker to have
+   * captured a valid signed request within that window.
+   */
+  private usedNonces = new Map<string, NonceRecord>();
+  private nonceCleanupTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
+    // Start periodic nonce cleanup
+    this.nonceCleanupTimer = setInterval(() => {
+      this.cleanupExpiredNonces();
+    }, NONCE_CLEANUP_INTERVAL_MS);
+  }
 
   /**
    * Compute a stable device fingerprint for a remote client.
@@ -417,6 +448,23 @@ export class RemoteSessionService {
 
     const location = this.lookupLocationForIp(normalizedIp);
 
+    // Validate signing public key if provided
+    let validatedSigningKey: string | null = null;
+    let validatedKeyAlgorithm: SigningKeyAlgorithm | null = null;
+
+    if (context.signingPublicKey) {
+      const algorithm = context.signingKeyAlgorithm ?? 'Ed25519';
+      if (this.isValidSigningPublicKey(context.signingPublicKey, algorithm)) {
+        validatedSigningKey = context.signingPublicKey;
+        validatedKeyAlgorithm = algorithm;
+        console.log(
+          `🔐 [RemoteSessionService] Registered ${algorithm} signing key for session ${sessionId}`
+        );
+      } else {
+        console.warn(`⚠️ [RemoteSessionService] Invalid signing public key provided, ignoring`);
+      }
+    }
+
     const session: StoredSession = {
       sessionId,
       userEmail: normalizedEmail,
@@ -432,6 +480,8 @@ export class RemoteSessionService {
       revokedAt: null,
       status: 'active',
       tokenHash: this.hash(token),
+      signingPublicKey: validatedSigningKey,
+      signingKeyAlgorithm: validatedKeyAlgorithm,
     };
 
     this.applyIpMetadata(session, normalizedIp);
@@ -467,6 +517,10 @@ export class RemoteSessionService {
 
     session.status = 'revoked';
     session.revokedAt = this.now();
+
+    // Clear any tracked nonces for this session
+    this.clearNoncesForSession(sessionId);
+
     this.markDirty();
     await this.persistState();
     this.emitSummaryUpdate();
@@ -517,6 +571,107 @@ export class RemoteSessionService {
       )
       .map(challenge => this.toChallenge(challenge, includeCodes))
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }
+
+  /**
+   * Verify a cryptographic signature on a request.
+   *
+   * This provides proof that the request originated from the client that
+   * completed 2FA verification, not just someone who has the session cookie.
+   *
+   * @param sessionId - The session ID from the validated session
+   * @param body - The request body that was signed
+   * @param nonce - Unique nonce for this request (prevents replay)
+   * @param signature - Base64 encoded signature
+   * @returns Verification result with reason if failed
+   */
+  async verifyRequestSignature(
+    sessionId: string,
+    body: unknown,
+    nonce: string,
+    signature: string
+  ): Promise<SignatureVerificationResult> {
+    await this.ensureInitialized();
+
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status !== 'active') {
+      return { valid: false, reason: 'invalid_session' };
+    }
+
+    // Check if session has a signing key
+    if (!session.signingPublicKey) {
+      // Legacy session without signing key
+      // During migration, you might want to allow these through
+      // For now, we reject them to enforce signing
+      return { valid: false, reason: 'no_signing_key' };
+    }
+
+    // Check nonce hasn't been used
+    if (this.usedNonces.has(nonce)) {
+      console.warn(
+        `🚫 [RemoteSessionService] Nonce replay attempt for session ${sessionId}: ${nonce}`
+      );
+      return { valid: false, reason: 'nonce_reused' };
+    }
+
+    // Verify signature
+    const dataToVerify = JSON.stringify(body) + nonce;
+    const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
+
+    try {
+      const isValid = this.verifySignature(
+        dataToVerify,
+        signature,
+        session.signingPublicKey,
+        algorithm
+      );
+
+      if (!isValid) {
+        console.warn(`🚫 [RemoteSessionService] Invalid signature for session ${sessionId}`);
+        return { valid: false, reason: 'invalid_signature' };
+      }
+
+      // Record nonce usage to prevent replay
+      this.usedNonces.set(nonce, {
+        sessionId,
+        expiresAt: Date.now() + NONCE_LIFETIME_MS,
+      });
+
+      return { valid: true };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      console.error(
+        `❌ [RemoteSessionService] Signature verification error for session ${sessionId}:`,
+        errorMessage
+      );
+      return {
+        valid: false,
+        reason: 'invalid_signature',
+        error: errorMessage,
+      };
+    }
+  }
+
+  /**
+   * Check if a session has a signing key configured.
+   * Useful for determining whether to require signed requests.
+   */
+  async sessionHasSigningKey(sessionId: string): Promise<boolean> {
+    await this.ensureInitialized();
+    const session = this.sessions.get(sessionId);
+    return !!session?.signingPublicKey;
+  }
+
+  /**
+   * Get a session by ID (for internal use by middleware).
+   */
+  async getSessionById(sessionId: string): Promise<RemoteClientSession | null> {
+    await this.ensureInitialized();
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status !== 'active') {
+      return null;
+    }
+    return this.toClientSession(session);
   }
 
   private async ensureInitialized(): Promise<void> {
@@ -818,5 +973,131 @@ export class RemoteSessionService {
 
   private markDirty(): void {
     this.stateDirty = true;
+  }
+
+  // ===============================
+  // SIGNATURE VERIFICATION HELPERS
+  // ===============================
+
+  /**
+   * Verify a signature using the appropriate algorithm.
+   */
+  private verifySignature(
+    data: string,
+    signature: string,
+    publicKey: string,
+    algorithm: SigningKeyAlgorithm
+  ): boolean {
+    const signatureBuffer = Buffer.from(signature, 'base64');
+    const dataBuffer = Buffer.from(data, 'utf8');
+
+    if (algorithm === 'Ed25519') {
+      return this.verifyEd25519Signature(dataBuffer, signatureBuffer, publicKey);
+    } else if (algorithm === 'RSA-SHA256') {
+      return this.verifyRsaSignature(dataBuffer, signatureBuffer, publicKey);
+    }
+
+    throw new Error(`Unsupported signing algorithm: ${algorithm}`);
+  }
+
+  /**
+   * Verify an Ed25519 signature.
+   */
+  private verifyEd25519Signature(
+    data: Buffer,
+    signature: Buffer,
+    publicKeyBase64: string
+  ): boolean {
+    const publicKeyBuffer = Buffer.from(publicKeyBase64, 'base64');
+    const keyObject = createPublicKey({
+      key: publicKeyBuffer,
+      format: 'der',
+      type: 'spki',
+    });
+
+    // Ed25519 uses null for algorithm (it's implicit)
+    return verify(null, data, keyObject, signature);
+  }
+
+  /**
+   * Verify an RSA-SHA256 signature.
+   */
+  private verifyRsaSignature(data: Buffer, signature: Buffer, publicKeyBase64: string): boolean {
+    const publicKeyBuffer = Buffer.from(publicKeyBase64, 'base64');
+    const keyObject = createPublicKey({
+      key: publicKeyBuffer,
+      format: 'der',
+      type: 'spki',
+    });
+
+    return verify('sha256', data, keyObject, signature);
+  }
+
+  /**
+   * Validate that a public key is valid for the given algorithm.
+   */
+  private isValidSigningPublicKey(publicKey: string, algorithm: SigningKeyAlgorithm): boolean {
+    try {
+      const publicKeyBuffer = Buffer.from(publicKey, 'base64');
+      const keyObject = createPublicKey({
+        key: publicKeyBuffer,
+        format: 'der',
+        type: 'spki',
+      });
+
+      if (algorithm === 'Ed25519') {
+        return keyObject.asymmetricKeyType === 'ed25519';
+      } else if (algorithm === 'RSA-SHA256') {
+        return keyObject.asymmetricKeyType === 'rsa';
+      }
+
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  // ===============================
+  // NONCE MANAGEMENT
+  // ===============================
+
+  /**
+   * Clean up expired nonces from memory.
+   */
+  private cleanupExpiredNonces(): void {
+    const now = Date.now();
+    let cleaned = 0;
+
+    for (const [nonce, record] of this.usedNonces.entries()) {
+      if (record.expiresAt <= now) {
+        this.usedNonces.delete(nonce);
+        cleaned++;
+      }
+    }
+
+    if (cleaned > 0) {
+      console.log(`🧹 [RemoteSessionService] Cleaned up ${cleaned} expired nonces`);
+    }
+  }
+
+  /**
+   * Clear all nonces associated with a specific session.
+   * Called when a session is revoked.
+   */
+  private clearNoncesForSession(sessionId: string): void {
+    let cleared = 0;
+
+    for (const [nonce, record] of this.usedNonces.entries()) {
+      if (record.sessionId === sessionId) {
+        this.usedNonces.delete(nonce);
+        cleared++;
+      }
+    }
+
+    if (cleared > 0) {
+      console.log(
+        `🧹 [RemoteSessionService] Cleared ${cleared} nonces for revoked session ${sessionId}`
+      );
+    }
   }
 }

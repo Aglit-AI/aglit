@@ -15,10 +15,25 @@ npx expo run:ios --simulator "iPhone 17 Pro" --dev-client
 pnpm run dev
 ```
 
-By default the app loads `https://aglit.ai`. To point the WebView at a different environment, set `EXPO_PUBLIC_WEB_APP_URL` before starting Metro. Use `pnpm run dev` for a warm start or swap in `pnpm run start` to clear Metro's cache:
+### Environment Configuration
+
+The app uses environment files to configure API endpoints:
+
+- `.env.development` - Local development (points to `localhost:8787`)
+- `.env.production` - Production builds (points to `app.aglit.ai`)
 
 ```bash
-EXPO_PUBLIC_WEB_APP_URL="https://staging.aglit.ai" pnpm run dev
+# Development mode (uses .env.development, localhost endpoints)
+pnpm run dev
+
+# Production mode (uses .env.production, production endpoints)
+pnpm run dev:prod
+```
+
+You can also override specific variables inline:
+
+```bash
+EXPO_PUBLIC_API_BASE_URL="https://staging.aglit.ai/api" pnpm run dev
 ```
 
 ### Notes

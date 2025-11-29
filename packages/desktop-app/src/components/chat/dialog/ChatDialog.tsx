@@ -2590,23 +2590,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <div className="px-3 pt-3 sm:px-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 shadow-sm">
             <div className="flex-1 text-left">{errorBanner}</div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void reconnectSession()}
-                className="inline-flex items-center gap-2 rounded-lg border border-amber-300/60 bg-transparent px-3 py-1.5 text-xs font-semibold text-amber-50 transition hover:bg-amber-400/20"
-              >
-                Reconnect
-              </button>
-              <button
-                type="button"
-                onClick={() => clearErrorBanner()}
-                className="inline-flex items-center justify-center rounded-full border border-transparent bg-transparent px-2 py-1 text-xs text-amber-100/70 hover:text-amber-50"
-                aria-label="Dismiss reconnect banner"
-              >
-                ✕
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => clearErrorBanner()}
+              className="inline-flex items-center justify-center rounded-full border border-transparent bg-transparent px-2 py-1 text-xs text-amber-100/70 hover:text-amber-50"
+              aria-label="Dismiss banner"
+            >
+              ✕
+            </button>
           </div>
         </div>
       ) : null}

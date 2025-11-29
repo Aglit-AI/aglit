@@ -95,7 +95,6 @@ test.describe('Remote chat session history', () => {
     const { app, serverPort, remoteAccessPort, userDataRoot } = await launchDesktopApp({
       extraEnv: {
         APP_DOMAIN: 'localhost',
-        AGLIT_ALLOW_LOCAL_REMOTE_CHAT: '1',
       },
     });
 
@@ -152,7 +151,6 @@ test.describe('Remote chat session history', () => {
     const { app, serverPort, remoteAccessPort, userDataRoot } = await launchDesktopApp({
       extraEnv: {
         APP_DOMAIN: 'localhost',
-        AGLIT_ALLOW_LOCAL_REMOTE_CHAT: '1',
       },
     });
 

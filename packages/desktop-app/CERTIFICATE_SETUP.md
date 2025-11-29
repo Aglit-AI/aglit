@@ -70,9 +70,9 @@ You should now see **two** certificates:
 2) ...HASH... "Developer ID Application: Aglit AI (8DVJD3J343)"
 ```
 
-### 7. Update .env.local (Optional)
+### 7. Update .env.development (Optional)
 
-You can specify which certificate to use by adding to `.env.local`:
+You can specify which certificate to use by adding to `.env.development`:
 
 ```bash
 # Explicitly use Developer ID Application certificate
@@ -122,7 +122,7 @@ Look in **login** keychain under **My Certificates**
 
 ### Wrong Certificate Being Used
 
-Add to `.env.local`:
+Add to `.env.development`:
 
 ```bash
 CSC_NAME="Developer ID Application: Aglit AI (8DVJD3J343)"

@@ -23,6 +23,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
+import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
 import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
@@ -1014,6 +1015,32 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   ];
   const withChatApiPrefixes = (register: (prefix: string) => void) => {
     CHAT_API_PREFIXES.forEach(register);
+  };
+
+  /**
+   * Helper to register routes for both public and user chat with correct middleware.
+   *
+   * This ensures:
+   * - Public chat uses requireApiKey (API key or public access checks)
+   * - User chat uses userChatSecurity (OAuth/remote session validation)
+   *
+   * Use this instead of withChatApiPrefixes when adding new endpoints that need
+   * to work for both public and user chat.
+   *
+   * @param method - HTTP method ('get', 'post', 'put', 'delete')
+   * @param path - Route path (without prefix, e.g., '/tools/execute')
+   * @param handler - Request handler function
+   */
+  type HttpMethod = 'get' | 'post' | 'put' | 'delete';
+  const registerChatRoute = (
+    method: HttpMethod,
+    routePath: string,
+    handler: (req: any, res: any) => Promise<void> | void
+  ) => {
+    // Public chat - API key or public access
+    app[method](`${REMOTE_ACCESS_ROUTES.public.apiPrefix}${routePath}`, requireApiKey, handler);
+    // User chat - OAuth/remote session validation
+    app[method](`${REMOTE_ACCESS_ROUTES.user.apiPrefix}${routePath}`, userChatSecurity, handler);
   };
 
   const proxyRequestToMainServer = async (req: any, res: any) => {
@@ -2102,6 +2129,91 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
     )
   );
+
+  // Proxy tool execution for live stream interact mode (file editing, terminal typing, etc.)
+  //
+  // Auth differs by access type:
+  // - Public chat: requireApiKey middleware (API key or public access)
+  // - User chat: userChatSecurity middleware (OAuth/remote session token)
+  //
+  // Two route patterns are provided for each:
+  // 1. /tools/execute - agent ID derived from subdomain
+  // 2. /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
+
+  const handleToolExecutionProxy = async (req: any, res: any, agentId: string) => {
+    const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
+    console.log(`🔄 [RemoteAccess] Proxying tool execution for ${agentId}: POST ${targetPath}`);
+
+    try {
+      const url = `${MAIN_SERVER_URL}${targetPath}`;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+      };
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(req.body ?? {}),
+      });
+
+      const contentType = response.headers.get('content-type');
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      res.status(response.status);
+
+      if (contentType?.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else {
+        const text = await response.text();
+        res.send(text);
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Tool execution proxy error:', error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy tool execution request',
+      });
+    }
+  };
+
+  // Route 1: /tools/execute - agent ID derived from subdomain
+  registerChatRoute('post', '/tools/execute', async (req: any, res: any) => {
+    const resolvedAgentId = req.resolvedAgent?.agentId;
+
+    if (!resolvedAgentId) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Agent ID could not be determined from subdomain',
+      });
+    }
+
+    await handleToolExecutionProxy(req, res, resolvedAgentId);
+  });
+
+  // Route 2: /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
+  registerChatRoute('post', '/agents/:agentId/tools/execute', async (req: any, res: any) => {
+    const { agentId } = req.params;
+    const resolvedAgentId = req.resolvedAgent?.agentId;
+
+    // Security: Verify agent ID in request matches subdomain agent
+    // This prevents cross-agent tool execution attacks
+    if (!resolvedAgentId || agentId !== resolvedAgentId) {
+      console.warn(
+        `🚫 [RemoteAccess] Tool execution agent mismatch: requested=${agentId}, resolved=${resolvedAgentId}`
+      );
+      return res.status(403).json({
+        error: 'Forbidden',
+        message: 'Agent ID mismatch for tool execution request',
+      });
+    }
+
+    await handleToolExecutionProxy(req, res, agentId);
+  });
 
   // Proxy session hydration endpoint with agent context
   withChatApiPrefixes(prefix =>

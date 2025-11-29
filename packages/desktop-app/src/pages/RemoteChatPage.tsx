@@ -13,6 +13,7 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
 import api from '../hooks/api';
@@ -20,6 +21,7 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { generateKeyPair, isEd25519Supported, storeKeyPair } from '../utils/requestSigning';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -279,10 +281,6 @@ export function RemoteChatPage() {
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
-  const allowLocalBypass = useMemo(
-    () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
-    []
-  );
 
   useEffect(() => {
     const path =
@@ -459,14 +457,6 @@ export function RemoteChatPage() {
 
   const runSessionValidation = useCallback(
     async (options?: { silent?: boolean; forceChallengeReset?: boolean }) => {
-      if (allowLocalBypass) {
-        setIsAuthenticated(true);
-        setRequiresTwoFactor(false);
-        setShowLoginDialog(false);
-        setIsInitializing(false);
-        return;
-      }
-
       if (!options?.silent) {
         setIsInitializing(true);
       }
@@ -586,7 +576,7 @@ export function RemoteChatPage() {
         }
       }
     },
-    [allowLocalBypass, remoteChatAuthPath, twoFactorDeviceLabel]
+    [remoteChatAuthPath, twoFactorDeviceLabel]
   );
 
   useEffect(() => {
@@ -646,6 +636,29 @@ export function RemoteChatPage() {
         setVerifyingTwoFactor(true);
         setTwoFactorError(null);
 
+        // Generate Ed25519 keypair for request signing (if supported)
+        // The private key stays in the browser; public key is sent to the server
+        let generatedKeyPair: {
+          privateKey: CryptoKey;
+          publicKey: CryptoKey;
+          publicKeyBase64: string;
+        } | null = null;
+
+        const ed25519Supported = await isEd25519Supported();
+        if (ed25519Supported) {
+          try {
+            generatedKeyPair = await generateKeyPair();
+            console.log('[RemoteChat] Generated Ed25519 keypair for request signing');
+          } catch (keyGenError) {
+            // Non-fatal: continue without request signing
+            console.warn('[RemoteChat] Failed to generate signing keypair:', keyGenError);
+          }
+        } else {
+          console.log(
+            '[RemoteChat] Ed25519 not supported in this browser, skipping request signing'
+          );
+        }
+
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
           ...getRemoteUserAuthHeaders(),
@@ -663,16 +676,20 @@ export function RemoteChatPage() {
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
+        const requestBody: Record<string, string | undefined> = {
+          challengeId: twoFactorChallenge.challengeId,
+          code: digits,
+          deviceLabel: resolvedLabel,
+          clientInstanceId,
+          // Include public key for server-side storage (enables request signing)
+          signingPublicKey: generatedKeyPair?.publicKeyBase64,
+        };
+
         const response = await fetch(remoteChatAuthPath, {
           method: 'POST',
           credentials: 'include',
           headers,
-          body: JSON.stringify({
-            challengeId: twoFactorChallenge.challengeId,
-            code: digits,
-            deviceLabel: resolvedLabel,
-            clientInstanceId,
-          }),
+          body: JSON.stringify(requestBody),
         });
 
         let payload: any = null;
@@ -683,9 +700,42 @@ export function RemoteChatPage() {
         }
 
         if (response.ok && payload?.authenticated) {
-          if (typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0) {
-            setRemoteSessionToken(payload.sessionToken.trim());
+          const sessionToken =
+            typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0
+              ? payload.sessionToken.trim()
+              : null;
+          const sessionId =
+            typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
+              ? payload.sessionId.trim()
+              : null;
+
+          if (sessionToken) {
+            setRemoteSessionToken(sessionToken);
           }
+
+          // Store the session ID for request signing key lookup
+          if (sessionId) {
+            setRemoteSessionId(sessionId);
+          }
+
+          // Store the signing keypair after successful authentication
+          if (generatedKeyPair && sessionId && payload.signingKeyRegistered) {
+            try {
+              // Use a placeholder email since we may not have it here
+              const userEmail = 'remote-user';
+              await storeKeyPair(
+                sessionId,
+                userEmail,
+                generatedKeyPair.privateKey,
+                generatedKeyPair.publicKeyBase64
+              );
+              console.log(`[RemoteChat] Stored signing keypair for session ${sessionId}`);
+            } catch (storeError) {
+              // Non-fatal: session works, but requests won't be signed
+              console.warn('[RemoteChat] Failed to store signing keypair:', storeError);
+            }
+          }
+
           setTwoFactorCode('');
           setTwoFactorError(null);
           setRequiresTwoFactor(false);
@@ -753,7 +803,7 @@ export function RemoteChatPage() {
     return null;
   }, [agent?.model]);
 
-  useActiveSessionsStream(isAuthenticated || allowLocalBypass);
+  useActiveSessionsStream(isAuthenticated);
 
   // Track connection state for reconnection indicator
   const { connectionState, isReconnecting } = useActiveSessionsConnectionState();
@@ -924,7 +974,7 @@ export function RemoteChatPage() {
       return;
     }
 
-    if (!allowLocalBypass && !isAuthenticated) {
+    if (!isAuthenticated) {
       return;
     }
 
@@ -952,7 +1002,7 @@ export function RemoteChatPage() {
     };
 
     void fetchChatConfig();
-  }, [agentId, isAuthenticated, allowLocalBypass]);
+  }, [agentId, isAuthenticated]);
 
   useEffect(() => {
     const styleId = 'public-chat-custom-theme';
@@ -1062,7 +1112,7 @@ export function RemoteChatPage() {
       setInitialSessionSnapshot(null);
       return;
     }
-    if (!allowLocalBypass && !isAuthenticated) {
+    if (!isAuthenticated) {
       return;
     }
 
@@ -1123,7 +1173,7 @@ export function RemoteChatPage() {
     void fetchConversation();
 
     return () => controller.abort();
-  }, [sessionIdParam, agentId, isAuthenticated, allowLocalBypass, remoteChatApiBasePath]);
+  }, [sessionIdParam, agentId, isAuthenticated, remoteChatApiBasePath]);
 
   useEffect(() => {
     const bridge = (window as any).ReactNativeWebView;

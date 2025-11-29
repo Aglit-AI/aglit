@@ -8,8 +8,11 @@ const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-// Load .env.local
-const envPath = path.join(__dirname, '..', '.env.local');
+// Load .env.development or .env.production
+let envPath = path.join(__dirname, '..', '.env.development');
+if (!fs.existsSync(envPath)) {
+  envPath = path.join(__dirname, '..', '.env.production');
+}
 const envContent = fs.readFileSync(envPath, 'utf8');
 
 const env = {};

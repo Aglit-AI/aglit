@@ -12,6 +12,9 @@ export interface RemoteSessionLocation {
   resolvedAt?: string | null;
 }
 
+/** Supported algorithms for request signing */
+export type SigningKeyAlgorithm = 'Ed25519' | 'RSA-SHA256';
+
 export interface RemoteClientSession {
   sessionId: string;
   userEmail: string;
@@ -26,6 +29,17 @@ export interface RemoteClientSession {
   expiresAt: string | null;
   revokedAt?: string | null;
   status: RemoteSessionStatus;
+
+  /**
+   * Public key (base64) for verifying request signatures.
+   * Null for legacy sessions created before signing was introduced.
+   */
+  signingPublicKey?: string | null;
+
+  /**
+   * Algorithm used for the signing key (default: Ed25519).
+   */
+  signingKeyAlgorithm?: SigningKeyAlgorithm | null;
 }
 
 export type RemoteTwoFactorChallengeStatus = 'pending' | 'verified' | 'expired' | 'revoked';
@@ -59,7 +73,11 @@ export type RemoteSessionFailureReason =
   | 'revoked'
   | 'expired'
   | 'two_factor_disabled'
-  | 'challenge_required';
+  | 'challenge_required'
+  | 'signature_required'
+  | 'invalid_signature'
+  | 'nonce_reused'
+  | 'no_signing_key';
 
 export interface RemoteSessionAuthStatus {
   authenticated: boolean;
@@ -168,4 +186,30 @@ export interface DeviceUnregistrationResponse {
 export interface UserDevicesResponse {
   success: boolean;
   devices: RegisteredPushDevice[];
+}
+
+// ===============================
+// REQUEST SIGNING TYPES
+// ===============================
+
+/**
+ * Result of verifying a signed request.
+ */
+export interface SignatureVerificationResult {
+  /** Whether the signature is valid */
+  valid: boolean;
+  /** Reason for failure if not valid */
+  reason?: RemoteSessionFailureReason;
+  /** Error message for logging */
+  error?: string;
+}
+
+/**
+ * Headers required for signed requests.
+ */
+export interface SignedRequestHeaders {
+  /** Unique nonce (UUID) - prevents replay attacks */
+  'x-aglit-request-nonce': string;
+  /** Signature of sha256(JSON.stringify(body) + nonce), base64 encoded */
+  'x-aglit-request-signature': string;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Load environment variables from .env.local
+ * Load environment variables from .env.development or .env.production
  * Used by package scripts to enable code signing
  */
 
@@ -15,10 +15,17 @@ function loadEnvFile() {
     return;
   }
 
-  const envPath = path.join(__dirname, '..', '.env.local');
+  // Try .env.development first, then .env.production
+  let envPath = path.join(__dirname, '..', '.env.development');
+  let envName = '.env.development';
+
+  if (!fs.existsSync(envPath)) {
+    envPath = path.join(__dirname, '..', '.env.production');
+    envName = '.env.production';
+  }
 
   if (fs.existsSync(envPath)) {
-    console.log('🔐 Loading code signing configuration from .env.local');
+    console.log(`🔐 Loading code signing configuration from ${envName}`);
 
     const envContent = fs.readFileSync(envPath, 'utf8');
     const envVars = {};
@@ -48,8 +55,12 @@ function loadEnvFile() {
       console.warn('⚠️  Incomplete notarization credentials');
     }
   } else {
-    console.log('⚠️  No .env.local file found - building without code signing');
-    console.log('   To enable code signing, create .env.local (see .env.local.example)');
+    console.log(
+      '⚠️  No .env.development or .env.production file found - building without code signing'
+    );
+    console.log(
+      '   To enable code signing, create .env.development (see .env.development.example)'
+    );
   }
 }
 

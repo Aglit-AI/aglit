@@ -4,3 +4,7 @@ infra/cdk.tf.json
 infra/terraform.tfstate*
 infra/.terraform-bin
 cdk.out
+
+# APNs secrets (never commit)
+secrets/
+*.p8

@@ -170,6 +170,14 @@ export const MessageSquare = forwardRef<SVGSVGElement, IconProps>(
 );
 MessageSquare.displayName = 'MessageSquare';
 
+export const Search = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
+  <svg ref={ref} {...svgProps} className={cn('lucide lucide-search', className)} {...props}>
+    <circle cx="11" cy="11" r="8" />
+    <path d="m21 21-4.3-4.3" />
+  </svg>
+));
+Search.displayName = 'Search';
+
 const Monitor = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-monitor', className)} {...props}>
     <rect width="20" height="14" x="2" y="3" rx="2" />

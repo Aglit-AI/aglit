@@ -314,7 +314,6 @@ export async function renderChatPage({
 
   const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
   const safeAgentPayload = buildSafeAgentBootstrapPayload(resolvedAgent, agentId);
-  const allowLocalRemoteChat = process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1';
 
   let html: string;
   try {
@@ -391,7 +390,6 @@ export async function renderChatPage({
       })();
       window.__AGENT_CONFIG__ = ${serializedAgentPayload};
       window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
-      window.__ALLOW_LOCAL_REMOTE_CHAT__ = ${allowLocalRemoteChat ? 'true' : 'false'};
     </script>
   </head>`;
 

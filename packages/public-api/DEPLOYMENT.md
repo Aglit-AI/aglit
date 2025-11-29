@@ -1,6 +1,50 @@
 # Deployment Guide
 
-## Quick Start
+## Local Development
+
+### Default Mode (Local KV Storage)
+
+To run all Cloudflare workers locally with in-memory KV storage:
+
+```bash
+pnpm run dev
+```
+
+This starts:
+- **public-api** on http://localhost:8787
+- **subdomain-proxy** on http://localhost:8788
+
+Features:
+- Uses local/in-memory KV storage (persisted to `.wrangler/state/dev`)
+- Uses `wrangler-dev.toml` configuration (localhost endpoints)
+- Environment loaded from `.env.development`
+- No connection to production data
+
+### Production Data Mode
+
+To run workers locally but connect to **production KV namespaces**:
+
+```bash
+pnpm run dev:prod
+```
+
+**Warning:** This mode connects to real production data. Changes will affect live users.
+
+### Individual Workers
+
+Run specific workers in isolation:
+
+```bash
+# Local mode (in-memory KV)
+pnpm run dev:public-api       # Public API on :8787
+pnpm run dev:subdomain-proxy  # Subdomain proxy on :8788
+
+# Production mode (connects to prod KV)
+pnpm run dev:public-api:prod
+pnpm run dev:subdomain-proxy:prod
+```
+
+## Production Deployment
 
 To deploy the public API workers to Cloudflare:
 
@@ -12,6 +56,8 @@ This will:
 1. Build the TypeScript code
 2. Bundle the workers
 3. Deploy both workers using the **hybrid deployment** approach
+
+Environment variables are loaded from `.env.production`.
 
 ## Deployment Strategy
 
@@ -52,9 +98,16 @@ Error: Provider produced inconsistent result after apply
 
 This is a known bug in the Cloudflare Terraform provider. The hybrid deployment approach using Wrangler works around this issue entirely.
 
+## Environment Files
+
+- `.env.development` - Used for local development (`pnpm run dev`)
+- `.env.production` - Used for production deployment (`pnpm run deploy`)
+
+Both files are git-ignored. Copy from `.env.example` to get started.
+
 ## Environment Variables
 
-Make sure these environment variables are set (via `.env.local` or environment):
+Make sure these environment variables are set in your env file:
 
 - `CLOUDFLARE_API_TOKEN` - Your Cloudflare API token
 - `CLOUDFLARE_ACCOUNT_ID` - Your Cloudflare account ID
