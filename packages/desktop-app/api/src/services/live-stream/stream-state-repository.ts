@@ -3,28 +3,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { LiveStreamEvent, LiveStreamMedia, StreamMetadata } from '@aglit-ai/types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import type { LiveStreamType } from '@aglit-ai/types';
-import { inferVideoMimeTypeFromPath } from '../../streams/replay-snapshot';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import { StreamSnapshotService } from './stream-snapshot-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
-
-interface SnapshotRecordingAsset {
-  src: string;
-  thumbnail?: string | null;
-  updatedAt?: number;
-  durationMs?: number;
-  turnIndex?: number;
-}
-
-export interface SnapshotRecordingInfo {
-  current?: SnapshotRecordingAsset | null;
-  history?: SnapshotRecordingAsset[];
-  pending?: boolean;
-}
 
 export interface StreamLayoutState {
   minimized?: string[];
@@ -49,97 +34,6 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
   : () => {};
-
-const normalizeRecordingAsset = (
-  asset?: SnapshotRecordingAsset | null
-): SnapshotRecordingAsset | null => {
-  if (!asset || typeof asset.src !== 'string' || asset.src.trim().length === 0) {
-    return null;
-  }
-  return {
-    src: asset.src.trim(),
-    thumbnail: asset.thumbnail ?? null,
-    updatedAt: asset.updatedAt,
-    durationMs: asset.durationMs,
-    turnIndex:
-      typeof asset.turnIndex === 'number' && Number.isFinite(asset.turnIndex)
-        ? asset.turnIndex
-        : undefined,
-  };
-};
-
-const dedupeRecordingAssets = (
-  assets: Array<SnapshotRecordingAsset | null | undefined>
-): SnapshotRecordingAsset[] => {
-  const seen = new Set<string>();
-  const results: SnapshotRecordingAsset[] = [];
-  for (const asset of assets) {
-    const normalized = normalizeRecordingAsset(asset ?? null);
-    if (!normalized) {
-      continue;
-    }
-    const key = normalized.src;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    results.push(normalized);
-  }
-  return results;
-};
-
-const sanitizeStreamMetadata = (metadata?: StreamMetadata | null): StreamMetadata | null => {
-  if (!metadata || typeof metadata !== 'object') {
-    return null;
-  }
-  const { snapshot, previewFramePath, previewFrameLocalPath, ...rest } = metadata as Record<
-    string,
-    unknown
-  >;
-  return Object.keys(rest).length > 0 ? (rest as StreamMetadata) : null;
-};
-
-const convertMetadataHistory = (value: unknown): SnapshotRecordingAsset[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return dedupeRecordingAssets(
-    value.map(item => {
-      if (!item || typeof item !== 'object') {
-        return null;
-      }
-      const record = item as Record<string, unknown>;
-      const pathValue =
-        typeof record.recordingPath === 'string'
-          ? (record.recordingPath as string)
-          : typeof record.src === 'string'
-            ? (record.src as string)
-            : null;
-      if (!pathValue) {
-        return null;
-      }
-      const asset: SnapshotRecordingAsset = {
-        src: pathValue,
-        thumbnail:
-          typeof record.thumbnailPath === 'string'
-            ? (record.thumbnailPath as string)
-            : typeof record.thumbnail === 'string'
-              ? (record.thumbnail as string)
-              : null,
-        updatedAt: typeof record.updatedAt === 'number' ? (record.updatedAt as number) : undefined,
-      };
-      if (typeof record.durationMs === 'number') {
-        asset.durationMs = record.durationMs as number;
-      } else if (typeof record.durationSeconds === 'number') {
-        asset.durationMs = (record.durationSeconds as number) * 1000;
-      }
-      if (typeof record.turnIndex === 'number' && Number.isFinite(record.turnIndex)) {
-        asset.turnIndex = record.turnIndex as number;
-      }
-      return asset;
-    })
-  );
-};
 
 const normalizeTerminalStreamKey = (value: string): string => {
   if (!value || typeof value !== 'string') {
@@ -193,27 +87,6 @@ const sanitizeLayoutStateRecord = (value: unknown): StreamLayoutState | null => 
     minimized: minimized.length > 0 ? minimized : undefined,
     expanded,
     updatedAt,
-  };
-};
-
-const normalizeSnapshotRecordingInfo = (
-  info: SnapshotRecordingInfo | null | undefined
-): SnapshotRecordingInfo | null => {
-  if (!info) {
-    return null;
-  }
-  const current = normalizeRecordingAsset(info.current ?? null);
-  const history = dedupeRecordingAssets(info.history ?? []).filter(
-    asset => !current || asset.src !== current.src
-  );
-  const pending = info.pending ? true : undefined;
-  if (!current && history.length === 0 && pending === undefined) {
-    return null;
-  }
-  return {
-    current,
-    history: history.length > 0 ? history : undefined,
-    pending,
   };
 };
 
@@ -432,33 +305,6 @@ export class StreamStateRepository {
       ...updates,
     };
 
-    // Smart merge for media object
-    if (updates.media || current.media) {
-      merged.media = {
-        ...current.media,
-        ...updates.media,
-      };
-
-      // Smart merge for metadata - preserve actionHistory and other fields
-      if (updates.media?.metadata || current.media?.metadata) {
-        merged.media.metadata = {
-          ...current.media?.metadata,
-          ...updates.media?.metadata,
-        };
-
-        // Deep merge for frameTimestamps (accumulate, don't replace)
-        if (updates.media?.metadata?.frameTimestamps || current.media?.metadata?.frameTimestamps) {
-          merged.media.metadata.frameTimestamps = {
-            ...current.media?.metadata?.frameTimestamps,
-            ...updates.media?.metadata?.frameTimestamps,
-          };
-        }
-
-        // Strip any nested snapshot payloads to avoid runaway object depth
-        merged.media.metadata = scrubSnapshots(merged.media.metadata);
-      }
-    }
-
     // Smart merge for recording object
     if (updates.recording || current.recording) {
       merged.recording = {
@@ -604,78 +450,12 @@ export class StreamStateRepository {
   }
 
   private cleanupLegacyRecordingMetadata(state: Record<string, any>): Record<string, any> {
-    const entries = Object.entries(state);
-    for (const [, entry] of entries) {
-      if (!entry || typeof entry !== 'object') {
-        continue;
-      }
-
-      const media =
-        entry.media && typeof entry.media === 'object'
-          ? (entry.media as Record<string, any>)
-          : null;
-      const metadata =
-        media && typeof media.metadata === 'object'
-          ? ((media.metadata as Record<string, unknown>) ?? null)
-          : null;
-      const recording =
-        entry.recording && typeof entry.recording === 'object'
-          ? (entry.recording as Record<string, any>)
-          : null;
-
-      const recordingSrc =
-        recording &&
-        recording.current &&
-        typeof recording.current === 'object' &&
-        typeof recording.current.src === 'string'
-          ? recording.current.src.trim()
-          : '';
-
-      const hasRecordingSrc = recordingSrc.length > 0;
-
-      if (recording && recording.pending === true) {
+    // Remove legacy media field from all entries
+    for (const entry of Object.values(state)) {
+      if (entry && typeof entry === 'object') {
+        delete entry.media;
+        delete entry.metadata;
         delete entry.recording;
-      } else if (recording && !hasRecordingSrc) {
-        const history = Array.isArray(recording.history) ? recording.history : [];
-        const hasHistory = history.some(
-          item => item && typeof item === 'object' && typeof item.src === 'string'
-        );
-        if (!hasHistory) {
-          delete entry.recording;
-        }
-      }
-
-      if (metadata && metadata.recordingPending === true) {
-        delete metadata.recordingPending;
-      }
-      if (metadata && !hasRecordingSrc) {
-        if ('recordingPath' in metadata) {
-          delete metadata.recordingPath;
-        }
-        if ('thumbnailPath' in metadata) {
-          delete metadata.thumbnailPath;
-        }
-      }
-
-      if (metadata && Object.keys(metadata).length === 0) {
-        if (media) {
-          delete media.metadata;
-        }
-      }
-
-      // If media is an incomplete video entry, fall back to text placeholder
-      if (
-        media &&
-        media.kind === 'video' &&
-        (!hasRecordingSrc || typeof media.path !== 'string' || media.path.trim().length === 0)
-      ) {
-        entry.media = {
-          kind: 'text',
-          label: typeof media.label === 'string' ? media.label : 'Live Stream',
-          text: 'Stream ended.',
-          format: 'plain',
-          metadata: media.metadata,
-        };
       }
     }
     return state;
@@ -709,14 +489,6 @@ export class StreamStateRepository {
       }
 
       const existing = state[normalizedStreamId] || {};
-      const existingMedia =
-        existing.media && typeof existing.media === 'object'
-          ? (existing.media as Record<string, any>)
-          : null;
-      const existingMediaKind =
-        existingMedia && typeof existingMedia.kind === 'string'
-          ? (existingMedia.kind as string)
-          : undefined;
       const existingStatusRaw =
         typeof existing.status === 'string' && existing.status.length > 0
           ? (existing.status as string)
@@ -729,7 +501,7 @@ export class StreamStateRepository {
             : 'running';
       const existingFinalized =
         existingStatusNormalized === 'ended' || existingStatusNormalized === 'error';
-      const finalizedWithVideo = existingFinalized && existingMediaKind === 'video';
+
       if (!ALLOWED_STREAM_TYPES.has(incomingStreamType)) {
         console.warn(
           `⚠️ [StreamStateRepository] Ignoring unsupported stream type "${incomingStreamType}" for ${agent}/${session}/${streamId}`
@@ -746,39 +518,6 @@ export class StreamStateRepository {
           `[StreamStateRepository] Missing identity fields for ${agent}/${session}/${streamId} - appId=${appId}, appName=${appName}, windowId=${windowId}, windowName=${windowName}`
         );
         return;
-      }
-
-      const envelopeMetadata = sanitizeStreamMetadata(update.metadata);
-      const envelopeMetadataRecord =
-        envelopeMetadata && typeof envelopeMetadata === 'object'
-          ? (envelopeMetadata as Record<string, unknown>)
-          : {};
-
-      const updateMedia = update.media
-        ? ({
-            ...update.media,
-            ...(Object.keys(envelopeMetadataRecord).length > 0
-              ? {
-                  metadata: sanitizeStreamMetadata({
-                    ...((update.media.metadata && typeof update.media.metadata === 'object'
-                      ? (update.media.metadata as Record<string, unknown>)
-                      : {}) as Record<string, unknown>),
-                    ...envelopeMetadataRecord,
-                  } as StreamMetadata),
-                }
-              : {}),
-          } as LiveStreamMedia)
-        : undefined;
-
-      let nextMedia: LiveStreamMedia | undefined =
-        updateMedia ?? (existing.media as LiveStreamMedia | undefined);
-      const incomingMediaKind = updateMedia?.kind;
-
-      if (finalizedWithVideo && incomingMediaKind && incomingMediaKind !== 'video') {
-        verboseLog(
-          `⏭️  [StreamStateRepository] Preserving finalized video snapshot for ${agent}/${session}/${streamId}; ignoring ${incomingMediaKind} media update`
-        );
-        nextMedia = existing.media as LiveStreamMedia | undefined;
       }
 
       const normalizeStatusValue = (value?: string | null): 'running' | 'ended' | 'error' => {
@@ -842,182 +581,14 @@ export class StreamStateRepository {
         windowId,
         windowName,
         status:
-          finalizedWithVideo && (resolvedStatus === 'running' || resolvedStatus === undefined)
-            ? 'ended'
+          existingFinalized && resolvedStatus === 'running'
+            ? existingStatusNormalized
             : resolvedStatus,
         updatedAt: now,
         timestamp: now,
-        media: nextMedia,
-        metadata:
-          nextMedia && nextMedia.metadata
-            ? (nextMedia.metadata as StreamMetadata)
-            : (envelopeMetadata ?? null),
         frames: mergedFrames,
-      };
-
-      if (
-        updateMedia &&
-        updateMedia.kind === 'text' &&
-        existing.media &&
-        existing.media.kind === 'text'
-      ) {
-        const existingText =
-          typeof existing.media.text === 'string' ? (existing.media.text as string) : '';
-        const incomingText =
-          typeof updateMedia.text === 'string' ? (updateMedia.text as string) : '';
-
-        const existingMetadata =
-          (existing.media.metadata && typeof existing.media.metadata === 'object'
-            ? (existing.media.metadata as Record<string, unknown>)
-            : {}) ?? {};
-        const incomingMetadata =
-          (updateMedia.metadata && typeof updateMedia.metadata === 'object'
-            ? (updateMedia.metadata as Record<string, unknown>)
-            : {}) ?? {};
-
-        const isTerminalStream =
-          existingMetadata.isTerminalStream === true ||
-          incomingMetadata.isTerminalStream === true ||
-          (typeof existingMetadata.streamSubtype === 'string' &&
-            existingMetadata.streamSubtype.toLowerCase().includes('terminal')) ||
-          (typeof incomingMetadata.streamSubtype === 'string' &&
-            incomingMetadata.streamSubtype.toLowerCase().includes('terminal'));
-
-        const combinedText = isTerminalStream
-          ? `${existingText}${incomingText}`
-          : [existingText, incomingText].filter(text => text.length > 0).join('\n');
-
-        const trimmedText =
-          combinedText.length > StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH
-            ? combinedText.slice(-StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH)
-            : combinedText;
-        const mergedMetadata = {
-          ...existingMetadata,
-          ...incomingMetadata,
-        };
-
-        // console.log(`🔍 [StreamStateRepository] Merging terminal metadata for ${streamId}:`, {
-        //   hasExistingBacklog: Boolean(existingMetadata.terminalBacklogPath),
-        //   hasIncomingBacklog: Boolean(incomingMetadata.terminalBacklogPath),
-        //   hasMergedBacklog: Boolean(mergedMetadata.terminalBacklogPath),
-        //   mergedBacklogPath: mergedMetadata.terminalBacklogPath,
-        // });
-
-        next.media = {
-          kind: 'text',
-          text: trimmedText,
-          format:
-            (updateMedia.kind === 'text' ? updateMedia.format : undefined) ??
-            (existing.media.kind === 'text' ? existing.media.format : undefined) ??
-            'plain',
-          metadata: mergedMetadata,
-        };
-      } else if (
-        updateMedia &&
-        (updateMedia.kind === 'image' || updateMedia.kind === 'video') &&
-        existing.media &&
-        (existing.media.kind === 'image' || existing.media.kind === 'video')
-      ) {
-        // Merge image/video media to preserve paths while updating metadata
-        verboseLog(`🔄 [StreamStateRepository] Merging image/video media for ${streamId}`);
-
-        const existingMetadata =
-          (existing.media.metadata && typeof existing.media.metadata === 'object'
-            ? (existing.media.metadata as Record<string, unknown>)
-            : {}) ?? {};
-        const incomingMetadata =
-          (updateMedia.metadata && typeof updateMedia.metadata === 'object'
-            ? (updateMedia.metadata as Record<string, unknown>)
-            : {}) ?? {};
-
-        const mergedMetadata = {
-          ...existingMetadata,
-          ...incomingMetadata,
-        };
-
-        // Preserve existing path if incoming path is empty
-        const incomingPath = typeof updateMedia.path === 'string' ? updateMedia.path.trim() : '';
-        const existingPath = typeof existing.media.path === 'string' ? existing.media.path : '';
-        const resolvedPath = incomingPath.length > 0 ? incomingPath : existingPath;
-
-        verboseLog(
-          `🔍 [StreamStateRepository] Path resolution: incoming="${incomingPath}", existing="${existingPath}", resolved="${resolvedPath}"`
-        );
-
-        // Preserve existing mimeType if incoming is missing
-        const resolvedMimeType = updateMedia.mimeType ?? existing.media.mimeType ?? 'image/jpeg';
-
-        next.media = {
-          kind: updateMedia.kind,
-          path: resolvedPath,
-          mimeType: resolvedMimeType,
-          metadata: mergedMetadata,
-        };
-      } else if (updateMedia && !next.media) {
-        next.media = updateMedia;
-      }
-
-      if (!next.media) {
-        return;
-      }
-
-      if (
-        next.media &&
-        next.media.kind === 'text' &&
-        typeof next.media.text === 'string' &&
-        next.media.text.length > StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH
-      ) {
-        next.media = {
-          ...next.media,
-          text: next.media.text.slice(-StreamStateRepository.MAX_LIVE_STREAM_TEXT_LENGTH),
-        };
-      }
-
-      const existingRecordingInfo =
-        (existing.recording as SnapshotRecordingInfo | undefined) ?? null;
-
-      // Preserve action-related metadata from existing state
-      const existingMetadata =
-        existingMedia &&
-        typeof existingMedia.metadata === 'object' &&
-        existingMedia.metadata !== null
-          ? (existingMedia.metadata as Record<string, unknown>)
-          : {};
-
-      const incomingMetadata =
-        next.media &&
-        typeof (next.media as any).metadata === 'object' &&
-        (next.media as any).metadata !== null
-          ? ((next.media as { metadata?: Record<string, unknown> | null }).metadata as Record<
-              string,
-              unknown
-            >)
-          : {};
-
-      // Preserve action history and related fields from existing state if not in incoming update
-      const preservedActionFields: Record<string, unknown> = {};
-      if (existingMetadata.actionHistory && !incomingMetadata.actionHistory) {
-        preservedActionFields.actionHistory = existingMetadata.actionHistory;
-      }
-      if (existingMetadata.lastAction && !incomingMetadata.lastAction) {
-        preservedActionFields.lastAction = existingMetadata.lastAction;
-      }
-      if (existingMetadata.statusMessage && !incomingMetadata.statusMessage) {
-        preservedActionFields.statusMessage = existingMetadata.statusMessage;
-      }
-
-      const mediaMetadataRecord = {
-        ...existingMetadata, // Start with existing metadata as base
-        ...incomingMetadata, // Override with incoming metadata
-        ...preservedActionFields, // Ensure action fields are preserved if not in incoming
-      };
-
-      next.media = {
-        ...next.media,
-        metadata:
-          Object.keys(mediaMetadataRecord).length > 0
-            ? mediaMetadataRecord
-            : (next.media?.metadata ?? null),
+        // Preserve annotations from existing state
+        annotations: update.annotations ?? existing.annotations,
       };
 
       state[normalizedStreamId] = next;
@@ -1144,8 +715,10 @@ export class StreamStateRepository {
     _streamId: string,
     snapshot: LiveStreamEvent
   ): LiveStreamEvent | null {
-    // Only persist events with media; identity is required earlier
-    if (!snapshot.media) {
+    // Only persist events with content (frames or annotations)
+    const hasFrames = Array.isArray(snapshot.frames) && snapshot.frames.length > 0;
+    const hasAnnotations = Array.isArray(snapshot.annotations) && snapshot.annotations.length > 0;
+    if (!hasFrames && !hasAnnotations) {
       return null;
     }
 
@@ -1458,64 +1031,20 @@ export class StreamStateRepository {
       );
 
       const now = Date.now();
-      const existingMediaMetadata =
-        existingSnapshot.media && typeof existingSnapshot.media === 'object'
-          ? ((existingSnapshot.media as { metadata?: Record<string, unknown> | null }).metadata ??
-            null)
-          : null;
 
-      const updatedMetadata: Record<string, unknown> = existingMediaMetadata
-        ? { ...existingMediaMetadata }
-        : {};
+      // Create a video frame for the recording
+      const videoFrame = {
+        type: 'video' as const,
+        path: asset.recordingPath,
+        timestamp: now,
+        thumbnailPath: asset.thumbnailPath,
+        durationMs: asset.durationMs,
+        turnIndex: asset.turnIndex,
+      };
 
-      updatedMetadata.recordingPath = asset.recordingPath;
-      if (asset.thumbnailPath) {
-        updatedMetadata.thumbnailPath = asset.thumbnailPath;
-      } else if (updatedMetadata.thumbnailPath) {
-        delete updatedMetadata.thumbnailPath;
-      }
-      updatedMetadata.recordingUpdatedAt = now;
-
-      if (typeof asset.durationMs === 'number' && Number.isFinite(asset.durationMs)) {
-        updatedMetadata.recordingDurationMs = asset.durationMs;
-      } else if (updatedMetadata.recordingDurationMs) {
-        delete updatedMetadata.recordingDurationMs;
-      }
-
-      if (typeof asset.turnIndex === 'number' && Number.isFinite(asset.turnIndex)) {
-        updatedMetadata.turnIndex = asset.turnIndex;
-        updatedMetadata.turnLabel = `Turn ${asset.turnIndex + 1}`;
-      }
-
-      const previousRecording = existingSnapshot.recording?.current ?? null;
-      const previousHistory = existingSnapshot.recording?.history ?? [];
-      const historyCandidates: SnapshotRecordingAsset[] = [];
-
-      if (
-        previousRecording &&
-        previousRecording.src &&
-        previousRecording.src !== asset.recordingPath
-      ) {
-        historyCandidates.push(previousRecording);
-      }
-      if (Array.isArray(previousHistory)) {
-        for (const entry of previousHistory) {
-          if (entry && entry.src && entry.src !== asset.recordingPath) {
-            historyCandidates.push(entry);
-          }
-        }
-      }
-
-      const normalizedRecordingInfo = normalizeSnapshotRecordingInfo({
-        current: {
-          src: asset.recordingPath,
-          thumbnail: asset.thumbnailPath ?? null,
-          updatedAt: now,
-          durationMs: asset.durationMs,
-          turnIndex: typeof asset.turnIndex === 'number' ? asset.turnIndex : undefined,
-        },
-        history: historyCandidates.length > 0 ? historyCandidates : undefined,
-      });
+      // Preserve existing visual frames, add video frame
+      const existingFrames = Array.isArray(existingSnapshot.frames) ? existingSnapshot.frames : [];
+      const updatedFrames = [...existingFrames, videoFrame];
 
       this.persistLiveStreamSnapshot(agent, session, streamId, {
         streamId,
@@ -1527,16 +1056,11 @@ export class StreamStateRepository {
         status:
           existingSnapshot.status === 'running' ? 'ended' : (existingSnapshot.status ?? 'ended'),
         updatedAt: now,
-        media: {
-          kind: 'video',
-          path: asset.recordingPath,
-          mimeType: inferVideoMimeTypeFromPath(asset.recordingPath),
-          metadata: Object.keys(updatedMetadata).length > 0 ? updatedMetadata : null,
-        },
+        frames: updatedFrames,
       });
 
       verboseLog(
-        `✅ [StreamStateRepository] Successfully promoted recording to video snapshot for ${streamId}, status: ended`
+        `✅ [StreamStateRepository] Successfully promoted recording to video frame for ${streamId}, status: ended`
       );
     } catch (error) {
       console.warn('⚠️ [StreamStateRepository] Failed to promote recording asset:', error);
@@ -1591,13 +1115,20 @@ export class StreamStateRepository {
       const cacheEntry = this.remoteSnapshotSyncCache.get(cacheKey);
       const now = Date.now();
 
-      const media = persisted.media;
-      const snapshotHashSource =
-        media?.kind === 'text'
-          ? `${media.text ?? ''}|${persisted.windowName ?? ''}`
-          : media?.kind === 'image' || media?.kind === 'video'
-            ? `${media.path ?? ''}|${media.mimeType ?? ''}`
-            : JSON.stringify({ kind: media?.kind, metadata: media?.metadata ?? null });
+      // Build hash from frames instead of deprecated media field
+      const frames = persisted.frames ?? [];
+      const lastFrame = frames[frames.length - 1];
+      let snapshotHashSource: string;
+      if (lastFrame?.type === 'terminal') {
+        // Terminal frame: hash based on text content
+        snapshotHashSource = `terminal|${lastFrame.text ?? ''}|${persisted.windowName ?? ''}`;
+      } else if (lastFrame?.type === 'visual') {
+        // Visual frame: hash based on path
+        snapshotHashSource = `visual|${lastFrame.path ?? ''}`;
+      } else {
+        // Fallback: hash annotations or empty
+        snapshotHashSource = JSON.stringify({ annotations: persisted.annotations ?? [] });
+      }
       const snapshotHash =
         snapshotHashSource.length > 1024
           ? `${snapshotHashSource.slice(0, 1024)}#${snapshotHashSource.length}`

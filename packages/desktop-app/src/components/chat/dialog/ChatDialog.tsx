@@ -1007,7 +1007,7 @@ function createPlaceholderSession({
     title: '',
     messages: [],
     toolExecutions: [],
-    metadata: {
+    sessionContext: {
       provider,
     },
     pausedAction: null,

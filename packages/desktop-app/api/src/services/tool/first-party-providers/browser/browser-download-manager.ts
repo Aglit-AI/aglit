@@ -4,12 +4,8 @@ import * as path from 'path';
 import { Writable, Readable } from 'stream';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
-import {
-  createTextAssetEventMetadata,
-  formatFileSize,
-  inferMimeTypeFromPath,
-} from '../file/file-tool-service';
-import { LiveStreamEvent } from '@aglit-ai/types';
+import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
+import { LiveStreamEvent, VisualFrame, FileFrame } from '@aglit-ai/types';
 import { BrowserService } from '../../../core/browser-service';
 import { Download } from 'playwright';
 
@@ -269,61 +265,30 @@ export class BrowserDownloadManager {
       streamId: state.streamId,
     };
 
-    let assetEvent;
-    if (isImage) {
-      assetEvent = {
-        title: state.fileName,
-        status: status,
-        message: message,
-        media: {
-          kind: 'image' as const,
-          path: sessionAssetUri,
-          mimeType: mimeType,
-          metadata: {
-            ...metadata,
-            statusMessage: message,
-            sessionAssetUri: sessionAssetUri,
-            fileName: state.fileName,
-            mimeType: mimeType,
-            preferPreviewEmbed: true,
-            previewUri: sessionAssetUri,
-            progress:
-              state.totalBytesExpected > 0
-                ? state.totalBytesDownloaded / state.totalBytesExpected
-                : undefined,
-          },
-        },
-      };
-    } else {
-      assetEvent = createTextAssetEventMetadata({
-        filePath: state.filePath,
-        message: message,
-        content: message,
-        format: 'plain',
-        metadata: {
-          operation: 'browser_stream_download',
-          ...metadata,
-          sessionAssetUri: sessionAssetUri,
-          progress:
-            state.totalBytesExpected > 0
-              ? state.totalBytesDownloaded / state.totalBytesExpected
-              : undefined,
-        },
-        title: state.fileName,
-        status: status,
-      });
-    }
+    // Build appropriate frame based on content type
+    const frames: Array<VisualFrame | FileFrame> = [];
 
-    // Build file frame for download operation
-    const fileFrame = {
-      type: 'file' as const,
-      operation: 'create' as const,
-      summary: message,
-      before: null,
-      after: '', // Downloaded files don't have text content to show
-      diff: null,
-      timestamp: streamTimestamp,
-    };
+    if (isImage) {
+      // Use visual frame for images to enable preview
+      const visualFrame: VisualFrame = {
+        type: 'visual',
+        path: sessionAssetUri,
+        timestamp: streamTimestamp,
+      };
+      frames.push(visualFrame);
+    } else {
+      // Use file frame for other downloads
+      const fileFrame: FileFrame = {
+        type: 'file',
+        operation: 'create',
+        summary: message,
+        before: null,
+        after: '', // Downloaded files don't have text content to show
+        diff: null,
+        timestamp: streamTimestamp,
+      };
+      frames.push(fileFrame);
+    }
 
     const snapshot: LiveStreamEvent = {
       streamId: state.streamId,
@@ -331,13 +296,11 @@ export class BrowserDownloadManager {
       appName: 'File',
       windowId: state.filePath,
       windowName: state.fileName,
-      frames: [fileFrame],
-      media: assetEvent.media, // Keep for backwards compatibility
+      frames,
       status: status,
       timestamp: streamTimestamp,
       createdAt: state.startTime,
       updatedAt: streamTimestamp,
-      metadata: metadata,
     };
 
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, snapshot);

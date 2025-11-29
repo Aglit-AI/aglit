@@ -329,10 +329,9 @@ export class GeminiAdapter implements ProviderAdapter {
         toolName,
         arguments: argumentsPayload,
         timestamp,
-        metadata: {
-          provider: 'gemini',
+        toolExecutionContext: {
           callId: toolId,
-          isExecuting: true,
+          status: 'executing',
         },
       },
     });
@@ -362,11 +361,9 @@ export class GeminiAdapter implements ProviderAdapter {
         toolName,
         result: resultOutput,
         isError,
-        metadata: {
-          provider: 'gemini',
+        toolExecutionContext: {
           callId: toolId,
-          status,
-          isExecuting: false,
+          status: isError ? 'error' : 'completed',
         },
       },
     });
@@ -383,9 +380,9 @@ export class GeminiAdapter implements ProviderAdapter {
           id: toolId,
           toolName,
           error: errorMessage,
-          metadata: {
-            provider: 'gemini',
+          toolExecutionContext: {
             callId: toolId,
+            status: 'error',
           },
         },
       });
@@ -518,11 +515,6 @@ export class GeminiAdapter implements ProviderAdapter {
     );
 
     result += notice + truncatedConversation;
-
-    console.log(
-      `[GeminiAdapter] Smart truncation complete: ${prompt.length} → ${result.length} chars`
-    );
-
     return result;
   }
 
@@ -555,10 +547,6 @@ export class GeminiAdapter implements ProviderAdapter {
 
     // Parse conversation into messages
     const messages = this.parseConversationMessages(conversation);
-
-    console.log(
-      `[GeminiAdapter] Conversation has ${messages.length} messages (${messages.filter(m => m.role === 'user').length} user, ${messages.filter(m => m.role === 'assistant').length} assistant)`
-    );
 
     // Strategy: Keep all user messages + recent assistant messages
     // Remove older assistant messages and tool outputs to save space
@@ -749,7 +737,6 @@ export class GeminiAdapter implements ProviderAdapter {
 
     const cliArgs = [...sanitizedProviderArgs];
 
-
     // Note: --allowed-tools is NOT a valid Gemini CLI flag, so we don't add it
     // Gemini CLI uses MCP servers for tool access, not allowed-tools flag
 
@@ -878,12 +865,6 @@ export class GeminiAdapter implements ProviderAdapter {
     removed += cleanupArray('enabledMcpjsonServers');
     removed += cleanupArray('disabledMcpServers');
     removed += cleanupArray('disabledMcpjsonServers');
-
-    if (removed > 0) {
-      console.log(
-        `[GeminiAdapter] Removed ${removed} stale Aglit MCP server entries from ${projectPath}`
-      );
-    }
   }
 
   buildConfig(params: ConfigParams): object {
@@ -996,11 +977,6 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     }
 
-    const removedCount = aglitProjectCount - (currentSessionPath.includes('.aglit-ai') ? 1 : 0);
-    if (removedCount > 0) {
-      console.log(`🧹 [GeminiAdapter] Cleaned up ${removedCount} old Aglit AI session projects`);
-    }
-
     return {
       ...config,
       projects: cleanedProjects,
@@ -1042,11 +1018,6 @@ export class GeminiAdapter implements ProviderAdapter {
           ? { ...settings.mcpServers }
           : {};
       const removedOldServers = this.pruneAglitServersInPlace(existingServers, serverName);
-      if (removedOldServers > 0) {
-        console.log(
-          `[GeminiAdapter] Pruned ${removedOldServers} stale Aglit MCP servers from settings.json`
-        );
-      }
       const previous = existingServers[serverName];
       const nextServers = {
         ...existingServers,
@@ -1071,7 +1042,6 @@ export class GeminiAdapter implements ProviderAdapter {
         toolsConfig.core = [];
         settings.tools = toolsConfig;
         settingsUpdated = true;
-        console.log('[GeminiAdapter] Disabled Gemini core tools to enforce MCP-only mode');
       }
 
       if (!settingsUpdated) {
@@ -1080,13 +1050,6 @@ export class GeminiAdapter implements ProviderAdapter {
 
       const serialized = JSON.stringify(settings, null, 2);
       ensureFileWithContent(settingsPath, serialized);
-      const changeSummary = [
-        serversChanged ? `registered MCP server ${serverName}` : null,
-        requiresCoreRestriction ? 'restricted core tools' : null,
-      ]
-        .filter(Boolean)
-        .join(' & ');
-      console.log(`[GeminiAdapter] Updated ${settingsPath}: ${changeSummary}`);
     } catch (error) {
       console.warn(`⚠️ [GeminiAdapter] Failed to ensure MCP server registration:`, error);
     }

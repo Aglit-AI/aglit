@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types';
+import type { LiveStreamEvent, VisualFrame, FileFrame } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { TerminalService } from '../../../core/terminal-service';
@@ -165,37 +165,41 @@ export class FileProvider implements FirstPartyToolProvider {
           // Publish file stream event
           const fileName = (meta.filePath as string).split('/').pop() || 'File';
           const now = Date.now();
-          const media = meta.assetEvent.media as LiveStreamMedia | undefined;
 
-          // Build file history entry for the UI (only for operations that modify files)
-          const mediaMetadata =
-            media && 'metadata' in media
-              ? (media.metadata as Record<string, unknown> | undefined)
-              : undefined;
-          const operation = mediaMetadata?.operation as string | undefined;
+          // Extract operation metadata from the asset event
+          const assetMetadata = meta.assetEvent.metadata as Record<string, unknown> | undefined;
+          const operation = assetMetadata?.operation as string | undefined;
+          const statusMessage = assetMetadata?.statusMessage as string | undefined;
+          const snapshotText = (assetMetadata?.snapshotText as string) ?? '';
+          const beforeSnapshot = assetMetadata?.beforeSnapshot as string | undefined;
+          const diffText = assetMetadata?.diffText as string | undefined;
+          const isImage = assetMetadata?.isImage as boolean | undefined;
+          const imagePath = assetMetadata?.imagePath as string | undefined;
 
-          // Skip history entries for read-only operations (file_view doesn't change the file)
-          const isReadOnlyOperation = operation === 'file_view';
+          // Build frames array based on content type
+          let frames: Array<VisualFrame | FileFrame>;
 
-          // Build frames array with FileFrame for file operations
-          const statusMessage = mediaMetadata?.statusMessage as string | undefined;
-          const snapshotText = media?.kind === 'text' ? (media.text ?? '') : '';
-          const beforeSnapshot = mediaMetadata?.beforeSnapshot as string | undefined;
-          const diffText = mediaMetadata?.diffText as string | undefined;
+          if (isImage && imagePath) {
+            // Use visual frame for images
+            const visualFrame: VisualFrame = {
+              type: 'visual',
+              path: imagePath,
+              timestamp: now,
+            };
+            frames = [visualFrame];
+          } else {
+            // Map operation to FileFrame operation type
+            const fileOperation = (operation ?? 'update') as
+              | 'create'
+              | 'update'
+              | 'delete'
+              | 'read'
+              | 'replace'
+              | 'insert'
+              | 'append';
 
-          // Map operation to FileFrame operation type
-          const fileOperation = (operation ?? 'update') as
-            | 'create'
-            | 'update'
-            | 'delete'
-            | 'read'
-            | 'replace'
-            | 'insert'
-            | 'append';
-
-          const frames = [
-            {
-              type: 'file' as const,
+            const fileFrame: FileFrame = {
+              type: 'file',
               operation: fileOperation,
               summary:
                 statusMessage ?? (operation ? `${operation.replace(/_/g, ' ')}` : 'File updated'),
@@ -203,42 +207,8 @@ export class FileProvider implements FirstPartyToolProvider {
               after: snapshotText,
               diff: diffText ?? null,
               timestamp: now,
-            },
-          ];
-
-          let enrichedMedia = media;
-          if (!isReadOnlyOperation) {
-            const eventId = mediaMetadata?.eventId as string | undefined;
-            const snapshotFormat = media?.kind === 'text' ? (media.format ?? 'plain') : null;
-            const diffFormat = mediaMetadata?.diffFormat as string | undefined;
-
-            const fileHistoryEntry = {
-              id: eventId ?? `${streamId}-${now}`,
-              summary:
-                statusMessage ?? (operation ? `${operation.replace(/_/g, ' ')}` : 'File updated'),
-              operation: operation ?? null,
-              updatedAt: now,
-              snapshotText,
-              snapshotFormat,
-              beforeSnapshot: beforeSnapshot ?? null,
-              diffText: diffText ?? null,
-              diffFormat: diffFormat ?? null,
-              metadata: {
-                filePath: meta.filePath,
-                ...(mediaMetadata ?? {}),
-              },
             };
-
-            // Add fileHistory to media metadata (for backwards compatibility)
-            enrichedMedia = media
-              ? {
-                  ...media,
-                  metadata: {
-                    ...(mediaMetadata ?? {}),
-                    fileHistory: [fileHistoryEntry],
-                  },
-                }
-              : undefined;
+            frames = [fileFrame];
           }
 
           const snapshot: LiveStreamEvent = {
@@ -247,15 +217,10 @@ export class FileProvider implements FirstPartyToolProvider {
             appName: 'File',
             windowId: meta.filePath,
             windowName: fileName,
-            media: enrichedMedia,
             frames,
             timestamp: now,
             updatedAt: now,
             status: meta.assetEvent.status || 'ended',
-            metadata: {
-              filePath: meta.filePath,
-              action: meta.action,
-            },
           };
           await this.liveStreamControllerService.publishEvent(
             context.agentId,

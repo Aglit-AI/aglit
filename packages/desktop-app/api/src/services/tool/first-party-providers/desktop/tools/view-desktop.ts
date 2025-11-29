@@ -429,68 +429,41 @@ export class DesktopViewTool extends BaseDesktopTool {
 
       for (const [streamId, rawEntry] of entries) {
         const entry = rawEntry as Record<string, any>;
-        if (!entry || entry.streamType !== 'desktop') {
-          continue;
-        }
-        const media = entry.media as Record<string, any> | undefined;
-        if (!media || media.kind !== 'image') {
+        // Check for desktop stream by appId
+        if (!entry || (entry.appId !== 'desktop' && entry.streamType !== 'desktop')) {
           continue;
         }
 
-        const metadata =
-          media.metadata && typeof media.metadata === 'object'
-            ? (media.metadata as Record<string, unknown>)
-            : entry.media?.metadata && typeof entry.media.metadata === 'object'
-              ? (entry.media.metadata as Record<string, unknown>)
-              : null;
+        // Get the latest visual frame
+        const entryFrames = Array.isArray(entry.frames) ? entry.frames : [];
+        const lastVisualFrame = entryFrames.filter((f: any) => f.type === 'visual').pop();
+        if (!lastVisualFrame || !lastVisualFrame.path) {
+          continue;
+        }
 
-        const localPath =
-          (metadata?.previewFrameLocalPath as string | undefined)?.trim?.() ||
-          (metadata?.localPath as string | undefined)?.trim?.();
-
+        // Resolve local path from frame path (aglit-session:// URI)
+        const framePath = lastVisualFrame.path as string;
+        const localPath = this.resolveLocalPathFromUri(framePath);
         if (!localPath) {
           continue;
         }
 
         const displayId = (() => {
-          if (typeof metadata?.displayId === 'number') {
-            return metadata.displayId as number;
-          }
           const match = streamId.match(/display(\d+)/i);
           return match ? Number.parseInt(match[1], 10) : null;
-        })();
-
-        const bounds =
-          metadata && typeof metadata === 'object' && metadata.bounds
-            ? (metadata.bounds as { x: number; y: number; width: number; height: number })
-            : null;
-
-        const screenshotPath =
-          (metadata?.previewFrameSharedPath as string | undefined) ??
-          (metadata?.sharedPath as string | undefined);
-
-        const sessionAssetUri = (() => {
-          if (
-            typeof metadata?.sessionAssetUri === 'string' &&
-            metadata.sessionAssetUri.trim().length > 0
-          ) {
-            return metadata.sessionAssetUri.trim();
-          }
-          return this.toSessionAssetUri(localPath);
         })();
 
         frames.push({
           streamId,
           displayId,
           label:
-            (metadata?.streamLabel as string | undefined) ??
-            (entry.title as string | undefined) ??
+            (entry.windowName as string | undefined) ??
             (displayId !== null ? `Display ${displayId}` : null),
           localPath,
-          sessionAssetUri,
-          screenshotPath,
-          bounds,
-          metadata,
+          sessionAssetUri: framePath,
+          screenshotPath: undefined,
+          bounds: null,
+          metadata: null,
         });
       }
 

@@ -581,8 +581,9 @@ class CodexInvocationRuntime {
         toolName: toolState.toolName,
         arguments: toolState.arguments,
         timestamp: new Date(timestampIso),
-        metadata: {
-          isExecuting: true,
+        toolExecutionContext: {
+          callId: toolState.id,
+          status: 'executing' as const,
         },
       },
     };
@@ -592,9 +593,9 @@ class CodexInvocationRuntime {
       data: {
         ...startEvent.data,
         timestamp: timestampIso,
-        metadata: {
-          ...(startEvent.data.metadata || {}),
-          isExecuting: true,
+        toolExecutionContext: {
+          ...startEvent.data.toolExecutionContext,
+          status: 'executing' as const,
         },
       },
     });
@@ -633,20 +634,23 @@ class CodexInvocationRuntime {
     const filePath = toolState.filePath;
     const fileName = toolState.fileName;
 
+    const isError = Boolean(toolState.isError);
     const completeEvent = {
       type: 'tool_result',
       data: {
-        isError: Boolean(toolState.isError),
+        isError,
         id: toolState.id,
         toolName: toolState.toolName,
         arguments: toolState.arguments,
         result: normalizedResult,
         timestamp: completedAtIso,
-        metadata: {
-          isExecuting: false,
-          fileName,
-          filePath,
+        toolExecutionContext: {
+          callId: toolState.id,
+          status: (isError ? 'error' : 'completed') as 'error' | 'completed',
         },
+        // Keep fileName/filePath at result level for codex-specific file tracking
+        ...(fileName ? { fileName } : {}),
+        ...(filePath ? { filePath } : {}),
       },
     };
 
@@ -655,10 +659,6 @@ class CodexInvocationRuntime {
       data: {
         ...completeEvent.data,
         timestamp: completedAtIso,
-        metadata: {
-          ...(completeEvent.data.metadata || {}),
-          isExecuting: false,
-        },
       },
     });
 
@@ -673,9 +673,9 @@ class CodexInvocationRuntime {
         data: {
           ...completeEvent.data,
           error: errorText,
-          metadata: {
-            ...(completeEvent.data.metadata || {}),
-            isExecuting: false,
+          toolExecutionContext: {
+            callId: toolState.id,
+            status: 'error' as const,
           },
         },
       });
@@ -821,23 +821,22 @@ class CodexInvocationRuntime {
         const timestampIso =
           (typeof item.created_at === 'string' && item.created_at) || new Date().toISOString();
 
-        const metadata: Record<string, unknown> = {
-          provider: 'codex',
-          source: isFileChange
-            ? 'codex_file_change'
-            : isMcpToolExecution
-              ? 'codex_mcp'
-              : 'codex_command',
-          isExecuting: true,
-          sessionId,
+        const toolSource = isFileChange
+          ? 'codex_file_change'
+          : isMcpToolExecution
+            ? 'codex_mcp'
+            : 'codex_command';
+
+        const toolExecutionContext = {
+          callId: toolId,
+          status: 'executing' as const,
+          source: toolSource,
         };
 
         let argumentsHash: string | undefined;
         if (isMcpToolExecution) {
           argumentsHash = computeArgumentsHash(toolArguments);
           if (argumentsHash) {
-            metadata.argumentsHash = argumentsHash;
-
             const newEntry: CodexMcpToolStartInfo = {
               toolId,
               toolName,
@@ -865,7 +864,7 @@ class CodexInvocationRuntime {
             result: null,
             isError: false,
             timestamp: new Date(timestampIso),
-            metadata,
+            toolExecutionContext,
           });
         } else {
           this.toolExecutions[existingIndex] = {
@@ -875,9 +874,9 @@ class CodexInvocationRuntime {
             result: null,
             isError: false,
             timestamp: new Date(timestampIso),
-            metadata: {
-              ...(this.toolExecutions[existingIndex].metadata || {}),
-              ...metadata,
+            toolExecutionContext: {
+              ...(this.toolExecutions[existingIndex].toolExecutionContext || {}),
+              ...toolExecutionContext,
             },
           };
         }
@@ -889,7 +888,7 @@ class CodexInvocationRuntime {
             toolName,
             arguments: toolArguments,
             timestamp: timestampIso,
-            metadata,
+            toolExecutionContext,
           },
         });
         return { handled: true };
@@ -950,12 +949,11 @@ class CodexInvocationRuntime {
           ? item.text
           : 'Files modified.';
 
-    const metadata: Record<string, unknown> = {
-      provider: 'codex',
+    const toolExecutionContext = {
+      callId: toolId,
+      status: 'completed' as const,
       source: 'codex_file_change',
-      sessionId,
     };
-    metadata.isExecuting = false;
 
     const argumentsPayload = {
       changes: changes.map(raw => {
@@ -984,7 +982,7 @@ class CodexInvocationRuntime {
         result: resultText,
         isError: false,
         timestamp,
-        metadata,
+        toolExecutionContext,
         sessionId,
       });
     } else {
@@ -996,9 +994,9 @@ class CodexInvocationRuntime {
         isError: false,
         timestamp,
         sessionId,
-        metadata: {
-          ...(this.toolExecutions[existingIndex].metadata || {}),
-          ...metadata,
+        toolExecutionContext: {
+          ...(this.toolExecutions[existingIndex].toolExecutionContext || {}),
+          ...toolExecutionContext,
         },
       };
     }
@@ -1012,7 +1010,7 @@ class CodexInvocationRuntime {
         result: resultText,
         isError: false,
         timestamp,
-        metadata,
+        toolExecutionContext,
       },
     });
   }

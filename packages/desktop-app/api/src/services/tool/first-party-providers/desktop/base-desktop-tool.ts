@@ -1285,4 +1285,52 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       .join('/');
     return `/session-assets/${encoded}`;
   }
+
+  /**
+   * Resolve a session asset URI (aglit-session:// or /session-assets/) to local file path
+   */
+  protected resolveLocalPathFromUri(uri: string | null | undefined): string | undefined {
+    if (!uri || typeof uri !== 'string') {
+      return undefined;
+    }
+
+    let relativePath: string | undefined;
+
+    if (uri.startsWith('aglit-session://')) {
+      relativePath = uri.replace('aglit-session://', '');
+    } else if (uri.startsWith('/session-assets/')) {
+      relativePath = uri.replace('/session-assets/', '');
+    } else {
+      return undefined;
+    }
+
+    if (!relativePath) {
+      return undefined;
+    }
+
+    // Decode URI components and build path
+    const segments = relativePath.split('/').map(s => decodeURIComponent(s));
+    if (segments.length < 3) {
+      return undefined;
+    }
+
+    // Path format: agentId/sessionId/...rest
+    const [agentId, sessionId, ...rest] = segments;
+    if (!agentId || !sessionId || rest.length === 0) {
+      return undefined;
+    }
+
+    // Build local path: ~/.aglit-ai/agents/{agentId}/sessions/{sessionId}/{...rest}
+    const localPath = path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      ...rest
+    );
+
+    return localPath;
+  }
 }

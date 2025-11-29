@@ -378,15 +378,12 @@ export function createTextAssetEventMetadata(params: {
     title: title ?? filePath,
     status: status ?? 'ended',
     message,
-    media: {
-      kind: 'text' as const,
-      text: content,
-      format: format ?? 'plain',
-      metadata: {
-        filePath,
-        statusMessage: message,
-        ...(metadata || {}),
-      },
+    metadata: {
+      filePath,
+      statusMessage: message,
+      snapshotText: content,
+      snapshotFormat: format ?? 'plain',
+      ...(metadata || {}),
     },
   };
 }

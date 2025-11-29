@@ -22,11 +22,6 @@ import type {
 } from '@aglit-ai/types';
 import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
 import type { LiveStreamEvent, LiveStreamType } from '@aglit-ai/types';
-import {
-  getStreamRecordingPath,
-  getStreamThumbnailPath,
-  getStreamFileHistory,
-} from '@aglit-ai/types';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
 import api from '../../../hooks/api';
@@ -37,7 +32,11 @@ import type { Agent } from '../../../stores/agentStore';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import { useLiveStreamStore, type SessionStreamMap } from '../../../stores/liveStreamStore';
+import {
+  useLiveStreamStore,
+  type SessionStreamMap,
+  getLatestTerminalText,
+} from '../../../stores/liveStreamStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import {
   ExamplePhraseWithTags,
@@ -364,7 +363,7 @@ type SessionContextSnapshot = {
   agentName: string;
   sessionPath: string;
   startTime: Date;
-  metadata: SessionConversation['metadata'];
+  sessionContext?: SessionConversation['sessionContext'];
   title?: string;
   liveStreamSnapshots?: Record<string, LiveStreamEvent>;
 };
@@ -778,8 +777,9 @@ const buildConversationFromEvents = (
     pendingActionStatus === 'pending' ||
     toolExecutions.some(record => record.requiresApproval && record.approvalStatus === 'pending');
 
-  const metadata: SessionConversation['metadata'] = {
-    ...context.metadata,
+  const sessionContext: SessionConversation['sessionContext'] = {
+    ...context.sessionContext,
+    provider: context.sessionContext?.provider ?? 'claude',
     totalToolCalls: toolExecutions.length,
     hasPendingApproval,
   };
@@ -798,7 +798,7 @@ const buildConversationFromEvents = (
     messages,
     toolExecutions,
     pausedAction,
-    metadata,
+    sessionContext,
     liveStreamSnapshots: context.liveStreamSnapshots,
   };
 };
@@ -1366,8 +1366,8 @@ const conversationsEqual = (
   if (aPaused !== bPaused) {
     return false;
   }
-  const aMetadataPending = a.metadata?.hasPendingApproval ?? false;
-  const bMetadataPending = b.metadata?.hasPendingApproval ?? false;
+  const aMetadataPending = a.sessionContext?.hasPendingApproval ?? false;
+  const bMetadataPending = b.sessionContext?.hasPendingApproval ?? false;
   if (aMetadataPending !== bMetadataPending) {
     return false;
   }
@@ -1885,48 +1885,30 @@ export function useChatDialogController({
       snapshotEntries.forEach(entry => {
         let mergedEntry = entry;
         const storeEntry = sessionStreams[entry.streamId];
-        if (entry.appId === 'terminal' && entry.streamId) {
-          const existing = sessionStreams[entry.streamId];
 
-          if (existing) {
-            const existingText =
-              existing.media?.kind === 'text' && typeof existing.media.text === 'string'
-                ? existing.media.text
-                : '';
-            const incomingText =
-              entry.media?.kind === 'text' && typeof entry.media.text === 'string'
-                ? entry.media.text
-                : '';
-            const existingLength = existingText.length;
-            const incomingLength = incomingText.length;
-            const shouldPreserveExisting =
-              existingLength > 0 && (incomingLength === 0 || incomingLength < existingLength);
+        // For terminal streams, preserve the longer text content
+        if (entry.appId === 'terminal' && storeEntry) {
+          const existingText = getLatestTerminalText(storeEntry) ?? '';
+          const incomingText = getLatestTerminalText(entry) ?? '';
 
-            if (shouldPreserveExisting && existing.media?.kind === 'text') {
-              mergedEntry = {
-                ...entry,
-                media: {
-                  ...(existing.media as any),
-                  metadata: {
-                    ...(existing.media.metadata ?? null),
-                    ...(entry.media?.metadata ?? null),
-                  },
-                },
-              };
-            }
+          // If existing has more content, preserve existing frames
+          if (existingText.length > 0 && existingText.length > incomingText.length) {
+            mergedEntry = {
+              ...entry,
+              frames: storeEntry.frames,
+            };
           }
         }
 
-        // If incoming snapshot has no media/path and store has media, preserve last good media
+        // For visual streams, preserve existing frames if incoming has none
         if (
-          (!mergedEntry.media ||
-            (mergedEntry.media.kind !== 'text' &&
-              typeof (mergedEntry.media as any).path !== 'string')) &&
-          storeEntry?.media
+          storeEntry &&
+          (!entry.frames || entry.frames.length === 0) &&
+          (storeEntry.frames?.length ?? 0) > 0
         ) {
           mergedEntry = {
             ...mergedEntry,
-            media: storeEntry.media,
+            frames: storeEntry.frames,
             updatedAt: storeEntry.updatedAt ?? mergedEntry.updatedAt,
           };
         }
@@ -1970,7 +1952,7 @@ export function useChatDialogController({
       const conversation = buildConversationFromEvents(context, events);
       sessionContextRef.current[targetSessionId] = {
         ...context,
-        metadata: conversation.metadata,
+        sessionContext: conversation.sessionContext,
         title: conversation.title,
         liveStreamSnapshots: conversation.liveStreamSnapshots,
       };
@@ -2192,10 +2174,11 @@ export function useChatDialogController({
         toMillis(lastMessage?.timestamp) ??
         fallbackStart ??
         Date.now();
-      const metadataAgentName =
-        normalized.metadata &&
-        typeof (normalized.metadata as Record<string, unknown>).agentName === 'string'
-          ? ((normalized.metadata as Record<string, unknown>).agentName as string)
+      const contextAgentName =
+        normalized.sessionContext &&
+        typeof (normalized.sessionContext as unknown as Record<string, unknown>).agentName ===
+          'string'
+          ? ((normalized.sessionContext as unknown as Record<string, unknown>).agentName as string)
           : undefined;
       sessionContextRef.current[normalized.id] = {
         sessionId: normalized.id,
@@ -2203,7 +2186,7 @@ export function useChatDialogController({
         agentName: normalized.agentName,
         sessionPath: normalized.sessionPath,
         startTime: normalized.startTime,
-        metadata: normalized.metadata,
+        sessionContext: normalized.sessionContext,
         title: normalized.title,
         liveStreamSnapshots: normalized.liveStreamSnapshots,
       };
@@ -3724,7 +3707,7 @@ export function useChatDialogController({
             title: trimmed.substring(0, 60),
             messages: [],
             toolExecutions: [],
-            metadata: {
+            sessionContext: {
               provider,
               ...(effectiveModel ? { model: effectiveModel } : {}),
             },
@@ -3803,7 +3786,7 @@ export function useChatDialogController({
             messages: nextMessages,
             toolExecutions: [],
             pausedAction: null,
-            metadata: {
+            sessionContext: {
               provider,
               ...(effectiveModel ? { model: effectiveModel } : {}),
             },
@@ -4071,23 +4054,8 @@ export function useChatDialogController({
       });
 
     const getTextLength = (entry: LiveStreamEvent): number => {
-      if (entry.media?.kind === 'text' && typeof entry.media.text === 'string') {
-        return entry.media.text.length;
-      }
-      return 0;
-    };
-
-    const getEntryMetadata = (entry: LiveStreamEvent): Record<string, unknown> | null => {
-      if (entry.metadata && typeof entry.metadata === 'object') {
-        return entry.metadata as Record<string, unknown>;
-      }
-      if (entry.media && typeof entry.media === 'object' && 'metadata' in entry.media) {
-        const metadata = (entry.media as { metadata?: Record<string, unknown> | null }).metadata;
-        return metadata && typeof metadata === 'object'
-          ? (metadata as Record<string, unknown>)
-          : null;
-      }
-      return null;
+      const text = getLatestTerminalText(entry);
+      return text?.length ?? 0;
     };
 
     const coerceDesktopOrdinal = (value: unknown): number | null => {
@@ -4108,107 +4076,54 @@ export function useChatDialogController({
       return null;
     };
 
-    const deriveDesktopKey = (metadata: Record<string, unknown> | null): string | null => {
-      if (!metadata) {
-        return null;
-      }
-      const explicit =
-        typeof metadata.desktopStreamLabel === 'string' && metadata.desktopStreamLabel.trim()
-          ? metadata.desktopStreamLabel.trim().toLowerCase()
-          : null;
-      if (explicit) {
-        return `desktop:${explicit}`;
-      }
-      const displayIds =
-        Array.isArray(metadata.desktopStreamDisplayIds) &&
-        metadata.desktopStreamDisplayIds.length > 0
-          ? metadata.desktopStreamDisplayIds
-          : Array.isArray(metadata.displayIds) && metadata.displayIds.length > 0
-            ? metadata.displayIds
-            : null;
-      const ordinals = (displayIds ?? [])
-        .map(coerceDesktopOrdinal)
-        .filter((value): value is number => value !== null);
-      const primaryOrdinal =
-        ordinals[0] ??
-        coerceDesktopOrdinal(metadata.displayId) ??
-        coerceDesktopOrdinal(metadata.display) ??
-        coerceDesktopOrdinal(metadata.screenId);
-      if (primaryOrdinal !== null) {
-        return `desktop:display:${primaryOrdinal}`;
-      }
-      return null;
-    };
-
-    const deriveAppKey = (metadata: Record<string, unknown> | null): string | null => {
-      if (!metadata) {
-        return null;
-      }
-      const appName =
-        typeof metadata.appName === 'string' && metadata.appName.trim().length > 0
-          ? metadata.appName.trim()
-          : null;
-      const windowTitle =
-        typeof metadata.windowTitle === 'string' && metadata.windowTitle.trim().length > 0
-          ? metadata.windowTitle.trim()
-          : null;
-      const bundleId =
-        typeof metadata.bundleId === 'string' && metadata.bundleId.trim().length > 0
-          ? metadata.bundleId.trim()
-          : typeof metadata.appBundleId === 'string' && metadata.appBundleId.trim().length > 0
-            ? metadata.appBundleId.trim()
-            : null;
-      if (appName || windowTitle || bundleId) {
-        const labelParts = [appName, windowTitle].filter(Boolean) as string[];
-        const label =
-          labelParts.length === 2 && labelParts[0].toLowerCase() !== labelParts[1].toLowerCase()
-            ? `${labelParts[0]}: ${labelParts[1]}`
-            : (labelParts[0] ?? bundleId);
-        if (label) {
-          return `app:${label.toLowerCase()}`;
+    /**
+     * Derive a stable key for stream deduplication.
+     * Uses top-level identity fields (appId, windowId, appName, windowName).
+     */
+    const deriveStreamKey = (entry: LiveStreamEvent): string => {
+      // For terminal streams, use windowId (which contains terminalSessionId)
+      if (entry.appId === 'terminal') {
+        if (entry.windowId?.trim()) {
+          return `terminal:${entry.windowId.trim()}`;
         }
       }
-      return null;
-    };
 
-    const deriveStreamKey = (entry: LiveStreamEvent): string => {
-      const metadata = getEntryMetadata(entry);
-      // For terminal streams, use terminalSessionId from metadata as the canonical key
-      if (entry.appId === 'terminal') {
-        if (metadata && typeof metadata === 'object') {
-          const terminalId =
-            typeof metadata.terminalSessionId === 'string' && metadata.terminalSessionId.trim()
-              ? metadata.terminalSessionId.trim()
-              : null;
-          if (terminalId) {
-            return `terminal:${terminalId}`;
+      // For desktop streams, use windowId (which contains displayId)
+      if (entry.appId === 'desktop') {
+        const displayOrdinal = coerceDesktopOrdinal(entry.windowId);
+        if (displayOrdinal !== null) {
+          return `desktop:display:${displayOrdinal}`;
+        }
+        // Fall back to windowName if available
+        if (entry.windowName?.trim()) {
+          return `desktop:${entry.windowName.trim().toLowerCase()}`;
+        }
+      }
+
+      // For app streams, use appId (bundleId) and windowName
+      if (
+        entry.appId === 'app' ||
+        (entry.appId && !['terminal', 'desktop', 'browser', 'file'].includes(entry.appId))
+      ) {
+        const appName = entry.appName?.trim() || null;
+        const windowName = entry.windowName?.trim() || null;
+        const bundleId = entry.appId?.trim() || null;
+        if (appName || windowName || bundleId) {
+          const labelParts = [appName, windowName].filter(Boolean) as string[];
+          const label =
+            labelParts.length === 2 && labelParts[0].toLowerCase() !== labelParts[1].toLowerCase()
+              ? `${labelParts[0]}: ${labelParts[1]}`
+              : (labelParts[0] ?? bundleId);
+          if (label) {
+            return `app:${label.toLowerCase()}`;
           }
         }
       }
 
-      if (entry.appId === 'desktop') {
-        const desktopKey = deriveDesktopKey(metadata);
-        if (desktopKey) {
-          return desktopKey;
-        }
-      }
-
-      if (entry.appId === 'app') {
-        const appKey =
-          deriveAppKey(metadata) ??
-          (entry.windowName ? `app:${entry.windowName.toLowerCase()}` : null);
-        if (appKey) {
-          return appKey;
-        }
-      }
-
+      // For browser streams, use windowId (which contains browserId)
       if (entry.appId === 'browser') {
-        const browserId =
-          metadata && typeof metadata.browserId === 'string' && metadata.browserId.trim()
-            ? metadata.browserId.trim()
-            : null;
-        if (browserId) {
-          return `browser:${browserId}`;
+        if (entry.windowId?.trim()) {
+          return `browser:${entry.windowId.trim()}`;
         }
       }
 
@@ -4230,7 +4145,11 @@ export function useChatDialogController({
         }
       }
 
-      if (!existing.media && incoming.media) {
+      // If incoming has frames but existing doesn't, prefer incoming
+      if (
+        (!existing.frames || existing.frames.length === 0) &&
+        (incoming.frames?.length ?? 0) > 0
+      ) {
         return true;
       }
       if (
@@ -4248,14 +4167,14 @@ export function useChatDialogController({
       existing: LiveStreamEvent,
       incoming: LiveStreamEvent
     ): LiveStreamEvent => {
-      // For terminals, preserve media with more content
-      let mergedMedia = incoming.media?.kind ? incoming.media : existing.media;
+      // For terminals, preserve frames with more content
+      let mergedFrames = incoming.frames?.length ? incoming.frames : existing.frames;
       if (existing.appId === 'terminal' && incoming.appId === 'terminal') {
         const existingTextLen = getTextLength(existing);
         const incomingTextLen = getTextLength(incoming);
-        // Keep the media with more content
+        // Keep the frames with more content
         if (existingTextLen > incomingTextLen) {
-          mergedMedia = existing.media ?? mergedMedia;
+          mergedFrames = existing.frames ?? mergedFrames;
         }
       }
 
@@ -4263,7 +4182,7 @@ export function useChatDialogController({
         ...existing,
         ...incoming,
         streamId: existing.streamId,
-        media: mergedMedia,
+        frames: mergedFrames,
       };
 
       const latestUpdated = Math.max(
@@ -4297,20 +4216,7 @@ export function useChatDialogController({
 
     const merged = new Map<string, LiveStreamEvent>();
 
-    // Helper to identify blank recorder-only streams that should be filtered
-    const isBlankRecorderStream = (entry: LiveStreamEvent): boolean => {
-      return (
-        entry.windowName === 'App Stream' &&
-        entry.media?.kind === 'video' &&
-        entry.media?.mimeType === 'video/webm' &&
-        !entry.media?.metadata?.previewFramePath
-      );
-    };
-
     const insertEntry = (entry: LiveStreamEvent) => {
-      if (isBlankRecorderStream(entry)) {
-        return;
-      }
       const key = deriveStreamKey(entry);
 
       const existing = merged.get(key);

@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { LiveStreamEvent, StreamMetadata, TerminalFrame } from '@aglit-ai/types';
+import type { LiveStreamEvent, TerminalFrame } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
@@ -21,7 +21,7 @@ import {
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
 import { LiveStreamEventStore } from './live-stream-event-store';
-import { SnapshotRecordingInfo, StreamStateRepository } from './stream-state-repository';
+import { StreamStateRepository } from './stream-state-repository';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 
@@ -30,87 +30,52 @@ import { buildDefaultToolReason } from '../tool/tool-reason';
 
 export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
 
-const getFileStreamIdentity = (
-  metadata: StreamMetadata,
-  streamId: string
-): { appId: string; appName: string; windowId: string; windowName: string } => {
-  const filePath = (metadata.filePath as string) || '';
-  const fileName = filePath.split('/').pop() || 'File';
-
-  return {
-    appId: WELL_KNOWN_APP_IDS.FILE,
-    appName: 'File',
-    windowId: filePath || streamId,
-    windowName: fileName,
-  };
-};
-
-const deriveStreamIdentityFromMetadata = (
+/**
+ * Derive stream identity from streamType when top-level fields are missing.
+ * Used as fallback when payload doesn't have appId/appName/windowId/windowName.
+ */
+const deriveStreamIdentityFromType = (
   streamType: string,
-  streamId: string,
-  metadata?: StreamMetadata | null
-): { appId: string; appName: string; windowId: string; windowName: string } => {
-  const meta: StreamMetadata = metadata || {};
-
-  if (streamType === 'browser') {
-    return {
-      appId: WELL_KNOWN_APP_IDS.BROWSER,
-      appName: 'Browser',
-      windowId: (meta.browserId as string) || (meta.contextId as string) || streamId,
-      windowName: (meta.pageTitle as string) || (meta.url as string) || 'Browser',
-    };
-  }
-
-  if (streamType === 'terminal') {
-    return {
-      appId: WELL_KNOWN_APP_IDS.TERMINAL,
-      appName: 'Terminal',
-      windowId: (meta.terminalSessionId as string) || streamId,
-      windowName: (meta.cwd as string) || (meta.shell as string) || 'Terminal',
-    };
-  }
-
-  if (streamType === 'file') {
-    return getFileStreamIdentity(meta, streamId);
-  }
-
-  if (streamType === 'desktop') {
-    return getDesktopStreamIdentity(meta, streamId);
-  }
-
-  return getAppStreamIdentity(meta, streamId);
-};
-
-const getDesktopStreamIdentity = (
-  metadata: StreamMetadata,
   streamId: string
 ): { appId: string; appName: string; windowId: string; windowName: string } => {
-  const displayId = metadata.displayId ?? metadata.display ?? metadata.screenId ?? '1';
-  const displayNum =
-    typeof displayId === 'number' ? displayId : parseInt(String(displayId), 10) || 1;
-  return {
-    appId: WELL_KNOWN_APP_IDS.DESKTOP,
-    appName: 'Desktop',
-    windowId: String(displayId),
-    windowName: `Display #${displayNum}`,
-  };
-};
-
-const getAppStreamIdentity = (
-  metadata: StreamMetadata,
-  streamId: string
-): { appId: string; appName: string; windowId: string; windowName: string } => {
-  const bundleId =
-    (metadata.bundleId as string) || (metadata.appBundleId as string) || 'unknown-app';
-  const appName = (metadata.appName as string) || getDefaultAppName(bundleId);
-  const windowId = String(metadata.windowId ?? metadata.windowNumber ?? streamId);
-  const windowName = (metadata.windowTitle as string) || appName;
-  return {
-    appId: bundleId,
-    appName,
-    windowId,
-    windowName,
-  };
+  switch (streamType) {
+    case 'browser':
+      return {
+        appId: WELL_KNOWN_APP_IDS.BROWSER,
+        appName: 'Browser',
+        windowId: streamId,
+        windowName: 'Browser',
+      };
+    case 'terminal':
+      return {
+        appId: WELL_KNOWN_APP_IDS.TERMINAL,
+        appName: 'Terminal',
+        windowId: streamId,
+        windowName: 'Terminal',
+      };
+    case 'file':
+      return {
+        appId: WELL_KNOWN_APP_IDS.FILE,
+        appName: 'File',
+        windowId: streamId,
+        windowName: 'File',
+      };
+    case 'desktop':
+      return {
+        appId: WELL_KNOWN_APP_IDS.DESKTOP,
+        appName: 'Desktop',
+        windowId: '1',
+        windowName: 'Display #1',
+      };
+    default:
+      // App or unknown type
+      return {
+        appId: streamType || 'app',
+        appName: getDefaultAppName(streamType || 'app'),
+        windowId: streamId,
+        windowName: getDefaultAppName(streamType || 'app'),
+      };
+  }
 };
 export type ReplayStreamType = LiveStreamType;
 
@@ -199,11 +164,7 @@ abstract class BaseStreamController implements StreamController {
           ? payload.updatedAt
           : Date.now();
 
-    const identity = deriveStreamIdentityFromMetadata(
-      context.streamType,
-      context.streamId,
-      (payload.metadata as Record<string, unknown> | null | undefined) ?? null
-    );
+    const identity = deriveStreamIdentityFromType(context.streamType, context.streamId);
 
     return {
       ...payload,
@@ -854,7 +815,7 @@ export class LiveStreamControllerService {
 
     // Skip duplicate annotations - check last annotation's toolReason
     const lastAnnotation = currentStream.annotations?.[currentStream.annotations.length - 1];
-    if (lastAnnotation?.toolReason === statusLabel) {
+    if (lastAnnotation?.toolReason === actionReason) {
       return;
     }
 
@@ -1149,12 +1110,11 @@ export class LiveStreamControllerService {
     streamSnapshot: {
       title?: string;
       status?: string;
-      media?: { kind: 'text' | 'image' | 'video'; metadata?: Record<string, unknown> | null };
     },
     payload: { annotations: any[] }
   ): Promise<void> {
     try {
-      const identity = deriveStreamIdentityFromMetadata(streamType, streamId, {});
+      const identity = deriveStreamIdentityFromType(streamType, streamId);
       const event: LiveStreamEvent = {
         streamId,
         appId: identity.appId,

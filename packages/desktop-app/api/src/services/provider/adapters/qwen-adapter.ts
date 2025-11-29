@@ -234,10 +234,9 @@ export class QwenAdapter implements ProviderAdapter {
         toolName,
         arguments: args,
         timestamp,
-        metadata: {
-          provider: 'qwen',
+        toolExecutionContext: {
           callId: toolId,
-          isExecuting: true,
+          status: 'executing',
         },
       },
     });
@@ -278,11 +277,9 @@ export class QwenAdapter implements ProviderAdapter {
         toolName,
         result: resultPayload,
         isError,
-        metadata: {
-          provider: 'qwen',
+        toolExecutionContext: {
           callId: toolId,
-          status: statusRaw ?? (isError ? 'error' : 'success'),
-          isExecuting: false,
+          status: isError ? 'error' : 'completed',
         },
       },
     });
@@ -295,9 +292,9 @@ export class QwenAdapter implements ProviderAdapter {
           id: toolId,
           toolName,
           error: errorMessage,
-          metadata: {
-            provider: 'qwen',
+          toolExecutionContext: {
             callId: toolId,
+            status: 'error',
           },
         },
       });

@@ -1,5 +1,5 @@
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import type { LiveStreamEvent, TerminalStreamMetadata } from '@aglit-ai/types';
+import type { LiveStreamEvent } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import { ChildProcess, exec, spawn } from 'child_process';
 import { promises as fs, existsSync, readdirSync, statSync } from 'fs';
@@ -3414,25 +3414,11 @@ This README is generated once per session and provides guidance for analyzing te
 
   private async publishTerminalEvent(
     session: TerminalSession,
-    event: Pick<LiveStreamEvent, 'frame' | 'timestamp' | 'metadata'>
+    event: Pick<LiveStreamEvent, 'frame' | 'timestamp'>
   ): Promise<void> {
     const context = this.getTerminalStreamContext(session);
     if (!context) {
       return;
-    }
-
-    const metadata: TerminalStreamMetadata = {
-      ...(event.metadata ?? {}),
-      isTerminalStream: true,
-      streamSubtype: 'terminal_log',
-      terminalSequence: session.terminalSequence,
-      terminalBacklogPath:
-        context.agentId && context.sessionId
-          ? this.buildTerminalBacklogPath(context.agentId, context.sessionId, context.streamId)
-          : undefined,
-    };
-    if (session.terminalId) {
-      metadata.terminalSessionId = session.terminalId;
     }
 
     // Use terminal session ID as windowId, cwd or shell as windowName
@@ -3457,7 +3443,6 @@ This README is generated once per session and provides guidance for analyzing te
       windowName,
       frame: event.frame,
       timestamp,
-      metadata,
       // Include terminal frame with full backlog
       frames: terminalFrame ? [terminalFrame] : undefined,
     };
@@ -3573,13 +3558,6 @@ This README is generated once per session and provides guidance for analyzing te
     await this.publishTerminalEvent(session, {
       frame: bufferedChunk,
       timestamp: Date.now(),
-      metadata:
-        rawBuffer && rawBuffer.length > 0
-          ? {
-              rawFrameEncoding: 'base64',
-              rawFrame: Buffer.from(rawBuffer, 'utf8').toString('base64'),
-            }
-          : undefined,
     });
   }
 
@@ -3612,17 +3590,9 @@ This README is generated once per session and provides guidance for analyzing te
     // Flush any remaining buffered chunks before stopping
     const bufferedChunk = this.streamChunkBuffers.get(terminalId);
     if (bufferedChunk && bufferedChunk.length > 0) {
-      const rawBuffer = this.rawStreamBuffers.get(terminalId) || '';
       await this.publishTerminalEvent(session, {
         frame: bufferedChunk,
         timestamp: Date.now(),
-        metadata:
-          rawBuffer && rawBuffer.length > 0
-            ? {
-                rawFrameEncoding: 'base64',
-                rawFrame: Buffer.from(rawBuffer, 'utf8').toString('base64'),
-              }
-            : undefined,
       });
     }
 

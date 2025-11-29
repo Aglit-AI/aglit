@@ -349,10 +349,6 @@ function info() {
   printf "%s    %s\n" "$LOG_PREFIX" "$1"
 }
 
-function info() {
-  printf "%s    %s\n" "$LOG_PREFIX" "$1"
-}
-
 function warn() {
   printf "%s ⚠️  %s\n" "$LOG_PREFIX" "$1"
 }
@@ -692,10 +688,7 @@ function ensureBootstrapScript(): string {
 
   try {
     fs.chmodSync(scriptPath, 0o755);
-  } catch (error) {
-    console.warn('⚠️ [Setup] Failed to update bootstrap script permissions:', error);
-  }
-
+  } catch {}
   return scriptPath;
 }
 
@@ -707,66 +700,35 @@ async function startSetupTerminalSession(params: {
   prefaceLines?: string[];
 }): Promise<{ sessionId: string; terminalId: string; streamId: string }> {
   const { command, workingDirectory, environment, prefaceLines } = params;
-
   let activeTerminalService = params.terminalService;
   if (!activeTerminalService) {
     try {
       activeTerminalService = container.resolve<TerminalService>('TerminalService');
-    } catch (stringResolveError) {
-      try {
-        activeTerminalService = container.resolve(TerminalService);
-      } catch (classResolveError) {
-        console.error('❌ [Setup] TerminalService unavailable for setup terminal session.', {
-          stringResolveError,
-          classResolveError,
-        });
-        throw new Error('Terminal service not available');
-      }
+    } catch {
+      activeTerminalService = container.resolve(TerminalService);
     }
   }
+  if (!activeTerminalService) throw new Error('Terminal service not available');
 
-  if (!activeTerminalService) {
-    throw new Error('Terminal service not available');
-  }
-
-  const cwd =
-    typeof workingDirectory === 'string' && workingDirectory.trim().length > 0
-      ? workingDirectory
-      : os.homedir();
-
-  const env = {
-    PATH: process.env.PATH ?? '',
-    ...environment,
-  };
-
-  // Use the new standalone terminal method
+  const cwd = workingDirectory?.trim() || os.homedir();
+  const env = { PATH: process.env.PATH ?? '', ...environment };
   const { terminalId, streamId } = activeTerminalService.createStandaloneTerminal({
     command,
     workingDirectory: cwd,
     environment: env,
   });
 
-  const sessionId = terminalId; // Same as terminalId for standalone terminals
-
-  // Handle preface lines if provided
   if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
+    const hereDoc = [
+      "cat <<'__AGLIT_SETUP_PREFACE__'",
+      ...prefaceLines,
+      '__AGLIT_SETUP_PREFACE__',
+    ].join('\n');
     try {
-      const hereDoc = [
-        "cat <<'__AGLIT_SETUP_PREFACE__'",
-        ...prefaceLines,
-        '__AGLIT_SETUP_PREFACE__',
-      ].join('\n');
       activeTerminalService.writeToTerminal(terminalId, `${hereDoc}\n`);
-    } catch (error) {
-      console.warn('⚠️ [Setup] Failed to write setup preface to terminal:', error);
-    }
+    } catch {}
   }
-
-  return {
-    sessionId,
-    terminalId,
-    streamId,
-  };
+  return { sessionId: terminalId, terminalId, streamId };
 }
 
 export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
@@ -781,19 +743,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     if (!terminalService) {
       try {
         terminalService = container.resolve<TerminalService>('TerminalService');
-      } catch (stringResolveError) {
-        try {
-          terminalService = container.resolve(TerminalService);
-        } catch (classResolveError) {
-          console.error('❌ [Setup] Failed to resolve TerminalService from container.', {
-            stringResolveError,
-            classResolveError,
-          });
-          throw classResolveError;
-        }
+      } catch {
+        terminalService = container.resolve(TerminalService);
       }
     }
-
     return terminalService!;
   };
 
@@ -1046,14 +999,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
   // SSE stream endpoint for standalone terminals
   const terminalStreamHandler = async (req: Request, res: Response) => {
-    console.log(
-      `🔍 [Setup] terminalStreamHandler called for path: ${req.path}, params:`,
-      req.params
-    );
     const { terminalId } = req.params;
-
     if (!terminalId) {
-      console.log(`❌ [Setup] No terminalId in params`);
       res.status(400).json({ error: 'terminalId is required' });
       return;
     }
@@ -1068,8 +1015,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering
-
-    console.log(`📺 [Setup] Client connected to terminal stream: ${terminalId}`);
 
     // Subscribe to terminal output
     const encodeChunk = (value: string): string => Buffer.from(value, 'utf8').toString('base64');
@@ -1097,15 +1042,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     );
 
     // Handle client disconnect
-    req.on('close', () => {
-      console.log(`📺 [Setup] Client disconnected from terminal stream: ${terminalId}`);
-      unsubscribe();
-    });
+    req.on('close', () => unsubscribe());
 
     // Send initial connection event
     res.write(`data: ${JSON.stringify({ type: 'connected', terminalId })}\n\n`);
   };
-  console.log('🔧 [Setup] Registering terminal stream route: GET /terminal/:terminalId/stream');
   router.get('/terminal/:terminalId/stream', terminalStreamHandler);
   registerRoute('GET', '/terminal/:terminalId/stream', terminalStreamHandler);
 
@@ -1158,7 +1099,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       res.status(500).json({ error: 'Failed to send input' });
     }
   };
-  console.log('🔧 [Setup] Registering terminal input route: POST /terminal/:terminalId/input');
   router.post('/terminal/:terminalId/input', terminalInputHandler);
   registerRoute('POST', '/terminal/:terminalId/input', terminalInputHandler);
 
@@ -1188,7 +1128,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       res.status(500).json({ error: 'Failed to resize terminal' });
     }
   };
-  console.log('🔧 [Setup] Registering terminal resize route: POST /terminal/:terminalId/resize');
   router.post('/terminal/:terminalId/resize', terminalResizeHandler);
   registerRoute('POST', '/terminal/:terminalId/resize', terminalResizeHandler);
 
@@ -1561,9 +1500,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   };
   router.post('/providers/:providerId/guided-instructions', guidedInstructionsHandler);
   registerRoute('POST', '/providers/:providerId/guided-instructions', guidedInstructionsHandler);
-
-  console.log('✅ [Setup] Setup router created with all routes registered');
-  console.log(`📋 [Setup] Router stack length: ${(router as any).stack?.length || 'unknown'}`);
 
   return router;
 }

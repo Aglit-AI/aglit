@@ -1,5 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { LiveStreamMedia } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -164,9 +163,7 @@ Usage:
       const isImage = mimeType.startsWith('image/');
       if (isBinaryFilePath(absolutePath)) {
         const fileSize = formatFileSize(stats.size);
-        let assetEvent:
-          | ReturnType<typeof createTextAssetEventMetadata>
-          | { title: string; status: 'ended'; message: string; media: LiveStreamMedia } =
+        let assetEvent: ReturnType<typeof createTextAssetEventMetadata> =
           createTextAssetEventMetadata({
             filePath: absolutePath,
             message: `Binary file (${fileSize})`,
@@ -190,22 +187,22 @@ Usage:
             });
 
             const fileName = path.basename(absolutePath);
-            assetEvent = {
-              title: fileName || absolutePath,
-              status: 'ended',
+            assetEvent = createTextAssetEventMetadata({
+              filePath: absolutePath,
               message: `Image file (${fileSize})`,
-              media: {
-                kind: 'image',
-                path: sessionAssetUri,
+              content: `[Image file: ${absolutePath}]`,
+              format: 'plain',
+              title: fileName || absolutePath,
+              metadata: {
+                operation: 'file_view',
+                sharedPath,
+                fileSize: stats.size,
+                // Image-specific fields for file-provider to build visual frame
+                isImage: true,
+                imagePath: sessionAssetUri,
                 mimeType,
-                metadata: {
-                  filePath: absolutePath,
-                  sharedPath,
-                  fileSize: stats.size,
-                  statusMessage: `Image file (${fileSize})`,
-                },
               },
-            };
+            });
           } catch (error) {
             console.warn(
               `⚠️ [ViewFileTool:${executionId}] Failed to attach image preview for ${absolutePath}:`,

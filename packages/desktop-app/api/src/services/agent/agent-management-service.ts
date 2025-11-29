@@ -19,7 +19,10 @@ import {
 import os from 'os';
 import path from 'path';
 import { updateSessionProfiles } from '../chat/chat-history-service';
-import { emitEventToSession, getActiveProviderInvocations } from '../chat/chat-orchestrator-service';
+import {
+  emitEventToSession,
+  getActiveProviderInvocations,
+} from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
@@ -2058,7 +2061,9 @@ export class AgentManagementService {
               content: [{ type: 'text' as const, text: 'Tool approval timed out after 5 minutes' }],
               isError: true,
             };
-            res.write(`data: ${JSON.stringify({ type: 'tool_complete', data: { result: timeoutResult } })}\n\n`);
+            res.write(
+              `data: ${JSON.stringify({ type: 'tool_complete', data: { result: timeoutResult } })}\n\n`
+            );
             res.end();
             this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
             return;
@@ -2069,7 +2074,12 @@ export class AgentManagementService {
               toolExecutionId: pendingEntry.toolExecutionId,
             });
             const rejectionResult = {
-              content: [{ type: 'text' as const, text: approvalResult.entry?.message || 'Tool execution was rejected by user' }],
+              content: [
+                {
+                  type: 'text' as const,
+                  text: approvalResult.entry?.message || 'Tool execution was rejected by user',
+                },
+              ],
               isError: true,
             };
             // Send paused_action_resolved for UI update
@@ -2078,8 +2088,12 @@ export class AgentManagementService {
               status: 'rejected' as const,
               result: rejectionResult,
             };
-            res.write(`data: ${JSON.stringify({ type: 'paused_action_resolved', data: resolvedAction })}\n\n`);
-            res.write(`data: ${JSON.stringify({ type: 'tool_complete', data: { result: rejectionResult } })}\n\n`);
+            res.write(
+              `data: ${JSON.stringify({ type: 'paused_action_resolved', data: resolvedAction })}\n\n`
+            );
+            res.write(
+              `data: ${JSON.stringify({ type: 'tool_complete', data: { result: rejectionResult } })}\n\n`
+            );
             res.end();
             this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
             return;
@@ -2093,7 +2107,9 @@ export class AgentManagementService {
               content: [{ type: 'text' as const, text: 'Tool approval was aborted' }],
               isError: true,
             };
-            res.write(`data: ${JSON.stringify({ type: 'tool_complete', data: { result: abortedResult } })}\n\n`);
+            res.write(
+              `data: ${JSON.stringify({ type: 'tool_complete', data: { result: abortedResult } })}\n\n`
+            );
             res.end();
             this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
             return;
@@ -2110,7 +2126,9 @@ export class AgentManagementService {
             ...pausedAction,
             status: 'approved' as const,
           };
-          res.write(`data: ${JSON.stringify({ type: 'paused_action_resolved', data: approvedAction })}\n\n`);
+          res.write(
+            `data: ${JSON.stringify({ type: 'paused_action_resolved', data: approvedAction })}\n\n`
+          );
 
           // Clean up SSE registry since we're handling the response here
           this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
@@ -2208,7 +2226,10 @@ export class AgentManagementService {
           // Result should already be in MCP format
           const mcpResult: CallToolResult = result;
           const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
-          const resultWithReason = this.ensureToolReasonInResult(sanitizedResult, normalizedToolReason);
+          const resultWithReason = this.ensureToolReasonInResult(
+            sanitizedResult,
+            normalizedToolReason
+          );
 
           const finalResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
@@ -2342,7 +2363,12 @@ export class AgentManagementService {
               jsonrpc: '2.0',
               id: req.body.id || null,
               result: {
-                content: [{ type: 'text', text: approvalResult.entry?.message || 'Tool execution was rejected by user' }],
+                content: [
+                  {
+                    type: 'text',
+                    text: approvalResult.entry?.message || 'Tool execution was rejected by user',
+                  },
+                ],
                 isError: true,
               },
             };
@@ -2570,7 +2596,10 @@ export class AgentManagementService {
         // updatedContext handling removed - no longer needed in _meta response
 
         const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
-        const resultWithReason = this.ensureToolReasonInResult(sanitizedResult, normalizedToolReason);
+        const resultWithReason = this.ensureToolReasonInResult(
+          sanitizedResult,
+          normalizedToolReason
+        );
         const response: JSONRPCResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
@@ -3046,12 +3075,14 @@ export class AgentManagementService {
         windowName: context.title ?? 'Terminal',
         timestamp: now,
         updatedAt: now,
-        media: {
-          kind: 'text',
-          text: message,
-          format: 'plain',
-          metadata,
-        },
+        frames: [
+          {
+            type: 'terminal' as const,
+            text: message,
+            format: 'ansi' as const,
+            timestamp: now,
+          },
+        ],
       };
 
       const updates: StreamSnapshotUpdates = {
@@ -3831,10 +3862,11 @@ export class AgentManagementService {
       }
 
       // Build a resume message that includes the tool result context
-      const resultText = toolResult.content
-        ?.map((c: any) => (typeof c === 'string' ? c : c?.text || ''))
-        .filter(Boolean)
-        .join('\n') || 'Tool execution completed.';
+      const resultText =
+        toolResult.content
+          ?.map((c: any) => (typeof c === 'string' ? c : c?.text || ''))
+          .filter(Boolean)
+          .join('\n') || 'Tool execution completed.';
 
       const resumeMessage = toolResult.isError
         ? `The tool "${toolName}" that was pending approval has now been executed but encountered an error:\n\n${resultText}\n\nPlease continue with the task, handling this error appropriately.`
@@ -3863,7 +3895,7 @@ export class AgentManagementService {
       };
 
       await new Promise<void>((resolve, reject) => {
-        const req = http.request(requestOptions, (res) => {
+        const req = http.request(requestOptions, res => {
           // We don't need to process the response - just trigger the resume
           // The SSE stream will be handled by the frontend
           res.on('data', () => {}); // Consume data to prevent backpressure
@@ -3877,7 +3909,7 @@ export class AgentManagementService {
           });
         });
 
-        req.on('error', (error) => {
+        req.on('error', error => {
           console.error('❌ [AgentManagementService] Session resume request failed:', error);
           reject(error);
         });
