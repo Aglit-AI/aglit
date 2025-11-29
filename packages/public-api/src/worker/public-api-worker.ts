@@ -10,6 +10,7 @@ import { cors } from 'hono/cors';
 import userManagementApp from './user-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
+import pushNotificationApp from './push-notification-worker';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
@@ -31,6 +32,12 @@ interface Env {
   STRIPE_WEBHOOK_SECRET: string;
   DOMAIN_NAME: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
+  // APNs Push Notification secrets
+  APNS_KEY?: string;
+  APNS_KEY_ID?: string;
+  APNS_TEAM_ID?: string;
+  APNS_BUNDLE_ID?: string;
+  APNS_USE_SANDBOX?: string;
 }
 
 // Create main Hono app
@@ -89,6 +96,7 @@ app.use('*', async (c, next) => {
 app.route('/api/users', userManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/subdomains', subdomainManagementApp);
+app.route('/api/push', pushNotificationApp);
 
 applyRemoteChatRoutes(app);
 

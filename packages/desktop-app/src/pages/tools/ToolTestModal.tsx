@@ -539,7 +539,6 @@ ${JSON.stringify(tool, null, 2)}`;
         agentId={ROOT_AGENT_ID}
         provider={provider}
         defaultModel={model}
-        initialMessage={toolContext}
         initialSession={initialSession}
         sessionContext={toolContext}
         layout="public"

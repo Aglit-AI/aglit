@@ -2890,23 +2890,31 @@ export function AgentsPage() {
                 onClick={async () => {
                   if (!current) return;
                   try {
-                    const newAgent = await createAgentMutation.mutateAsync({
-                      name: `${current.name || 'Agent'} (Copy)`,
-                      systemPrompt: current.systemPrompt || '',
-                      toolIds: (current.toolIds as string[]) || [],
-                      shortDescription: (current as any).shortDescription || '',
-                      categories: current.categories || [],
-                      securityConfig:
-                        securityConfigDraft ??
-                        normalizeSecurityConfig(agentConfig?.securityConfig) ??
-                        normalizeSecurityConfig(
-                          current.securityConfig as AgentSecurityConfig | null | undefined
-                        ) ??
-                        {},
-                      examplePhrases: current.examplePhrases || [],
-                    });
-                    upsertAgentFromConfig(newAgent);
-                    setCurrentAgent(newAgent.id);
+                    // Use the clone_agent tool via the tool execution API
+                    const result = await api.call<{ result: { content: Array<{ text: string }> } }>(
+                      {
+                        method: 'POST',
+                        path: '/agents/:agentId/tools/execute',
+                        params: { agentId: ROOT_AGENT_ID },
+                        body: {
+                          params: {
+                            name: 'p1_agent_builder_clone_agent',
+                            arguments: {
+                              sourceAgentId: current.id,
+                            },
+                          },
+                        },
+                      }
+                    );
+                    // Parse the result to get the new agent config
+                    const toolResult = result?.result?.content?.[0]?.text;
+                    if (toolResult) {
+                      const parsed = JSON.parse(toolResult);
+                      if (parsed.config) {
+                        upsertAgentFromConfig(parsed.config);
+                        setCurrentAgent(parsed.agentId);
+                      }
+                    }
                     setShowCloneModal(false);
                   } catch (error) {
                     console.error('Failed to clone agent:', error);

@@ -18,6 +18,7 @@ import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 // Import individual tool classes
 import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { ClearEvaluationTool } from './tools/clear-evaluation';
+import { CloneAgentTool } from './tools/clone-agent';
 import { CreateAgentTool } from './tools/create-agent';
 import { CreateAppToolTool } from './tools/create-app-tool';
 import { CreateBrowserToolTool } from './tools/create-browser-tool';
@@ -91,6 +92,7 @@ export class AgentBuilderProvider {
       GetToolDetailsTool,
       ExecuteToolTool,
       CreateAgentTool,
+      CloneAgentTool,
       UpdateAgentTool,
       ListAgentsTool,
       GetAgentTool,

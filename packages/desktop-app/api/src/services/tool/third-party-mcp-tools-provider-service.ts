@@ -385,7 +385,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
       // Exchange authorization code for access token
       console.log(`🔄 [ToolsProviderService] Exchanging authorization code for access token`);
-      const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
+      const redirectUrl = this.getRedirectUri();
 
       // Get the stored PKCE code verifier
       const codeVerifier = (await this.storageManager.get(
@@ -800,14 +800,17 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     // Create transport with auth if we have tokens
     let oauthProvider: OAuthClientProvider | undefined;
     if (tokens) {
+      // Build redirect URI dynamically based on SERVER_PORT
+      const oauthRedirectUri = this.getRedirectUri();
+
       // Create a minimal OAuth provider that returns the stored token
       oauthProvider = {
         get redirectUrl() {
-          return new URL('http://localhost:49117/tool-providers/oauth/callback');
+          return new URL(oauthRedirectUri);
         },
         get clientMetadata() {
           return {
-            redirect_uris: ['http://localhost:49117/tool-providers/oauth/callback'],
+            redirect_uris: [oauthRedirectUri],
           };
         },
         async codeVerifier() {
@@ -936,7 +939,12 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
   private getRedirectUri(): string {
     // Return the OAuth callback URL for this application
-    return `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
+    // Use OAUTH_BASE_URL if set, otherwise construct from SERVER_PORT
+    if (process.env.OAUTH_BASE_URL) {
+      return `${process.env.OAUTH_BASE_URL}/tool-providers/oauth/callback`;
+    }
+    const port = process.env.SERVER_PORT || '49117';
+    return `http://localhost:${port}/tool-providers/oauth/callback`;
   }
 
   private async verifyState(state: string): Promise<{ providerId: string } | null> {
@@ -1269,7 +1277,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
    * Create OAuth provider for 3rd party MCP servers
    */
   private create3PMCPOAuthProvider(providerId: string, _serverUrl: string): OAuthClientProvider {
-    const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
+    const redirectUrl = this.getRedirectUri();
     const storageManager = this.storageManager;
     const self = this; // Capture 'this' reference for use in methods
 
@@ -1977,7 +1985,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       }
 
       // Exchange authorization code for access token
-      const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
+      const redirectUrl = this.getRedirectUri();
 
       const tokenRequestBody = new URLSearchParams({
         grant_type: 'authorization_code',
@@ -2077,7 +2085,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         `🔧 [ToolsProviderService] Attempting Dynamic Client Registration for ${providerId}`
       );
 
-      const redirectUrl = `${process.env.OAUTH_BASE_URL || 'http://localhost:49117'}/tool-providers/oauth/callback`;
+      const redirectUrl = this.getRedirectUri();
 
       const registrationData = {
         client_name: 'Aglit AI MCP Client',

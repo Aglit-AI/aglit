@@ -15,6 +15,7 @@ import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
+import api from '../../../hooks/api';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -348,6 +349,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const isRunning = status === 'running';
   const isError = status === 'error';
   const hasContent = frameSrc != null;
+  const hasAnnotations = annotations && annotations.length > 0;
 
   // Measure annotation layout for overlay positioning
   const measureAnnotationLayout = useCallback(() => {
@@ -632,7 +634,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!hasInteractionContext || !sessionId || !windowId) return;
 
     const intervalMs = isInteractive ? 500 : 2000;
-    const endpoint =
+    const path =
       streamType === 'browser'
         ? '/live-stream-interactions/browser/capture-settings'
         : '/live-stream-interactions/desktop/capture-settings';
@@ -642,12 +644,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         ? { sessionId, everyNthFrame: isInteractive ? 1 : 3 }
         : { windowId, intervalMs };
 
-    fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      credentials: 'include',
-    }).catch(error => {
+    api.call({ method: 'POST', path, body }).catch(error => {
       console.warn(`[VisualLiveStreamWindow] Failed to update capture settings:`, error);
     });
 
@@ -659,12 +656,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             ? { sessionId, everyNthFrame: 3 }
             : { windowId, intervalMs: 2000 };
 
-        fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(resetBody),
-          credentials: 'include',
-        }).catch(() => {
+        api.call({ method: 'POST', path, body: resetBody }).catch(() => {
           // Ignore cleanup errors
         });
       }
@@ -794,6 +786,24 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               )}
             </div>
           </>
+        ) : hasAnnotations && !isPreview ? (
+          // Show annotations even when no frames are available (full variant only)
+          <div className="flex h-full w-full flex-col items-center justify-center p-4">
+            <div className="mb-4 text-slate-500 text-sm">Waiting for visual content...</div>
+            {latestAnnotation && (
+              <div className="rounded-lg bg-slate-900/80 border border-slate-700/60 p-4 max-w-md">
+                <div className="text-xs text-slate-400 uppercase tracking-wide mb-1">
+                  {(latestAnnotation as any).toolDisplayName ||
+                    latestAnnotation.action ||
+                    'Tool Action'}
+                </div>
+                <div className="text-slate-200 text-sm">
+                  {latestAnnotation.toolReason || latestAnnotation.action}
+                </div>
+              </div>
+            )}
+            {isRunning && <Loader2 className="h-6 w-6 animate-spin text-slate-500 mt-4" />}
+          </div>
         ) : isRunning ? (
           <div className="flex h-full w-full items-center justify-center">
             <Loader2 className="h-8 w-8 animate-spin text-slate-400" />

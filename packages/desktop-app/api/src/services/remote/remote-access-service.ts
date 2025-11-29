@@ -1,17 +1,16 @@
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
+import type { LiveStream } from '@aglit-ai/types';
+import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import { ChildProcess } from 'child_process';
-import type { Server } from 'http';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
+import type { Server } from 'http';
 import { inject, singleton } from 'tsyringe';
 import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
 import { startRemoteChatServer } from '../../remote-chat-server';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
-import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
-import type { LiveStreamEvent } from '@aglit-ai/types';
-import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
@@ -20,9 +19,9 @@ import {
   UserOAuthSession,
 } from '../core/oauth-storage-schema';
 import { SystemSettingsService } from '../system-settings-service';
-import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
-import { RemoteTunnelService } from './remote-tunnel-service';
 import { RemoteChatGatewayService } from './remote-chat-gateway-service';
+import { RemoteTunnelService } from './remote-tunnel-service';
+import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -67,7 +66,7 @@ export interface ChatStreamPreferences {
   hideToolUse: boolean;
 }
 
-export type PersistedStreamSnapshot = LiveStreamEvent;
+export type PersistedStreamSnapshot = LiveStream;
 
 export interface FileStreamHistoryEntry {
   id: string;
@@ -463,6 +462,18 @@ export class RemoteAccessService extends EventEmitter {
       await this.disableUserRemoteAccessForOwner(true);
       this.agentTunnelProvisioningAllowed = false;
       this.stopAllAgentHeartbeats();
+      // Shut down the remote chat gateway proxy to release the port
+      if (this.remoteChatGatewayService) {
+        try {
+          await this.remoteChatGatewayService.shutdownProxy();
+        } catch (error) {
+          this.log(
+            `⚠️ [RemoteAccess] Failed to shutdown remote chat gateway: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+      }
       return;
     }
 

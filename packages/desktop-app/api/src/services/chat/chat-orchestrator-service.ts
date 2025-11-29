@@ -4,6 +4,17 @@ import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
+// Performance timing helper for provider invocation debugging
+const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1' || true; // Always enabled for now
+function timeStart(label: string): () => void {
+  if (!TIMING_ENABLED) return () => {};
+  const start = performance.now();
+  return () => {
+    const elapsed = performance.now() - start;
+    console.log(`⏱️ [ChatOrchestrator:TIMING] ${label}: ${elapsed.toFixed(2)}ms`);
+  };
+}
+
 import {
   ActiveSessionSnapshot,
   AgentConfig,
@@ -417,7 +428,7 @@ export function unregisterProviderInvocation(
   }
   const existing = activeProviderInvocations.get(streamId);
   activeProviderInvocations.delete(streamId);
-   lastToolEventSignature.delete(streamId);
+  lastToolEventSignature.delete(streamId);
   notifySessionEnd(existing);
   if (options.persist !== false) {
     removePersistedInvocationRecord(streamId);
@@ -531,6 +542,16 @@ export function killProviderInvocation(
       }, 2000);
     }
 
+    // Stop all live streams (desktop, browser, terminal) for this session
+    // This prevents CPU leak from capture loops continuing after session stop
+    const sessionId = entry.sessionId;
+    if (agentId && sessionId) {
+      console.log(
+        `🛑 [ProviderInvocationRegistry] Stopping live streams for agent=${agentId}, session=${sessionId}`
+      );
+      void stopLiveStreamsForSession(agentId, sessionId);
+    }
+
     // Keep session in registry with 'stopped' status for replay purposes
     // DO NOT unregister - sessions should remain visible after stopping
     console.log(
@@ -544,6 +565,54 @@ export function killProviderInvocation(
       error
     );
     return false;
+  }
+}
+
+/**
+ * Stop all live streams (desktop, browser, terminal) for a session.
+ * This is called when a session is terminated to prevent resource leaks.
+ */
+async function stopLiveStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+  try {
+    // Stop desktop/app capture streams
+    const desktopService = container.isRegistered(DesktopService)
+      ? container.resolve(DesktopService)
+      : null;
+
+    if (desktopService) {
+      try {
+        await desktopService.stopDesktopStreamsForSession(agentId, sessionId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [stopLiveStreamsForSession] Failed to stop desktop streams for session ${sessionId}:`,
+          error
+        );
+      }
+    }
+
+    // Stop browser capture streams
+    const browserService = container.isRegistered(BrowserService)
+      ? container.resolve(BrowserService)
+      : null;
+
+    if (browserService) {
+      try {
+        // BrowserService finalizes replay assets during session end
+        await browserService.finalizeSessionReplay(sessionId, agentId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [stopLiveStreamsForSession] Failed to finalize browser session ${sessionId}:`,
+          error
+        );
+      }
+    }
+
+    console.log(`✅ [stopLiveStreamsForSession] Completed stream cleanup for session ${sessionId}`);
+  } catch (error) {
+    console.warn(
+      `⚠️ [stopLiveStreamsForSession] Error during cleanup for session ${sessionId}:`,
+      error
+    );
   }
 }
 
@@ -584,6 +653,19 @@ export function getProviderInvocationEntry(
   streamId: string
 ): ProviderInvocationRegistryEntry | undefined {
   return activeProviderInvocations.get(streamId);
+}
+
+/**
+ * Check if a session is currently active (not stopped).
+ * Used by capture loops to stop when session ends.
+ */
+export function isSessionActive(sessionId: string): boolean {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      return entry.status === 'active';
+    }
+  }
+  return false;
 }
 
 export function addSubscriber(
@@ -930,9 +1012,12 @@ export class ChatOrchestratorService {
   }
 
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
+    const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
 
+    const endFetchAgent = timeStart('safeFetchAgent');
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
+    endFetchAgent();
 
     const agentProvider = agentConfig?.provider as ProviderIdentifier | undefined;
 
@@ -948,15 +1033,23 @@ export class ChatOrchestratorService {
       throw new Error(`Session path does not exist: ${sessionPath}`);
     }
 
+    const endBuildBaseEnv = timeStart('buildBaseEnv');
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       baseEnv.RUST_BACKTRACE = baseEnv.RUST_BACKTRACE || '1';
     }
+    endBuildBaseEnv();
+
+    const endGetPaths = timeStart('getNodeExecutable + getAppPath');
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const appPath = PathManager.getAppInstallationPath();
-    const mcpStandalonePath = await this.ensureMCPStandalonePath();
+    endGetPaths();
 
-    return await this.startHostInvocation({
+    const endEnsureMCP = timeStart('ensureMCPStandalonePath');
+    const mcpStandalonePath = await this.ensureMCPStandalonePath();
+    endEnsureMCP();
+
+    const result = await this.startHostInvocation({
       request,
       agentConfig,
       cwd,
@@ -965,6 +1058,8 @@ export class ChatOrchestratorService {
       appPath,
       mcpStandalonePath,
     });
+    endTotalTiming();
+    return result;
   }
 
   private async startHostInvocation(params: {
@@ -994,7 +1089,7 @@ export class ChatOrchestratorService {
     const terminateCallbacks: Array<(signal?: NodeJS.Signals) => Promise<void>> = [];
 
     cleanupCallbacks.push(async () => {
-      await this.finalizeLiveStreams(agentId, sessionId);
+      await this.stopStreamsForSession(agentId, sessionId);
     });
 
     const terminalProfileSummary = await this.buildTerminalProfileSummary(agentConfig, sessionPath);
@@ -1064,6 +1159,7 @@ export class ChatOrchestratorService {
       providerArgs = filteredArgs;
     }
 
+    const endWritePromptDebug = timeStart('writePromptDebugEntry');
     this.writePromptDebugEntry(sessionPath, {
       timestamp: new Date().toISOString(),
       provider,
@@ -1073,20 +1169,28 @@ export class ChatOrchestratorService {
       prompt: effectivePrompt,
       systemPrefill: interactiveSystemPrefill,
     });
+    endWritePromptDebug();
 
     const adapter = this.getProviderAdapter(provider);
+
+    const endSanitizeArgs = timeStart(`adapter.sanitizeArgs (${provider})`);
     let sanitized = adapter.sanitizeArgs(providerArgs, effectivePrompt);
+    endSanitizeArgs();
 
     // Handle image attachment if provided
     if (request.imageAttachment) {
+      const endAttachImage = timeStart('adapter.attachImage');
       sanitized = adapter.attachImage(
         request.imageAttachment.path,
         request.imageAttachment.mimeType,
         sanitized
       );
+      endAttachImage();
     }
 
+    const endGetCommandSpec = timeStart(`adapter.getCommandSpec (${provider})`);
     const commandSpec = await adapter.getCommandSpec(nodeExecutable, sanitized);
+    endGetCommandSpec();
     const { commandExecutable, commandArgs } = commandSpec;
 
     if (!sanitized.isInteractive) {
@@ -1144,6 +1248,7 @@ export class ChatOrchestratorService {
       }
     }
 
+    const endBuildEnv = timeStart(`adapter.buildEnvironment (${provider})`);
     const providerEnv = adapter.buildEnvironment({
       sessionPath,
       sessionId,
@@ -1152,6 +1257,7 @@ export class ChatOrchestratorService {
       terminalProfileSummary,
     });
     Object.assign(hostEnv, providerEnv);
+    endBuildEnv();
 
     let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null =
       null;
@@ -1191,7 +1297,9 @@ export class ChatOrchestratorService {
     hostEnv.CI = hostEnv.CI || '1';
     hostEnv.CLAUDE_DISABLE_TUI = '1';
 
+    const endPrepareSession = timeStart(`adapter.prepareSession (${provider})`);
     adapter.prepareSession(agentId, sessionId, sessionPath, cwd);
+    endPrepareSession();
 
     const configEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(providerEnv)) {
@@ -1238,6 +1346,9 @@ export class ChatOrchestratorService {
       }
     }
 
+    const endWriteConfigLoop = timeStart(
+      `adapter.writeConfigToHost loop (${provider}, ${configHomeDirs.size} dirs)`
+    );
     for (const homeDir of configHomeDirs) {
       if (!homeDir) {
         continue;
@@ -1252,6 +1363,7 @@ export class ChatOrchestratorService {
         env: configEnv,
       });
     }
+    endWriteConfigLoop();
 
     const debugSpawnPath =
       process.env.AGLIT_DEBUG_CLI === '1' ? path.join(sessionPath, '.spawn-debug.json') : null;
@@ -1316,6 +1428,7 @@ export class ChatOrchestratorService {
       normalizedProvider.includes('gemini') || normalizedProvider.includes('google');
     const closeStdinImmediately = keepStdinOpenForProvider ? false : !sanitized.isInteractive;
 
+    const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
     const handle = this.providerProcessManager.spawnInvocation({
       provider,
       command: commandExecutable,
@@ -1336,6 +1449,7 @@ export class ChatOrchestratorService {
         }
       },
     });
+    endSpawnInvocation();
 
     handle.onExit((code, signal) => {
       console.log(
@@ -1515,7 +1629,15 @@ export class ChatOrchestratorService {
     }
   }
 
-  private async finalizeLiveStreams(agentId: string, sessionId: string): Promise<void> {
+  /**
+   * Stop all live streams (desktop, browser, terminal) for a session.
+   * Called when a session is terminated to clean up resources.
+   */
+  async stopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+    console.log(
+      `🛑 [ChatOrchestratorService] stopStreamsForSession called for agent=${agentId}, session=${sessionId}`
+    );
+
     let liveStreamController: LiveStreamControllerService | undefined;
     try {
       liveStreamController = container.resolve(LiveStreamControllerService);
@@ -1544,14 +1666,18 @@ export class ChatOrchestratorService {
     );
 
     if (desktopService) {
+      console.log(`   Calling desktopService.stopDesktopStreamsForSession...`);
       try {
-        await desktopService.stopAllStreamsForSession(agentId, sessionId);
+        await desktopService.stopDesktopStreamsForSession(agentId, sessionId);
+        console.log(`   ✅ desktopService.stopDesktopStreamsForSession completed`);
       } catch (error) {
         console.warn(
           `⚠️ [ChatOrchestratorService] Failed to stop desktop streams for session ${sessionId}:`,
           error
         );
       }
+    } else {
+      console.log(`   ⚠️ DesktopService not available, skipping stream cleanup`);
     }
 
     try {

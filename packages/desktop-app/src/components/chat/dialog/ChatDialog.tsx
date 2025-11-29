@@ -12,13 +12,13 @@ import ReactDOM from 'react-dom';
 
 import type {
   AgentConfig,
+  FileStreamHistoryEntry,
+  LiveStream,
   Provider,
   SessionConversation,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
-import type { FileStreamHistoryEntry } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import { getRemoteUserAuthHeaders } from '../../../config/api';
@@ -196,7 +196,7 @@ const mergeFileHistoryEntries = (
 /**
  * Resolve the recency timestamp for sorting streams in the live stream dock.
  */
-const resolveStreamEntryRecency = (entry: LiveStreamEvent): number => {
+const resolveStreamEntryRecency = (entry: LiveStream): number => {
   // First, check annotations for the most recent tool interaction
   if (entry.annotations && entry.annotations.length > 0) {
     const latestAnnotation = entry.annotations[entry.annotations.length - 1];
@@ -2164,8 +2164,58 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   // Sort streams by recency (most recent annotation/activity first)
+  // Also filter out duplicate/orphan streams (e.g., `:app` when `:desktop:display1` exists)
   const orderedStreams = useMemo(() => {
-    const sorted = [...liveStreams].sort((a, b) => {
+    // First, deduplicate by streamId (defensive check)
+    const seenStreamIds = new Set<string>();
+    const dedupedStreams = liveStreams.filter(stream => {
+      if (seenStreamIds.has(stream.streamId)) {
+        console.warn(`[ChatDialog] Duplicate streamId detected: ${stream.streamId}`);
+        return false;
+      }
+      seenStreamIds.add(stream.streamId);
+      return true;
+    });
+
+    // Filter out orphan `:app` streams when a better `:desktop:` stream exists
+    const sessionBaseIds = new Map<string, typeof dedupedStreams>();
+    for (const stream of dedupedStreams) {
+      // Extract session base (everything before the first colon suffix like :app, :desktop, etc.)
+      const colonIdx = stream.streamId.indexOf(':');
+      const sessionBase = colonIdx > 0 ? stream.streamId.slice(0, colonIdx) : stream.streamId;
+      if (!sessionBaseIds.has(sessionBase)) {
+        sessionBaseIds.set(sessionBase, []);
+      }
+      sessionBaseIds.get(sessionBase)!.push(stream);
+    }
+
+    // Filter: if a session has both `:app` (no bundleId) and `:desktop:` streams, keep the one with more frames
+    const filtered: typeof liveStreams = [];
+    for (const [, streams] of sessionBaseIds) {
+      if (streams.length === 1) {
+        filtered.push(streams[0]);
+        continue;
+      }
+      // Check for `:app` vs `:desktop:` duplicates
+      const appStream = streams.find(s => s.streamId.endsWith(':app'));
+      const desktopStreams = streams.filter(s => s.streamId.includes(':desktop:'));
+      if (appStream && desktopStreams.length > 0) {
+        // Skip the orphan :app stream if desktop streams exist with more content
+        const appFrames = appStream.frames?.length ?? 0;
+        const hasRicherDesktop = desktopStreams.some(d => (d.frames?.length ?? 0) >= appFrames);
+        if (hasRicherDesktop) {
+          // Add all non-app streams
+          filtered.push(...streams.filter(s => s !== appStream));
+        } else {
+          // Keep all
+          filtered.push(...streams);
+        }
+      } else {
+        filtered.push(...streams);
+      }
+    }
+
+    const sorted = filtered.sort((a, b) => {
       const aTime = resolveStreamEntryRecency(a);
       const bTime = resolveStreamEntryRecency(b);
       return bTime - aTime;
@@ -3192,7 +3242,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             isOpen={true}
             onClose={handleCloseLiveStream}
             maxWidth="6xl"
-            showCloseButton={false}
+            showCloseButton
             headerContent={null}
             zIndex={100001}
             variant="default"
@@ -3281,7 +3331,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           isOpen={true}
           onClose={handleCloseLiveStream}
           maxWidth="6xl"
-          showCloseButton={false}
+          showCloseButton
           headerContent={null}
           zIndex={100001}
           variant="default"

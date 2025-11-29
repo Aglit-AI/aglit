@@ -1,7 +1,6 @@
-import { type MouseEvent, type ReactNode, memo } from 'react';
+import { type ReactNode, memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { X } from 'lucide-react';
 
 import { LiveStreamDebugButton } from './LiveStreamDebugger';
 import { WindowControlButtons } from './WindowControlButtons';
@@ -127,11 +126,6 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   const displaySubtitle =
     subtitle ?? (isRunning ? 'Live preview' : isError ? 'Error' : 'Session ended');
 
-  const handleClose = (e: MouseEvent) => {
-    e.stopPropagation();
-    onClose?.();
-  };
-
   // Header classes based on variant
   const headerClasses = isPreview
     ? 'flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0 rounded-t-xl'
@@ -140,18 +134,19 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   return (
     <div className={headerClasses}>
       <div className="flex min-w-0 flex-1 items-center gap-1.5" style={{ maxWidth: '75%' }}>
-        {/* Only show traffic light controls for full variant, not preview */}
+        {/* Traffic light controls temporarily disabled
         {showControls && !isPreview && (
           <WindowControlButtons onClose={onClose} onMinimize={onMinimize} onExpand={onExpand} />
         )}
+        */}
         {isPreview ? (
           // Preview: single line title (no ml-3 needed since no traffic lights)
           <span className="truncate-start text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
             {title}
           </span>
         ) : (
-          // Full: title + subtitle stacked
-          <div className="ml-3 min-w-0 flex-1">
+          // Full: title + subtitle stacked (ml-3 removed since traffic lights are disabled)
+          <div className="min-w-0 flex-1">
             <p
               className="truncate text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
               title={title}
@@ -186,17 +181,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {rightContent}
         {/* Debug button (dev only, full variant only) */}
         {!isPreview && stream && <LiveStreamDebugButton stream={stream} />}
-        {/* X close button for full variant */}
-        {!isPreview && onClose && (
-          <button
-            type="button"
-            onClick={handleClose}
-            className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
+        {/* X close button removed - dialog handles close now */}
       </div>
     </div>
   );

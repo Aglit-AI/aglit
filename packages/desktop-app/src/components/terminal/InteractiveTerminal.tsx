@@ -110,13 +110,14 @@ export function InteractiveTerminal({
   });
 
   // Use regular stream for agent-tracked terminals
+  const resolvedAgentId = session?.agentId ?? explicitAgentId ?? 'root-agent';
   const regularState = useTerminalStream({
     sessionId,
     streamId,
     terminalSessionId: terminalId,
     metadata: resolvedMetadata ?? undefined,
     enabled: !isStandalone && Boolean(session),
-    agentId: session?.agentId ?? explicitAgentId ?? undefined,
+    agentId: resolvedAgentId,
   });
 
   // Select the appropriate state based on terminal type

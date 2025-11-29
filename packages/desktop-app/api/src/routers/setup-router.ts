@@ -862,37 +862,15 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         return;
       }
 
-      console.log(`🚀 Installing ${dependency.name} using ${installerPath}`);
-
       // Run installer in background
-      const child = spawn('node', [installerPath], {
-        stdio: 'pipe',
-        detached: false,
-      });
-
-      let output = '';
+      const child = spawn('node', [installerPath], { stdio: 'pipe', detached: false });
       let errorOutput = '';
-
-      child.stdout?.on('data', data => {
-        output += data.toString();
-      });
-
       child.stderr?.on('data', data => {
         errorOutput += data.toString();
       });
-
       child.on('close', async code => {
-        if (code === 0) {
-          console.log(`✅ ${dependency.name} installation completed successfully`);
-          // Re-check installation status
-          const isNowInstalled = await checkSystemDependency(
-            dependency.id,
-            dependency.checkCommand
-          );
-          console.log(`📋 ${dependency.name} installation verified: ${isNowInstalled}`);
-        } else {
-          console.error(`❌ ${dependency.name} installation failed with code ${code}`);
-          console.error('Error output:', errorOutput);
+        if (code !== 0) {
+          console.error(`❌ ${dependency.name} installation failed:`, errorOutput);
         }
       });
 

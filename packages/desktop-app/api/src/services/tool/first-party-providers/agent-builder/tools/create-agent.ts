@@ -1,10 +1,11 @@
-import { AgentToolContext, CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import agentConfigSchema from '@aglit-ai/types/schema/agent-config.schema.json';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
- * Tool for creating new agent configurations with specified tools and settings
- * Use this to build agents tailored to specific use cases
+ * Tool for creating new agent configurations.
+ * Uses the AgentConfigReference schema directly for input validation.
  */
 export class CreateAgentTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -16,7 +17,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Create a new agent configuration with specified tools and settings. Use this to build agents tailored to specific use cases.';
+    return `${agentConfigSchema.description} For cloning an existing agent with modifications, use clone_agent instead.`;
   }
 
   get shortDescription(): string {
@@ -31,63 +32,12 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
     return 'agent-builder';
   }
 
-  get inputSchema() {
+  get inputSchema(): ExtendedJSONSchema {
+    // Use the schema directly, just override required fields for creation
     return {
-      type: 'object' as const,
-      properties: {
-        name: {
-          type: 'string',
-          description: 'Name of the new agent',
-        },
-        description: {
-          type: 'string',
-          description: 'Description of what the agent does',
-        },
-        toolIds: {
-          type: 'array',
-          description: 'Array of tool names to give the agent access to',
-          items: { type: 'string' },
-        },
-        toolConfigurations: {
-          type: 'array',
-          description:
-            'Optional overrides for specific tools. Provide one entry per tool you want to customize.',
-          items: {
-            type: 'object',
-            required: ['toolId'],
-            properties: {
-              toolId: {
-                type: 'string',
-                description: 'Tool ID these overrides apply to',
-              },
-              customDescription: {
-                type: 'string',
-                description: 'Agent-specific description or usage guidance for the tool',
-              },
-              autoExecute: {
-                type: 'boolean',
-                description: 'Whether this tool should execute automatically without confirmation',
-              },
-              securitySettings: {
-                type: 'object',
-                description: 'Tool-specific security configuration (passed to tool providers)',
-              },
-              fixedInputs: {
-                type: 'object',
-                description:
-                  'Preset inputs that should always be provided to the tool when executed',
-              },
-              tags: {
-                type: 'array',
-                description: 'Optional tags to categorize or search for customized tools',
-                items: { type: 'string' },
-              },
-            },
-          },
-        },
-      },
-      required: ['name', 'description', 'toolIds'] as string[],
-    };
+      ...agentConfigSchema,
+      required: ['name', 'systemPrompt', 'toolIds'],
+    } as unknown as ExtendedJSONSchema;
   }
 
   get outputSchema() {
@@ -107,111 +57,43 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { name, description, toolIds, toolConfigurations = [] } = args;
+      const { name, systemPrompt, toolIds } = args;
 
       this.ensureAgentManagementService();
 
-      if (!name || !description || !Array.isArray(toolIds)) {
+      if (!name || !systemPrompt || !Array.isArray(toolIds)) {
         return this.createErrorResult(
-          'name, description, and toolIds are required. toolIds must be an array.'
+          'name, systemPrompt, and toolIds are required. toolIds must be an array.'
         );
       }
 
-      // Validate tool IDs exist in registry, MCP providers, or custom tools
-      const invalidTools: string[] = [];
-      const validTools: string[] = [];
-
-      for (const toolId of toolIds) {
-        let isValid = false;
-
-        // Check static registry
-        const tool = await this.toolRegistry?.getTool(toolId as any);
-        if (tool) {
-          isValid = true;
-        } else if (this.userToolsService) {
-          // Check custom tools
-          try {
-            const customTool = await this.userToolsService.getCustomTool('default-user', toolId);
-            if (customTool) {
-              isValid = true;
-              console.log(`✅ [CreateAgent] Found custom tool: ${toolId}`);
-            }
-          } catch (error) {
-            console.warn(`⚠️ [CreateAgent] Error checking custom tool ${toolId}:`, error);
-          }
-        }
-
-        if (isValid) {
-          validTools.push(toolId);
-        } else {
-          invalidTools.push(toolId);
-        }
-      }
-
-      if (invalidTools.length > 0) {
-        return this.createErrorResult(
-          `Invalid tool IDs: ${invalidTools.join(', ')}. Available tools can be found using list_tool_names.`
-        );
-      }
-
-      // Create agent configuration
+      // Generate agent ID
       const agentId = `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-      const normalizedContext: Record<string, AgentToolContext> = {};
-      const invalidToolContextEntries: string[] = [];
 
-      if (Array.isArray(toolConfigurations)) {
-        for (const configuration of toolConfigurations) {
-          if (!configuration || typeof configuration !== 'object') {
-            invalidToolContextEntries.push('non-object configuration entry');
-            continue;
-          }
-
-          const { toolId, ...context } = configuration as Record<string, any>;
-
-          if (!toolId || typeof toolId !== 'string') {
-            invalidToolContextEntries.push(JSON.stringify(configuration));
-            continue;
-          }
-
-          normalizedContext[toolId] = {
-            ...(context as AgentToolContext),
-          };
-        }
-      } else if (toolConfigurations !== undefined && toolConfigurations !== null) {
-        invalidToolContextEntries.push('toolConfigurations must be an array');
-      }
-
+      // Create agent config from all provided args
       const agentConfig = {
+        ...args,
         id: agentId,
-        name,
-        description,
-        toolIds: validTools,
-        toolIdToAgentSpecificToolContext: normalizedContext,
+        // Default shortDescription if not provided
+        shortDescription: args.shortDescription || systemPrompt.substring(0, 100),
       };
 
       this.logExecution('Creating new agent', {
         agentId,
         name,
-        toolCount: validTools.length,
+        toolCount: toolIds.length,
       });
 
       // Save to agent management service
       const savedAgent = await this.agentManagementService!.createAgent(agentConfig);
 
-      // Validation results
-      const validation = {
-        toolsValidated: validTools.length,
-        autoExecuteConfigured: Object.values(normalizedContext).filter(ctx => ctx.autoExecute)
-          .length,
-        agentIdGenerated: true,
-        toolConfigurationsProcessed: Object.keys(normalizedContext).length,
-        invalidToolConfigurations: invalidToolContextEntries,
-      };
-
       const result = {
         agentId: savedAgent.id,
         config: savedAgent,
-        validation,
+        validation: {
+          toolsConfigured: toolIds.length,
+          agentIdGenerated: true,
+        },
       };
 
       this.logExecution('Agent created successfully', { agentId: savedAgent.id });

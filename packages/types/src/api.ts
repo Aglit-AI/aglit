@@ -82,7 +82,7 @@ export interface CallToolResultChunk {
 
 // Extended JSON Schema interfaces to support x-type field for variable optimization
 export interface ExtendedJSONSchemaProperty {
-  type?: string;
+  type?: string | string[];
   description?: string;
   'x-type'?: 'id' | 'url' | 'plaintext';
   items?: ExtendedJSONSchemaProperty;
@@ -92,7 +92,7 @@ export interface ExtendedJSONSchemaProperty {
 }
 
 export interface ExtendedJSONSchema {
-  type?: string;
+  type?: string | string[];
   properties?: Record<string, ExtendedJSONSchemaProperty>;
   required?: string[];
   items?: ExtendedJSONSchemaProperty;

@@ -1,0 +1,181 @@
+import type { LiveStream } from '@aglit-ai/types';
+
+// ============================================================================
+// Display Variants
+// ============================================================================
+
+/** Display variant for the stream window */
+export type LiveStreamWindowVariant = 'preview' | 'full';
+
+// ============================================================================
+// Interaction Mode
+// ============================================================================
+
+/**
+ * Interaction mode for live stream windows (internal state).
+ * - 'replay': View-only mode showing frame history (default)
+ * - 'interact': Interactive mode allowing user input/control
+ */
+export type LiveStreamInteractionMode = 'replay' | 'interact';
+
+// ============================================================================
+// Mode Support by Stream Type
+// ============================================================================
+
+/**
+ * Mode capabilities by stream type (appId).
+ * - terminal: Both replay (view history) and interact (type commands)
+ * - browser: Both replay (view history) and interact (scroll, click, type)
+ * - desktop: Both replay (view history) and interact (scroll, click, type)
+ * - app: Both replay (view history) and interact (scroll, click, type)
+ * - file: Replay only (view changes), no interaction
+ */
+export const STREAM_MODE_CAPABILITIES: Record<string, boolean> = {
+  terminal: true,
+  browser: true,
+  desktop: true,
+  file: false, // File streams don't support interaction
+};
+
+/**
+ * Check if a stream type supports interact mode.
+ * Native apps (bundle IDs) default to supporting interaction.
+ */
+export function supportsInteractMode(appId: string): boolean {
+  if (appId in STREAM_MODE_CAPABILITIES) {
+    return STREAM_MODE_CAPABILITIES[appId];
+  }
+  // Native apps (bundle IDs) support interaction by default
+  return true;
+}
+
+// ============================================================================
+// Base Props (shared across all stream window types)
+// ============================================================================
+
+/** Placement of the preview in the dock */
+export type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
+
+/**
+ * Base props shared by all LiveStreamWindow components.
+ * Individual window components extend this with stream-type-specific props.
+ *
+ * Note: Interaction mode is managed internally by each window component,
+ * not passed as a prop. The mode toggle in the header controls internal state.
+ */
+export interface LiveStreamWindowBaseProps {
+  /** The live stream event containing frames, annotations, and metadata */
+  event: LiveStream;
+  /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
+  variant?: LiveStreamWindowVariant;
+  /** Placement when in preview variant - affects sizing */
+  placement?: LiveStreamDockPlacement;
+  /** Callback when window is closed */
+  onClose?: () => void;
+  /** Callback when window is minimized */
+  onMinimize?: () => void;
+  /** Callback when window is expanded */
+  onExpand?: () => void;
+  /** Whether to show window control buttons */
+  showControls?: boolean;
+  /** Additional CSS classes */
+  className?: string;
+}
+
+// ============================================================================
+// Terminal-Specific Props
+// ============================================================================
+
+/**
+ * Props for terminal streams, extending base props with terminal-specific options.
+ */
+export interface TerminalStreamWindowProps extends LiveStreamWindowBaseProps {
+  /** Callback for terminal input (when in interact mode) */
+  onInput?: (data: string) => void;
+}
+
+// ============================================================================
+// Visual Stream Props (Browser, Desktop, App)
+// ============================================================================
+
+/**
+ * Mouse event data for visual stream interaction.
+ */
+export interface VisualStreamMouseEvent {
+  /** X coordinate relative to the stream viewport */
+  x: number;
+  /** Y coordinate relative to the stream viewport */
+  y: number;
+  /** Button pressed (0=left, 1=middle, 2=right) */
+  button?: number;
+  /** Click type */
+  type: 'click' | 'double_click' | 'right_click' | 'mouse_down' | 'mouse_up' | 'mouse_move';
+}
+
+/**
+ * Scroll event data for visual stream interaction.
+ */
+export interface VisualStreamScrollEvent {
+  /** Horizontal scroll delta */
+  deltaX: number;
+  /** Vertical scroll delta */
+  deltaY: number;
+  /** X coordinate of scroll position */
+  x: number;
+  /** Y coordinate of scroll position */
+  y: number;
+}
+
+/**
+ * Keyboard event data for visual stream interaction.
+ */
+export interface VisualStreamKeyEvent {
+  /** Key pressed */
+  key: string;
+  /** Key code */
+  code?: string;
+  /** Modifier keys */
+  modifiers?: {
+    ctrl?: boolean;
+    alt?: boolean;
+    shift?: boolean;
+    meta?: boolean;
+  };
+  /** Event type */
+  type: 'key_down' | 'key_up' | 'key_press';
+}
+
+/**
+ * Props for visual streams (browser, desktop, app), extending base props.
+ */
+export interface VisualStreamWindowProps extends LiveStreamWindowBaseProps {
+  /** Callback for mouse events (when in interact mode) */
+  onMouseEvent?: (event: VisualStreamMouseEvent) => void;
+  /** Callback for scroll events (when in interact mode) */
+  onScrollEvent?: (event: VisualStreamScrollEvent) => void;
+  /** Callback for keyboard events (when in interact mode) */
+  onKeyEvent?: (event: VisualStreamKeyEvent) => void;
+}
+
+// ============================================================================
+// File Stream Props
+// ============================================================================
+
+/**
+ * Props for file streams, extending base props.
+ * File streams are replay-only and don't support interaction.
+ */
+export type FileStreamWindowProps = LiveStreamWindowBaseProps;
+
+// ============================================================================
+// Style Constants
+// ============================================================================
+
+/** Height of the preview variant container when docked at top (compact) */
+export const PREVIEW_HEIGHT = 220;
+
+/** Height of the preview variant container when docked at side (taller) */
+export const PREVIEW_HEIGHT_SIDE = 320;
+
+/** Height of the preview header */
+export const PREVIEW_HEADER_HEIGHT = 40;

@@ -93,6 +93,7 @@ const DESKTOP_REQUIREMENT_COPY =
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
+const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
@@ -115,6 +116,80 @@ const isTablet = () => {
   const screenDiagonalInches = Math.sqrt(width * width + height * height) / PixelRatio.get() / 160;
   return screenDiagonalInches >= 7; // Consider devices with >= 7" diagonal as tablets
 };
+
+// Push notification registration helpers (iOS only - uses native APNs)
+async function registerForPushNotificationsAsync(): Promise<string | null> {
+  // Only support iOS for native APNs
+  if (Platform.OS !== 'ios') {
+    console.log('[PushNotifications] Only iOS is supported for native APNs');
+    return null;
+  }
+
+  try {
+    const { status: existingStatus } = await Notifications.getPermissionsAsync();
+    let finalStatus = existingStatus;
+
+    if (existingStatus !== 'granted') {
+      const { status } = await Notifications.requestPermissionsAsync();
+      finalStatus = status;
+    }
+
+    if (finalStatus !== 'granted') {
+      console.log('[PushNotifications] Permission not granted');
+      return null;
+    }
+
+    // Get the native device push token (APNs token for iOS)
+    const tokenData = await Notifications.getDevicePushTokenAsync();
+
+    console.log('[PushNotifications] Got native APNs token:', tokenData.data);
+    return tokenData.data as string;
+  } catch (error) {
+    console.error('[PushNotifications] Failed to get push token:', error);
+    return null;
+  }
+}
+
+async function registerDeviceWithBackend(
+  pushToken: string,
+  accessToken: string,
+  userEmail: string
+): Promise<boolean> {
+  try {
+    const deviceLabel = 'iPhone - Aglit Mobile';
+
+    const response = await fetch(`${API_BASE_URL}/me/push/devices`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-cloudflare-oauth-email': userEmail,
+        Authorization: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        pushToken,
+        platform: 'ios',
+        service: 'apns',
+        deviceLabel,
+        appVersion: '0.1.0',
+        osVersion: Platform.Version?.toString() ?? 'unknown',
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('[PushNotifications] Registration failed:', response.status, errorText);
+      return false;
+    }
+
+    const result = await response.json();
+    console.log('[PushNotifications] Device registered:', result.deviceId);
+    return true;
+  } catch (error) {
+    console.error('[PushNotifications] Failed to register device:', error);
+    return false;
+  }
+}
+
 const CHAT_PAGE_SIZE = 10;
 const CHAT_FETCH_LIMIT = 20;
 const CHAT_FETCH_STEP = 20;
@@ -147,6 +222,20 @@ type ConversationSummary = {
   preview?: string;
   lastActivity: string;
   messageCount: number;
+  hasErrors?: boolean;
+  hasPendingApproval?: boolean;
+};
+
+type ActiveSession = {
+  streamId: string;
+  agentId: string;
+  sessionId?: string;
+  startTime: number;
+  status?: 'active' | 'stopped' | 'ended';
+  lastActivity: number;
+  agentName?: string;
+  title?: string;
+  provider?: string;
 };
 
 type BuildShortcut = {
@@ -580,6 +669,11 @@ export default function App(): JSX.Element {
   const chatFetchInFlightRef = useRef(false);
   const [chatPage, setChatPage] = useState(0);
 
+  // Active sessions state for real-time status indicators
+  const [activeSessions, setActiveSessions] = useState<Map<string, ActiveSession>>(new Map());
+  const sseAbortControllerRef = useRef<AbortController | null>(null);
+  const sseRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
@@ -760,6 +854,52 @@ export default function App(): JSX.Element {
       void loadProviderSettings();
     }
   }, [showAccountDrawer, hasSession, loadProviderSettings]);
+
+  // Register for push notifications when user has a session
+  useEffect(() => {
+    if (!hasSession || !userEmail) {
+      return;
+    }
+
+    const setupPushNotifications = async () => {
+      try {
+        // Check if we already have a stored push token
+        const storedToken = await SecureStore.getItemAsync(PUSH_TOKEN_STORAGE_KEY);
+        const accessToken = accessTokenRef.current;
+
+        if (!accessToken) {
+          console.log('[PushNotifications] No access token, skipping registration');
+          return;
+        }
+
+        // Get push notification permission and token
+        const pushToken = await registerForPushNotificationsAsync();
+        if (!pushToken) {
+          console.log('[PushNotifications] Could not get push token');
+          setNotificationsEnabled(false);
+          return;
+        }
+
+        // Register with backend if token is new or changed
+        if (storedToken !== pushToken) {
+          const success = await registerDeviceWithBackend(pushToken, accessToken, userEmail);
+          if (success) {
+            await SecureStore.setItemAsync(PUSH_TOKEN_STORAGE_KEY, pushToken);
+            setNotificationsEnabled(true);
+            console.log('[PushNotifications] Successfully registered device');
+          }
+        } else {
+          setNotificationsEnabled(true);
+          console.log('[PushNotifications] Push token already registered');
+        }
+      } catch (error) {
+        console.error('[PushNotifications] Setup failed:', error);
+        setNotificationsEnabled(false);
+      }
+    };
+
+    void setupPushNotifications();
+  }, [hasSession, userEmail]);
 
   const handleProviderSelect = useCallback(
     async (provider: Provider) => {
@@ -2082,6 +2222,122 @@ true;
     setShowNavDrawer(false);
   }, []);
 
+  // SSE connection for active sessions - provides real-time status for conversations
+  const connectToActiveSessionsStream = useCallback(async () => {
+    if (!hasSession) {
+      return;
+    }
+
+    // Clean up any existing connection
+    if (sseAbortControllerRef.current) {
+      sseAbortControllerRef.current.abort();
+    }
+    if (sseRetryTimerRef.current) {
+      clearTimeout(sseRetryTimerRef.current);
+      sseRetryTimerRef.current = null;
+    }
+
+    const controller = new AbortController();
+    sseAbortControllerRef.current = controller;
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/provider-invocations/active/stream`, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'text/event-stream',
+          ...buildAuthHeaders(),
+        },
+      });
+
+      if (!response.ok || !response.body) {
+        throw new Error(`Failed to connect: ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          // Stream ended, schedule reconnect
+          sseRetryTimerRef.current = setTimeout(() => {
+            void connectToActiveSessionsStream();
+          }, 15000);
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const segments = buffer.split('\n\n');
+        buffer = segments.pop() || '';
+
+        for (const segment of segments) {
+          const trimmed = segment.trim();
+          if (!trimmed.startsWith('data: ')) {
+            continue;
+          }
+
+          try {
+            const event = JSON.parse(trimmed.slice(6));
+            if (event.type === 'sessions' && Array.isArray(event.sessions)) {
+              const newSessions = new Map<string, ActiveSession>();
+              for (const snapshot of event.sessions) {
+                const sessionId = snapshot.sessionId ?? snapshot.streamId;
+                const normalizedStatus =
+                  snapshot.status === 'completed' ? 'ended' : snapshot.status;
+
+                // Only include active sessions
+                if (normalizedStatus === 'ended' || normalizedStatus === 'stopped') {
+                  continue;
+                }
+
+                newSessions.set(sessionId, {
+                  streamId: snapshot.streamId,
+                  agentId: snapshot.agentId,
+                  sessionId: snapshot.sessionId,
+                  startTime: snapshot.startTime,
+                  status: normalizedStatus ?? 'active',
+                  lastActivity: snapshot.lastActivity ?? Date.now(),
+                  agentName: snapshot.agentName,
+                  title: snapshot.title,
+                  provider: snapshot.provider,
+                });
+              }
+              setActiveSessions(newSessions);
+            }
+          } catch {
+            // Ignore parse errors
+          }
+        }
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        // Schedule reconnect on error
+        sseRetryTimerRef.current = setTimeout(() => {
+          void connectToActiveSessionsStream();
+        }, 15000);
+      }
+    }
+  }, [buildAuthHeaders, hasSession]);
+
+  // Connect to SSE when nav drawer opens, disconnect when it closes
+  useEffect(() => {
+    if (showNavDrawer && hasSession) {
+      void connectToActiveSessionsStream();
+    }
+
+    return () => {
+      if (sseAbortControllerRef.current) {
+        sseAbortControllerRef.current.abort();
+        sseAbortControllerRef.current = null;
+      }
+      if (sseRetryTimerRef.current) {
+        clearTimeout(sseRetryTimerRef.current);
+        sseRetryTimerRef.current = null;
+      }
+    };
+  }, [connectToActiveSessionsStream, hasSession, showNavDrawer]);
+
   const openAccountDrawer = useCallback(() => {
     setShowAccountDrawer(true);
   }, []);
@@ -2594,30 +2850,55 @@ true;
               ) : (
                 <>
                   <View style={styles.menuItems}>
-                    {paginatedChats.map(conversation => (
-                      <TouchableOpacity
-                        key={`${conversation.agentId}:${conversation.id}`}
-                        style={styles.menuItem}
-                        onPress={() => openConversationChat(conversation)}
-                      >
-                        <View style={styles.menuItemIcon}>
-                          <MessageSquare size={18} color="#38bdf8" strokeWidth={2.2} />
-                        </View>
-                        <View style={styles.menuItemContent}>
-                          <Text style={styles.menuItemTitle}>
-                            {conversation.title || conversation.agentName || 'Untitled chat'}
-                          </Text>
-                          <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                            {conversation.preview || 'Continue the conversation from any device.'}
-                          </Text>
-                          <Text style={styles.menuItemMeta}>
-                            {conversation.agentName} •{' '}
-                            {formatRelativeTime(conversation.lastActivity)}
-                          </Text>
-                        </View>
-                        <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
-                      </TouchableOpacity>
-                    ))}
+                    {paginatedChats.map(conversation => {
+                      const activeSession = activeSessions.get(conversation.id);
+                      const isActive = activeSession?.status === 'active';
+                      return (
+                        <TouchableOpacity
+                          key={`${conversation.agentId}:${conversation.id}`}
+                          style={styles.menuItem}
+                          onPress={() => openConversationChat(conversation)}
+                        >
+                          <View style={styles.menuItemIcon}>
+                            {conversation.hasPendingApproval ? (
+                              <AlertTriangle size={18} color="#fbbf24" strokeWidth={2.2} />
+                            ) : isActive ? (
+                              <View style={styles.activeIndicator}>
+                                <View style={[styles.activeDot, styles.activeDot1]} />
+                                <View style={[styles.activeDot, styles.activeDot2]} />
+                                <View style={[styles.activeDot, styles.activeDot3]} />
+                              </View>
+                            ) : (
+                              <MessageSquare size={18} color="#38bdf8" strokeWidth={2.2} />
+                            )}
+                          </View>
+                          <View style={styles.menuItemContent}>
+                            <Text style={styles.menuItemTitle}>
+                              {conversation.title || conversation.agentName || 'Untitled chat'}
+                            </Text>
+                            <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                              {conversation.preview || 'Continue the conversation from any device.'}
+                            </Text>
+                            <View style={styles.menuItemMetaRow}>
+                              <Text style={styles.menuItemMeta}>
+                                {conversation.agentName} •{' '}
+                                {formatRelativeTime(conversation.lastActivity)}
+                              </Text>
+                              {conversation.hasPendingApproval && (
+                                <Text style={styles.pendingLabel}>Pending</Text>
+                              )}
+                              {isActive && !conversation.hasPendingApproval && (
+                                <Text style={styles.runningLabel}>Running</Text>
+                              )}
+                              {conversation.hasErrors && (
+                                <Text style={styles.errorLabel}>Errors</Text>
+                              )}
+                            </View>
+                          </View>
+                          <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
                   <View style={styles.drawerPagination}>
                     <View style={styles.drawerPaginationRow}>
@@ -4343,6 +4624,45 @@ const styles = StyleSheet.create({
     color: '#64748b',
     fontSize: 11,
   },
+  menuItemMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  pendingLabel: {
+    fontSize: 10,
+    color: '#fbbf24',
+    fontWeight: '600',
+  },
+  runningLabel: {
+    fontSize: 10,
+    color: '#34d399',
+    fontWeight: '600',
+  },
+  errorLabel: {
+    fontSize: 10,
+    color: '#f87171',
+    fontWeight: '600',
+  },
+  activeIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    width: 18,
+    height: 18,
+    justifyContent: 'center',
+  },
+  activeDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#34d399',
+  },
+  activeDot1: {},
+  activeDot2: {},
+  activeDot3: {},
   chatSafeArea: {
     flex: 1,
     backgroundColor: '#020617',

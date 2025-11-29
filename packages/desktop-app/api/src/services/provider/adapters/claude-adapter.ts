@@ -25,6 +25,17 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
+// Performance timing helper
+const TIMING_ENABLED = process.env.AGLIT_CLAUDE_TIMING === '1' || true; // Always enabled for now
+function timeStart(label: string): () => void {
+  if (!TIMING_ENABLED) return () => {};
+  const start = performance.now();
+  return () => {
+    const elapsed = performance.now() - start;
+    console.log(`⏱️ [ClaudeAdapter:TIMING] ${label}: ${elapsed.toFixed(2)}ms`);
+  };
+}
+
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
@@ -305,6 +316,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
+    const endTotalTiming = timeStart('sanitizeArgs (total)');
     const sanitizedProviderArgs: string[] = [];
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     for (let i = 0; i < providerArgs.length; i++) {
@@ -353,13 +365,18 @@ export class ClaudeAdapter implements ProviderAdapter {
     );
     if (prompt !== undefined) {
       // Truncate prompt if too long to prevent "Prompt is too long" errors
+      const endTruncateTiming = timeStart('truncatePrompt');
       const truncatedPrompt = this.truncatePrompt(prompt);
+      endTruncateTiming();
+      console.log(`⏱️ [ClaudeAdapter:TIMING] prompt length: ${prompt.length} chars`);
 
       // Replace literal newlines with \n escape sequences for cleaner CLI argument passing
+      const endEscapeTiming = timeStart('escapePrompt (newline replacement)');
       const escapedPrompt = truncatedPrompt.replace(/\n/g, '\\n');
       const normalizedPrompt = escapedPrompt.endsWith('\\n')
         ? escapedPrompt
         : `${escapedPrompt}\\n`;
+      endEscapeTiming();
 
       if (!cliArgs.includes('--print')) {
         cliArgs.push('--print');
@@ -386,6 +403,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       cliArgs.push(normalizedPrompt);
     }
 
+    endTotalTiming();
     return {
       cliArgs,
       isInteractive: typeof prompt === 'undefined',
@@ -394,10 +412,16 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
-    return {
+    const endTiming = timeStart('getCommandSpec');
+    const endCliPath = timeStart('getCommandSpec: resolve cliPath');
+    const cliPath = this.cliPath; // This is lazy-loaded, may trigger PathManager.getClaudeCliPath()
+    endCliPath();
+    const result = {
       commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs],
+      commandArgs: [cliPath, ...sanitized.cliArgs],
     };
+    endTiming();
+    return result;
   }
 
   private resolveHostConfigDir(explicitDir?: string): string {
@@ -408,9 +432,12 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   buildConfig(params: ConfigParams): object {
+    const endBuildConfigTiming = timeStart('buildConfig (internal)');
     const serverName = this.generateServerName(params.agentId, params.env);
     const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
+    const endReadExisting = timeStart('readExistingConfig');
     const existingConfig = this.readExistingConfig(configDir);
+    endReadExisting();
     const projects = existingConfig.projects ?? {};
 
     const projectEntry = projects[params.projectPath] ?? {
@@ -487,6 +514,7 @@ export class ClaudeAdapter implements ProviderAdapter {
 
     projects[params.projectPath] = projectEntry;
 
+    endBuildConfigTiming();
     return {
       ...existingConfig,
       projects,
@@ -547,11 +575,15 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   writeConfigToHost(params: HostConfigParams): void {
+    const endTotalTiming = timeStart('writeConfigToHost (total)');
     try {
+      const endResolveConfigDir = timeStart('resolveHostConfigDir');
       const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
       const configPath = path.join(configDir, '.claude.json');
+      endResolveConfigDir();
 
       // Build the merged config (only modifying the projects section, preserving everything else)
+      const endBuildConfig = timeStart('buildConfig');
       let mergedConfig = this.buildConfig({
         agentId: params.agentId,
         sessionId: params.sessionId,
@@ -559,82 +591,42 @@ export class ClaudeAdapter implements ProviderAdapter {
         projectPath: params.sessionPath,
         env: params.env,
       });
+      endBuildConfig();
 
       // Cleanup old Aglit AI session projects to prevent config file bloat
       // Removes all old Aglit AI sessions, keeps only the current one and user's real projects
+      const endCleanup = timeStart('cleanupOldAglitProjects');
       mergedConfig = this.cleanupOldAglitProjects(mergedConfig, params.sessionPath);
+      endCleanup();
 
+      const endWriteConfig = timeStart('writeConfigFile (mkdirSync + writeFileSync)');
       fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
       const serialized = JSON.stringify(mergedConfig, null, 2);
       ensureFileWithContent(configPath, serialized);
+      endWriteConfig();
       console.log(
         `[ClaudeAdapter] Updated Claude config at ${configPath} for session ${params.sessionId}`
       );
 
-      // Copy OAuth credentials from macOS Keychain to .credentials.json
-      try {
-        const { execSync } = require('child_process');
-        // Use both service name (-s) and account name (-a) for exact matching
-        const username = os.userInfo().username;
-        const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
-        const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
-
-        if (credentialsJson) {
-          const credentialsPath = path.join(configDir, '.credentials.json');
-          const extractExpiry = (content: string): number | null => {
-            try {
-              const parsed = JSON.parse(content);
-              const expiresAt = parsed?.claudeAiOauth?.expiresAt;
-              return typeof expiresAt === 'number' ? expiresAt : null;
-            } catch {
-              return null;
-            }
-          };
-
-          const credentialsPathExists = fs.existsSync(credentialsPath);
-          let existingExpiry: number | null = null;
-          if (credentialsPathExists) {
-            try {
-              const existingContent = fs.readFileSync(credentialsPath, 'utf8');
-              existingExpiry = extractExpiry(existingContent);
-            } catch (readError) {
-              console.warn(
-                `⚠️ [ClaudeAdapter] Failed to read existing credentials at ${credentialsPath}:`,
-                readError
-              );
-            }
-          }
-
-          const keychainExpiry = extractExpiry(credentialsJson);
-          // Prefer whichever credential blob has the furthest expiration so we don't overwrite
-          // freshly refreshed CLI tokens with stale Keychain copies.
-          let shouldOverwrite = false;
-
-          if (!credentialsPathExists) {
-            shouldOverwrite = true;
-          } else if (keychainExpiry === null) {
-            shouldOverwrite = existingExpiry === null;
-          } else if (existingExpiry === null || keychainExpiry > existingExpiry) {
-            shouldOverwrite = true;
-          }
-
-          if (shouldOverwrite) {
-            fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
-            console.log(
-              `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`
-            );
-          } else {
-            console.log(
-              `ℹ️ [ClaudeAdapter] Skipped Keychain credentials; existing ${credentialsPath} appears newer`
-            );
-          }
-        }
-      } catch (error) {
-        console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);
-      }
+      // DISABLED: Synchronous Keychain access was causing significant slowdown (~100-500ms blocking)
+      // compared to other providers. Claude Code CLI handles its own credential management,
+      // so this copy from Keychain is not strictly necessary.
+      // TODO: If credentials syncing is needed, implement async version using exec() instead of execSync()
+      // See: https://github.com/anthropics/claude-code/issues/XXX
+      //
+      // try {
+      //   const { execSync } = require('child_process');
+      //   const username = os.userInfo().username;
+      //   const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
+      //   const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+      //   ... credential syncing logic ...
+      // } catch (error) {
+      //   console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);
+      // }
 
       const projectLogPath = params.env?.CLAUDE_PROJECT_LOG_PATH;
       if (projectLogPath) {
+        const endProjectLog = timeStart('ensureProjectLogPath');
         try {
           fs.mkdirSync(path.dirname(projectLogPath), { recursive: true, mode: 0o700 });
           if (!fs.existsSync(projectLogPath)) {
@@ -646,13 +638,17 @@ export class ClaudeAdapter implements ProviderAdapter {
             error
           );
         }
+        endProjectLog();
       }
+      endTotalTiming();
     } catch (error) {
+      endTotalTiming();
       console.warn(`⚠️ [ClaudeAdapter] Failed to write host Claude config:`, error);
     }
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
+    const endTiming = timeStart('buildEnvironment');
     const debugDir = path.join(context.sessionPath, '.claude-debug');
     const debugLogPath = path.join(debugDir, `${context.sessionId}.log`);
     // Pass SERVER_PORT so the MCP stdio server connects to the correct backend port.
@@ -671,6 +667,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
     }
 
+    endTiming();
     return env;
   }
 

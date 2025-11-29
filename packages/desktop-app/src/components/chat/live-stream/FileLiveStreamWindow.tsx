@@ -1,31 +1,27 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 
-import type { FileFrame, LiveStreamEvent, ToolAnnotation } from '@aglit-ai/types';
+import type { FileFrame, LiveStream, ToolAnnotation } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
+import { FileText, Save } from 'lucide-react';
 
+import api from '../../../hooks/api';
 import { CodePreview } from './CodePreview';
-import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
+import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import type { LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
+import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-stream-props';
+import { PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
+
+// Style constants for preview variant
+const PREVIEW_HEADER_HEIGHT = 40;
 
 type ViewMode = 'code' | 'diff';
 
-export interface FileLiveStreamWindowProps {
-  /** The live stream event containing file frames and annotations */
-  event: LiveStreamEvent;
-  /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
-  variant?: LiveStreamWindowVariant;
-  /** Callback when window is closed */
-  onClose?: () => void;
-  /** Callback when window is minimized */
-  onMinimize?: () => void;
-  /** Callback when window is expanded */
-  onExpand?: () => void;
-  /** Whether to show window control buttons */
-  showControls?: boolean;
-  /** Additional CSS classes */
-  className?: string;
-}
+/**
+ * Props for FileLiveStreamWindow.
+ * File streams are replay-only and don't support interaction mode.
+ */
+export type FileLiveStreamWindowProps = FileStreamWindowProps;
 
 const FILE_PATH_MAX_SEGMENTS = 4;
 
@@ -126,7 +122,7 @@ function formatOperationLabel(operation: FileFrame['operation']): string {
 /**
  * Extract file frames from frames array.
  */
-function getFileFrames(frames: LiveStreamEvent['frames']): FileFrame[] {
+function getFileFrames(frames: LiveStream['frames']): FileFrame[] {
   if (!Array.isArray(frames) || frames.length === 0) {
     return [];
   }
@@ -281,13 +277,26 @@ function getOperationStyle(operation: FileFrame['operation']): string {
 export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   event,
   variant = 'full',
+  placement,
   onClose,
   onMinimize,
   onExpand,
   showControls = true,
   className,
 }: FileLiveStreamWindowProps) {
-  const { appName, windowId, windowName, frames, annotations, status } = event;
+  const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
+
+  const isPreview = variant === 'preview';
+  const isSidePlacement = placement === 'side' || placement === 'bottom';
+  const previewHeight = isSidePlacement ? PREVIEW_HEIGHT_SIDE : PREVIEW_HEIGHT;
+  const previewBodyHeight = previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
+
+  // Internal mode state - only used in full variant
+  const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
+  const isInteractive = mode === 'interact';
+
+  // Check if we have the required context for interactive mode
+  const hasInteractionContext = Boolean(sessionId && agentId && windowId);
 
   // windowId is typically the file path for file streams
   const filePath = windowId;
@@ -301,15 +310,31 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // Get all file frames for history navigation
   const fileFrames = useMemo(() => getFileFrames(frames), [frames]);
 
-  // Selected frame index for history navigation (0 = most recent)
-  const [selectedFrameIndex, setSelectedFrameIndex] = useState(0);
+  // Special index: -1 means "Latest" (editable current content)
+  // 0+ means viewing historical frames (0 = most recent frame, 1 = second most recent, etc.)
+  const [selectedFrameIndex, setSelectedFrameIndex] = useState(-1);
 
   // View mode toggle (code vs diff)
   const [viewMode, setViewMode] = useState<ViewMode>('code');
 
-  // Get the currently displayed frame
+  // Interactive editing state
+  const [editedContent, setEditedContent] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Get the latest content from frames
+  const latestContent = useMemo(() => {
+    if (fileFrames.length === 0) return '';
+    const latestFrame = fileFrames[fileFrames.length - 1];
+    return latestFrame?.after ?? '';
+  }, [fileFrames]);
+
+  // Initialize edited content when entering interact mode or when latest changes
+  const currentEditContent = editedContent ?? latestContent;
+
+  // Get the currently displayed frame (null when viewing "Latest")
   const currentFrame = useMemo(() => {
-    if (fileFrames.length === 0) {
+    if (selectedFrameIndex < 0 || fileFrames.length === 0) {
       return null;
     }
     // Frames are in chronological order, we want most recent first
@@ -324,8 +349,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const languageFormat = useMemo(() => inferFormatFromPath(filePath), [filePath]);
   const languageLabel = useMemo(() => formatLanguageLabel(languageFormat), [languageFormat]);
 
-  // Content to display
-  const displayContent = currentFrame?.after ?? '';
+  // Content to display - "Latest" shows latestContent, historical frames show frame.after
+  const displayContent = selectedFrameIndex < 0 ? latestContent : (currentFrame?.after ?? '');
   const operationLabel = currentFrame ? formatOperationLabel(currentFrame.operation) : null;
   const operationStyle = currentFrame ? getOperationStyle(currentFrame.operation) : null;
   const footerText = currentFrame?.summary ?? latestAnnotation?.toolReason ?? null;
@@ -354,15 +379,62 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
   // Show history navigation if we have multiple frames
   const hasHistory = fileFrames.length > 1;
-  const isPreview = variant === 'preview';
+
+  // Save file handler
+  const handleSaveFile = useCallback(async () => {
+    if (!hasInteractionContext || !filePath || editedContent === null) return;
+
+    setIsSaving(true);
+    try {
+      await api.call({
+        method: 'POST',
+        path: '/agents/:agentId/tools/execute',
+        params: { agentId },
+        body: {
+          jsonrpc: '2.0',
+          id: `file_update-${Date.now()}`,
+          params: {
+            name: 'p1_file_update',
+            arguments: {
+              file_path: filePath,
+              content: editedContent,
+              // No line_numbers = replace entire file
+              x_aglit_ai_tool_reason: 'User edited file in live stream',
+            },
+          },
+          _meta: {
+            sessionId,
+            stream: false,
+            source: 'user',
+            toolSource: 'user',
+          },
+        },
+      });
+      // Reset edited content after successful save
+      setEditedContent(null);
+    } catch (error) {
+      console.error('[FileLiveStreamWindow] Failed to save file:', error);
+    } finally {
+      setIsSaving(false);
+    }
+  }, [hasInteractionContext, filePath, editedContent, agentId, sessionId]);
+
+  // Check if content has been modified
+  const hasUnsavedChanges = editedContent !== null && editedContent !== latestContent;
 
   // Container classes
+  // Full variant: height is controlled by parent Dialog, no max-h needed
   const containerClasses = isPreview
     ? `flex min-h-0 flex-col overflow-hidden rounded-xl bg-slate-950/95 border border-slate-800/70 ${className ?? ''}`
-    : `flex min-h-0 flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70 ${className ?? ''}`;
+    : `flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70 ${className ?? ''}`;
 
   return (
-    <div className={containerClasses}>
+    <div
+      className={containerClasses}
+      style={
+        isPreview ? { height: `${previewHeight}px`, minHeight: `${previewHeight}px` } : undefined
+      }
+    >
       {/* Header */}
       <LiveStreamWindowHeader
         title={title}
@@ -373,6 +445,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         onClose={onClose}
         onMinimize={onMinimize}
         onExpand={onExpand}
+        stream={event}
+        mode={mode}
+        onModeChange={setMode}
+        supportsInteract={hasInteractionContext}
         rightContent={
           <div className="flex items-center gap-2">
             {/* Diff stats */}
@@ -409,53 +485,52 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 </button>
               </div>
             )}
-            {/* Language badge */}
+            {/* Language badge - temporarily hidden
             <span className="rounded-full border border-slate-700/70 bg-slate-900/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">
               {languageLabel}
             </span>
+            */}
           </div>
         }
       />
 
-      {/* History navigation bar (full variant only) */}
-      {hasHistory && !isPreview && (
-        <div className="flex items-center justify-between border-b border-slate-800/50 bg-slate-900/40 px-4 py-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedFrameIndex(Math.min(selectedFrameIndex + 1, fileFrames.length - 1))
-              }
-              disabled={selectedFrameIndex >= fileFrames.length - 1}
-              className="rounded px-2 py-1 text-[11px] text-slate-400 hover:bg-slate-800/50 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
-              title="Previous version"
-            >
-              ← Older
-            </button>
-            <span className="text-[11px] text-slate-500">
-              {selectedFrameIndex + 1} / {fileFrames.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedFrameIndex(Math.max(selectedFrameIndex - 1, 0))}
-              disabled={selectedFrameIndex <= 0}
-              className="rounded px-2 py-1 text-[11px] text-slate-400 hover:bg-slate-800/50 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
-              title="Next version"
-            >
-              Newer →
-            </button>
-          </div>
-          {operationLabel && operationStyle && (
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${operationStyle}`}>
-              {operationLabel}
-            </span>
-          )}
-        </div>
-      )}
-
       {/* File content */}
-      <div className="flex-1 min-h-0 overflow-hidden">
-        {viewMode === 'diff' && diffContent ? (
+      <div
+        className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} overflow-hidden`}
+        style={
+          isPreview ? { height: `${previewBodyHeight}px` } : { maxHeight: 'calc(85vh - 200px)' }
+        }
+        onClick={isPreview ? onExpand : undefined}
+      >
+        {/* Interactive editor mode */}
+        {isInteractive && selectedFrameIndex < 0 && hasInteractionContext && !isPreview ? (
+          <div className="h-full flex flex-col">
+            {/* Save button bar */}
+            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50 bg-slate-900/60">
+              <span className="text-[11px] text-slate-400">
+                {hasUnsavedChanges ? 'Unsaved changes' : 'Editing file'}
+              </span>
+              <button
+                type="button"
+                onClick={handleSaveFile}
+                disabled={isSaving || !hasUnsavedChanges}
+                className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1 text-[11px] font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Save className="h-3 w-3" />
+                {isSaving ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+            {/* Editable textarea */}
+            <textarea
+              ref={textareaRef}
+              value={currentEditContent}
+              onChange={e => setEditedContent(e.target.value)}
+              className="flex-1 w-full resize-none bg-slate-950 p-4 font-mono text-xs text-slate-200 focus:outline-none scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
+              spellCheck={false}
+              style={{ minHeight: '200px' }}
+            />
+          </div>
+        ) : viewMode === 'diff' && diffContent ? (
           // Diff view
           <CodePreview
             value={diffContent}
@@ -481,6 +556,141 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           </div>
         )}
       </div>
+
+      {/* Frame history strip (full variant only, at bottom like visual streams) */}
+      {!isPreview && (
+        <div className="border-t border-slate-800/50 bg-slate-900/40">
+          {/* Header row */}
+          <div className="flex items-center justify-between px-4 py-2 border-b border-slate-800/30">
+            <span className="text-[11px] text-slate-400">
+              {fileFrames.length > 0
+                ? `${fileFrames.length} version${fileFrames.length !== 1 ? 's' : ''}`
+                : 'Current file'}
+            </span>
+            {operationLabel && operationStyle && selectedFrameIndex >= 0 && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${operationStyle}`}
+              >
+                {operationLabel}
+              </span>
+            )}
+          </div>
+          {/* Clickable frame cards */}
+          <div className="flex gap-2 overflow-x-auto p-3 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
+            {/* "Latest" card - always first */}
+            <div
+              onClick={() => setSelectedFrameIndex(-1)}
+              className={`flex-shrink-0 cursor-pointer rounded-lg border p-2 transition-all min-w-[140px] max-w-[180px] ${
+                selectedFrameIndex < 0
+                  ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/50'
+                  : 'border-slate-700/50 bg-slate-800/30 hover:border-slate-600 hover:bg-slate-800/50'
+              }`}
+            >
+              {/* Latest label */}
+              <div className="flex items-center gap-1.5 mb-1">
+                <FileText className="h-3 w-3 text-sky-400" />
+                <span className="text-[10px] font-semibold text-sky-400">LATEST</span>
+              </div>
+              {/* Preview of latest content */}
+              <div className="rounded bg-slate-900/80 p-1.5 border border-slate-700/30 mb-1">
+                <pre className="text-[8px] font-mono text-slate-400 leading-tight overflow-hidden max-h-[48px]">
+                  {latestContent
+                    ? latestContent.split('\n').slice(0, 4).join('\n').slice(0, 100) +
+                      (latestContent.length > 100 ? '...' : '')
+                    : 'Empty file'}
+                </pre>
+              </div>
+              {/* Line count */}
+              <div className="text-[9px] text-slate-500">
+                {latestContent ? `${latestContent.split('\n').length} lines` : '0 lines'}
+              </div>
+            </div>
+
+            {/* Historical frame cards */}
+            {fileFrames
+              .slice()
+              .reverse()
+              .map((frame, idx) => {
+                const isActive = idx === selectedFrameIndex;
+                const frameOp = formatOperationLabel(frame.operation);
+                const frameStyle = getOperationStyle(frame.operation);
+                const frameDiff = frame.diff
+                  ? extractDiffStats(frame.diff)
+                  : frame.before && frame.after
+                    ? extractDiffStats(
+                        generateUnifiedDiff(frame.before, frame.after, filePath || '')
+                      )
+                    : null;
+                const timestamp = new Date(frame.timestamp);
+                const timeStr = timestamp.toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                });
+                // Preview of the diff or content
+                const previewText = frame.diff
+                  ? frame.diff
+                      .split('\n')
+                      .filter(l => l.startsWith('+') || l.startsWith('-'))
+                      .slice(0, 4)
+                      .join('\n')
+                  : (frame.after?.split('\n').slice(0, 4).join('\n') ?? '');
+
+                return (
+                  <div
+                    key={`${frame.timestamp}-${idx}`}
+                    onClick={() => setSelectedFrameIndex(idx)}
+                    className={`flex-shrink-0 cursor-pointer rounded-lg border p-2 transition-all min-w-[140px] max-w-[180px] ${
+                      isActive
+                        ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/50'
+                        : 'border-slate-700/50 bg-slate-800/30 hover:border-slate-600 hover:bg-slate-800/50'
+                    }`}
+                  >
+                    {/* Timestamp and operation */}
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[9px] font-mono text-slate-400">{timeStr}</span>
+                      <span className={`rounded px-1 py-0.5 text-[8px] font-medium ${frameStyle}`}>
+                        {frameOp}
+                      </span>
+                    </div>
+                    {/* Preview of changes */}
+                    <div className="rounded bg-slate-900/80 p-1.5 border border-slate-700/30 mb-1">
+                      <pre className="text-[8px] font-mono leading-tight overflow-hidden max-h-[48px]">
+                        {previewText.split('\n').map((line, i) => (
+                          <div
+                            key={i}
+                            className={
+                              line.startsWith('+')
+                                ? 'text-emerald-400'
+                                : line.startsWith('-')
+                                  ? 'text-rose-400'
+                                  : 'text-slate-400'
+                            }
+                          >
+                            {line.slice(0, 30) || ' '}
+                          </div>
+                        ))}
+                      </pre>
+                    </div>
+                    {/* Diff stats */}
+                    {frameDiff && (
+                      <div className="text-[9px] font-mono">
+                        <span className="text-emerald-400">+{frameDiff.added}</span>{' '}
+                        <span className="text-rose-400">-{frameDiff.removed}</span>
+                      </div>
+                    )}
+                    {/* Summary (truncated) */}
+                    {frame.summary && (
+                      <div className="text-[9px] text-slate-400 mt-0.5 truncate">
+                        {frame.summary}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
 
       {/* Footer with summary/annotation */}
       {footerText && <LiveStreamWindowFooter text={footerText} variant={variant} />}

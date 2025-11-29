@@ -1892,7 +1892,10 @@ export class AgentManagementService {
       }
 
       const approvalBypassed = this.isApprovalBypassed(_meta);
-      const requiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName);
+      // Check both static agent config AND dynamic args for approval requirement
+      const staticRequiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName);
+      const dynamicRequiresApproval = args.x_aglit_ai_requires_approval === true;
+      const requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
 
       const effectiveSessionId = requestSessionId || conversationSessionId;
       requestSessionId = effectiveSessionId;

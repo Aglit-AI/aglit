@@ -3,34 +3,33 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import type { LiveStreamEvent } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ToolApprovalService } from '../services/agent/tool-approval-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
-import { BrowserService } from '../services/core/browser-service';
-import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
-import { DesktopService } from '../services/core/desktop-service';
-import { FileStorageManager } from '../services/core/file-storage-manager';
-import { TerminalService } from '../services/core/terminal-service';
-import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
-import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
-import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
-import { SystemSettingsService } from '../services/system-settings-service';
 import {
   ChatOrchestratorService,
   addSubscriber,
   emitEventToSession,
   getActiveProviderInvocations,
-  waitForSessionCompletion,
   killProcessBySessionId,
   killProviderInvocation,
   removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback,
+  waitForSessionCompletion,
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
 import { ChatQueueService } from '../services/chat/chat-queue-service';
+import { BrowserService } from '../services/core/browser-service';
+import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
+import { DesktopService } from '../services/core/desktop-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { TerminalService } from '../services/core/terminal-service';
+import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
+import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
+import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
+import { SystemSettingsService } from '../services/system-settings-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { LiveStreamEvent, VisualFrame } from '@aglit-ai/types';
+import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
@@ -450,7 +450,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                           }
                         : null;
 
-                      const streamEvent: LiveStreamEvent | null = hasRecording
+                      const streamEvent: LiveStream | null = hasRecording
                         ? {
                             streamId: derivedStreamId,
                             appId: 'browser',
@@ -467,6 +467,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                             annotations: [],
                             status: session.status === 'active' ? 'running' : 'ended',
                             sessionId: session.id,
+                            agentId: 'root-agent',
                           }
                         : null;
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { LiveStreamEvent, TerminalFrame } from '@aglit-ai/types';
+import type { LiveStream, TerminalFrame } from '@aglit-ai/types';
 import { History as HistoryIcon, Terminal, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
@@ -480,7 +480,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                         timestamp: activityTimestamp,
                       };
 
-                      const streamEvent: LiveStreamEvent = {
+                      const streamEvent: LiveStream = {
                         streamId: `${session.id}:terminal`,
                         appId: 'terminal',
                         appName: 'Terminal',
@@ -496,6 +496,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                         annotations: [],
                         status: session.status === 'active' ? 'running' : 'ended',
                         sessionId: session.id,
+                        agentId: 'root-agent',
                       };
 
                       return (

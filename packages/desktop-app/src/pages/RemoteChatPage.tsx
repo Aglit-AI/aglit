@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import type { LiveStream } from '@aglit-ai/types';
 import { AgentConfig, Provider, REMOTE_ACCESS_ROUTES, SessionConversation } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
@@ -20,10 +20,9 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 
-// Use LiveStreamEvent directly - unified type with required identity fields
-type PersistedStreamSnapshot = LiveStreamEvent;
+// Use LiveStream directly - unified type with required identity fields
+type PersistedStreamSnapshot = LiveStream;
 
 type PersistedSnapshotCollection =
   | PersistedStreamSnapshot[]
@@ -98,10 +97,10 @@ const inferVideoMimeType = (value: string | null | undefined): string => {
 };
 
 /**
- * Validate and normalize a LiveStreamEvent snapshot.
+ * Validate and normalize a LiveStream snapshot.
  * Returns null if the snapshot is invalid.
  */
-const normalizeStreamSnapshot = (snapshot: PersistedStreamSnapshot): LiveStreamEvent | null => {
+const normalizeStreamSnapshot = (snapshot: PersistedStreamSnapshot): LiveStream | null => {
   // Validate required fields - appId and appName are required for display
   if (!snapshot || !snapshot.appId || !snapshot.appName) {
     return null;
@@ -846,7 +845,7 @@ export function RemoteChatPage() {
           return;
         }
         const snapshots = normalizeSnapshotCollection(collection);
-        const events: LiveStreamEvent[] = [];
+        const events: LiveStream[] = [];
         snapshots.forEach(snapshot => {
           const event = normalizeStreamSnapshot(snapshot);
           if (event) {
@@ -1234,7 +1233,7 @@ export function RemoteChatPage() {
 
   // Get live streams for the current session (simple pattern like ChatDialog)
   // Subscribe directly to the store for the specific session
-  const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStreamEvent> | null>(() => {
+  const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {
     if (!sessionIdParam) {
       return null;
     }

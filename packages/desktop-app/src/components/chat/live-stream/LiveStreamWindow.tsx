@@ -1,32 +1,21 @@
-import type { LiveStreamEvent } from '@aglit-ai/types';
+import type { LiveStream } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
 import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
+import type { LiveStreamWindowBaseProps } from './live-stream-props';
 
 export type { LiveStreamWindowVariant };
 
-export interface LiveStreamWindowProps {
-  /** The live stream event containing frames, annotations, and metadata */
-  event: LiveStreamEvent;
-  /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
-  variant?: LiveStreamWindowVariant;
-  /** Optional callback when stream window is closed */
-  onClose?: () => void;
-  /** Optional callback when stream window is minimized */
-  onMinimize?: () => void;
-  /** Optional callback when stream window is expanded */
-  onExpand?: () => void;
-  /** Whether to show window control buttons */
-  showControls?: boolean;
-  /** Whether the stream supports interaction (e.g., terminal input) */
-  interactive?: boolean;
-  /** Callback for terminal input */
+/**
+ * Props for the main LiveStreamWindow discriminator component.
+ * Extends base props with optional callbacks for stream-specific interactions.
+ */
+export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
+  /** Callback for terminal input (passed to TerminalLiveStreamWindow) */
   onTerminalInput?: (data: string) => void;
-  /** Additional CSS classes */
-  className?: string;
 }
 
 /**
@@ -40,11 +29,11 @@ export interface LiveStreamWindowProps {
 export function LiveStreamWindow({
   event,
   variant = 'full',
+  placement,
   onClose,
   onMinimize,
   onExpand,
   showControls = true,
-  interactive = false,
   onTerminalInput,
   className,
 }: LiveStreamWindowProps) {
@@ -57,11 +46,11 @@ export function LiveStreamWindow({
         <TerminalLiveStreamWindow
           event={event}
           variant={variant}
+          placement={placement}
           onClose={onClose}
           onMinimize={onMinimize}
           onExpand={onExpand}
           showControls={showControls}
-          interactive={interactive}
           onInput={onTerminalInput}
           className={className}
         />
@@ -72,6 +61,7 @@ export function LiveStreamWindow({
         <FileLiveStreamWindow
           event={event}
           variant={variant}
+          placement={placement}
           onClose={onClose}
           onMinimize={onMinimize}
           onExpand={onExpand}
@@ -88,6 +78,7 @@ export function LiveStreamWindow({
         <VisualLiveStreamWindow
           event={event}
           variant={variant}
+          placement={placement}
           onClose={onClose}
           onMinimize={onMinimize}
           onExpand={onExpand}

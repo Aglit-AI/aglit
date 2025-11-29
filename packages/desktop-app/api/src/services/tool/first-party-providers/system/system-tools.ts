@@ -33,6 +33,7 @@ import { SpeakTool } from './tools/speak-tool';
 import { SuggestFollowUpTool } from './tools/suggest-followup-tool';
 import { UpdateMemoryTool } from './tools/update-memory-tool';
 import { ViewMemoryTool } from './tools/view-memory-tool';
+import { WaitTool } from './tools/wait-tool';
 
 /**
  * NOTE: The following tool IDs are used by the *remote MCP server only*:
@@ -64,6 +65,7 @@ export class SystemToolsProvider {
   private deleteMemoryTool: DeleteMemoryTool;
   private suggestFollowUpTool: SuggestFollowUpTool;
   private createChatTool: CreateChatTool;
+  private waitTool: WaitTool;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
@@ -84,6 +86,7 @@ export class SystemToolsProvider {
       this.sessionManager,
       this.sessionOrchestrator
     );
+    this.waitTool = new WaitTool();
   }
 
   getTools(): ProviderTool[] {
@@ -174,6 +177,7 @@ export class SystemToolsProvider {
         },
       } as any,
       this.toProviderTool(this.suggestFollowUpTool),
+      this.toProviderTool(this.waitTool),
     ];
 
     return tools.map(tool => {
@@ -223,6 +227,9 @@ export class SystemToolsProvider {
 
       case 'p1_system_create_chat':
         return this.createChatTool.execute(args, context);
+
+      case 'p1_system_wait':
+        return this.waitTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // REMOTE MCP ONLY TOOLS

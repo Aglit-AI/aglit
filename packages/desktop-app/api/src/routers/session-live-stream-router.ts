@@ -1,10 +1,10 @@
 import { Request, Response } from 'express';
 
-import type { LiveStreamEvent } from '@aglit-ai/types';
+import type { LiveStream } from '@aglit-ai/types';
 
+import { TerminalService } from '../services/core/terminal-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
-import { TerminalService } from '../services/core/terminal-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionLiveStreamRouterDependencies {
@@ -13,7 +13,7 @@ export interface SessionLiveStreamRouterDependencies {
   terminalService?: TerminalService;
 }
 
-const sortEvents = (events: LiveStreamEvent[]): LiveStreamEvent[] => {
+const sortEvents = (events: LiveStream[]): LiveStream[] => {
   return [...events].sort((a, b) => {
     const aTime = typeof a.timestamp === 'number' ? a.timestamp : 0;
     const bTime = typeof b.timestamp === 'number' ? b.timestamp : 0;
@@ -21,7 +21,7 @@ const sortEvents = (events: LiveStreamEvent[]): LiveStreamEvent[] => {
   });
 };
 
-const filterByStream = (events: LiveStreamEvent[], streamId: string): LiveStreamEvent[] => {
+const filterByStream = (events: LiveStream[], streamId: string): LiveStream[] => {
   const normalized = streamId.trim().toLowerCase();
   return events.filter(event => event.streamId?.toLowerCase() === normalized);
 };
