@@ -39,6 +39,7 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
+import { PushNotificationService } from '../remote/push-notification-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
 import { DefaultAgentService } from './default-agent-service';
@@ -88,6 +89,7 @@ export class AgentManagementService {
   private toolExecutionFileMap: Map<string, string> = new Map();
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
   private userInformationService?: UserInformationService;
+  private pushNotificationService?: PushNotificationService;
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
@@ -109,6 +111,10 @@ export class AgentManagementService {
 
   public setUserInformationService(service: UserInformationService): void {
     this.userInformationService = service;
+  }
+
+  public setPushNotificationService(service: PushNotificationService): void {
+    this.pushNotificationService = service;
   }
 
   private async applySystemModel(agent: AgentConfig): Promise<AgentConfig> {
@@ -1974,6 +1980,17 @@ export class AgentManagementService {
           this.toolApprovalService.registerPendingApproval(pendingEntry);
           const pausedAction = toSessionPausedAction(pendingEntry);
 
+          // Send push notification for tool approval
+          this.sendToolApprovalPushNotification(
+            agentId,
+            agentConfig.name || agentId,
+            requestSessionId || pendingEntry.toolExecutionId,
+            pendingEntry.toolExecutionId,
+            toolName
+          ).catch(err =>
+            console.warn('⚠️ [AgentManagementService] Failed to send push notification:', err)
+          );
+
           // Store SSE response for later use when approval is resolved (for desktop UI updates)
           this.sseResponseRegistry.set(pendingEntry.toolExecutionId, res);
           verboseLog(
@@ -2183,6 +2200,8 @@ export class AgentManagementService {
             sessionId: requestSessionId,
             timeoutMs: toolTimeoutMs ?? undefined,
             abortSignal,
+            toolDisplayName: tool.displayName,
+            toolId: tool.id,
             streamUpdate: (type: string, data: any) => {
               const payload = { type, data };
               res.write(`data: ${JSON.stringify(payload)}\n\n`);
@@ -2518,6 +2537,8 @@ export class AgentManagementService {
             sessionId: requestSessionId,
             timeoutMs: toolTimeoutMs ?? undefined,
             abortSignal,
+            toolDisplayName: tool.displayName,
+            toolId: tool.id,
           };
           // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
           //   toolName,
@@ -3069,6 +3090,8 @@ export class AgentManagementService {
       const now = Date.now();
       const snapshot: PersistedStreamSnapshot = {
         streamId: context.streamId,
+        sessionId,
+        agentId,
         appId: 'terminal',
         appName: 'Terminal',
         windowId: context.streamId,
@@ -3370,6 +3393,75 @@ export class AgentManagementService {
     }
   }
 
+  /**
+   * Send a push notification when a tool requires approval
+   */
+  private async sendToolApprovalPushNotification(
+    agentId: string,
+    agentName: string,
+    sessionId: string,
+    toolExecutionId: string,
+    toolName: string
+  ): Promise<void> {
+    if (!this.pushNotificationService) {
+      verboseLog('🔔 [AgentManagementService] Push notification service not available');
+      return;
+    }
+
+    // Get the current user's email from the user information service
+    const userEmail = await this.getCurrentUserEmail();
+    if (!userEmail) {
+      verboseLog('🔔 [AgentManagementService] No user email available for push notification');
+      return;
+    }
+
+    try {
+      const results = await this.pushNotificationService.sendToolApprovalNotification(
+        userEmail,
+        agentId,
+        agentName,
+        sessionId,
+        toolExecutionId,
+        toolName
+      );
+
+      const successCount = results.filter(r => r.success).length;
+      if (successCount > 0) {
+        console.log(
+          `🔔 [AgentManagementService] Sent tool approval push notification to ${successCount} device(s)`
+        );
+      } else if (results.length === 0) {
+        verboseLog('🔔 [AgentManagementService] No devices registered for push notifications');
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to send push notification:', error);
+    }
+  }
+
+  /**
+   * Get the current user's email from the user information service
+   */
+  private async getCurrentUserEmail(): Promise<string | null> {
+    if (!this.userInformationService) {
+      return null;
+    }
+
+    try {
+      // The user information service stores user data indexed by email
+      // We need to get the active OAuth session email
+      const sessions = await this.storageManager.get<any>('sessions', 'sessions');
+      if (sessions?.userSessions) {
+        const sessionValues = Object.values(sessions.userSessions) as any[];
+        const activeSession = sessionValues.find(s => s?.session?.isActive);
+        return activeSession?.user?.email || null;
+      }
+      return null;
+    } catch (error) {
+      verboseLog('⚠️ [AgentManagementService] Failed to get current user email:', error);
+      return null;
+    }
+  }
+
   async approvePendingTool(agentId: string, toolExecutionId: string): Promise<CallToolResult> {
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
@@ -3454,12 +3546,16 @@ export class AgentManagementService {
           : null;
 
       try {
+        // Fetch tool metadata for display name
+        const tool = await toolsProviderService.findTool(resolvedToolId);
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, toolArgs, {
           agentId,
           sessionId,
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: { autoExecute: true },
           abortSignal,
+          toolDisplayName: tool?.displayName,
+          toolId: tool?.id,
         });
         const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
         if (timeoutPromise) {

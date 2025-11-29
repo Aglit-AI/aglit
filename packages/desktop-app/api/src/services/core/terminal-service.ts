@@ -1,28 +1,28 @@
+import type { LiveStream } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types';
-import { randomUUID } from 'crypto';
 import { ChildProcess, exec, spawn } from 'child_process';
-import { promises as fs, existsSync, readdirSync, statSync } from 'fs';
+import { randomUUID } from 'crypto';
+import { existsSync, promises as fs, readdirSync, statSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, delay, inject, singleton } from 'tsyringe';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
-import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
-import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
-import { FileStorageManager } from './file-storage-manager';
-import { SessionManager } from './session-manager';
-import { WarmSessionManager } from './warm-session-manager';
+import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
+import {
+  TerminalEvent,
+  TerminalStreamParser,
+} from '../tool/first-party-providers/terminal/terminal-events';
 import {
   sanitizeTerminalOutput,
   stripBackspaces,
   stripControlSequences,
 } from '../tool/first-party-providers/terminal/terminal-output-service';
-import {
-  TerminalEvent,
-  TerminalStreamParser,
-} from '../tool/first-party-providers/terminal/terminal-events';
+import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
+import { FileStorageManager } from './file-storage-manager';
+import { SessionManager } from './session-manager';
+import { WarmSessionManager } from './warm-session-manager';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -2165,8 +2165,10 @@ This README is generated once per session and provides guidance for analyzing te
           session.workingDirectory ||
           session.shell ||
           `Terminal ${(session.terminalSequence ?? 0) + 1}`;
-        const snapshot: LiveStreamEvent = {
+        const snapshot: LiveStream = {
           streamId: streamContext.streamId,
+          sessionId: streamContext.sessionId,
+          agentId: streamContext.agentId,
           appId: 'terminal',
           appName: 'Terminal',
           windowId: session.terminalId,
@@ -3414,7 +3416,7 @@ This README is generated once per session and provides guidance for analyzing te
 
   private async publishTerminalEvent(
     session: TerminalSession,
-    event: Pick<LiveStreamEvent, 'frame' | 'timestamp'>
+    event: Pick<LiveStream, 'frame' | 'timestamp'>
   ): Promise<void> {
     const context = this.getTerminalStreamContext(session);
     if (!context) {
@@ -3435,8 +3437,10 @@ This README is generated once per session and provides guidance for analyzing te
         }
       : null;
 
-    const payload: LiveStreamEvent = {
+    const payload: LiveStream = {
       streamId: context.streamId,
+      sessionId: context.sessionId,
+      agentId: context.agentId,
       appId: 'terminal',
       appName: 'Terminal',
       windowId: session.terminalId || context.streamId,
@@ -3486,8 +3490,10 @@ This README is generated once per session and provides guidance for analyzing te
           session.workingDirectory ||
           session.shell ||
           `Terminal ${(session.terminalSequence ?? 0) + 1}`;
-        const snapshot: LiveStreamEvent = {
+        const snapshot: LiveStream = {
           streamId: context.streamId,
+          sessionId: context.sessionId,
+          agentId: context.agentId,
           appId: 'terminal',
           appName: 'Terminal',
           windowId: session.terminalId,
@@ -3608,8 +3614,10 @@ This README is generated once per session and provides guidance for analyzing te
         session.workingDirectory ||
         session.shell ||
         `Terminal ${(session.terminalSequence ?? 0) + 1}`;
-      const snapshot: LiveStreamEvent = {
+      const snapshot: LiveStream = {
         streamId: context.streamId,
+        sessionId: context.sessionId,
+        agentId: context.agentId,
         appId: 'terminal',
         appName: 'Terminal',
         windowId: session.terminalId,

@@ -3,24 +3,23 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { LiveStreamEvent, TerminalFrame } from '@aglit-ai/types';
+import type { LiveStream, TerminalFrame } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 
-import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
-import { StreamSnapshotService } from './stream-snapshot-service';
-import type { BrowserService } from '../core/browser-service';
-import type { DesktopCapturerService } from '../core/desktop-capturer-service';
-import { DesktopService } from '../core/desktop-service';
-import { FileStorageManager } from '../core/file-storage-manager';
-import type { TerminalService } from '../core/terminal-service';
-import type { RemoteAccessService } from '../remote/remote-access-service';
 import {
   broadcastToSubscribers,
   getActiveProviderInvocations,
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
+import type { BrowserService } from '../core/browser-service';
+import type { DesktopCapturerService } from '../core/desktop-capturer-service';
+import { DesktopService } from '../core/desktop-service';
+import { FileStorageManager } from '../core/file-storage-manager';
+import type { TerminalService } from '../core/terminal-service';
+import type { RemoteAccessService } from '../remote/remote-access-service';
 import { LiveStreamEventStore } from './live-stream-event-store';
+import { StreamSnapshotService } from './stream-snapshot-service';
 import { StreamStateRepository } from './stream-state-repository';
 
 type StreamStatus = 'running' | 'ended' | 'error';
@@ -141,7 +140,7 @@ export interface StreamControllerContext {
   streamType: ManagedStreamType;
 }
 
-export type StreamSnapshotPayload = LiveStreamEvent;
+export type StreamSnapshotPayload = LiveStream;
 
 export interface StreamController {
   readonly type: ManagedStreamType;
@@ -274,7 +273,7 @@ export class LiveStreamControllerService {
   async publishEvent(
     agentId?: string | null,
     sessionId?: string | null,
-    event?: LiveStreamEvent
+    event?: LiveStream
   ): Promise<void> {
     if (!agentId || !sessionId || !event) {
       console.warn('[LiveStreamControllerService] Missing identifiers for publish', {
@@ -288,6 +287,10 @@ export class LiveStreamControllerService {
     if (!agentId || !sessionId) {
       return;
     }
+
+    // Populate context fields on the event
+    event.sessionId = sessionId;
+    event.agentId = agentId;
 
     const key = `${agentId}:${sessionId}:${event.streamId}`;
     const timestamp =
@@ -450,6 +453,15 @@ export class LiveStreamControllerService {
 
   async annotateStreamAction(params: AnnotateParams): Promise<void> {
     const { agentId, sessionId, streamId, streamType, toolResult } = params;
+    console.log('[LiveStreamControllerService] annotateStreamAction called', {
+      agentId,
+      sessionId,
+      streamId,
+      streamType,
+      hasToolResult: !!toolResult,
+      action: toolResult?._meta?.action,
+      toolReason: toolResult?._meta?.toolReason,
+    });
     if (!agentId || !sessionId || !streamId) {
       console.warn('[LiveStreamControllerService] Missing identifiers for annotation', params);
       return;
@@ -505,6 +517,10 @@ export class LiveStreamControllerService {
       return;
     }
 
+    // Populate context fields on the snapshot
+    snapshot.sessionId = sessionId;
+    snapshot.agentId = agentId;
+
     const controller = this.controllers.get(streamType);
     if (!controller) {
       console.warn(
@@ -530,6 +546,8 @@ export class LiveStreamControllerService {
     const now = Date.now();
     await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
       streamId,
+      sessionId,
+      agentId,
       appId: currentStream.appId,
       appName: currentStream.appName ?? 'Stream',
       windowId: currentStream.windowId ?? streamId,
@@ -545,9 +563,10 @@ export class LiveStreamControllerService {
   /**
    * Get live stream state for a session.
    * This returns the in-memory state, ensuring up-to-date data even before disk flush.
+   * For historical sessions, also discovers frame files from disk for visual streams.
    */
   getStreamState(agentId: string, sessionId: string): Record<string, any> {
-    return this.streamStateRepository.loadState(agentId, sessionId);
+    return this.streamStateRepository.loadStateWithFrames(agentId, sessionId);
   }
 
   /**
@@ -717,6 +736,8 @@ export class LiveStreamControllerService {
 
         await this.streamStateRepository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamId,
+          sessionId,
+          agentId,
           appId: streamToUpdate.appId,
           appName: streamToUpdate.appName ?? 'Terminal',
           windowId: streamToUpdate.windowId ?? streamId,
@@ -748,6 +769,9 @@ export class LiveStreamControllerService {
     fallbackStreamType: ManagedStreamType
   ): Promise<void> {
     if (!toolResult._meta?.action) {
+      console.log(
+        '[LiveStreamControllerService] annotateLiveStreamWithAction - no action in _meta, skipping'
+      );
       return;
     }
 
@@ -755,7 +779,15 @@ export class LiveStreamControllerService {
       String(toolResult._meta.action || fallbackStreamType),
       toolResult._meta
     );
+    console.log('[LiveStreamControllerService] annotateLiveStreamWithAction', {
+      action: toolResult._meta.action,
+      actionDescription,
+      toolReason: toolResult._meta?.toolReason,
+    });
     if (!actionDescription) {
+      console.log(
+        '[LiveStreamControllerService] annotateLiveStreamWithAction - no actionDescription, skipping'
+      );
       return;
     }
     const actionReason = this.extractActionReason(toolResult);
@@ -841,11 +873,19 @@ export class LiveStreamControllerService {
     const coordinates = this.extractClickCoordinates(toolResult._meta);
     const isClickAction = ['click', 'double_click', 'right_click'].includes(actionType);
 
+    // Capitalize first letter of tool reason
+    const rawReason = actionReason || actionDescription;
+    const capitalizedReason =
+      rawReason && rawReason.length > 0
+        ? rawReason.charAt(0).toUpperCase() + rawReason.slice(1)
+        : rawReason;
+
     const annotation: any = {
       timestamp: now,
-      toolReason: actionReason || actionDescription,
+      toolReason: capitalizedReason,
       action: actionType,
       toolId: toolResult._meta?.toolId || toolResult._meta?.toolName || undefined,
+      toolDisplayName: toolResult._meta?.toolDisplayName || undefined,
       executionId: toolResult._meta?.executionId || undefined,
     };
 
@@ -872,9 +912,15 @@ export class LiveStreamControllerService {
     };
 
     // Update stream state with new annotation
+    console.log('[LiveStreamControllerService] Saving annotation', {
+      streamId: resolvedStreamId,
+      annotationCount: annotations.length,
+      latestAnnotation: annotation,
+    });
     this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, updatePayload);
 
     if (!streamExisted) {
+      console.log('[LiveStreamControllerService] Stream did not exist, not broadcasting');
       return;
     }
 
@@ -1115,8 +1161,10 @@ export class LiveStreamControllerService {
   ): Promise<void> {
     try {
       const identity = deriveStreamIdentityFromType(streamType, streamId);
-      const event: LiveStreamEvent = {
+      const event: LiveStream = {
         streamId,
+        sessionId,
+        agentId,
         appId: identity.appId,
         appName: identity.appName,
         windowId: identity.windowId,
@@ -1220,10 +1268,10 @@ export class LiveStreamControllerService {
       }
     }
 
-    // Stop desktop captures before finalizing
+    // Stop desktop captures for this specific session before finalizing
     if (desktopCapturerService) {
       try {
-        await desktopCapturerService.stopAllCaptures();
+        await desktopCapturerService.stopCapturesForSession(sessionId);
       } catch (error) {
         console.warn(
           `⚠️ [LiveStreamControllerService] Failed to stop desktop captures for ${sessionId}:`,

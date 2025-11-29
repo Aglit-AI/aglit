@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { VisualFrame } from '@aglit-ai/types';
 import { container, delay, inject, singleton } from 'tsyringe';
+import { isSessionActive } from '../chat/chat-orchestrator-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants';
@@ -212,6 +213,15 @@ export class DesktopService {
     if (!this.liveStreamControllerService) {
       return;
     }
+
+    // Don't start streams for sessions that are no longer active
+    if (!isSessionActive(params.sessionId)) {
+      verboseLog(
+        `⏭️ [DesktopService] Skipping stream start for ${params.streamId} (session not active)`
+      );
+      return;
+    }
+
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
     const streamType = params.streamType ?? 'desktop';
     const wasActive = this.activeDesktopStreams.has(key);
@@ -233,6 +243,8 @@ export class DesktopService {
         windowName: identity.windowName,
         timestamp: Date.now(),
         status: 'running',
+        sessionId: params.sessionId,
+        agentId: params.agentId,
       });
 
       const now = Date.now();
@@ -252,6 +264,8 @@ export class DesktopService {
           status: 'running',
           // No media - frames array is populated as frames arrive
           frames: [],
+          sessionId: params.sessionId,
+          agentId: params.agentId,
         },
       });
     }
@@ -351,6 +365,8 @@ export class DesktopService {
 
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
       streamId,
+      sessionId,
+      agentId,
       appId: identity.appId,
       appName: identity.appName,
       windowId: identity.windowId,
@@ -368,6 +384,8 @@ export class DesktopService {
       streamType,
       snapshot: {
         streamId,
+        sessionId,
+        agentId,
         appId: identity.appId,
         appName: identity.appName,
         windowId: identity.windowId,
@@ -390,12 +408,27 @@ export class DesktopService {
     streamType: 'desktop' | 'app' = 'desktop'
   ): Promise<void> {
     if (!this.liveStreamControllerService) {
+      console.warn(
+        `⚠️ [DesktopService] stopDesktopStream: no liveStreamControllerService for ${streamId}`
+      );
       return;
     }
     const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    console.log(
+      `🛑 [DesktopService] stopDesktopStream called for key="${key}", reason="${reason || 'session_end'}"`
+    );
+
     const captureTarget = this.desktopStreamCaptureTargets.get(key);
     const label = this.desktopStreamLabels.get(key);
     const identity = deriveStreamIdentity(captureTarget, streamType, label);
+
+    // Log current state before cleanup
+    const hadActiveStream = this.activeDesktopStreams.has(key);
+    const hadCaptureTarget = this.desktopStreamCaptureTargets.has(key);
+    const hadLoopHandle = this.desktopStreamCaptureLoopHandles.has(key);
+    console.log(
+      `   State before cleanup: activeStream=${hadActiveStream}, captureTarget=${hadCaptureTarget}, loopHandle=${hadLoopHandle}`
+    );
 
     this.activeDesktopStreams.delete(key);
     this.desktopStreamCaptureTargets.delete(key);
@@ -403,10 +436,14 @@ export class DesktopService {
     this.desktopStreamLabels.delete(key);
     await this.stopDesktopCaptureForStream(key);
 
+    console.log(`   ✅ Cleaned up state for ${streamId}`);
+
     // Publish event without frame text - the status 'ended' is enough
     // The UI will show the last captured frame instead of "stream ended" text
     await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
       streamId,
+      sessionId,
+      agentId,
       appId: identity.appId,
       appName: identity.appName,
       windowId: identity.windowId,
@@ -423,6 +460,8 @@ export class DesktopService {
       streamType,
       snapshot: {
         streamId,
+        sessionId,
+        agentId,
         appId: identity.appId,
         appName: identity.appName,
         windowId: identity.windowId,
@@ -435,9 +474,27 @@ export class DesktopService {
     });
   }
 
-  async stopAllStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+  /**
+   * Stop all desktop/app capture streams for a session.
+   * Called during session termination to clean up resources and prevent CPU leak.
+   */
+  async stopDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
     const prefix = `${agentId}:${sessionId}:`;
     const targets = new Set<string>();
+
+    console.log(
+      `🛑 [DesktopService] stopAllStreamsForSession called for agent=${agentId}, session=${sessionId}`
+    );
+    console.log(`   Looking for keys with prefix: "${prefix}"`);
+    console.log(
+      `   Active streams: ${Array.from(this.activeDesktopStreams).join(', ') || '(none)'}`
+    );
+    console.log(
+      `   Capture targets: ${Array.from(this.desktopStreamCaptureTargets.keys()).join(', ') || '(none)'}`
+    );
+    console.log(
+      `   Capture loop handles: ${Array.from(this.desktopStreamCaptureLoopHandles.keys()).join(', ') || '(none)'}`
+    );
 
     for (const key of this.activeDesktopStreams) {
       if (key.startsWith(prefix)) {
@@ -457,8 +514,13 @@ export class DesktopService {
     }
 
     if (targets.size === 0) {
+      console.log(`✅ [DesktopService] No active streams found for session ${sessionId}`);
       return;
     }
+
+    console.log(
+      `🛑 [DesktopService] Stopping ${targets.size} stream(s) for session ${sessionId}: ${Array.from(targets).join(', ')}`
+    );
 
     for (const key of targets) {
       const streamId = key.slice(prefix.length);
@@ -466,6 +528,7 @@ export class DesktopService {
         continue;
       }
       try {
+        console.log(`   Stopping stream: ${streamId}`);
         await this.stopDesktopStream(agentId, sessionId, streamId);
       } catch (error) {
         console.warn(
@@ -474,6 +537,8 @@ export class DesktopService {
         );
       }
     }
+
+    console.log(`✅ [DesktopService] Finished stopping streams for session ${sessionId}`);
   }
 
   /**
@@ -704,8 +769,23 @@ export class DesktopService {
     label: string;
   }): Promise<void> {
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+
+    // Check if session is still active - stop capturing if session ended
+    if (!isSessionActive(params.sessionId)) {
+      console.log(
+        `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (session no longer active)`
+      );
+      this.desktopStreamCaptureLoopHandles.delete(key);
+      this.desktopStreamCaptureTargets.delete(key);
+      this.activeDesktopStreams.delete(key);
+      return;
+    }
+
     const target = this.desktopStreamCaptureTargets.get(key);
     if (!target) {
+      verboseLog(
+        `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (no target found at start)`
+      );
       this.desktopStreamCaptureLoopHandles.delete(key);
       return;
     }
@@ -778,6 +858,9 @@ export class DesktopService {
     }
 
     if (!this.desktopStreamCaptureTargets.has(key)) {
+      console.log(
+        `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (target removed during capture)`
+      );
       this.desktopStreamCaptureLoopHandles.delete(key);
       return;
     }
@@ -832,7 +915,12 @@ export class DesktopService {
   private async stopDesktopCaptureForStream(key: string): Promise<void> {
     const handle = this.desktopStreamCaptureLoopHandles.get(key);
     if (handle) {
+      console.log(`   Clearing timeout handle for ${key}`);
       clearTimeout(handle);
+    } else {
+      console.log(
+        `   No timeout handle found for ${key} (may already be stopped or handle was null)`
+      );
     }
     this.desktopStreamCaptureLoopHandles.delete(key);
   }

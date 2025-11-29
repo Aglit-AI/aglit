@@ -359,6 +359,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       label: streamLabel,
       metadata: {
         toolId: this.id,
+        appName,
         windowTitle: window.title,
         windowId: window.id,
       },

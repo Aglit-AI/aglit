@@ -611,7 +611,7 @@ export type ToolAnnotation = ClickToolAnnotation | BaseToolAnnotation;
  *
  * Display title is derived as: "AppName: WindowName" (or just AppName if same)
  */
-export interface LiveStreamEvent {
+export interface LiveStream {
   /** Unique stream identifier */
   streamId: string;
 
@@ -687,12 +687,12 @@ export interface LiveStreamEvent {
    */
   annotations?: ToolAnnotation[];
 
-  // ---- Context (optional, from envelope) ----
+  // ---- Context (from envelope) ----
 
   /** Session ID (populated from envelope context) */
-  sessionId?: string;
+  sessionId: string;
   /** Agent ID (populated from envelope context) */
-  agentId?: string;
+  agentId: string;
 
   // ---- Deprecated (for backwards compatibility) ----
 
@@ -703,7 +703,7 @@ export interface LiveStreamEvent {
 export interface LiveStreamEventEnvelope {
   sessionId: string;
   agentId: string;
-  event: LiveStreamEvent;
+  event: LiveStream;
 }
 
 // ============================================================================

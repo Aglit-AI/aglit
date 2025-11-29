@@ -100,6 +100,7 @@ interface CaptureSession {
   suspendedUntil?: number;
   lastFocusAttempt?: number;
   allowAutoFocus?: boolean;
+  captureIntervalMs: number; // Capture interval in ms (default 2000 = 0.5 FPS)
 }
 
 type CaptureHealthStatus = 'healthy' | 'degraded';
@@ -116,8 +117,10 @@ export class DesktopCapturerService {
   private desktopCapturer: any = null;
   private isElectronContext = false;
   private systemPreferences: any = null;
+  private shell: any = null;
   private screen: Screen | null = null;
   private screenPermissionWarningLogged = false;
+  private screenPermissionRequestPending = false;
   private lastPermissionStatus: string | null = null; // Track permission changes
   private latestFrames = new Map<
     string,
@@ -149,6 +152,7 @@ export class DesktopCapturerService {
       const electron = require('electron');
       this.desktopCapturer = electron.desktopCapturer;
       this.systemPreferences = electron.systemPreferences ?? null;
+      this.shell = electron.shell ?? null;
       this.screen = electron.screen ?? null;
       this.isElectronContext = true;
       verboseLog('✅ [DesktopCapturerService] Initialized in Electron context');
@@ -527,6 +531,7 @@ export class DesktopCapturerService {
           height: thumbnailHeight && thumbnailHeight > 0 ? Math.round(thumbnailHeight) : 0,
         },
         consecutiveFailures: 0,
+        captureIntervalMs: 2000, // Default 0.5 FPS
       };
       addedListenerDuringSetup = true;
       this.captureSessions.set(sessionKey, placeholderSession);
@@ -681,6 +686,7 @@ export class DesktopCapturerService {
         isCapturing: false,
         thumbnailSize,
         consecutiveFailures: 0,
+        captureIntervalMs: 2000, // Default 0.5 FPS
       };
       addedListenerDuringSetup = true;
       this.captureSessions.set(sessionKey, placeholderSession);
@@ -1297,12 +1303,12 @@ export class DesktopCapturerService {
         // Schedule next capture atomically - only after this one completes
         // This prevents overlapping captures that exhaust desktopCapturer resources
         if (session.isCapturing) {
-          const captureIntervalMs = 2000; // Target 0.5 FPS - slower to avoid macOS screen recording exhaustion
+          const captureIntervalMs = session.captureIntervalMs ?? 2000; // Use session interval or default 0.5 FPS
           const frameElapsedMs = Date.now() - frameStartTime;
           const delayMs = Math.max(0, captureIntervalMs - frameElapsedMs);
 
           console.log(
-            `⏱️  [DesktopCapturerService] Frame capture for ${session.sessionKey} took ${frameElapsedMs}ms total, next in ${delayMs}ms`
+            `⏱️  [DesktopCapturerService] Frame capture for ${session.sessionKey} took ${frameElapsedMs}ms total, next in ${delayMs}ms (interval=${captureIntervalMs}ms)`
           );
           session.captureInterval = setTimeout(captureFrame, delayMs) as any;
         }
@@ -1498,22 +1504,43 @@ export class DesktopCapturerService {
   }
 
   /**
-   * Update capture quality settings for an active session
-   * Simplified: All sessions now use consistent 1 FPS capture
+   * Update capture settings for an active session.
+   * Returns true if settings were updated, false if no matching session found.
    */
-  async updateCaptureSettings(windowId: string, options: { quality?: number }): Promise<void> {
+  updateCaptureSettings(
+    windowId: string,
+    options: { quality?: number; intervalMs?: number }
+  ): boolean {
     const session = this.captureSessions.get(windowId);
     if (!session) {
-      throw new Error(`No active capture session for window: ${windowId}`);
+      console.log(
+        `⚠️ [DesktopCapturerService] No capture session found for ${windowId} to update settings`
+      );
+      return false;
     }
+
+    let updated = false;
 
     // Update quality if provided
     if (options.quality !== undefined) {
       session.quality = Math.max(1, Math.min(100, options.quality));
+      updated = true;
       verboseLog(
         `🔄 [DesktopCapturerService] Updated capture quality for window ${windowId}: quality=${session.quality}`
       );
     }
+
+    // Update capture interval if provided
+    if (options.intervalMs !== undefined && options.intervalMs > 0) {
+      const oldInterval = session.captureIntervalMs;
+      session.captureIntervalMs = options.intervalMs;
+      updated = true;
+      console.log(
+        `🔧 [DesktopCapturerService] Updated capture interval for ${windowId}: ${oldInterval}ms -> ${options.intervalMs}ms`
+      );
+    }
+
+    return updated;
   }
 
   /**
@@ -1536,6 +1563,32 @@ export class DesktopCapturerService {
     }
 
     console.log(`✅ [DesktopCapturerService] Stopped ${windowIds.length} capture session(s)`);
+  }
+
+  /**
+   * Stop all capture sessions for a specific sessionId.
+   * Matches captures where the key starts with the sessionId.
+   */
+  async stopCapturesForSession(sessionId: string): Promise<void> {
+    const sessionPrefix = `${sessionId}:`;
+    const matchingKeys = Array.from(this.captureSessions.keys()).filter(
+      key => key === sessionId || key.startsWith(sessionPrefix)
+    );
+
+    if (matchingKeys.length === 0) {
+      console.log(`✅ [DesktopCapturerService] No active captures for session ${sessionId}`);
+      return;
+    }
+
+    console.log(
+      `🛑 [DesktopCapturerService] Stopping ${matchingKeys.length} capture(s) for session ${sessionId}`
+    );
+
+    for (const key of matchingKeys) {
+      await this.stopWindowCapture(key);
+    }
+
+    console.log(`✅ [DesktopCapturerService] Stopped captures for session ${sessionId}`);
   }
 
   /**
@@ -2340,6 +2393,9 @@ export class DesktopCapturerService {
           `⚠️ [DesktopCapturerService] Screen recording permission is "${status}". Desktop captures will fail until it is granted in System Settings.`
         );
         this.screenPermissionWarningLogged = true;
+
+        // Automatically request permission when capture fails due to permission issues
+        void this.requestScreenRecordingPermission();
       }
 
       const hint =
@@ -2350,6 +2406,72 @@ export class DesktopCapturerService {
     }
 
     return new Error(`Failed to capture ${targetDescription} - thumbnail is empty`);
+  }
+
+  /**
+   * Request screen recording permission from macOS.
+   * Opens System Settings if permission can't be granted directly.
+   */
+  private async requestScreenRecordingPermission(): Promise<void> {
+    if (process.platform !== 'darwin') {
+      return;
+    }
+
+    // Prevent multiple simultaneous requests
+    if (this.screenPermissionRequestPending) {
+      return;
+    }
+
+    const status = this.getScreenRecordingStatus();
+    if (status === 'granted') {
+      return;
+    }
+
+    this.screenPermissionRequestPending = true;
+
+    try {
+      // Try to request permission via systemPreferences API
+      if (
+        this.systemPreferences &&
+        typeof this.systemPreferences.askForMediaAccess === 'function'
+      ) {
+        console.log('🔐 [DesktopCapturerService] Requesting screen recording permission...');
+        try {
+          const granted = await this.systemPreferences.askForMediaAccess('screen');
+          if (granted) {
+            console.log('✅ [DesktopCapturerService] Screen recording permission granted');
+            this.screenPermissionWarningLogged = false; // Reset warning flag
+            return;
+          }
+        } catch (error) {
+          // askForMediaAccess('screen') may not be supported on all macOS versions
+          console.log(
+            'ℹ️ [DesktopCapturerService] askForMediaAccess not supported, opening System Settings'
+          );
+        }
+      }
+
+      // Fall back to opening System Settings
+      if (this.shell && typeof this.shell.openExternal === 'function') {
+        console.log('🔐 [DesktopCapturerService] Opening System Settings > Screen Recording...');
+        const settingsUrl =
+          'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
+        await this.shell.openExternal(settingsUrl);
+        console.log(
+          'ℹ️ [DesktopCapturerService] Please enable screen recording for this app in System Settings and restart'
+        );
+      }
+    } catch (error) {
+      console.warn(
+        '⚠️ [DesktopCapturerService] Failed to request screen recording permission:',
+        error
+      );
+    } finally {
+      // Allow another request after 30 seconds
+      setTimeout(() => {
+        this.screenPermissionRequestPending = false;
+      }, 30000);
+    }
   }
 
   getCaptureHealth(sessionKey: string): CaptureHealthRecord | null {

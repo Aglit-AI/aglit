@@ -447,6 +447,8 @@ export class AppViewTool extends BaseDesktopTool {
           streamId,
           {
             streamId,
+            sessionId: context.sessionId,
+            agentId: context.agentId,
             appId: bundleId,
             appName: appName || 'App',
             windowId: windowId,
