@@ -10,7 +10,7 @@ import {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import type { LiveStreamEvent } from '@aglit-ai/types';
+import type { LiveStream } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
@@ -457,10 +457,10 @@ ${toolsList}
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
 
-    // Build metadata (provider/model/agentVersion already extracted earlier)
+    // Build session context (provider/model/agentVersion already extracted earlier)
     const hasPendingApproval = Boolean(pausedAction);
 
-    const conversationMetadata = {
+    const sessionContext = {
       totalToolCalls: toolExecutions.length,
       hasError: toolExecutions.some(t => t.isError),
       provider,
@@ -483,15 +483,17 @@ ${toolsList}
       messages,
       toolExecutions,
       pausedAction,
-      metadata: conversationMetadata,
+      sessionContext,
       liveStreamSnapshots:
         Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
     };
   }
 
   /**
-   * Load tool execution records from conversation.jsonl
-   * (Legacy tool-use directory is no longer used - all tools are logged to conversation.jsonl)
+   * Load tool execution records from conversation.jsonl.
+   * Tool executions are logged to both conversation.jsonl (primary) and tool-use/*.json files.
+   * The tool-use directory contains full request/response payloads and is used for hydration
+   * via toolUseFilePath metadata when detailed tool data is needed.
    */
 
   private async loadToolExecutions(sessionPath: string): Promise<ToolExecutionRecord[]> {
@@ -694,19 +696,19 @@ ${toolsList}
     sessionPath: string,
     agentId: string,
     sessionId: string
-  ): Record<string, LiveStreamEvent> {
+  ): Record<string, LiveStream> {
     try {
       // Use LiveStreamControllerService to get in-memory state
-      // Events are already LiveStreamEvent type with required fields
+      // Events are already LiveStream type with required fields
       const parsed = this.liveStreamController.getStreamState(agentId, sessionId);
-      const result: Record<string, LiveStreamEvent> = {};
+      const result: Record<string, LiveStream> = {};
 
       for (const [streamId, entry] of Object.entries(parsed)) {
         if (!entry || typeof entry !== 'object') {
           continue;
         }
 
-        // Validate required LiveStreamEvent fields
+        // Validate required LiveStream fields
         if (
           typeof entry.streamId !== 'string' ||
           typeof entry.appId !== 'string' ||
@@ -715,8 +717,8 @@ ${toolsList}
           continue;
         }
 
-        // Entry is already a LiveStreamEvent - pass through with minimal normalization
-        const event = entry as LiveStreamEvent;
+        // Entry is already a LiveStream - pass through with minimal normalization
+        const event = entry as LiveStream;
         result[streamId] = event;
       }
 

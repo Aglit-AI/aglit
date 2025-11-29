@@ -5,11 +5,13 @@ import multer from 'multer';
 import * as os from 'os';
 import * as path from 'path';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
+import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { isWhisperAvailable, transcribeAudio } from '../services/whisper-bridge';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionHistoryRouterDependencies {
   sessionHistoryService: ChatHistoryService;
+  conversationSearchService: ConversationSearchService;
 }
 
 /**
@@ -55,7 +57,7 @@ export function createSessionHistoryRouter(
   deps: SessionHistoryRouterDependencies,
   config?: BaseRouterConfig
 ) {
-  const { sessionHistoryService } = deps;
+  const { sessionHistoryService, conversationSearchService } = deps;
 
   const baseRouter = new BaseRouter({
     ...config,
@@ -398,10 +400,10 @@ export function createSessionHistoryRouter(
       const summaries = result.conversations.map(conv => {
         const fullConv = conv as any;
         const hasPendingApproval = Boolean(
-          (fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false
+          (fullConv?.sessionContext && fullConv.sessionContext.hasPendingApproval) || false
         );
         const pausedAction = fullConv?.pausedAction ?? null;
-        const metadata = fullConv?.metadata ?? undefined;
+        const sessionContext = fullConv?.sessionContext ?? undefined;
         const summary = {
           id: conv.id,
           agentId: conv.agentId,
@@ -414,10 +416,10 @@ export function createSessionHistoryRouter(
           hasPendingApproval,
           pausedAction,
           preview: undefined, // Not included in summary mode
-        } as ConversationSummary & { metadata?: Record<string, any> };
+        } as ConversationSummary & { sessionContext?: Record<string, any> };
 
-        if (metadata && typeof metadata === 'object') {
-          summary.metadata = metadata;
+        if (sessionContext && typeof sessionContext === 'object') {
+          (summary as any).sessionContext = sessionContext;
         }
         return summary;
       });
@@ -620,8 +622,101 @@ export function createSessionHistoryRouter(
     }
   };
 
+  /**
+   * GET /sessions/search
+   * Search conversations using full-text search
+   */
+  const searchConversationsHandler = async (req: Request, res: Response) => {
+    try {
+      const query = req.query.q as string;
+      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+
+      if (!query || query.trim().length === 0) {
+        res.status(400).json({
+          success: false,
+          error: 'Search query (q) is required',
+        });
+        return;
+      }
+
+      const results = await conversationSearchService.search(query, limit);
+
+      res.json({
+        success: true,
+        results,
+        query,
+        count: results.length,
+      });
+    } catch (error: any) {
+      console.error('❌ [SessionHistoryRouter] Search failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Search failed',
+      });
+    }
+  };
+
+  /**
+   * POST /sessions/search/index
+   * Trigger reindexing of all conversations
+   */
+  const reindexConversationsHandler = async (_req: Request, res: Response) => {
+    try {
+      const stats = await conversationSearchService.indexAllConversations();
+
+      res.json({
+        success: true,
+        ...stats,
+        message: `Indexed ${stats.indexed} conversations, skipped ${stats.skipped}, errors ${stats.errors}`,
+      });
+    } catch (error: any) {
+      console.error('❌ [SessionHistoryRouter] Reindex failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Reindex failed',
+      });
+    }
+  };
+
+  /**
+   * GET /sessions/search/stats
+   * Get search index statistics
+   */
+  const searchStatsHandler = async (_req: Request, res: Response) => {
+    try {
+      const stats = conversationSearchService.getStats();
+
+      res.json({
+        success: true,
+        ...stats,
+      });
+    } catch (error: any) {
+      console.error('❌ [SessionHistoryRouter] Failed to get search stats:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to get search stats',
+      });
+    }
+  };
+
   // Register routes
+  // Note: Search routes must be registered before /:sessionId to avoid conflicts
   baseRouter.registerRoutes([
+    {
+      path: '/search',
+      method: 'GET',
+      handler: searchConversationsHandler,
+    },
+    {
+      path: '/search/index',
+      method: 'POST',
+      handler: reindexConversationsHandler,
+    },
+    {
+      path: '/search/stats',
+      method: 'GET',
+      handler: searchStatsHandler,
+    },
     {
       path: '/recent',
       method: 'GET',

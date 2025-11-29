@@ -1,4 +1,4 @@
-import type { LiveStreamEvent } from './live-stream-types';
+import type { LiveStream } from './live-stream-types';
 
 /**
  * Session-based chat types for reconstructing conversation history
@@ -97,7 +97,7 @@ export interface SessionConversation {
   sessionContext: SessionContext;
   /** @deprecated Use sessionContext instead */
   metadata?: SessionContext;
-  liveStreamSnapshots?: Record<string, LiveStreamEvent>;
+  liveStreamSnapshots?: Record<string, LiveStream>;
 }
 
 /**
@@ -243,4 +243,26 @@ export interface SessionHistoryResponse {
   totalCount: number;
   scannedPaths: string[]; // Session directories scanned
   lastScanTime: Date;
+}
+
+/**
+ * Search result from full-text conversation search
+ */
+export interface ConversationSearchResult {
+  sessionId: string;
+  agentId: string;
+  title: string;
+  snippet: string; // Text snippet with match highlighted
+  lastActivity: Date;
+  score: number; // BM25 relevance score (lower is better)
+}
+
+/**
+ * Response from conversation search API
+ */
+export interface ConversationSearchResponse {
+  success: boolean;
+  results: ConversationSearchResult[];
+  query: string;
+  count: number;
 }
