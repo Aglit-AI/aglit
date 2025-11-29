@@ -401,6 +401,7 @@ export class DesktopProvider {
       const metadata: Record<string, unknown> = {
         ...(result._meta as Record<string, unknown> | undefined),
         toolId,
+        toolDisplayName: context?.toolDisplayName,
       };
       if (!metadata.action) {
         metadata.action = toolId;

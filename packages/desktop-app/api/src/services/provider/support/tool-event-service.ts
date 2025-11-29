@@ -166,38 +166,9 @@ export const deriveDesktopStreamId = (
     return `${sessionId}:desktop:display${sanitizedDisplay}`;
   }
 
-  // Fallback to generic app stream identifier when no display/bundle data is present
-  const windowTitleRaw =
-    (metadata && typeof metadata.windowTitle === 'string'
-      ? (metadata.windowTitle as string)
-      : undefined) ||
-    (typeof payload?.windowTitle === 'string' ? (payload.windowTitle as string) : undefined) ||
-    null;
-  const windowIdValue =
-    metadata && typeof metadata.windowId !== 'undefined'
-      ? metadata.windowId
-      : typeof payload?.windowId !== 'undefined'
-        ? payload.windowId
-        : undefined;
-
-  const normalizedWindowId =
-    windowIdValue !== undefined && windowIdValue !== null
-      ? typeof windowIdValue === 'string'
-        ? windowIdValue
-        : `window:${windowIdValue}:0`
-      : undefined;
-
-  const windowSuffix =
-    normalizedWindowId !== undefined
-      ? `_window_${StreamSnapshotService.sanitizeStreamId(normalizedWindowId)}`
-      : windowTitleRaw
-        ? `_window_${StreamSnapshotService.sanitizeStreamId(windowTitleRaw)}`
-        : '';
-
-  const suffix = rawBundleId
-    ? `app_${StreamSnapshotService.sanitizeStreamId(rawBundleId)}${windowSuffix}`
-    : `app${windowSuffix}`;
-  return `${sessionId}:${suffix}`;
+  // Fallback to primary desktop stream when no display/bundle data is present
+  // Previously this created `:app` streams which caused duplicates with desktop streams
+  return `${sessionId}:desktop:display1`;
 };
 
 export const deriveBrowserStreamId = (

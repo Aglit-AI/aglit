@@ -1,51 +1,28 @@
-import { memo, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { LiveStreamEvent, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
+import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
 
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
-import { LiveStreamWindowHeader, type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
+import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { TerminalStreamView } from './TerminalStreamView';
-
-export interface TerminalLiveStreamWindowProps {
-  /** The live stream event containing terminal frames and annotations */
-  event: LiveStreamEvent;
-  /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
-  variant?: LiveStreamWindowVariant;
-  /** Callback when window is closed */
-  onClose?: () => void;
-  /** Callback when window is minimized */
-  onMinimize?: () => void;
-  /** Callback when window is expanded */
-  onExpand?: () => void;
-  /** Whether to show window control buttons */
-  showControls?: boolean;
-  /** Whether terminal accepts input */
-  interactive?: boolean;
-  /** Callback for terminal input */
-  onInput?: (data: string) => void;
-  /** Additional CSS classes */
-  className?: string;
-}
+import type { LiveStreamInteractionMode, TerminalStreamWindowProps } from './live-stream-props';
+import { PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
+import { useTerminalStream } from './useTerminalStream';
 
 /**
- * Extract terminal content from frames.
- * Takes the latest TerminalFrame's text content.
+ * Props for TerminalLiveStreamWindow.
  */
-function getTerminalContent(frames: LiveStreamEvent['frames']): string {
+export type TerminalLiveStreamWindowProps = TerminalStreamWindowProps;
+
+/**
+ * Extract all terminal frames from the frames array.
+ */
+function getTerminalFrames(frames: LiveStream['frames']): TerminalFrame[] {
   if (!Array.isArray(frames) || frames.length === 0) {
-    return '';
+    return [];
   }
-
-  // Find the latest terminal frame
-  for (let i = frames.length - 1; i >= 0; i--) {
-    const frame = frames[i];
-    if (frame.type === 'terminal') {
-      return (frame as TerminalFrame).text ?? '';
-    }
-  }
-
-  return '';
+  return frames.filter((frame): frame is TerminalFrame => frame.type === 'terminal');
 }
 
 /**
@@ -60,77 +37,278 @@ function getLatestAnnotation(annotations: ToolAnnotation[] | undefined): ToolAnn
 
 /**
  * Format footer text from annotation.
+ * Includes tool display name when available: "Tool Name: reason"
  */
 function formatFooterText(annotation: ToolAnnotation | null): string | null {
   if (!annotation) {
     return null;
   }
 
-  if (annotation.toolReason) {
-    return `Command: ${annotation.toolReason}`;
+  const reason = annotation.toolReason || annotation.action || null;
+  if (!reason) {
+    return null;
   }
 
-  if (annotation.action) {
-    return annotation.action;
+  // Include tool display name as prefix if available
+  const displayName = (annotation as any).toolDisplayName;
+  if (displayName && typeof displayName === 'string' && displayName.trim()) {
+    return `${displayName.trim()}: ${reason}`;
   }
 
-  return null;
+  return reason;
+}
+
+/**
+ * Format timestamp for display.
+ */
+function formatTimestamp(ts: number): string {
+  const date = new Date(ts);
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  const seconds = String(date.getSeconds()).padStart(2, '0');
+  return `${hours}:${minutes}:${seconds}`;
+}
+
+/**
+ * Truncate text to show first N characters with ellipsis.
+ */
+function truncateText(text: string, maxLength: number): string {
+  if (!text || text.length <= maxLength) return text;
+  return text.slice(0, maxLength) + '…';
+}
+
+/**
+ * Get first non-empty line from terminal text for preview.
+ */
+function getFirstLine(text: string): string {
+  if (!text) return '';
+  const lines = text.split('\n').filter(line => line.trim().length > 0);
+  return lines[0] ?? '';
 }
 
 // Style constants for preview variant
-const PREVIEW_HEIGHT = 220;
 const PREVIEW_HEADER_HEIGHT = 40;
-const PREVIEW_BODY_HEIGHT = PREVIEW_HEIGHT - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
 /**
  * TerminalLiveStreamWindow - Renders a terminal stream with xterm.js.
  *
  * Uses:
- * - event.frames (TerminalFrame[]) for terminal content
+ * - event.frames (TerminalFrame[]) for terminal content snapshots
  * - event.annotations for footer text (tool reasons)
  * - event.appName/windowName for title
  *
  * Supports two variants:
  * - 'preview': Compact view for dock display (fixed height, smaller controls)
- * - 'full': Expanded view for full window display (flex layout, larger controls)
+ * - 'full': Expanded view with frame timeline for scrubbing through history
+ *
+ * Supports two interaction modes (full variant only):
+ * - 'replay': View-only mode showing terminal history with frame navigation
+ * - 'interact': Interactive mode allowing terminal input
  */
 export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   event,
   variant = 'full',
+  placement,
   onClose,
   onMinimize,
   onExpand,
   showControls = true,
-  interactive = false,
   onInput,
   className,
 }: TerminalLiveStreamWindowProps) {
-  const { streamId, appName, windowName, frames, annotations, status } = event;
+  const {
+    streamId,
+    sessionId,
+    agentId,
+    windowId,
+    appName,
+    windowName,
+    frames,
+    annotations,
+    status,
+  } = event;
 
   const isPreview = variant === 'preview';
+  const isSidePlacement = placement === 'side' || placement === 'bottom';
+  const previewHeight = isSidePlacement ? PREVIEW_HEIGHT_SIDE : PREVIEW_HEIGHT;
+  const previewBodyHeight = previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
+
+  // Internal mode state - only used in full variant
+  const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
+
+  // Interaction is only enabled in 'interact' mode and full variant
+  const isInteractive = mode === 'interact' && !isPreview;
+
+  // Frame timeline state
+  const [showAllFrames, setShowAllFrames] = useState(false);
+  const [autoScrollFrames, setAutoScrollFrames] = useState(true);
+  const frameStripRef = useRef<HTMLDivElement | null>(null);
+
+  // Check if we have the required context for interactive mode
+  // Note: We allow interaction even if the session has ended - interact mode reconnects to live resources
+  const hasInteractionContext = Boolean(sessionId && agentId && windowId);
+
+  // Use terminal stream hook for interactive mode
+  // Only enable when we have all required context
+  // The hook connects to the live PTY regardless of session status
+  const terminalStream = useTerminalStream({
+    sessionId: sessionId ?? '',
+    streamId,
+    terminalSessionId: windowId,
+    agentId: agentId ?? '', // hasInteractionContext ensures this is valid when enabled
+    enabled: isInteractive && hasInteractionContext,
+  });
 
   // Derive display title
   const title = useMemo(() => deriveStreamTitle(appName, windowName), [appName, windowName]);
 
-  // Get terminal content from latest frame
-  const terminalContent = useMemo(() => getTerminalContent(frames), [frames]);
+  // Get all terminal frames
+  const terminalFrames = useMemo(() => getTerminalFrames(frames), [frames]);
+  const hasMultipleFrames = terminalFrames.length > 1;
+
+  // Build frame-to-annotation map
+  const frameToActionMap = useMemo(() => {
+    const map = new Map<number, ToolAnnotation>();
+    if (terminalFrames.length === 0 || !annotations?.length) return map;
+
+    const findClosestFrameIndex = (targetTimestamp: number): number => {
+      let low = 0;
+      let high = terminalFrames.length - 1;
+
+      if (terminalFrames.length === 0) return -1;
+      if (targetTimestamp <= terminalFrames[0].timestamp) return 0;
+      if (targetTimestamp >= terminalFrames[terminalFrames.length - 1].timestamp)
+        return terminalFrames.length - 1;
+
+      while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        if (terminalFrames[mid].timestamp === targetTimestamp) return mid;
+        if (terminalFrames[mid].timestamp < targetTimestamp) low = mid + 1;
+        else high = mid - 1;
+      }
+
+      const lower = Math.max(0, high);
+      const upper = Math.min(terminalFrames.length - 1, low);
+      const diffLower = Math.abs(targetTimestamp - terminalFrames[lower].timestamp);
+      const diffUpper = Math.abs(targetTimestamp - terminalFrames[upper].timestamp);
+      return diffLower <= diffUpper ? lower : upper;
+    };
+
+    annotations.forEach(annotation => {
+      const actionTimestamp = annotation.timestamp;
+      if (!Number.isFinite(actionTimestamp)) return;
+
+      const closestFrameIndex = findClosestFrameIndex(actionTimestamp);
+      const frame = terminalFrames[closestFrameIndex];
+      const minTimeDiff = Math.abs(actionTimestamp - frame.timestamp);
+
+      if (closestFrameIndex >= 0 && minTimeDiff < 10000) {
+        map.set(closestFrameIndex, annotation);
+      }
+    });
+
+    return map;
+  }, [terminalFrames, annotations]);
+
+  // Filter frames to show only important ones (with annotations + neighbors)
+  const filteredFrames = useMemo(() => {
+    if (showAllFrames || !annotations?.length) {
+      return terminalFrames;
+    }
+
+    const actionFrameIndices = new Set<number>();
+
+    frameToActionMap.forEach((_, closestFrameIndex) => {
+      if (closestFrameIndex > 0) actionFrameIndices.add(closestFrameIndex - 1);
+      actionFrameIndices.add(closestFrameIndex);
+      if (closestFrameIndex < terminalFrames.length - 1)
+        actionFrameIndices.add(closestFrameIndex + 1);
+    });
+
+    // Always include the last frame
+    if (terminalFrames.length > 0) {
+      actionFrameIndices.add(terminalFrames.length - 1);
+    }
+
+    return terminalFrames.filter((_, index) => actionFrameIndices.has(index));
+  }, [terminalFrames, frameToActionMap, showAllFrames, annotations]);
+
+  // Current frame index for playback
+  const [currentFrameIndex, setCurrentFrameIndex] = useState(() =>
+    Math.max(0, filteredFrames.length - 1)
+  );
+
+  // Auto-scroll frame strip when new frames arrive
+  useEffect(() => {
+    if (!autoScrollFrames) return;
+    const el = frameStripRef.current;
+    if (!el) return;
+    requestAnimationFrame(() => {
+      el.scrollLeft = el.scrollWidth;
+    });
+  }, [autoScrollFrames, filteredFrames.length]);
+
+  // Update current frame when filtered frames change
+  useEffect(() => {
+    if (filteredFrames.length > 0) {
+      setCurrentFrameIndex(filteredFrames.length - 1);
+    }
+  }, [filteredFrames.length]);
+
+  // Current frame for display
+  const currentFrame = useMemo(() => {
+    if (filteredFrames.length === 0) return null;
+    const index = Math.min(currentFrameIndex, filteredFrames.length - 1);
+    return filteredFrames[index] ?? null;
+  }, [filteredFrames, currentFrameIndex]);
+
+  // Terminal content to display
+  const terminalContent = useMemo(() => {
+    // In interactive mode, use live content
+    if (isInteractive && terminalStream.content) {
+      return terminalStream.content;
+    }
+    // In replay mode, use selected frame content
+    return currentFrame?.text ?? '';
+  }, [isInteractive, terminalStream.content, currentFrame]);
 
   // Get latest annotation for footer
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
   const footerText = useMemo(() => formatFooterText(latestAnnotation), [latestAnnotation]);
 
+  // Handle terminal input
+  const handleInput = useCallback(
+    (data: string) => {
+      if (isInteractive) {
+        terminalStream.sendInput(data);
+      }
+      onInput?.(data);
+    },
+    [isInteractive, terminalStream, onInput]
+  );
+
+  // Handle frame strip scroll
+  const handleFrameStripScroll = useCallback(() => {
+    const el = frameStripRef.current;
+    if (!el) return;
+    const nearEndThreshold = 32;
+    const atEnd = el.scrollWidth - (el.scrollLeft + el.clientWidth) <= nearEndThreshold;
+    setAutoScrollFrames(atEnd);
+  }, []);
+
   const isRunning = status === 'running';
+  const showTimeline = !isPreview && hasMultipleFrames && mode === 'replay';
 
   // Container classes based on variant
   const containerClasses = isPreview
     ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col'
-    : 'flex min-h-0 flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70';
+    : 'flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70';
 
   return (
     <div
       className={`${containerClasses} ${className ?? ''}`}
       style={
-        isPreview ? { height: `${PREVIEW_HEIGHT}px`, minHeight: `${PREVIEW_HEIGHT}px` } : undefined
+        isPreview ? { height: `${previewHeight}px`, minHeight: `${previewHeight}px` } : undefined
       }
     >
       {/* Header */}
@@ -142,24 +320,113 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         onClose={onClose}
         onMinimize={onMinimize}
         onExpand={onExpand}
+        stream={event}
+        mode={mode}
+        onModeChange={setMode}
+        supportsInteract={hasInteractionContext}
       />
 
       {/* Terminal body */}
       <div
-        className={`${isPreview ? '' : 'flex-1 min-h-0'} bg-[#181a1e]`}
-        style={isPreview ? { height: `${PREVIEW_BODY_HEIGHT}px` } : undefined}
+        className={`${isPreview ? 'cursor-pointer' : 'flex-1 min-h-[200px]'} bg-[#181a1e]`}
+        style={
+          isPreview
+            ? { height: `${previewBodyHeight}px` }
+            : { maxHeight: showTimeline ? 'calc(85vh - 280px)' : 'calc(85vh - 120px)' }
+        }
+        onClick={isPreview ? onExpand : undefined}
       >
         <TerminalStreamView
           content={terminalContent}
           className="h-full w-full"
           variant={isPreview ? 'compact' : 'full'}
           showHeader={false}
-          interactive={interactive && !isPreview}
-          onInput={onInput}
+          interactive={isInteractive}
+          onInput={handleInput}
           streamId={streamId}
-          autoScroll={isRunning}
+          autoScroll={isRunning || isInteractive}
         />
       </div>
+
+      {/* Frame timeline (full variant only, with multiple frames, in replay mode) */}
+      {showTimeline && (
+        <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900 max-h-[160px]">
+          {/* Frame filter toggle */}
+          <div className="flex items-center justify-between px-3 py-2 border-b border-slate-700/50">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-400">
+                {filteredFrames.length} of {terminalFrames.length} snapshots
+              </span>
+            </div>
+            <button
+              onClick={() => setShowAllFrames(!showAllFrames)}
+              className="flex items-center gap-2 px-2 py-1 text-xs rounded hover:bg-slate-800 transition-colors"
+              title={showAllFrames ? 'Show only snapshots with commands' : 'Show all snapshots'}
+            >
+              <div
+                className={`w-3 h-3 rounded border ${
+                  showAllFrames ? 'bg-blue-500 border-blue-500' : 'border-slate-500'
+                }`}
+              >
+                {showAllFrames && (
+                  <svg className="w-full h-full text-white" viewBox="0 0 12 12" fill="none">
+                    <path
+                      d="M2 6L5 9L10 3"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+              </div>
+              <span className="text-slate-300">Show All</span>
+            </button>
+          </div>
+
+          {/* Frame thumbnails */}
+          <div
+            ref={frameStripRef}
+            onScroll={handleFrameStripScroll}
+            className="flex gap-2 overflow-x-auto p-3 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
+          >
+            {filteredFrames.map((frame, idx) => {
+              const isActive = idx === currentFrameIndex;
+              const originalFrameIndex = terminalFrames.findIndex(f => f === frame);
+              const frameAction = frameToActionMap.get(originalFrameIndex);
+              const previewText = truncateText(getFirstLine(frame.text), 40);
+
+              return (
+                <div
+                  key={`${frame.timestamp}-${idx}`}
+                  onClick={() => setCurrentFrameIndex(idx)}
+                  className={`flex-shrink-0 cursor-pointer transition-all rounded-md border ${
+                    isActive
+                      ? 'ring-2 ring-sky-500 border-sky-500/50 bg-slate-800'
+                      : 'border-slate-700 bg-slate-800/50 opacity-70 hover:opacity-100 hover:border-slate-600'
+                  }`}
+                  style={{ width: 180, minHeight: 60 }}
+                >
+                  {/* Timestamp */}
+                  <div className="px-2 pt-1.5 text-[9px] text-slate-400 font-mono">
+                    {formatTimestamp(frame.timestamp)}
+                  </div>
+                  {/* Preview text */}
+                  <div className="px-2 py-1 text-[10px] text-slate-300 font-mono truncate">
+                    {previewText || '(empty)'}
+                  </div>
+                  {/* Action description */}
+                  {frameAction && (
+                    <div className="px-2 pb-1.5 text-[9px] text-sky-400 truncate">
+                      {frameAction.toolReason?.replace(/^Command:\s*/i, '') || frameAction.action}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Footer with annotation */}
       <LiveStreamWindowFooter text={footerText} variant={variant} />

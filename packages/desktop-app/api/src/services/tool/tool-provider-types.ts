@@ -48,6 +48,10 @@ export type ToolExecutionContext = {
   timeoutMs?: number;
   /** Optional abort signal for cooperative cancellation */
   abortSignal?: AbortSignal;
+  /** Human-readable display name of the tool being executed */
+  toolDisplayName?: string;
+  /** Tool ID being executed */
+  toolId?: string;
 };
 
 export interface ToolExecutionParams {

@@ -3,13 +3,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { LiveStreamEvent } from '@aglit-ai/types';
+import type { LiveStream, LiveStreamType } from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
-import type { LiveStreamType } from '@aglit-ai/types';
-import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
-import { StreamSnapshotService } from './stream-snapshot-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
+import { StreamSnapshotService } from './stream-snapshot-service';
 
 export interface StreamLayoutState {
   minimized?: string[];
@@ -400,8 +398,7 @@ export class StreamStateRepository {
     try {
       const raw = fs.readFileSync(statePath, 'utf-8');
       const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
-      const normalized = this.normalizeLegacyTerminalStateKeys(parsed);
-      return this.cleanupLegacyRecordingMetadata(normalized);
+      return this.normalizeLegacyTerminalStateKeys(parsed);
     } catch (error) {
       console.warn(
         `⚠️ [StreamStateRepository] Failed to read live stream state for ${agent}/${session}:`,
@@ -449,23 +446,11 @@ export class StreamStateRepository {
     return state;
   }
 
-  private cleanupLegacyRecordingMetadata(state: Record<string, any>): Record<string, any> {
-    // Remove legacy media field from all entries
-    for (const entry of Object.values(state)) {
-      if (entry && typeof entry === 'object') {
-        delete entry.media;
-        delete entry.metadata;
-        delete entry.recording;
-      }
-    }
-    return state;
-  }
-
   persistLiveStreamSnapshot(
     agent: string,
     session: string,
     streamId: string,
-    update: LiveStreamEvent
+    update: LiveStream
   ): void {
     try {
       // Read current state from cache (falls back to disk if not cached)
@@ -574,7 +559,7 @@ export class StreamStateRepository {
         mergedFrames = existingFrames;
       }
 
-      const next: LiveStreamEvent = {
+      const next: LiveStream = {
         streamId: normalizedStreamId,
         appId,
         appName,
@@ -586,9 +571,10 @@ export class StreamStateRepository {
             : resolvedStatus,
         updatedAt: now,
         timestamp: now,
-        frames: mergedFrames,
-        // Preserve annotations from existing state
-        annotations: update.annotations ?? existing.annotations,
+        frames: mergedFrames ?? [],
+        annotations: update.annotations ?? existing.annotations ?? [],
+        sessionId: update.sessionId ?? existing.sessionId ?? session,
+        agentId: update.agentId ?? existing.agentId ?? agent,
       };
 
       state[normalizedStreamId] = next;
@@ -713,8 +699,8 @@ export class StreamStateRepository {
   convertToPersistedSnapshot(
     _sessionId: string,
     _streamId: string,
-    snapshot: LiveStreamEvent
-  ): LiveStreamEvent | null {
+    snapshot: LiveStream
+  ): LiveStream | null {
     // Only persist events with content (frames or annotations)
     const hasFrames = Array.isArray(snapshot.frames) && snapshot.frames.length > 0;
     const hasAnnotations = Array.isArray(snapshot.annotations) && snapshot.annotations.length > 0;
@@ -1048,6 +1034,8 @@ export class StreamStateRepository {
 
       this.persistLiveStreamSnapshot(agent, session, streamId, {
         streamId,
+        sessionId: session,
+        agentId: agent,
         appId: existingSnapshot.appId ?? 'desktop',
         appName: existingSnapshot.appName ?? 'Desktop',
         windowId: existingSnapshot.windowId ?? streamId,
@@ -1098,7 +1086,7 @@ export class StreamStateRepository {
     agent: string,
     session: string,
     streamId: string,
-    snapshot: LiveStreamEvent
+    snapshot: LiveStream
   ): void {
     try {
       const remoteAccessService = this.tryResolveRemoteAccessService();

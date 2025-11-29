@@ -77,24 +77,21 @@ const safePageTitle = async (page?: Page | null): Promise<string | null> => {
  */
 const resolveBrowserWindowName = (
   pageTitle: string | null,
-  pageUrl: string | undefined,
+  _pageUrl: string | undefined,
   existingWindowName?: string | null
 ): string => {
-  const normalizedUrl =
-    typeof pageUrl === 'string' && pageUrl.trim().length > 0 ? pageUrl.trim() : null;
-  if (normalizedUrl) {
-    return normalizedUrl;
+  // Prefer page title over URL to avoid showing raw URLs as window names
+  const normalizedTitle = pageTitle && pageTitle.trim().length > 0 ? pageTitle.trim() : null;
+  if (normalizedTitle) {
+    return normalizedTitle;
   }
+  // Fall back to existing window name if we had one before
   const normalizedExisting =
     typeof existingWindowName === 'string' && existingWindowName.trim().length > 0
       ? existingWindowName.trim()
       : null;
   if (normalizedExisting) {
     return normalizedExisting;
-  }
-  const normalizedTitle = pageTitle && pageTitle.trim().length > 0 ? pageTitle.trim() : null;
-  if (normalizedTitle) {
-    return normalizedTitle;
   }
   return 'Browser';
 };
@@ -5925,9 +5922,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         return this.pickLatestFrame(sourceFramesDir);
       }
 
-      console.warn(
-        `⚠️ [BrowserService] Live stream frames directory not found (canonical or source) for streamId: ${streamId}`
-      );
+      // No frames directory yet - this is expected at stream start before first frame arrives
       return null;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to get live stream screenshot:`, error);
@@ -8180,6 +8175,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Publish event without frame text - the UI will show a loading spinner
       await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
         streamId,
+        sessionId: session.sessionId,
+        agentId: session.agentId,
         appId: 'browser',
         appName: 'Browser',
         windowId: session.browserId,
@@ -8196,6 +8193,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
         streamType: 'browser',
         snapshot: {
           streamId,
+          sessionId: session.sessionId,
+          agentId: session.agentId,
           appId: 'browser',
           appName: 'Browser',
           windowId: session.browserId,
@@ -8268,6 +8267,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // The UI will show the last captured frame instead of "stream ended" text
     await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
       streamId,
+      sessionId: session.sessionId,
+      agentId: session.agentId,
       appId: 'browser',
       appName: 'Browser',
       windowId: session.browserId,
@@ -8283,6 +8284,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       streamType: 'browser',
       snapshot: {
         streamId,
+        sessionId: session.sessionId,
+        agentId: session.agentId,
         appId: 'browser',
         appName: 'Browser',
         windowId: session.browserId,
@@ -8397,6 +8400,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // Build the live event with frames array (new architecture - no media object)
     const liveEvent = {
       streamId,
+      sessionId: session.sessionId,
+      agentId: session.agentId,
       appId: 'browser',
       appName: 'Browser',
       windowId: session.browserId,

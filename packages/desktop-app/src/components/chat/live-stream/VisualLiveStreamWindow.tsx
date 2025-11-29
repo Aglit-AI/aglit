@@ -1,39 +1,39 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type WheelEvent,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import type { LiveStreamEvent, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
+import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
-import { LiveStreamWindowHeader, type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
+import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
+import type { LiveStreamInteractionMode, VisualStreamWindowProps } from './live-stream-props';
+import { PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
+import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 
-export interface VisualLiveStreamWindowProps {
-  /** The live stream event containing visual frames and annotations */
-  event: LiveStreamEvent;
-  /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
-  variant?: LiveStreamWindowVariant;
-  /** Callback when window is closed */
-  onClose?: () => void;
-  /** Callback when window is minimized */
-  onMinimize?: () => void;
-  /** Callback when window is expanded */
-  onExpand?: () => void;
-  /** Whether to show window control buttons */
-  showControls?: boolean;
-  /** Additional CSS classes */
-  className?: string;
-}
+/**
+ * Props for VisualLiveStreamWindow.
+ */
+export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
 
 // Style constants for preview variant
-const PREVIEW_HEIGHT = 220;
 const PREVIEW_HEADER_HEIGHT = 40;
-const PREVIEW_BODY_HEIGHT = PREVIEW_HEIGHT - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
 /**
  * Extract visual frames from the event's frames array.
  */
-function getVisualFrames(frames: LiveStreamEvent['frames']): VisualFrame[] {
+function getVisualFrames(frames: LiveStream['frames']): VisualFrame[] {
   if (!Array.isArray(frames) || frames.length === 0) {
     return [];
   }
@@ -52,21 +52,25 @@ function getLatestAnnotation(annotations: ToolAnnotation[] | undefined): ToolAnn
 
 /**
  * Format footer text from annotation.
+ * Includes tool display name when available: "Tool Name: reason"
  */
 function formatFooterText(annotation: ToolAnnotation | null): string | null {
   if (!annotation) {
     return null;
   }
 
-  if (annotation.toolReason) {
-    return annotation.toolReason;
+  const reason = annotation.toolReason || annotation.action || null;
+  if (!reason) {
+    return null;
   }
 
-  if (annotation.action) {
-    return annotation.action;
+  // Include tool display name as prefix if available
+  const displayName = (annotation as any).toolDisplayName;
+  if (displayName && typeof displayName === 'string' && displayName.trim()) {
+    return `${displayName.trim()}: ${reason}`;
   }
 
-  return null;
+  return reason;
 }
 
 /**
@@ -99,20 +103,85 @@ function hasClickCoordinates(
 export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
   variant = 'full',
+  placement,
   onClose,
   onMinimize,
   onExpand,
   showControls = true,
+  onMouseEvent,
+  onScrollEvent,
+  onKeyEvent,
   className,
 }: VisualLiveStreamWindowProps) {
-  const { streamId, appName, windowName, frames, annotations, status } = event;
+  const {
+    streamId,
+    sessionId,
+    agentId,
+    appId,
+    appName,
+    windowId,
+    windowName,
+    frames,
+    annotations,
+    status,
+  } = event;
 
   const isPreview = variant === 'preview';
+  const isSidePlacement = placement === 'side' || placement === 'bottom';
+  const previewHeight = isSidePlacement ? PREVIEW_HEIGHT_SIDE : PREVIEW_HEIGHT;
+  const previewBodyHeight = previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
+
+  // Internal mode state - only used in full variant
+  const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
+
+  // Interaction is only enabled in 'interact' mode and full variant
+  const isInteractive = mode === 'interact' && !isPreview;
+
+  // Determine stream type for tool mapping
+  const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
+
+  // Parse windowId as number for app streams (it's stored as string in LiveStream)
+  const windowIdNum = useMemo(() => {
+    if (streamType === 'app' && windowId) {
+      const parsed = parseInt(windowId, 10);
+      return Number.isNaN(parsed) ? undefined : parsed;
+    }
+    return undefined;
+  }, [streamType, windowId]);
+
+  // Check if we have the required context for interactive mode
+  const hasInteractionContext = useMemo(() => {
+    if (!sessionId || !agentId) return false;
+    switch (streamType) {
+      case 'browser':
+        return Boolean(windowId); // browserId
+      case 'desktop':
+        return true; // displayId is optional
+      case 'app':
+        return Boolean(appId && windowIdNum != null);
+      default:
+        return false;
+    }
+  }, [sessionId, agentId, streamType, windowId, appId, windowIdNum]);
+
+  // Use visual stream interaction hook for click/scroll/type
+  // Only enable when we have all required context
+  const interaction = useVisualStreamInteraction({
+    sessionId: sessionId ?? '',
+    agentId: agentId ?? '',
+    streamType,
+    browserId: streamType === 'browser' ? windowId : undefined,
+    bundleId: streamType === 'app' ? appId : undefined,
+    windowId: windowIdNum,
+    displayId: streamType === 'desktop' && windowId ? parseInt(windowId, 10) : undefined,
+    enabled: isInteractive && hasInteractionContext,
+  });
 
   // Refs for annotation layout calculation
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
   const mediaElementRef = useRef<HTMLImageElement | null>(null);
   const frameStripRef = useRef<HTMLDivElement | null>(null);
+  const interactiveContainerRef = useRef<HTMLDivElement | null>(null);
 
   // State for annotation layout measurements
   const [annotationLayout, setAnnotationLayout] = useState({
@@ -339,10 +408,274 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     setAutoScrollFrames(atEnd);
   }, []);
 
+  // ============================================================================
+  // Interaction Handlers (for interact mode)
+  // ============================================================================
+
+  /**
+   * Convert click coordinates from the displayed image to the original image coordinates.
+   * The displayed image may be scaled to fit the container while maintaining aspect ratio.
+   */
+  const convertToImageCoordinates = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number } | null => {
+      const image = mediaElementRef.current;
+      if (!image) return null;
+
+      const rect = image.getBoundingClientRect();
+
+      // Click position relative to image element
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+
+      // Check if click is within image bounds
+      if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) {
+        return null;
+      }
+
+      // Scale to original image coordinates
+      const scaleX = frameImageNaturalSize.width / rect.width;
+      const scaleY = frameImageNaturalSize.height / rect.height;
+
+      return {
+        x: Math.round(relX * scaleX),
+        y: Math.round(relY * scaleY),
+      };
+    },
+    [frameImageNaturalSize]
+  );
+
+  // Handle click on the visual stream
+  const handleClick = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) return;
+
+      const coords = convertToImageCoordinates(e.clientX, e.clientY);
+      if (!coords) return;
+
+      // Determine click type
+      const clickType = e.button === 2 ? 'right' : 'left';
+
+      void interaction.click({
+        x: coords.x,
+        y: coords.y,
+        clickType,
+        reason: 'User click',
+      });
+
+      // Also call prop callback if provided
+      onMouseEvent?.({
+        x: coords.x,
+        y: coords.y,
+        button: e.button,
+        type: 'click',
+      });
+    },
+    [isInteractive, interaction, convertToImageCoordinates, onMouseEvent]
+  );
+
+  // Handle double-click on the visual stream
+  const handleDoubleClick = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) return;
+
+      const coords = convertToImageCoordinates(e.clientX, e.clientY);
+      if (!coords) return;
+
+      void interaction.click({
+        x: coords.x,
+        y: coords.y,
+        clickType: 'double',
+        reason: 'User double-click',
+      });
+
+      onMouseEvent?.({
+        x: coords.x,
+        y: coords.y,
+        button: e.button,
+        type: 'double_click',
+      });
+    },
+    [isInteractive, interaction, convertToImageCoordinates, onMouseEvent]
+  );
+
+  // Handle right-click (context menu)
+  const handleContextMenu = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) return;
+
+      e.preventDefault(); // Prevent browser context menu
+
+      const coords = convertToImageCoordinates(e.clientX, e.clientY);
+      if (!coords) return;
+
+      void interaction.click({
+        x: coords.x,
+        y: coords.y,
+        clickType: 'right',
+        reason: 'User right-click',
+      });
+
+      onMouseEvent?.({
+        x: coords.x,
+        y: coords.y,
+        button: 2,
+        type: 'right_click',
+      });
+    },
+    [isInteractive, interaction, convertToImageCoordinates, onMouseEvent]
+  );
+
+  // Handle scroll/wheel events
+  const handleWheel = useCallback(
+    (e: WheelEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) return;
+
+      e.preventDefault(); // Prevent page scroll
+
+      const coords = convertToImageCoordinates(e.clientX, e.clientY);
+
+      void interaction.scroll({
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        x: coords?.x,
+        y: coords?.y,
+      });
+
+      onScrollEvent?.({
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        x: coords?.x ?? 0,
+        y: coords?.y ?? 0,
+      });
+    },
+    [isInteractive, interaction, convertToImageCoordinates, onScrollEvent]
+  );
+
+  // Handle keyboard events for typing
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) return;
+
+      // Don't capture modifier-only keys or navigation keys that should bubble
+      if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
+        return;
+      }
+
+      // Map special keys
+      let text = '';
+      switch (e.key) {
+        case 'Enter':
+          text = '\r';
+          break;
+        case 'Tab':
+          text = '\t';
+          break;
+        case 'Escape':
+          text = '<Escape>';
+          break;
+        case 'Backspace':
+          text = '<Backspace>';
+          break;
+        case 'Delete':
+          text = '<Delete>';
+          break;
+        case 'ArrowUp':
+          text = '<Up>';
+          break;
+        case 'ArrowDown':
+          text = '<Down>';
+          break;
+        case 'ArrowLeft':
+          text = '<Left>';
+          break;
+        case 'ArrowRight':
+          text = '<Right>';
+          break;
+        default:
+          // For regular characters, use the key value
+          if (e.key.length === 1) {
+            text = e.key;
+          }
+          break;
+      }
+
+      if (text) {
+        e.preventDefault();
+        void interaction.type({ text });
+
+        onKeyEvent?.({
+          key: e.key,
+          code: e.code,
+          modifiers: {
+            ctrl: e.ctrlKey,
+            alt: e.altKey,
+            shift: e.shiftKey,
+            meta: e.metaKey,
+          },
+          type: 'key_down',
+        });
+      }
+    },
+    [isInteractive, interaction, onKeyEvent]
+  );
+
+  // Focus the interactive container when entering interact mode
+  useEffect(() => {
+    if (isInteractive && interactiveContainerRef.current) {
+      interactiveContainerRef.current.focus();
+    }
+  }, [isInteractive]);
+
+  // Update frame rate when mode changes
+  // Interact mode: 2 FPS (500ms interval), Replay mode: 0.5 FPS (2000ms interval)
+  useEffect(() => {
+    if (!hasInteractionContext || !sessionId || !windowId) return;
+
+    const intervalMs = isInteractive ? 500 : 2000;
+    const endpoint =
+      streamType === 'browser'
+        ? '/live-stream-interactions/browser/capture-settings'
+        : '/live-stream-interactions/desktop/capture-settings';
+
+    const body =
+      streamType === 'browser'
+        ? { sessionId, everyNthFrame: isInteractive ? 1 : 3 }
+        : { windowId, intervalMs };
+
+    fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      credentials: 'include',
+    }).catch(error => {
+      console.warn(`[VisualLiveStreamWindow] Failed to update capture settings:`, error);
+    });
+
+    // Cleanup: Reset to default rate when component unmounts or mode changes to replay
+    return () => {
+      if (isInteractive) {
+        const resetBody =
+          streamType === 'browser'
+            ? { sessionId, everyNthFrame: 3 }
+            : { windowId, intervalMs: 2000 };
+
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(resetBody),
+          credentials: 'include',
+        }).catch(() => {
+          // Ignore cleanup errors
+        });
+      }
+    };
+  }, [isInteractive, hasInteractionContext, sessionId, windowId, streamType]);
+
   // Container classes based on variant
+  // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
   const containerClasses = isPreview
     ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col'
-    : 'flex min-h-0 flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70';
+    : 'flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70 max-h-[85vh]';
 
   // Compute click indicator position for main image
   const clickIndicator = useMemo(() => {
@@ -389,7 +722,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     <div
       className={`${containerClasses} ${className ?? ''}`}
       style={
-        isPreview ? { height: `${PREVIEW_HEIGHT}px`, minHeight: `${PREVIEW_HEIGHT}px` } : undefined
+        isPreview
+          ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
+          : undefined
       }
     >
       {/* Header */}
@@ -401,13 +736,32 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         onClose={onClose}
         onMinimize={onMinimize}
         onExpand={onExpand}
+        stream={event}
+        mode={mode}
+        onModeChange={setMode}
+        supportsInteract={hasInteractionContext}
       />
 
       {/* Visual content body */}
       <div
-        ref={mediaContainerRef}
-        className={`${isPreview ? '' : 'flex-1 min-h-0'} relative flex items-center justify-center bg-black`}
-        style={isPreview ? { height: `${PREVIEW_BODY_HEIGHT}px` } : undefined}
+        ref={el => {
+          mediaContainerRef.current = el;
+          interactiveContainerRef.current = el;
+        }}
+        className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        style={isPreview ? { height: `${previewBodyHeight}px` } : undefined}
+        onClick={isPreview ? onExpand : handleClick}
+        onDoubleClick={isInteractive ? handleDoubleClick : undefined}
+        onContextMenu={isInteractive ? handleContextMenu : undefined}
+        onWheel={isInteractive ? handleWheel : undefined}
+        onKeyDown={isInteractive ? handleKeyDown : undefined}
+        tabIndex={isInteractive ? 0 : undefined}
+        role={isInteractive ? 'application' : undefined}
+        aria-label={
+          isInteractive
+            ? `Interactive ${streamType} stream - click, scroll, or type to interact`
+            : undefined
+        }
       >
         {hasContent ? (
           <>
@@ -417,12 +771,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 ref={mediaElementRef as React.RefObject<HTMLImageElement>}
                 src={frameSrc}
                 alt={title}
-                className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
                 draggable={false}
                 onLoad={handleImageLoad}
               />
-              {/* Click location indicator */}
-              {clickIndicator && (
+              {/* Click location indicator - only show in full variant */}
+              {clickIndicator && !isPreview && (
                 <div
                   className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
                   style={{
@@ -433,7 +787,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 />
               )}
               {/* Action description overlay */}
-              {currentAction?.toolReason && (
+              {currentAction?.toolReason && !isPreview && (
                 <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
                   {currentAction.toolReason}
                 </div>
@@ -453,7 +807,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       {/* Frame timeline (full variant only, with multiple frames) */}
       {showTimeline && (
-        <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900">
+        <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900 max-h-[180px]">
           {/* Frame filter toggle */}
           <div className="flex items-center justify-between px-3 py-2 border-b border-slate-700/50">
             <div className="flex items-center gap-2">

@@ -568,6 +568,8 @@ export abstract class BaseBrowserTool extends BaseTool {
           action: actionType,
           browserId,
           toolReason,
+          toolDisplayName: context?.toolDisplayName,
+          toolId: context?.toolId || this.id,
         },
       };
 

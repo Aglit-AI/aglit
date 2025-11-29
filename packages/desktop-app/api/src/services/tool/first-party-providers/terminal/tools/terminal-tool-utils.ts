@@ -36,7 +36,8 @@ export function extractReasonFromArgs(
 export function applyTerminalReasonMetadata(
   result: CallToolResult,
   reason: string,
-  action: string
+  action: string,
+  context?: { toolDisplayName?: string; toolId?: string }
 ): CallToolResult {
   const normalizedReason =
     normalizeReason(reason) ??
@@ -60,6 +61,8 @@ export function applyTerminalReasonMetadata(
     action: existingAction,
     reason: resolvedReason,
     toolReason: resolvedReason,
+    toolDisplayName: context?.toolDisplayName ?? existingMeta.toolDisplayName,
+    toolId: context?.toolId ?? existingMeta.toolId,
   } as CallToolResult['_meta'];
 
   const metadataRecord =

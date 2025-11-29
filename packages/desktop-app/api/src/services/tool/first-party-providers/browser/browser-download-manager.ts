@@ -1,13 +1,12 @@
-import { singleton, inject } from 'tsyringe';
+import { FileFrame, LiveStream, VisualFrame } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Writable, Readable } from 'stream';
-import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { FileStorageManager } from '../../../core/file-storage-manager';
-import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
-import { LiveStreamEvent, VisualFrame, FileFrame } from '@aglit-ai/types';
-import { BrowserService } from '../../../core/browser-service';
 import { Download } from 'playwright';
+import { Readable } from 'stream';
+import { inject, singleton } from 'tsyringe';
+import { FileStorageManager } from '../../../core/file-storage-manager';
+import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
 
 export interface DownloadState {
   streamId: string;
@@ -290,8 +289,10 @@ export class BrowserDownloadManager {
       frames.push(fileFrame);
     }
 
-    const snapshot: LiveStreamEvent = {
+    const snapshot: LiveStream = {
       streamId: state.streamId,
+      sessionId,
+      agentId,
       appId: 'file',
       appName: 'File',
       windowId: state.filePath,

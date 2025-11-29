@@ -1,5 +1,5 @@
+import type { FileFrame, LiveStream, VisualFrame } from '@aglit-ai/types';
 import { CallToolResult } from '@aglit-ai/types';
-import type { LiveStreamEvent, VisualFrame, FileFrame } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { TerminalService } from '../../../core/terminal-service';
@@ -211,8 +211,10 @@ export class FileProvider implements FirstPartyToolProvider {
             frames = [fileFrame];
           }
 
-          const snapshot: LiveStreamEvent = {
+          const snapshot: LiveStream = {
             streamId,
+            sessionId: context.sessionId,
+            agentId: context.agentId,
             appId: 'file',
             appName: 'File',
             windowId: meta.filePath,
