@@ -476,6 +476,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                       const terminalFrame: TerminalFrame = {
                         type: 'terminal',
                         text: summaryText,
+                        format: 'ansi',
                         timestamp: activityTimestamp,
                       };
 

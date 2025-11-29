@@ -195,13 +195,8 @@ const mergeFileHistoryEntries = (
 
 /**
  * Resolve the recency timestamp for sorting streams in the live stream dock.
- * Priority: annotation timestamps > activityUpdatedAt > createdAt
- *
- * IMPORTANT: We use activityUpdatedAt which tracks the latest annotation/frame timestamp,
- * not the raw updatedAt which changes too frequently. This prevents streams from
- * constantly jumping to the front due to frame updates.
  */
-const resolveStreamEntryRecency = (entry: LiveStreamEntry): number => {
+const resolveStreamEntryRecency = (entry: LiveStreamEvent): number => {
   // First, check annotations for the most recent tool interaction
   if (entry.annotations && entry.annotations.length > 0) {
     const latestAnnotation = entry.annotations[entry.annotations.length - 1];
@@ -210,9 +205,9 @@ const resolveStreamEntryRecency = (entry: LiveStreamEntry): number => {
     }
   }
 
-  // Use activityUpdatedAt which is computed from latest frame/annotation
-  if (typeof entry.activityUpdatedAt === 'number' && entry.activityUpdatedAt > 0) {
-    return entry.activityUpdatedAt;
+  // Use updatedAt
+  if (typeof entry.updatedAt === 'number' && entry.updatedAt > 0) {
+    return entry.updatedAt;
   }
 
   // Fall back to creation time
@@ -2623,7 +2618,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               {minimizedStreams.map(stream => {
                 const isTerminal = stream.appId === 'terminal';
                 const streamLabel =
-                  stream.title ||
+                  stream.windowName ||
                   (isTerminal
                     ? 'Terminal'
                     : stream.appId === 'browser'

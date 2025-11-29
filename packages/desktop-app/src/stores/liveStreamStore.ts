@@ -173,12 +173,6 @@ function mergeEvents(
 
     // Status - incoming takes precedence if specified
     status: incoming.status || existing.status || 'running',
-
-    // Metadata - merge
-    metadata: {
-      ...(existing.metadata || {}),
-      ...(incoming.metadata || {}),
-    },
   };
 }
 

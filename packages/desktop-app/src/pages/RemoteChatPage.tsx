@@ -18,7 +18,8 @@ import {
 import api from '../hooks/api';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
-import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { useLiveStreamStore } from '../stores/liveStreamStore';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 
 // Use LiveStreamEvent directly - unified type with required identity fields
@@ -97,54 +98,19 @@ const inferVideoMimeType = (value: string | null | undefined): string => {
 };
 
 /**
- * Convert a LiveStreamEvent snapshot to LiveStreamEntry for UI display.
- * Since LiveStreamEvent now has all required identity fields, this is mostly passthrough.
+ * Validate and normalize a LiveStreamEvent snapshot.
+ * Returns null if the snapshot is invalid.
  */
-const snapshotToLiveStreamEntry = (
-  sessionId: string,
-  snapshot: PersistedStreamSnapshot
-): LiveStreamEntry | null => {
-  // Validate required fields
-  if (!snapshot || !snapshot.appId || !snapshot.appName || !snapshot.media) {
+const normalizeStreamSnapshot = (snapshot: PersistedStreamSnapshot): LiveStreamEvent | null => {
+  // Validate required fields - appId and appName are required for display
+  if (!snapshot || !snapshot.appId || !snapshot.appName) {
     return null;
   }
-
-  // Derive title from appName and windowName
-  const title =
-    snapshot.windowName && snapshot.windowName.trim().length > 0
-      ? `${snapshot.appName}: ${snapshot.windowName}`
-      : snapshot.appName;
-
-  // Normalize media to match StreamMedia requirements
-  const rawMedia = snapshot.media;
-  let media: LiveStreamEntry['media'];
-  if (rawMedia.kind === 'text') {
-    media = {
-      kind: 'text',
-      text: rawMedia.text ?? '',
-      format:
-        rawMedia.format === 'ansi' || rawMedia.format === 'markdown' ? rawMedia.format : 'plain',
-      metadata: rawMedia.metadata ?? null,
-    };
-  } else if (rawMedia.kind === 'image' || rawMedia.kind === 'video') {
-    media = {
-      kind: rawMedia.kind,
-      path: rawMedia.path ?? '',
-      mimeType: rawMedia.mimeType ?? (rawMedia.kind === 'video' ? 'video/mp4' : 'image/png'),
-      metadata: rawMedia.metadata ?? null,
-    };
-  } else {
+  // Must have either frames or streamId to be useful
+  if (!snapshot.streamId && (!snapshot.frames || snapshot.frames.length === 0)) {
     return null;
   }
-
-  return {
-    // Pass through LiveStreamEvent fields
-    ...snapshot,
-    sessionId,
-    media,
-    // Add UI-specific fields
-    title,
-  };
+  return snapshot;
 };
 
 interface TwoFactorChallengePayload {
@@ -872,7 +838,7 @@ export function RemoteChatPage() {
       if (!mapping) {
         return;
       }
-      const store = useSessionStreamingStore.getState();
+      const store = useLiveStreamStore.getState();
       Object.entries(mapping).forEach(([sessionKey, collection]) => {
         const normalizedSessionId =
           typeof sessionKey === 'string' && sessionKey.trim().length > 0 ? sessionKey.trim() : null;
@@ -880,15 +846,15 @@ export function RemoteChatPage() {
           return;
         }
         const snapshots = normalizeSnapshotCollection(collection);
-        const entries: LiveStreamEntry[] = [];
+        const events: LiveStreamEvent[] = [];
         snapshots.forEach(snapshot => {
-          const entry = snapshotToLiveStreamEntry(normalizedSessionId, snapshot);
-          if (entry) {
-            entries.push(entry);
+          const event = normalizeStreamSnapshot(snapshot);
+          if (event) {
+            events.push(event);
           }
         });
-        if (entries.length > 0) {
-          store.hydrateLiveStreams(normalizedSessionId, entries);
+        if (events.length > 0) {
+          store.hydrateStreams(normalizedSessionId, events);
         }
       });
     };
@@ -1268,11 +1234,11 @@ export function RemoteChatPage() {
 
   // Get live streams for the current session (simple pattern like ChatDialog)
   // Subscribe directly to the store for the specific session
-  const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStreamEntry> | null>(() => {
+  const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStreamEvent> | null>(() => {
     if (!sessionIdParam) {
       return null;
     }
-    return useSessionStreamingStore.getState().liveStreams[sessionIdParam] ?? null;
+    return useLiveStreamStore.getState().streams[sessionIdParam] ?? null;
   });
 
   useEffect(() => {
@@ -1281,10 +1247,10 @@ export function RemoteChatPage() {
       return;
     }
 
-    setLiveStreamMap(useSessionStreamingStore.getState().liveStreams[sessionIdParam] ?? null);
+    setLiveStreamMap(useLiveStreamStore.getState().streams[sessionIdParam] ?? null);
 
-    const unsubscribe = useSessionStreamingStore.subscribe(state => {
-      const next = state.liveStreams[sessionIdParam] ?? null;
+    const unsubscribe = useLiveStreamStore.subscribe(state => {
+      const next = state.streams[sessionIdParam] ?? null;
       setLiveStreamMap(next);
     });
 

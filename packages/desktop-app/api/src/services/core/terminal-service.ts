@@ -2183,20 +2183,6 @@ This README is generated once per session and provides guidance for analyzing te
               timestamp: now,
             },
           ],
-          metadata: {
-            statusMessage: 'Terminal terminated',
-            ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
-          },
-          // Keep media for backwards compatibility during migration
-          media: {
-            kind: 'text',
-            text: session.ptyBacklog || '',
-            format: 'ansi',
-            metadata: {
-              statusMessage: 'Terminal terminated',
-              ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
-            },
-          },
         };
         await this.liveStreamControllerService.persistStreamSnapshot({
           agentId: streamContext.agentId,
@@ -3524,11 +3510,6 @@ This README is generated once per session and provides guidance for analyzing te
           timestamp: now,
           updatedAt: now,
           status: 'running',
-          metadata: {
-            isTerminalStream: true,
-            streamSubtype: 'terminal_log',
-            ...(session.terminalId ? { terminalSessionId: session.terminalId } : {}),
-          },
           // Include terminal frame with initial chunk
           frames: [
             {
@@ -3538,12 +3519,6 @@ This README is generated once per session and provides guidance for analyzing te
               timestamp: now,
             },
           ],
-          // Keep media for backwards compatibility during migration
-          media: {
-            kind: 'text',
-            text: chunk,
-            format: 'ansi',
-          },
         };
         await this.liveStreamControllerService.persistStreamSnapshot({
           agentId: context.agentId,
