@@ -8,7 +8,7 @@ const reactPath = path.resolve(__dirname, 'node_modules/react');
 const reactDomPath = path.resolve(__dirname, 'node_modules/react-dom');
 
 const loadMonorepoEnv = (mode: string): Record<string, string> => {
-  const envFileName = mode === 'production' ? 'production.env' : 'development.env';
+  const envFileName = mode === 'production' ? '.env.production' : '.env.development';
   const envFilePath = path.resolve(__dirname, '..', '..', envFileName);
 
   if (!fs.existsSync(envFilePath)) {

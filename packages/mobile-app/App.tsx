@@ -54,6 +54,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Container,
   Globe,
   LogIn,
@@ -64,6 +65,7 @@ import {
   Settings,
   Smartphone,
   Sparkles as SparklesIcon,
+  StopCircle,
   Terminal,
   UserCircle2,
   Wrench,
@@ -709,6 +711,10 @@ export default function App(): JSX.Element {
   const [chatReady, setChatReady] = useState(false);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
+  const [showStopAllConfirm, setShowStopAllConfirm] = useState(false);
+  const [isStoppingAll, setIsStoppingAll] = useState(false);
+  const [showApprovalDialog, setShowApprovalDialog] = useState(false);
+  const [approvalPage, setApprovalPage] = useState(0);
   const [agentsPage, setAgentsPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 

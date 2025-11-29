@@ -44,6 +44,10 @@ function resolveInstallerScript(scriptName: string): string | null {
 
   for (const root of appRootCandidates) {
     [
+      // IMPORTANT: Check app.asar.unpacked FIRST since bash scripts can only execute
+      // files outside of asar archives. Electron's patched fs.existsSync() can read
+      // inside app.asar, but bash cannot execute scripts from there.
+      path.join(root, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'scripts', scriptName),
       path.join(root, 'dist-electron', 'desktop-app', 'scripts', scriptName),
       path.join(root, 'dist-electron', 'scripts', scriptName),
       path.join(root, 'desktop-app', 'scripts', scriptName),
@@ -57,7 +61,6 @@ function resolveInstallerScript(scriptName: string): string | null {
         scriptName
       ),
       path.join(root, 'app.asar', 'dist-electron', 'desktop-app', 'scripts', scriptName),
-      path.join(root, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'scripts', scriptName),
     ].forEach(candidate => candidates.push(candidate));
   }
 
