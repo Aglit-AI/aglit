@@ -71,7 +71,7 @@ export function SecuritySettingsTab({
 
   const [editingOrigins, setEditingOrigins] = useState<string[]>(allowedOrigins);
   const [pendingInput, setPendingInput] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
+  const [_isSaving, setIsSaving] = useState(false);
   const pendingInputRef = useRef<HTMLInputElement | null>(null);
 
   const originErrors = useMemo(() => {
@@ -94,8 +94,6 @@ export function SecuritySettingsTab({
       return undefined;
     });
   }, [editingOrigins]);
-
-  const hasValidationErrors = originErrors.some(Boolean);
 
   const removeOrigin = (index: number) => {
     setEditingOrigins(prev => prev.filter((_, i) => i !== index));

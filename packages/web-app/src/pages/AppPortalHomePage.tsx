@@ -123,7 +123,7 @@ const formatRelativeTime = (isoString: string) => {
 
 export function AppPortalHomePage() {
   const navigate = useNavigate();
-  const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
+  const { user, isLoading: authLoading, signIn, signInWithApple, signOut, checkAuth } = useAuth();
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
@@ -163,7 +163,10 @@ export function AppPortalHomePage() {
   const [chatPage, setChatPage] = useState(0);
 
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
+  const oauthProcessingRef = useRef(false);
 
   // Subscribe to active sessions stream for real-time status
   const { sessions: activeSessions } = useActiveSessionsStream({
@@ -645,19 +648,124 @@ export function AppPortalHomePage() {
     }
 
     const handleOAuthCallback = async () => {
+      // Prevent concurrent processing (e.g., React StrictMode double-invoke)
+      if (oauthProcessingRef.current) {
+        console.log('🔐 [OAuth] Already processing, skipping...');
+        return;
+      }
+
       const params = new URLSearchParams(window.location.search);
+
+      // Check for Apple OAuth callback first
+      const appleIdToken = params.get('apple_id_token');
+      const appleCode = params.get('apple_code');
+      const appleFirstName = params.get('apple_first_name');
+      const appleLastName = params.get('apple_last_name');
+      const appleError = params.get('apple_error');
+
+      // Google OAuth params
       const code = params.get('code');
       const state = params.get('state');
 
       console.log('🔐 [OAuth] Callback useEffect running, URL:', window.location.href);
-      console.log('🔐 [OAuth] Params:', { hasCode: !!code, hasState: !!state });
+      console.log('🔐 [OAuth] Params:', {
+        hasCode: !!code,
+        hasState: !!state,
+        hasAppleToken: !!appleIdToken,
+      });
 
+      // Handle Apple error
+      if (appleError) {
+        console.error('🍎 [OAuth] Apple Sign In error:', appleError);
+        setAuthError('Apple Sign In failed. Please try again.');
+        navigate('/', { replace: true });
+        return;
+      }
+
+      // Handle Apple OAuth callback
+      if (appleIdToken) {
+        oauthProcessingRef.current = true;
+        console.log('🍎 [OAuth] Processing Apple Sign In...');
+        try {
+          const appleState = params.get('state');
+          const isNativeFlow = typeof appleState === 'string' && appleState.includes('::native::');
+          const savedState = consumeOAuthState();
+
+          if (!isNativeFlow && savedState && savedState !== appleState) {
+            console.error('🍎 [OAuth] Invalid Apple OAuth state');
+            setAuthError('Invalid OAuth state. Please try signing in again.');
+            oauthProcessingRef.current = false;
+            navigate('/', { replace: true });
+            return;
+          }
+
+          // Clear URL params immediately to prevent re-processing on navigation
+          window.history.replaceState({}, '', '/');
+
+          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              provider: 'apple',
+              identityToken: appleIdToken,
+              authorizationCode: appleCode || undefined,
+              redirectUri: 'https://app.aglit.ai/auth/apple/callback',
+              firstName: appleFirstName || undefined,
+              lastName: appleLastName || undefined,
+            }),
+          });
+
+          console.log('🍎 [OAuth] Response status:', response.status);
+
+          if (!response.ok) {
+            const message = await response.text();
+            console.error('🍎 [OAuth] Error response:', message);
+            setAuthError(message || 'Apple Sign In failed. Please try again.');
+            oauthProcessingRef.current = false;
+            return;
+          }
+
+          const data = await response.json();
+          console.log('🍎 [OAuth] Received data:', {
+            hasUser: !!data.user,
+            hasSessionId: !!data.sessionId,
+          });
+
+          if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
+            alert(data.seatWarning);
+          }
+
+          if (data.sessionId && typeof window !== 'undefined') {
+            ensureHostSessionCookies({
+              sessionId: data.sessionId,
+              csrfToken: data.csrfToken,
+              accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+              refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+              accessTokenExpiresAt:
+                typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
+            });
+          }
+
+          await checkAuth();
+          oauthProcessingRef.current = false;
+          return;
+        } catch (error) {
+          console.error('🍎 [OAuth] Apple callback error:', error);
+          setAuthError('Apple Sign In failed. Please try again.');
+          oauthProcessingRef.current = false;
+          return;
+        }
+      }
+
+      // Handle Google OAuth callback
       if (!code || !state) {
         console.log('🔐 [OAuth] Missing code or state, skipping OAuth flow');
         return;
       }
 
-      console.log('🔐 [OAuth] Starting OAuth flow...');
+      oauthProcessingRef.current = true;
+      console.log('🔐 [OAuth] Starting Google OAuth flow...');
 
       try {
         const isNativeFlow = typeof state === 'string' && state.includes('::native::');
@@ -665,8 +773,12 @@ export function AppPortalHomePage() {
 
         if (!isNativeFlow && savedState && savedState !== state) {
           setAuthError('Invalid OAuth state. Please try signing in again.');
+          oauthProcessingRef.current = false;
           return;
         }
+
+        // Clear URL params immediately to prevent re-processing on navigation
+        window.history.replaceState({}, '', '/');
 
         const redirectUri = getOAuthRedirectUri();
         console.log('🔐 [OAuth] Starting token exchange with code:', code.substring(0, 20) + '...');
@@ -688,6 +800,7 @@ export function AppPortalHomePage() {
           setAuthError(
             message || 'We could not complete Google sign-in. Please try again in a moment.'
           );
+          oauthProcessingRef.current = false;
           return;
         }
 
@@ -738,13 +851,13 @@ export function AppPortalHomePage() {
           }
         }
 
-        navigate('/', { replace: true });
-
         setAuthError(null);
         await checkAuth();
+        oauthProcessingRef.current = false;
       } catch (error) {
         console.error('OAuth callback error:', error);
         setAuthError('Something went wrong during sign-in. Please try again.');
+        oauthProcessingRef.current = false;
       }
     };
 
@@ -778,6 +891,18 @@ export function AppPortalHomePage() {
   }, [user]);
 
   const shouldHideContent = !authLoading && !user;
+
+  const handleGoogleSignIn = useCallback(() => {
+    setIsSigningIn(true);
+    setSigningInProvider('google');
+    signIn();
+  }, [signIn]);
+
+  const handleAppleSignIn = useCallback(() => {
+    setIsSigningIn(true);
+    setSigningInProvider('apple');
+    signInWithApple();
+  }, [signInWithApple]);
 
   const handleSignOut = useCallback(async () => {
     await signOut();
@@ -1225,17 +1350,63 @@ export function AppPortalHomePage() {
                 </button>
               </div>
             ) : (
-              <div className="space-y-6">
+              <div className="space-y-3">
+                {/* Google Sign In Button */}
                 <button
                   type="button"
                   onClick={() => {
                     setShowAccountDrawer(false);
-                    signIn();
+                    handleGoogleSignIn();
                   }}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-sky-400/40 bg-sky-500/15 px-5 py-3 text-sm font-semibold text-sky-100 transition hover:border-sky-300 hover:bg-sky-500/25 hover:text-white"
+                  disabled={isSigningIn}
+                  className="flex w-full items-center justify-center gap-3 rounded-2xl border border-slate-600/40 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <LogIn className="h-4 w-4" />
-                  Sign in with Google
+                  {isSigningIn && signingInProvider === 'google' ? (
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+                  ) : (
+                    <svg className="h-5 w-5" viewBox="0 0 24 24">
+                      <path
+                        fill="#4285F4"
+                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                      />
+                    </svg>
+                  )}
+                  {isSigningIn && signingInProvider === 'google'
+                    ? 'Signing in...'
+                    : 'Sign in with Google'}
+                </button>
+                {/* Apple Sign In Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAccountDrawer(false);
+                    handleAppleSignIn();
+                  }}
+                  disabled={isSigningIn}
+                  className="flex w-full items-center justify-center gap-3 rounded-2xl border border-slate-600/40 bg-black px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-900 disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {isSigningIn && signingInProvider === 'apple' ? (
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  ) : (
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+                    </svg>
+                  )}
+                  {isSigningIn && signingInProvider === 'apple'
+                    ? 'Signing in...'
+                    : 'Sign in with Apple'}
                 </button>
               </div>
             )}
@@ -1333,7 +1504,7 @@ export function AppPortalHomePage() {
               ) : (
                 <button
                   type="button"
-                  onClick={signIn}
+                  onClick={() => setShowAccountDrawer(true)}
                   className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
                 >
                   <LogIn className="h-4 w-4" />
@@ -1343,7 +1514,7 @@ export function AppPortalHomePage() {
 
               <button
                 type="button"
-                onClick={() => (user ? setShowAccountDrawer(true) : signIn())}
+                onClick={() => setShowAccountDrawer(true)}
                 className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:hidden"
                 aria-label={user ? 'Open account settings' : 'Sign in'}
               >

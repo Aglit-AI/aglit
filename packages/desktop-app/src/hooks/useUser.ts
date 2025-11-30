@@ -5,9 +5,7 @@ import type {
   AvailableToolsResponse,
   Plan,
   SubscriptionStatusResponse,
-  ToolCategoriesResponse,
   UserSubscriptionData,
-  UserToolsResponse,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -28,44 +26,12 @@ const normalizeToolObject = (tool: any): MCPTool => {
 };
 
 // ============================================================================
-// User Tools Hook
-// ============================================================================
-
-function useGetUserTools() {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const getUserTools = useCallback(async (userId: string): Promise<UserToolsResponse> => {
-    try {
-      setLoading(true);
-      setError(null);
-      const response = await api.call<UserToolsResponse>({
-        method: 'GET',
-        path: `/user/tools`,
-      });
-      return response;
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  return {
-    getUserTools,
-    loading,
-    error,
-  };
-}
-
-// ============================================================================
 // Tool Catalog Hook (All Available Tools)
 // ============================================================================
 
 export function useAllTools() {
   const [tools, setTools] = useState<MCPTool[]>([]);
-  const [categories, setCategories] = useState<Array<{ category: string; count: number }>>([]);
+  const [categories, _setCategories] = useState<Array<{ category: string; count: number }>>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -135,36 +101,6 @@ export function useAllTools() {
 
 // Map Plan enum values to lowercase for backwards compatibility
 export type UserTier = 'free' | 'pro' | 'business' | 'enterprise';
-
-// Helper function to convert Plan enum to UserTier
-function planToUserTier(plan?: Plan): UserTier {
-  if (!plan) return 'free';
-
-  switch (plan) {
-    case 'Pro':
-      return 'pro';
-    case 'Business':
-      return 'business';
-    case 'Enterprise':
-      return 'enterprise';
-    default:
-      return 'free';
-  }
-}
-
-// Helper function to convert UserTier to Plan enum
-function userTierToPlan(tier: UserTier): Plan | undefined {
-  switch (tier) {
-    case 'pro':
-      return 'Pro';
-    case 'business':
-      return 'Business';
-    case 'enterprise':
-      return 'Enterprise';
-    default:
-      return undefined;
-  }
-}
 
 interface UserContextState {
   subscription: UserSubscriptionData & {
@@ -303,46 +239,8 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
 // ============================================================================
 
 // Helper functions - all tabs are accessible but content differs by tier
-const canAccessPersonalAgents = (subscription: UserSubscriptionData): boolean => {
-  return true; // All users can access personal agents tab (shows upgrade content for free users)
-};
-
-const canAccessTeamAgents = (subscription: UserSubscriptionData): boolean => {
-  return true; // All users can access team agents tab (shows upgrade content for non-business users)
-};
-
-const canAccessOrgAgents = (subscription: UserSubscriptionData): boolean => {
-  return true; // All users can access org agents tab (shows upgrade content for non-enterprise users)
-};
 
 // Check if user has full access (not just promotional access)
-const hasFullPersonalAccess = (subscription: UserSubscriptionData): boolean => {
-  const tier = planToTier(subscription.plan);
-  return tier === 'pro' || tier === 'business' || tier === 'enterprise';
-};
-
-const hasFullTeamAccess = (subscription: UserSubscriptionData): boolean => {
-  const tier = planToTier(subscription.plan);
-  return tier === 'business' || tier === 'enterprise';
-};
-
-const hasFullOrgAccess = (subscription: UserSubscriptionData): boolean => {
-  const tier = planToTier(subscription.plan);
-  return tier === 'enterprise';
-};
-
-const getUpgradeMessage = (
-  currentTier: UserTier,
-  targetFeature: 'personal' | 'team' | 'organization'
-): string => {
-  if (targetFeature === 'personal') {
-    return 'Create public agents that can be controlled by external LLMs and accessed across devices. Perfect for sharing your AI workflows.';
-  } else if (targetFeature === 'team') {
-    return 'Collaborate with your team and share agents across your organization. Unlock team productivity with shared AI workflows.';
-  } else {
-    return 'Enterprise-wide agent management with governance, compliance, and centralized control. Scale AI across your entire organization.';
-  }
-};
 
 // Export helper functions for working with Plan enum
 // ============================================================================

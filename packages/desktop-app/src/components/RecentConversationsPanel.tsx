@@ -1142,7 +1142,7 @@ function ApprovalDialog({
 
     const results = await Promise.allSettled(
       rows.map(async row => {
-        const { agentId, pausedAction, sessionId } = row;
+        const { agentId, pausedAction } = row;
         const toolId = pausedAction.id;
         const pathBase = `/agents/${encodeURIComponent(agentId)}/tools/approval/${encodeURIComponent(
           toolId

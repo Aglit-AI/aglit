@@ -16,6 +16,7 @@ interface UseAuthResult {
   isLoading: boolean;
   isAuthenticated: boolean;
   signIn: () => void;
+  signInWithApple: () => void;
   signOut: () => Promise<void>;
   checkAuth: () => Promise<void>;
 }
@@ -25,8 +26,11 @@ const OAUTH_STATE_TTL_SECONDS = 5 * 60;
 
 // Google OAuth configuration
 const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+// Apple OAuth configuration - Services ID configured in Apple Developer Portal
+const APPLE_CLIENT_ID = 'ai.aglit.signin';
 const DEFAULT_REDIRECT_BASE = 'https://app.aglit.ai';
 const OAUTH_CALLBACK_PATH = '/oauth/callback';
+const APPLE_OAUTH_CALLBACK_PATH = '/auth/apple/callback';
 const HOST_COOKIE_DOMAIN = '.aglit.ai';
 
 const isBrowser = typeof window !== 'undefined';
@@ -100,6 +104,12 @@ export const getOAuthRedirectUri = (): string => {
   // Ensure we do not end up with duplicated slashes
   const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
   return `${normalizedBase}${OAUTH_CALLBACK_PATH}`;
+};
+
+export const getAppleOAuthRedirectUri = (): string => {
+  const base = resolveRedirectBase();
+  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
+  return `${normalizedBase}${APPLE_OAUTH_CALLBACK_PATH}`;
 };
 
 type HostSessionPayload = {
@@ -200,6 +210,45 @@ export function useAuth(): UseAuthResult {
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }, []);
 
+  /**
+   * Sign In with Apple
+   * Apple uses a different OAuth flow - it returns an identity token (JWT) directly
+   * and optionally an authorization code for server-side token exchange.
+   *
+   * Apple only provides the user's name on the FIRST sign-in, so we must capture it
+   * and send it to our backend.
+   */
+  const signInWithApple = useCallback(() => {
+    if (!APPLE_CLIENT_ID) {
+      console.error('[signInWithApple] Apple Client ID not configured');
+      alert('Apple Sign In is not yet configured. Please use Google Sign In.');
+      return;
+    }
+
+    const state =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `apple::${crypto.randomUUID()}`
+        : `apple::${Math.random().toString(36).slice(2, 15)}`;
+    storeOAuthState(state);
+
+    const redirectUri = getAppleOAuthRedirectUri();
+
+    // Apple OAuth parameters
+    // response_type=code+id_token gives us both the JWT identity token and auth code
+    // scope=name+email requests access to user's name and email
+    // response_mode=form_post is required for web - Apple POSTs the response
+    const params = new URLSearchParams({
+      client_id: APPLE_CLIENT_ID,
+      redirect_uri: redirectUri,
+      response_type: 'code id_token',
+      scope: 'name email',
+      state,
+      response_mode: 'form_post',
+    });
+
+    window.location.href = `https://appleid.apple.com/auth/authorize?${params.toString()}`;
+  }, []);
+
   const signOut = useCallback(async () => {
     console.log('[signOut] Starting logout process...');
 
@@ -241,11 +290,25 @@ export function useAuth(): UseAuthResult {
     // Skip auth check if we're in the middle of an OAuth callback
     // The callback handler will call checkAuth() after setting cookies
     const urlParams = new URLSearchParams(window.location.search);
-    const isOAuthCallback = urlParams.has('code') && urlParams.has('state');
+    const isGoogleOAuthCallback = urlParams.has('code') && urlParams.has('state');
+    const isAppleOAuthCallback = urlParams.has('apple_id_token');
 
-    if (!isOAuthCallback) {
-      checkAuth();
+    console.log(
+      '[useAuth] Effect running, isGoogleOAuth:',
+      isGoogleOAuthCallback,
+      'isAppleOAuth:',
+      isAppleOAuthCallback
+    );
+
+    if (isGoogleOAuthCallback || isAppleOAuthCallback) {
+      console.log('[useAuth] Skipping checkAuth - OAuth callback in progress');
+      // Don't call checkAuth, but stop showing loading state
+      // The callback handler will call checkAuth after processing
+      setIsLoading(false);
+      return;
     }
+
+    checkAuth();
   }, [checkAuth]);
 
   return {
@@ -253,6 +316,7 @@ export function useAuth(): UseAuthResult {
     isLoading,
     isAuthenticated: user !== null,
     signIn,
+    signInWithApple,
     signOut,
     checkAuth,
   };

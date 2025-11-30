@@ -7,7 +7,6 @@ import { FileText, Save } from 'lucide-react';
 import api from '../../../hooks/api';
 import { CodePreview } from './CodePreview';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
-import type { LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-stream-props';
 import { PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
@@ -71,36 +70,6 @@ function inferFormatFromPath(filePath?: string | null): string | null {
   if (endsWith('.xml')) return 'xml';
   if (endsWith('.toml')) return 'toml';
   return null;
-}
-
-/**
- * Format a language identifier for display.
- */
-function formatLanguageLabel(format?: string | null): string {
-  if (!format) {
-    return 'TEXT';
-  }
-  const labels: Record<string, string> = {
-    typescript: 'TypeScript',
-    javascript: 'JavaScript',
-    json: 'JSON',
-    markdown: 'Markdown',
-    yaml: 'YAML',
-    python: 'Python',
-    ruby: 'Ruby',
-    go: 'Go',
-    rust: 'Rust',
-    java: 'Java',
-    swift: 'Swift',
-    csharp: 'C#',
-    shell: 'Shell',
-    html: 'HTML',
-    css: 'CSS',
-    sql: 'SQL',
-    xml: 'XML',
-    toml: 'TOML',
-  };
-  return labels[format] ?? format.toUpperCase();
 }
 
 /**
@@ -182,7 +151,6 @@ function generateUnifiedDiff(
 
   while (beforeIndex < beforeLines.length || afterIndex < afterLines.length) {
     // Find next difference
-    const contextStart = beforeIndex;
     while (
       beforeIndex < beforeLines.length &&
       afterIndex < afterLines.length &&
@@ -347,7 +315,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
   // Determine language format for syntax highlighting
   const languageFormat = useMemo(() => inferFormatFromPath(filePath), [filePath]);
-  const languageLabel = useMemo(() => formatLanguageLabel(languageFormat), [languageFormat]);
 
   // Content to display - "Latest" shows latestContent, historical frames show frame.after
   const displayContent = selectedFrameIndex < 0 ? latestContent : (currentFrame?.after ?? '');
@@ -378,7 +345,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const hasDiff = Boolean(diffContent);
 
   // Show history navigation if we have multiple frames
-  const hasHistory = fileFrames.length > 1;
 
   // Save file handler
   const handleSaveFile = useCallback(async () => {

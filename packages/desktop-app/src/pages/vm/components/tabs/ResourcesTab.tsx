@@ -1,5 +1,3 @@
-import React from 'react';
-
 import { Cpu, HardDrive, Monitor } from 'lucide-react';
 
 import { typography } from '../../../../components/layouts';

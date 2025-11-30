@@ -37,7 +37,6 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import { type TerminalSessionDescriptor } from '../../components/terminal/InteractiveTerminal';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
@@ -290,9 +289,6 @@ export function ContainersPage() {
   const [cloneContainerLoading, setCloneContainerLoading] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isClosingAllContainers, setIsClosingAllContainers] = useState(false);
-  const [inlineTerminalSessions, setInlineTerminalSessions] = useState<
-    Record<string, TerminalSessionDescriptor>
-  >({});
   const [isCreationFlowOpen, setIsCreationFlowOpen] = useState(false);
   const [creationStep, setCreationStep] = useState<ContainerCreationStep>('details');
   const [creationDetails, setCreationDetails] = useState<ContainerCreationDraft>({
@@ -871,53 +867,6 @@ export function ContainersPage() {
     );
   };
 
-  const getInlineTerminalDescriptor = useCallback(
-    (profileId: string) => inlineTerminalSessions[profileId] ?? null,
-    [inlineTerminalSessions]
-  );
-
-  const requestInlineTerminal = useCallback(
-    async (profileId: string) => {
-      const descriptor = inlineTerminalSessions[profileId];
-      if (descriptor) {
-        return descriptor;
-      }
-      throw new Error('Launch this container profile to open its terminal here.');
-    },
-    [inlineTerminalSessions]
-  );
-
-  const clearInlineTerminal = useCallback(
-    async (profileId: string) => {
-      const descriptor = inlineTerminalSessions[profileId];
-      if (descriptor?.terminalSessionId) {
-        try {
-          await api.call({
-            method: 'DELETE',
-            path: '/terminal/sessions/:sessionId',
-            params: { sessionId: descriptor.terminalSessionId },
-          });
-        } catch (error) {
-          console.warn('Failed to close container terminal session:', error);
-        }
-      }
-      setInlineTerminalSessions(prev => {
-        if (!(profileId in prev)) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[profileId];
-        return next;
-      });
-    },
-    [inlineTerminalSessions]
-  );
-
-  const isProfileLaunching = useCallback(
-    (profileId: string) => launchingProfiles.has(profileId),
-    [launchingProfiles]
-  );
-
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
@@ -1082,11 +1031,6 @@ export function ContainersPage() {
             : typeof streamInfo?.sessionId === 'string'
               ? streamInfo.sessionId
               : undefined;
-        const streamIdValue =
-          (sessionInfo && typeof (sessionInfo as any).streamId === 'string'
-            ? ((sessionInfo as any).streamId as string)
-            : undefined) ??
-          (streamInfo && typeof streamInfo.streamId === 'string' ? streamInfo.streamId : undefined);
         const terminalId =
           (sessionInfo && typeof sessionInfo.terminalId === 'string'
             ? sessionInfo.terminalId
@@ -1095,18 +1039,6 @@ export function ContainersPage() {
             ? streamInfo.terminalId
             : undefined) ??
           sessionIdValue;
-
-        if (sessionIdValue && streamIdValue) {
-          setInlineTerminalSessions(prev => ({
-            ...prev,
-            [profileId]: {
-              sessionId: sessionIdValue,
-              streamId: streamIdValue,
-              terminalSessionId: terminalId ?? sessionIdValue,
-              agentId: 'terminal-profile',
-            },
-          }));
-        }
 
         if (terminalId) {
           try {
@@ -1321,8 +1253,6 @@ export function ContainersPage() {
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
   const requiresContainer = profileRequiresContainer(selectedProfile);
-  const selectedRuntime = getProfileRuntime(selectedProfile);
-
   useEffect(() => {
     if (requiresContainer) {
       setExecutionMode('container');
@@ -1793,83 +1723,6 @@ export function ContainersPage() {
         },
       ]
     : [];
-
-  // Custom list item renderer matching task card layout (no icon, tags at bottom)
-  const renderListItem = (item: ContainerProfile, isSelected: boolean, onClick: () => void) => {
-    const tags = Array.isArray(item.tags)
-      ? item.tags.map((tag, index) =>
-          typeof tag === 'string'
-            ? { id: `${item.id}-tag-${index}`, name: tag }
-            : { id: tag.id ?? `${item.id}-tag-${index}`, name: tag.name, color: tag.color }
-        )
-      : [];
-
-    return (
-      <div
-        key={item.id}
-        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-          isSelected
-            ? 'sidebar-selected text-white shadow-lg'
-            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-        }`}
-        onClick={onClick}
-      >
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <span
-              className={`flex h-8 w-8 items-center justify-center rounded-lg ${
-                isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/40 text-slate-400'
-              }`}
-            >
-              <ContainerIcon className="h-4 w-4" />
-            </span>
-            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-              {item.name}
-            </div>
-          </div>
-          <div
-            className={`text-xs leading-relaxed line-clamp-2 ${
-              isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            {item.description || 'No description available'}
-          </div>
-          {tags.length > 0 && (
-            <div className="flex items-center gap-1 overflow-hidden flex-nowrap">
-              {tags.slice(0, 2).map(tag => (
-                <span
-                  key={tag.id}
-                  className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
-                  }`}
-                >
-                  {tag.name}
-                </span>
-              ))}
-              {tags.length > 2 && (
-                <span
-                  className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
-                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/50 text-slate-100'
-                  }`}
-                >
-                  +{tags.length - 2}
-                </span>
-              )}
-            </div>
-          )}
-          {(item.settings?.securitySettings?.workingDirectory ||
-            item.settings?.securitySettings?.workingDirectory) && (
-            <div className={`text-xs ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
-              {item.settings?.securitySettings?.workingDirectory ||
-                item.settings?.securitySettings?.workingDirectory}
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
 
   const vmExecutionHint = runInVm ? (
     <div className="px-8 pb-6">

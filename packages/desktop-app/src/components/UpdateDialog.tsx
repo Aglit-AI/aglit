@@ -63,12 +63,6 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   };
 
   // Strip HTML tags from release notes for safer display
-  const stripHtml = (html?: string) => {
-    if (!html) return '';
-    const tmp = document.createElement('DIV');
-    tmp.innerHTML = html;
-    return tmp.textContent || tmp.innerText || '';
-  };
 
   const renderContent = () => {
     if (error) {

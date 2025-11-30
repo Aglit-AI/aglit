@@ -17,7 +17,9 @@ routes = [
   # Anywhere Access chat routes
 { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
 { pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
-{ pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" }
+{ pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" },
+# Apple Sign In callback (Apple POSTs form data here)
+{ pattern = "app.aglit.ai/auth/apple/callback", zone_name = "aglit.ai" }
 ]
 
 [assets]
@@ -29,6 +31,13 @@ directory = "./chat-dist"
 [vars]
 ENVIRONMENT = "production"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
+# Apple Sign In Configuration
+# APPLE_CLIENT_ID is the Services ID from Apple Developer Portal
+# APPLE_TEAM_ID and APPLE_KEY_ID are from Apple Developer Portal
+# APPLE_PRIVATE_KEY should be set as a secret via `wrangler secret put APPLE_PRIVATE_KEY`
+APPLE_CLIENT_ID = "ai.aglit.signin"
+APPLE_TEAM_ID = "8DVJD3J343"
+APPLE_KEY_ID = "4RHC67W5TM"
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
 STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
 STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"

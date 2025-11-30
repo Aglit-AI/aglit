@@ -502,37 +502,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     }
 
-    const toolType = (customTool.tool.type || '').toString().toLowerCase();
-
-    if (toolType === 'code' || toolType === 'script') {
-      return this.executeCodeCustomTool(
-        customTool,
-        execution,
-        toolDirectory,
-        normalizedToolDir,
-        toolMetadata
-      );
-    }
-
-    if (toolType === 'browser') {
-      return this.executeBrowserCustomTool(
-        customTool,
-        execution,
-        toolDirectory,
-        normalizedToolDir,
-        toolMetadata
-      );
-    }
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Unknown custom tool type: ${customTool.tool.type}`,
-        },
-      ],
-      isError: true,
-    };
+    // All custom tools are shell scripts (main.sh)
+    return this.executeCodeCustomTool(
+      customTool,
+      execution,
+      toolDirectory,
+      normalizedToolDir,
+      toolMetadata
+    );
   }
 
   private normalizeWorkingDirectory(target?: string): string | undefined {
@@ -832,157 +809,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     });
 
     console.log(`✅ [USER-TOOLS] Custom code tool executed successfully: ${customTool.tool.name}`);
-    return executionResult;
-  }
-
-  private async executeBrowserCustomTool(
-    customTool: CustomToolApiModel,
-    execution: ToolExecutionParams,
-    toolDirectory: string,
-    _normalizedToolDir: string,
-    _toolMetadata: Record<string, any>
-  ): Promise<CallToolResult> {
-    const browserBody = customTool.tool.body as any;
-
-    if (!fs.existsSync(toolDirectory)) {
-      console.warn(`⚠️ [USER-TOOLS] Browser custom tool directory not found: ${toolDirectory}`);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Browser custom tool "${customTool.tool.name}" is missing its directory at ${toolDirectory}. Please ensure the tool is installed correctly.`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    const resolvedWorkflowPath =
-      typeof browserBody?.workflow === 'string'
-        ? path.isAbsolute(browserBody.workflow)
-          ? browserBody.workflow
-          : path.join(toolDirectory, browserBody.workflow)
-        : undefined;
-
-    const candidateScripts = [
-      resolvedWorkflowPath,
-      path.join(toolDirectory, 'main.sh'),
-      path.join(toolDirectory, 'main.actions'),
-    ].filter((candidate): candidate is string => Boolean(candidate));
-
-    const entryScript = candidateScripts.find(candidate => fs.existsSync(candidate));
-
-    if (!entryScript) {
-      console.warn(
-        `⚠️ [USER-TOOLS] No entry script found for browser custom tool ${customTool.tool.name}`
-      );
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Browser custom tool "${customTool.tool.name}" is missing an entry script. Expected one of: ${candidateScripts.map(script => `\`${path.relative(toolDirectory, script)}\``).join(', ')}.`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    if (entryScript.endsWith('.actions')) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Browser custom tool "${customTool.tool.name}" defines its flow in \`main.actions\`. Replay these declarative steps with the browser automation toolkit, using history[index].output.* to chain results.`,
-          },
-        ],
-        isError: false,
-      };
-    }
-
-    const inputArgs = execution.arguments || {};
-    const urlArgument =
-      typeof inputArgs.url === 'string' && inputArgs.url.trim().length > 0
-        ? inputArgs.url.trim()
-        : typeof browserBody?.startUrl === 'string'
-          ? browserBody.startUrl
-          : undefined;
-
-    if (!urlArgument) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Browser custom tool "${customTool.tool.name}" requires a 'url' argument or a startUrl defined in the tool configuration.`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    const escapeArgPath = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-
-    let command = '';
-    if (entryScript.endsWith('.sh')) {
-      command = `bash ${escapeArgPath(entryScript)}`;
-    } else if (entryScript.endsWith('.ts')) {
-      command = `npx ts-node ${escapeArgPath(entryScript)}`;
-    } else {
-      command = `node ${escapeArgPath(entryScript)}`;
-    }
-
-    const argsWithoutUrl = { ...inputArgs };
-    delete argsWithoutUrl.url;
-
-    const positionalArgs: string[] = [this.escapeShellArg(urlArgument)];
-    const namedArgs: string[] = [];
-
-    for (const [key, value] of Object.entries(argsWithoutUrl)) {
-      if (value === undefined || value === null) {
-        continue;
-      }
-
-      if (!this.isValidParamKey(key)) {
-        console.warn(`⚠️ [USER-TOOLS] Skipping invalid parameter key in browser tool: ${key}`);
-        continue;
-      }
-
-      if (typeof value === 'boolean') {
-        if (value) {
-          namedArgs.push(`--${key}`);
-        }
-        continue;
-      }
-
-      const serialized =
-        Array.isArray(value) || typeof value === 'object' ? JSON.stringify(value) : String(value);
-
-      namedArgs.push(`--${key} ${this.escapeShellArg(serialized)}`);
-    }
-
-    const fullCommand = [command, ...positionalArgs, ...namedArgs].join(' ');
-
-    const environmentVariables: Record<string, string> = {
-      CUSTOM_TOOL_ID: customTool.id,
-      CUSTOM_TOOL_TYPE: 'browser',
-      CUSTOM_TOOL_DIR: toolDirectory,
-      CUSTOM_TOOL_URL: urlArgument,
-      CUSTOM_TOOL_ARGUMENTS_JSON: JSON.stringify(execution.arguments || {}),
-    };
-
-    if (resolvedWorkflowPath && fs.existsSync(resolvedWorkflowPath)) {
-      environmentVariables.CUSTOM_TOOL_WORKFLOW_PATH = resolvedWorkflowPath;
-    }
-
-    if (browserBody?.replayMode) {
-      environmentVariables.CUSTOM_TOOL_REPLAY_MODE = String(browserBody.replayMode);
-    }
-
-    const executionResult = await this.runCustomToolCommand(fullCommand, execution, {
-      workingDirectory: toolDirectory,
-      environmentVariables,
-    });
-
-    console.log(`✅ [USER-TOOLS] Browser custom tool executed: ${customTool.tool.name}`);
     return executionResult;
   }
 
@@ -1465,23 +1291,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const indexEntry = getToolIndexEntry(toolId);
       const toolDir = resolvedDir || ensureToolDirectory(toolId, indexEntry?.sessionId).toolPath;
 
-      const defaultActions = JSON.stringify({ version: 1, actions: [] }, null, 2) + '\n';
-      const defaults: Array<{ file: string; content: string; mode?: number }> = [
-        { file: 'main.sh', content: '#!/bin/bash\n\n', mode: 0o755 },
-        { file: 'main.actions', content: defaultActions },
-      ];
-
-      for (const { file, content, mode } of defaults) {
-        const target = path.join(toolDir, file);
-        if (!fs.existsSync(target)) {
-          fs.writeFileSync(target, content, 'utf-8');
-          if (typeof mode === 'number') {
-            try {
-              fs.chmodSync(target, mode);
-            } catch (chmodError) {
-              console.warn(`[USER-TOOLS] Failed to set permissions on ${file}:`, chmodError);
-            }
-          }
+      // All custom tools use main.sh
+      const mainShPath = path.join(toolDir, 'main.sh');
+      if (!fs.existsSync(mainShPath)) {
+        fs.writeFileSync(mainShPath, '#!/bin/bash\n\n', 'utf-8');
+        try {
+          fs.chmodSync(mainShPath, 0o755);
+        } catch (chmodError) {
+          console.warn(`[USER-TOOLS] Failed to set permissions on main.sh:`, chmodError);
         }
       }
     } catch (error) {

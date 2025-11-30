@@ -455,8 +455,8 @@ const ManualTab = ({
 };
 
 const AssistedTab = ({ tool, onClose }: { tool: MCPTool; onClose: () => void }) => {
-  const [provider, setProvider] = useState<SessionProvider>('claude');
-  const [model, setModel] = useState<string | null>(null);
+  const [provider, _setProvider] = useState<SessionProvider>('claude');
+  const [model, _setModel] = useState<string | null>(null);
   const initialSession: SessionConversation | null = null;
 
   const toolIdentifier = tool?.id || tool?.name || 'tool';

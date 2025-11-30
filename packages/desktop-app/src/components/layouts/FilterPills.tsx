@@ -1,5 +1,3 @@
-import React from 'react';
-
 import { FilterPill } from './types';
 
 interface FilterPillsProps {

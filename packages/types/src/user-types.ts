@@ -3,13 +3,18 @@
 // Plan types as string literals (more flexible than enum)
 export type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
 
-export interface User {
+// OAuth provider types
+export type OAuthProvider = 'google' | 'apple';
+
+export type User = {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
   createdAt: string;
   updatedAt: string;
+  // OAuth provider used to create this account
+  provider: OAuthProvider;
   // Subscription-related fields
   plan?: Plan;
   subscriptionID?: string;
@@ -21,20 +26,25 @@ export interface User {
   enableAnywhereAccess?: boolean;
   // Virtual machine settings
   runInVirtualMachine?: boolean;
-  // OAuth token metadata
+  // OAuth token metadata (Google)
   googleRefreshToken?: string;
   googleAccessToken?: string;
   googleAccessTokenExpiresAt?: string;
-}
+  // OAuth token metadata (Apple)
+  appleRefreshToken?: string;
+  appleAccessToken?: string;
+  appleAccessTokenExpiresAt?: string;
+};
 
 // Request/Response types for user operations
-export interface CreateUserRequest {
+export type CreateUserRequest = {
   email: string;
   firstName: string;
   lastName: string;
-}
+  provider: OAuthProvider;
+};
 
-export interface UpdateUserRequest {
+export type UpdateUserRequest = {
   email?: string;
   firstName?: string;
   lastName?: string;
@@ -49,44 +59,60 @@ export interface UpdateUserRequest {
   enableAnywhereAccess?: boolean;
   // Virtual machine settings
   runInVirtualMachine?: boolean;
-  // OAuth token metadata
+  // OAuth token metadata (Google)
   googleRefreshToken?: string | null;
   googleAccessToken?: string | null;
   googleAccessTokenExpiresAt?: string | null;
-}
+  // OAuth token metadata (Apple)
+  appleRefreshToken?: string | null;
+  appleAccessToken?: string | null;
+  appleAccessTokenExpiresAt?: string | null;
+};
 
-export interface GetUserResponse {
+export type GetUserResponse = {
   user: User;
-}
+};
 
-export interface CreateUserResponse {
+export type CreateUserResponse = {
   user: User;
   message: string;
-}
+};
 
-export interface UpdateUserResponse {
+export type UpdateUserResponse = {
   user: User;
   message: string;
-}
+};
 
-export interface DeleteUserResponse {
+export type DeleteUserResponse = {
   message: string;
   deletedUserId: string;
-}
+};
 
-// Authentication-related types
-export interface CreateUserWithOAuthRequest {
-  googleAccessToken: string;
-}
+// Authentication-related types - discriminated union by provider
+export type CreateUserWithOAuthRequest =
+  | {
+      provider: 'google';
+      accessToken: string;
+    }
+  | {
+      provider: 'apple';
+      identityToken: string;
+      authorizationCode?: string;
+      // Apple only provides name on first sign-in
+      user?: {
+        firstName?: string;
+        lastName?: string;
+      };
+    };
 
-export interface CreateUserWithOAuthResponse {
+export type CreateUserWithOAuthResponse = {
   user: User;
   sessionId: string;
   message: string;
-  accessToken?: string; // Optional for backward compatibility
-  refreshToken?: string; // Optional refresh token for automatic token refresh
-  expiresIn?: number; // Token expiry in seconds from Google OAuth response
+  accessToken?: string;
+  refreshToken?: string;
+  expiresIn?: number;
   accessTokenExpiresAt?: string;
   csrfToken?: string;
   seatWarning?: string;
-}
+};

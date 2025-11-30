@@ -38,25 +38,22 @@ const normalizeCategory = (value: string): string => {
 };
 
 const defaultFormState = (
-  type: CustomToolType = 'code',
+  _type: CustomToolType = 'code',
   category: string = 'App'
 ): ToolFormState => ({
   id: null,
   name: '',
   description: '',
   category: normalizeCategory(category),
-  type,
-  language: type === 'code' ? 'bash' : '',
+  type: 'code',
+  language: 'bash',
   setup: '',
-  codeFilePath: type === 'code' ? 'main.sh' : 'main.actions',
-  implementationContent: type === 'code' ? '#!/bin/bash\n\n' : '',
-  browserStartUrl: '',
-  browserWorkflow: type === 'browser' ? JSON.stringify({ version: 1, actions: [] }, null, 2) : '',
+  codeFilePath: 'main.sh',
+  implementationContent: '#!/bin/bash\n\n',
   maxTimeout: '',
   inputSchemaText: '',
   outputSchemaText: '',
   testCasesText: '',
-  browserProfileId: '',
   terminalProfileId: '',
 });
 
@@ -87,9 +84,9 @@ const createDraftTool = (
     createdAt,
     updatedAt: createdAt,
     type,
-    language: type === 'code' ? 'bash' : undefined,
+    language: 'bash',
     setup: '',
-    entryPoint: type === 'code' ? 'main.sh' : 'main.actions',
+    entryPoint: 'main.sh',
   };
 
   const tool: ToolListItem = {
@@ -103,10 +100,7 @@ const createDraftTool = (
     metadata,
     isCustom: true,
     isDraft: true,
-    body:
-      type === 'code'
-        ? { kind: 'code', filePath: '', language: 'bash' }
-        : { kind: 'browser', workflow: '', documentation: '' },
+    body: { kind: 'code', filePath: '', language: 'bash' },
   };
 
   const meta: ToolMetaInfo = {
@@ -119,21 +113,10 @@ const createDraftTool = (
   return { tool, form, meta };
 };
 
-const normalizeToolType = (type?: string | null): CustomToolType => {
-  if (!type) return 'code';
-  const normalized = type.toLowerCase();
-  if (normalized === 'browser' || normalized === 'actions') {
-    return 'browser';
-  }
-  return 'code';
-};
-
 const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
   const { tool, createdAt, updatedAt, testCases } = entry;
-  const type = normalizeToolType(tool.type);
+  const type: CustomToolType = 'code';
   const body = tool.body || {};
-  const isCode = type === 'code' && body && (body as any).kind === 'code';
-  const isBrowser = type === 'browser' && body && (body as any).kind === 'browser';
 
   const createdAtValue = createdAt || new Date().toISOString();
   const updatedAtValue = updatedAt || createdAtValue;
@@ -169,30 +152,11 @@ const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     metadata.storagePath = entry.storage.relativePath;
   }
 
-  let codeFilePath: string | undefined;
-
-  if (isCode) {
-    codeFilePath = (body as any).filePath || metadata.entryPoint;
-    metadata.language = (body as any).language;
-    metadata.maxTimeout = (body as any).maxTimeout;
-    metadata.entryPoint = codeFilePath || 'main.sh';
-    if (!codeFilePath) {
-      codeFilePath = 'main.sh';
-    }
-  }
-
-  if (isBrowser) {
-    metadata.browserStartUrl = (body as any).startUrl;
-    metadata.replayMode = (body as any).replayMode;
-    metadata.entryPoint = metadata.entryPoint || 'main.actions';
-    if (!codeFilePath) {
-      codeFilePath = metadata.entryPoint;
-    }
-  }
-
-  if (!codeFilePath) {
-    codeFilePath = type === 'browser' ? 'main.actions' : 'main.sh';
-  }
+  // All custom tools use main.sh
+  const codeFilePath = (body as any).filePath || 'main.sh';
+  metadata.language = (body as any).language || 'bash';
+  metadata.maxTimeout = (body as any).maxTimeout;
+  metadata.entryPoint = 'main.sh';
 
   if ((body as any).documentation) {
     metadata.setup = (body as any).documentation;
@@ -221,9 +185,6 @@ const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     if (typeof tool.providerName === 'string' && tool.providerName.trim()) {
       return tool.providerName.trim().toLowerCase();
     }
-    if (isBrowser || normalizedCategoriesLower.includes('browser')) {
-      return 'browser';
-    }
     if (
       normalizedCategoriesLower.includes('shell') ||
       normalizedCategoriesLower.includes('terminal')
@@ -236,10 +197,8 @@ const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     ) {
       return 'app';
     }
-    if (isCode) {
-      return 'shell';
-    }
-    return 'app';
+    // All custom tools are shell scripts
+    return 'shell';
   };
 
   const providerType = 'local';
@@ -328,16 +287,11 @@ const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolM
     name: tool.displayName || tool.name || '',
     description: tool.description || '',
     category: normalizeCategory(tool.categories?.[0] || 'App'),
-    type: normalizeToolType(tool.type),
-    language: body.language || (tool.type === 'code' ? 'bash' : ''),
+    type: 'code',
+    language: body.language || 'bash',
     setup: (body.documentation as string) || '',
-    codeFilePath:
-      (body.filePath as string) ||
-      tool.codeFilePath ||
-      (tool.type === 'browser' ? 'main.actions' : 'main.sh'),
-    implementationContent: tool.type === 'code' ? '#!/bin/bash\n\n' : '',
-    browserStartUrl: body.startUrl || '',
-    browserWorkflow: body.workflow || '',
+    codeFilePath: (body.filePath as string) || tool.codeFilePath || 'main.sh',
+    implementationContent: '#!/bin/bash\n\n',
     maxTimeout:
       typeof body.maxTimeout === 'number' && !Number.isNaN(body.maxTimeout)
         ? String(body.maxTimeout)
@@ -346,10 +300,6 @@ const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolM
     outputSchemaText: tool.outputSchema ? JSON.stringify(tool.outputSchema, null, 2) : '',
     testCasesText:
       tool.testCases && tool.testCases.length > 0 ? JSON.stringify(tool.testCases, null, 2) : '',
-    browserProfileId:
-      typeof (tool.security as any)?.browserProfileId === 'string'
-        ? (tool.security as any).browserProfileId
-        : '',
     terminalProfileId:
       typeof (tool.security as any)?.terminalProfileId === 'string'
         ? (tool.security as any).terminalProfileId
@@ -382,17 +332,12 @@ const validateFormState = (form: ToolFormState): ValidationResult => {
   if (!form.category.trim()) errors.category = 'Category is required';
   if (!form.setup.trim()) errors.setup = 'Setup instructions are required';
 
-  if (form.type === 'code') {
-    if (!form.codeFilePath.trim()) {
-      errors.codeFilePath = 'Enter the relative file path inside the tool directory';
-    }
-    if (!form.implementationContent.trim()) {
-      errors.implementationContent = 'Provide the shell script contents';
-    }
+  // All custom tools are shell scripts
+  if (!form.codeFilePath.trim()) {
+    errors.codeFilePath = 'Enter the relative file path inside the tool directory';
   }
-
-  if (form.type === 'browser' && !form.browserWorkflow.trim()) {
-    errors.browserWorkflow = 'Describe the browser workflow for this tool';
+  if (!form.implementationContent.trim()) {
+    errors.implementationContent = 'Provide the shell script contents';
   }
 
   const trimmedTimeout = form.maxTimeout.trim();

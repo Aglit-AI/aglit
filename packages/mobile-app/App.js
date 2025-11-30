@@ -66,8 +66,7 @@ const GOOGLE_IOS_CLIENT_ID =
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
 const AGLIT_LOGO_URI = 'https://aglit.ai/logo.png';
 const GOOGLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
-const DESKTOP_REQUIREMENT_COPY =
-  'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
+const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.';
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry

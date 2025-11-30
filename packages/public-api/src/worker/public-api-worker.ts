@@ -45,7 +45,7 @@ const app = new Hono<{ Bindings: Env; Variables: RemoteChatVariables }>();
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; connect-src 'self' https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com; connect-src 'self' https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com https://appleid.apple.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -135,6 +135,76 @@ app.route('/api/subdomains', subdomainManagementApp);
 app.route('/api/push', pushNotificationApp);
 
 applyRemoteChatRoutes(app);
+
+// Apple Sign In callback handler
+// Apple uses response_mode=form_post, so this receives a POST with form data
+// We need to redirect the user back to the web app with the tokens
+app.post('/auth/apple/callback', async c => {
+  try {
+    const formData = await c.req.formData();
+
+    // Apple sends these fields:
+    // - id_token: JWT identity token (always present)
+    // - code: Authorization code (if requested)
+    // - state: The state we sent (for CSRF protection)
+    // - user: JSON string with name info (only on first sign-in!)
+    const idToken = formData.get('id_token') as string | null;
+    const code = formData.get('code') as string | null;
+    const state = formData.get('state') as string | null;
+    const userJson = formData.get('user') as string | null;
+
+    // Error handling - Apple may send error fields
+    const error = formData.get('error') as string | null;
+    if (error) {
+      const errorDescription = formData.get('error_description') as string | null;
+      console.error('Apple Sign In error:', error, errorDescription);
+      return c.redirect(`https://app.aglit.ai?apple_error=${encodeURIComponent(error)}`);
+    }
+
+    if (!idToken) {
+      console.error('Apple Sign In callback missing id_token');
+      return c.redirect('https://app.aglit.ai?apple_error=missing_token');
+    }
+
+    // Parse user data if provided (only on first sign-in)
+    let firstName: string | undefined;
+    let lastName: string | undefined;
+    if (userJson) {
+      try {
+        const userData = JSON.parse(userJson) as {
+          name?: { firstName?: string; lastName?: string };
+        };
+        firstName = userData.name?.firstName;
+        lastName = userData.name?.lastName;
+      } catch (e) {
+        console.warn('Failed to parse Apple user data:', e);
+      }
+    }
+
+    // Build redirect URL with tokens
+    // The web app will pick these up and complete the OAuth flow
+    // IMPORTANT: Redirect to root path (/), NOT /auth/apple/callback
+    // The /auth/apple/callback route is handled by this Worker (for Apple's POST)
+    // so we need to redirect to a path served by Cloudflare Pages (the SPA)
+    const redirectParams = new URLSearchParams({
+      apple_id_token: idToken,
+      ...(code && { apple_code: code }),
+      ...(state && { state }),
+      ...(firstName && { apple_first_name: firstName }),
+      ...(lastName && { apple_last_name: lastName }),
+    });
+
+    // Determine redirect base (production vs localhost)
+    const origin = c.req.header('Origin') || c.req.header('Referer') || '';
+    const isLocalDev = origin.includes('localhost');
+    const redirectBase = isLocalDev ? 'http://localhost:6173' : 'https://app.aglit.ai';
+
+    return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
+  } catch (error) {
+    console.error('Apple Sign In callback error:', error);
+    return c.redirect('https://app.aglit.ai?apple_error=callback_failed');
+  }
+});
 
 // Health check endpoint
 app.get('/health', c => {

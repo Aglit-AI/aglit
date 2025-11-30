@@ -34,6 +34,7 @@ function App() {
           {/* Landing page routes (aglit.ai) */}
           <Route path="/" element={<HomePage />} />
           <Route path="/oauth/callback/*" element={<HomePage />} />
+          <Route path="/auth/apple/callback" element={<HomePage />} />
           <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
           <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
           <Route path="/agents/:agentId/chats" element={<RemoteChatPage />} />

@@ -1,4 +1,3 @@
-import type { LiveStream } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
 import { FileLiveStreamWindow } from './FileLiveStreamWindow';

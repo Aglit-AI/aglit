@@ -16,8 +16,7 @@ const execAsync = promisify(exec);
 
 /**
  * Tool for testing custom tools in ~/.aglit-ai/tools/<session-id>/<tool-id>/
- * Executes the tool's entry script (main.sh) with provided arguments and captures output.
- * Declarative main.actions flows are surfaced for manual replay instead of direct execution.
+ * Executes the tool's main.sh script with provided arguments and captures output.
  */
 export class TestToolTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -67,8 +66,6 @@ export class TestToolTool extends BaseAgentBuilderTool {
             'Raw tool definition from create_tool for immediate testing (alternative to toolId+commitId)',
           properties: {
             toolPath: { type: 'string', description: 'Path to tool directory' },
-            entryPoint: { type: 'string', description: 'Entry script filename (e.g., main.sh)' },
-            type: { type: 'string', enum: ['script', 'actions'] },
           },
         },
         action: {
@@ -94,13 +91,11 @@ export class TestToolTool extends BaseAgentBuilderTool {
             name: { type: 'string' },
             description: { type: 'string' },
             categories: { type: 'array', items: { type: 'string' } },
-            type: { type: 'string', enum: ['script', 'actions'] },
             inputSchema: { type: 'object' },
             outputSchema: { type: 'object' },
             files: {
               type: 'object',
               description: 'Map of relative file paths to their proposed contents',
-              // Codex CLI expects additionalProperties to be boolean.
               additionalProperties: true,
             },
           },
@@ -153,9 +148,8 @@ export class TestToolTool extends BaseAgentBuilderTool {
           return this.createErrorResult('toolDefinition.toolPath is required');
         }
         entryPoint = {
-          type: toolDefinition.type === 'script' ? 'main-sh' : 'main-actions',
-          relativePath: toolDefinition.entryPoint || 'main.sh',
-          absolutePath: `${toolPath}/${toolDefinition.entryPoint || 'main.sh'}`,
+          relativePath: 'main.sh',
+          absolutePath: `${toolPath}/main.sh`,
         };
         identifier = 'inline-definition';
       } else if (proposedTool) {
@@ -165,7 +159,7 @@ export class TestToolTool extends BaseAgentBuilderTool {
         if (!entryPoint) {
           await preparation.cleanup();
           return this.createErrorResult(
-            `Entry point not found while staging proposed update for ${proposedTool.toolId}. Ensure main.sh or main.actions exists.`
+            `Entry point not found while staging proposed update for ${proposedTool.toolId}. Ensure main.sh exists.`
           );
         }
         cleanupTempDir = preparation.cleanup;
@@ -197,37 +191,13 @@ export class TestToolTool extends BaseAgentBuilderTool {
         entryPoint = resolveEntryPoint(toolPath);
         if (!entryPoint) {
           return this.createErrorResult(
-            `Entry point not found for tool: ${toolId}${resolvedCommitId ? ` at commit ${resolvedCommitId}` : ''}. Expected main.sh or main.actions within ${toolPath}.`
+            `Entry point not found for tool: ${toolId}${resolvedCommitId ? ` at commit ${resolvedCommitId}` : ''}. Expected main.sh within ${toolPath}.`
           );
         }
       }
 
-      if (entryPoint.type === 'main-actions') {
-        if (cleanupTempDir) {
-          try {
-            await cleanupTempDir();
-          } catch (cleanupError) {
-            console.warn(
-              '[TestToolTool] Failed to remove staged proposed tool directory:',
-              cleanupError
-            );
-          }
-          cleanupTempDir = undefined;
-        }
-        return this.createErrorResult(
-          'main.actions workflows are declarative and not directly executable. Use the browser tool suite to replay these actions instead of test_tool.'
-        );
-      }
-
-      // Build command
-      let command = `cd "${toolPath}" && `;
-      if (entryPoint.type === 'main-sh') {
-        command += `./${entryPoint.relativePath}`;
-      } else if (entryPoint.type === 'main-js') {
-        command += `node ${entryPoint.relativePath}`;
-      } else {
-        command += `./${entryPoint.relativePath}`;
-      }
+      // Build command - only main.sh is supported
+      let command = `cd "${toolPath}" && ./main.sh`;
 
       if (action) {
         command += ` ${action}`;
@@ -354,16 +324,8 @@ export class TestToolTool extends BaseAgentBuilderTool {
       ...(Array.isArray(proposed.categories) ? { categories: proposed.categories } : {}),
       ...(proposed.inputSchema ? { inputSchema: proposed.inputSchema } : {}),
       ...(proposed.outputSchema ? { outputSchema: proposed.outputSchema } : {}),
+      entryPoint: 'main.sh',
     };
-
-    if (proposed.type) {
-      stagedMetadata.type = proposed.type;
-      if (proposed.type === 'script') {
-        stagedMetadata.entryPoint = stagedMetadata.entryPoint || 'main.sh';
-      } else if (proposed.type === 'actions') {
-        stagedMetadata.entryPoint = stagedMetadata.entryPoint || 'main.actions';
-      }
-    }
 
     await fs.promises.writeFile(metadataPath, JSON.stringify(stagedMetadata, null, 2), 'utf-8');
 

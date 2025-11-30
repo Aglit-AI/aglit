@@ -1,11 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import type {
-  AgentConfig,
-  AgentContextsResponse,
-  AgentToolContext,
-  AgentToolsListResponse,
-} from '@aglit-ai/types';
+import type { AgentConfig, AgentToolContext } from '@aglit-ai/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import api from './api';
@@ -199,110 +194,6 @@ export function useUpdateAgentTools() {
 
   return {
     updateAgentTools,
-    loading,
-    error,
-  };
-}
-
-// Hook to execute a tool on a specific agent
-function useExecuteAgentTool() {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const executeAgentTool = useCallback(
-    async (agentId: string, toolName: string, args: Record<string, any>, userId: string) => {
-      try {
-        setLoading(true);
-        setError(null);
-
-        const requestBody = {
-          toolName,
-          arguments: args,
-          userId,
-        };
-
-        const response = await callApi(`/agents/${agentId}/tools/execute`, {
-          method: 'POST',
-          body: JSON.stringify(requestBody),
-        });
-
-        return response;
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Unknown error');
-        throw err;
-      } finally {
-        setLoading(false);
-      }
-    },
-    []
-  );
-
-  return {
-    executeAgentTool,
-    loading,
-    error,
-  };
-}
-
-// Hook to get agent tools list
-function useGetAgentTools() {
-  const [agentTools, setAgentTools] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const getAgentTools = useCallback(
-    async (agentId: string): Promise<AgentToolsListResponse['tools']> => {
-      try {
-        setLoading(true);
-        setError(null);
-        // Use the agent endpoint to get complete agent data including tools
-        const response = await callApi<any>(`/agents/${agentId}`);
-        const tools = response.tools || [];
-        setAgentTools(tools.map((t: any) => t.name || t.id));
-        return tools;
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Unknown error');
-        throw err;
-      } finally {
-        setLoading(false);
-      }
-    },
-    []
-  );
-
-  return {
-    getAgentTools,
-    agentTools,
-    loading,
-    error,
-  };
-}
-
-// Hook to get agent contexts
-function useGetAgentContexts() {
-  const [agentContexts, setAgentContexts] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const getAgentContexts = useCallback(async (agentId: string): Promise<Record<string, string>> => {
-    try {
-      setLoading(true);
-      setError(null);
-      const response = await callApi<AgentContextsResponse>(`/agents/${agentId}/contexts`);
-      const contexts = response.contexts || {};
-      setAgentContexts(contexts);
-      return contexts;
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  return {
-    getAgentContexts,
-    agentContexts,
     loading,
     error,
   };

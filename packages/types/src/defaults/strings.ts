@@ -8,6 +8,9 @@ export type BuilderShortcutKey =
   | 'build-agents'
   | 'build-tasks'
   | 'build-tools'
+  | 'build-tools-builtin'
+  | 'build-tools-custom'
+  | 'build-tools-mcp'
   | 'build-browsers'
   | 'build-containers';
 
@@ -27,10 +30,22 @@ export const BUILDER_SHORTCUT_COPY: Record<BuilderShortcutKey, BuilderShortcutCo
   },
   'build-tools': {
     title: 'Tools',
-    description: 'Build or find browser, app, or scripting automations.',
+    description: 'Browse built-in tools, create custom automations, and connect MCP integrations.',
+  },
+  'build-tools-builtin': {
+    title: 'Built In',
+    description: 'Pre-built browser, app, and terminal tools ready to use.',
+  },
+  'build-tools-custom': {
+    title: 'Custom',
+    description: 'Script-based tools you create that can invoke any other tool.',
+  },
+  'build-tools-mcp': {
+    title: 'MCP',
+    description: 'Third-party integrations via the Model Context Protocol.',
   },
   'build-browsers': {
-    title: 'Browser Tools',
+    title: 'Browser Profiles',
     description: 'Manage browser profiles and security settings for automated browser tasks.',
   },
   'build-containers': {

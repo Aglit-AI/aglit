@@ -27,17 +27,10 @@ import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
-import {
-  AppToolsPage,
-  BrowserToolsPage,
-  McpToolsPage,
-  ShellToolsPage,
-} from './pages/tools/ToolsCategoryPage';
+import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { VMPage } from './pages/vm/VMPage';
-import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
-import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import {
   type SetupStepKey,
@@ -103,13 +96,11 @@ export default function App() {
         return '/agents';
       case 'tasks':
         return '/tasks';
-      case 'tools-browser':
+      case 'tools-builtin':
         return '/tools/browser';
-      case 'tools-shell':
+      case 'tools-custom':
         return '/tools/shell';
-      case 'tools-app':
-        return '/tools/app';
-      case 'tools-mcps':
+      case 'tools-mcp':
         return '/tools/mcps';
       case 'security-sessions':
         return '/security/sessions';
@@ -168,7 +159,6 @@ export default function App() {
     installUpdate,
   } = useAutoUpdater();
 
-  const { agents } = useAgentStore();
   const { runInVm } = useVmExecutionTarget();
   const [vmHealthStatus, setVmHealthStatus] = useState<'idle' | 'healthy' | 'unreachable'>('idle');
   const [vmHealthMessage, setVmHealthMessage] = useState<string | null>(null);
@@ -818,22 +808,17 @@ export default function App() {
                         <TasksPage />
                       </div>
                     )}
-                    {currentView === 'tools-browser' && (
+                    {currentView === 'tools-builtin' && (
                       <div className="absolute inset-0 animate-page-transition">
-                        <BrowserToolsPage />
+                        <BuiltInToolsPage />
                       </div>
                     )}
-                    {currentView === 'tools-shell' && (
+                    {currentView === 'tools-custom' && (
                       <div className="absolute inset-0 animate-page-transition">
-                        <ShellToolsPage />
+                        <CustomToolsPage />
                       </div>
                     )}
-                    {currentView === 'tools-app' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <AppToolsPage />
-                      </div>
-                    )}
-                    {currentView === 'tools-mcps' && (
+                    {currentView === 'tools-mcp' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <McpToolsPage />
                       </div>

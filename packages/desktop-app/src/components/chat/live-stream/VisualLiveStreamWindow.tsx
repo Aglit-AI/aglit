@@ -353,7 +353,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, [annotations, currentFrame]);
 
   const isRunning = status === 'running';
-  const isError = status === 'error';
   const hasContent = frameSrc != null;
   const hasAnnotations = annotations && annotations.length > 0;
 
@@ -799,46 +798,48 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         mode={mode}
         onModeChange={setMode}
         supportsInteract={hasInteractionContext}
-        rightContent={
-          isZoomEnabled ? (
-            <div className="flex items-center gap-1 bg-slate-800/50 rounded-md border border-slate-700 px-1">
-              <button
-                type="button"
-                onClick={handleZoomOut}
-                className="p-1 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
-                title="Zoom out"
-              >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                onClick={handleResetZoom}
-                className="px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors min-w-[2.5rem]"
-                title="Reset zoom"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={handleZoomIn}
-                className="p-1 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
-                title="Zoom in"
-              >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M12 4v16m8-8H4"
-                  />
-                </svg>
-              </button>
-            </div>
-          ) : undefined
-        }
       />
+
+      {/* Zoom controls bar (separate row below header, above image) */}
+      {isZoomEnabled && (
+        <div className="flex items-center justify-end px-3 py-1.5 bg-slate-900/80 border-b border-slate-800/50">
+          <div className="flex items-center gap-1 bg-slate-800/50 rounded-md border border-slate-700 px-1">
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              className="p-1 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
+              title="Zoom out"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              className="px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors min-w-[2.5rem]"
+              title="Reset zoom"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              className="p-1 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
+              title="Zoom in"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M12 4v16m8-8H4"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Visual content body */}
       <div

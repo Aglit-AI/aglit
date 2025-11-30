@@ -46,6 +46,11 @@ interface Env {
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  // Apple Sign In configuration
+  APPLE_CLIENT_ID: string;
+  APPLE_TEAM_ID: string;
+  APPLE_KEY_ID: string;
+  APPLE_PRIVATE_KEY: string; // Set as Cloudflare secret
   DOMAIN_NAME: string;
 }
 
@@ -419,47 +424,146 @@ const resolveRequestedUserId = (
   return { userId: authenticatedUser.id };
 };
 
-// POST /create-with-oauth - Create user with Google OAuth
+// POST /create-with-oauth - Create user with Google or Apple OAuth
 app.post('/create-with-oauth', async c => {
   try {
-    const requestBody = await c.req.json();
-    const { authorizationCode, redirectUri } = requestBody;
-
-    const allowedRedirectOrigins = new Set([
-      'https://app.aglit.ai',
-      'http://localhost:49117',
-      'http://127.0.0.1:49117',
-      'http://localhost:49217',
-      'http://127.0.0.1:49217',
-      'http://localhost:6173',
-      'http://127.0.0.1:6173',
-      'http://localhost:8787', // Local dev public-api worker
-      'http://127.0.0.1:8787',
-    ]);
-
-    const redirectOrigin = redirectUri ? new URL(redirectUri).origin : null;
-
-    if (!redirectOrigin || !allowedRedirectOrigins.has(redirectOrigin)) {
-      console.warn('⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:', redirectUri);
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'Invalid redirect origin',
-        },
-        401
-      );
-    }
+    const requestBody = (await c.req.json()) as CreateUserWithOAuthRequest & {
+      // Additional fields for code exchange flow
+      authorizationCode?: string;
+      redirectUri?: string;
+    };
 
     const authService = c.get('authService');
     const userService = c.get('userService');
     let enterpriseSeatWarning: string | undefined;
 
-    let googleUserInfo;
+    // Resolve user info based on provider
+    let userEmail: string;
+    let userId: string;
+    let firstName: string | undefined;
+    let lastName: string | undefined;
     let accessToken: string | undefined;
     let refreshToken: string | undefined;
     let expiresIn: number | undefined;
+    let provider: 'google' | 'apple';
 
-    if (authorizationCode && redirectUri) {
+    if (requestBody.provider === 'apple') {
+      // ==================== Apple Sign In Flow ====================
+      provider = 'apple';
+      console.log('🍎 [Hono] Processing Apple Sign In request');
+
+      const { identityToken, authorizationCode, user: appleUserData } = requestBody;
+
+      if (!identityToken) {
+        return c.json(
+          {
+            error: 'Bad Request',
+            message: 'identityToken is required for Apple Sign In',
+          },
+          400
+        );
+      }
+
+      // Verify Apple identity token
+      const appleUserInfo = await authService.verifyAppleIdentityToken(
+        identityToken,
+        c.env.APPLE_CLIENT_ID
+      );
+
+      if (!appleUserInfo) {
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid Apple identity token',
+          },
+          401
+        );
+      }
+
+      userEmail = appleUserInfo.email;
+      userId = appleUserInfo.id;
+      // Apple only provides name on first sign-in
+      firstName = appleUserData?.firstName ?? appleUserInfo.firstName;
+      lastName = appleUserData?.lastName ?? appleUserInfo.lastName;
+
+      // If authorization code provided, exchange for refresh token
+      if (authorizationCode && c.env.APPLE_PRIVATE_KEY) {
+        try {
+          // Generate client secret (Apple requires JWT as client_secret)
+          const clientSecret = await authService.generateAppleClientSecret(
+            c.env.APPLE_TEAM_ID,
+            c.env.APPLE_CLIENT_ID,
+            c.env.APPLE_KEY_ID,
+            c.env.APPLE_PRIVATE_KEY
+          );
+
+          // For Apple, redirect_uri should match what was used in the sign-in request
+          const appleRedirectUri =
+            requestBody.redirectUri || 'https://app.aglit.ai/auth/apple/callback';
+
+          const tokenResult = await authService.exchangeAppleAuthorizationCode(
+            authorizationCode,
+            c.env.APPLE_CLIENT_ID,
+            clientSecret,
+            appleRedirectUri
+          );
+
+          if (tokenResult) {
+            accessToken = tokenResult.accessToken;
+            refreshToken = tokenResult.refreshToken;
+            expiresIn = tokenResult.expiresIn;
+            console.log('✅ [Hono] Apple authorization code exchanged for tokens');
+          }
+        } catch (appleTokenError) {
+          console.warn('⚠️ [Hono] Failed to exchange Apple authorization code:', appleTokenError);
+          // Continue without refresh token - identity token is still valid
+        }
+      }
+
+      console.log('✅ [Hono] Apple Sign In verified', {
+        email: userEmail,
+        hasRefreshToken: !!refreshToken,
+      });
+    } else if (requestBody.provider === 'google') {
+      // ==================== Google Sign In Flow ====================
+      provider = 'google';
+      const { authorizationCode, redirectUri } = requestBody;
+
+      const allowedRedirectOrigins = new Set([
+        'https://app.aglit.ai',
+        'http://localhost:49117',
+        'http://127.0.0.1:49117',
+        'http://localhost:49217',
+        'http://127.0.0.1:49217',
+        'http://localhost:6173',
+        'http://127.0.0.1:6173',
+        'http://localhost:8787', // Local dev public-api worker
+        'http://127.0.0.1:8787',
+      ]);
+
+      const redirectOrigin = redirectUri ? new URL(redirectUri).origin : null;
+
+      if (!redirectOrigin || !allowedRedirectOrigins.has(redirectOrigin)) {
+        console.warn('⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:', redirectUri);
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid redirect origin',
+          },
+          401
+        );
+      }
+
+      if (!authorizationCode || !redirectUri) {
+        return c.json(
+          {
+            error: 'Bad Request',
+            message: 'authorizationCode and redirectUri are required for Google Sign In',
+          },
+          400
+        );
+      }
+
       // Debug: Check environment variables
       console.log('🔍 [Debug] Environment check:', {
         hasClientId: !!c.env.GOOGLE_CLIENT_ID,
@@ -486,10 +590,15 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      googleUserInfo = tokenResult.userInfo;
-      accessToken = tokenResult.accessToken; // Store for return to desktop app
-      refreshToken = tokenResult.refreshToken; // Store refresh token for desktop app
-      expiresIn = tokenResult.expiresIn; // Store token expiry for desktop app
+      const googleUserInfo = tokenResult.userInfo;
+      userEmail = googleUserInfo.email;
+      userId = googleUserInfo.id;
+      firstName = googleUserInfo.given_name;
+      lastName = googleUserInfo.family_name;
+      accessToken = tokenResult.accessToken;
+      refreshToken = tokenResult.refreshToken;
+      expiresIn = tokenResult.expiresIn;
+
       console.log('✅ [Hono] Using secure OAuth flow with authorization code', {
         hasAccessToken: !!tokenResult.accessToken,
         hasRefreshToken: !!tokenResult.refreshToken,
@@ -499,31 +608,34 @@ app.post('/create-with-oauth', async c => {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'authorizationCode and redirectUri are required',
+          message: 'provider must be "google" or "apple"',
         },
         400
       );
     }
 
+    // ==================== Common User Creation/Update Logic ====================
+
     // Check if user already exists
-    let user = await userService.getUserByEmail(googleUserInfo.email);
+    let user = await userService.getUserByEmail(userEmail);
     const userAlreadyExists = !!user;
 
     if (!user) {
       // Create new user
       const createResult = await userService.createUser(
         {
-          email: googleUserInfo.email,
-          firstName: googleUserInfo.given_name || '',
-          lastName: googleUserInfo.family_name || '',
+          email: userEmail,
+          firstName: firstName || '',
+          lastName: lastName || '',
+          provider,
         },
-        'google',
-        googleUserInfo.id
+        provider,
+        userId
       );
       user = createResult.user;
-      console.log('✅ [Hono] Created new user via OAuth:', user.email);
+      console.log(`✅ [Hono] Created new user via ${provider} OAuth:`, user.email);
     } else {
-      console.log('✅ [Hono] Authenticating existing user via OAuth:', user.email);
+      console.log(`✅ [Hono] Authenticating existing user via ${provider} OAuth:`, user.email);
     }
 
     if (!user) {
@@ -535,25 +647,25 @@ app.post('/create-with-oauth', async c => {
       ? new Date(Date.now() + expiresInSeconds * 1000).toISOString()
       : undefined;
 
-    const userUpdatePayload: UpdateUserRequest = {
-      googleRefreshToken: refreshToken ?? null,
-      googleAccessToken: accessToken ?? null,
-      googleAccessTokenExpiresAt: accessTokenExpiresAt ?? null,
-    };
+    // Build update payload based on provider
+    const userUpdatePayload: UpdateUserRequest = {};
 
-    if (
-      userAlreadyExists &&
-      googleUserInfo.given_name &&
-      googleUserInfo.given_name !== user.firstName
-    ) {
-      userUpdatePayload.firstName = googleUserInfo.given_name;
+    if (provider === 'google') {
+      userUpdatePayload.googleRefreshToken = refreshToken ?? null;
+      userUpdatePayload.googleAccessToken = accessToken ?? null;
+      userUpdatePayload.googleAccessTokenExpiresAt = accessTokenExpiresAt ?? null;
+    } else if (provider === 'apple') {
+      userUpdatePayload.appleRefreshToken = refreshToken ?? null;
+      userUpdatePayload.appleAccessToken = accessToken ?? null;
+      userUpdatePayload.appleAccessTokenExpiresAt = accessTokenExpiresAt ?? null;
     }
-    if (
-      userAlreadyExists &&
-      googleUserInfo.family_name &&
-      googleUserInfo.family_name !== user.lastName
-    ) {
-      userUpdatePayload.lastName = googleUserInfo.family_name;
+
+    // Update name if changed (Apple provides name only on first sign-in)
+    if (userAlreadyExists && firstName && firstName !== user.firstName) {
+      userUpdatePayload.firstName = firstName;
+    }
+    if (userAlreadyExists && lastName && lastName !== user.lastName) {
+      userUpdatePayload.lastName = lastName;
     }
 
     const applyUserUpdates = () => {
@@ -568,6 +680,7 @@ app.post('/create-with-oauth', async c => {
         mutated = true;
       }
 
+      // Google token updates
       if (userUpdatePayload.googleRefreshToken !== undefined) {
         if (userUpdatePayload.googleRefreshToken) {
           user.googleRefreshToken = userUpdatePayload.googleRefreshToken;
@@ -591,6 +704,34 @@ app.post('/create-with-oauth', async c => {
           user.googleAccessTokenExpiresAt = userUpdatePayload.googleAccessTokenExpiresAt;
         } else {
           delete user.googleAccessTokenExpiresAt;
+        }
+        mutated = true;
+      }
+
+      // Apple token updates
+      if (userUpdatePayload.appleRefreshToken !== undefined) {
+        if (userUpdatePayload.appleRefreshToken) {
+          user.appleRefreshToken = userUpdatePayload.appleRefreshToken;
+        } else {
+          delete user.appleRefreshToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.appleAccessToken !== undefined) {
+        if (userUpdatePayload.appleAccessToken) {
+          user.appleAccessToken = userUpdatePayload.appleAccessToken;
+        } else {
+          delete user.appleAccessToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.appleAccessTokenExpiresAt !== undefined) {
+        if (userUpdatePayload.appleAccessTokenExpiresAt) {
+          user.appleAccessTokenExpiresAt = userUpdatePayload.appleAccessTokenExpiresAt;
+        } else {
+          delete user.appleAccessTokenExpiresAt;
         }
         mutated = true;
       }
@@ -663,14 +804,20 @@ app.post('/create-with-oauth', async c => {
       userUpdatePayload.lastName !== undefined ||
       userUpdatePayload.googleRefreshToken !== undefined ||
       userUpdatePayload.googleAccessToken !== undefined ||
-      userUpdatePayload.googleAccessTokenExpiresAt !== undefined;
+      userUpdatePayload.googleAccessTokenExpiresAt !== undefined ||
+      userUpdatePayload.appleRefreshToken !== undefined ||
+      userUpdatePayload.appleAccessToken !== undefined ||
+      userUpdatePayload.appleAccessTokenExpiresAt !== undefined;
 
     if (shouldPersistUserUpdate) {
       const persistUserMutation = userService
         .updateUser(user.id, userUpdatePayload)
         .then(() => {
           if (userAlreadyExists) {
-            console.log('✅ [Hono] Updated existing user profile from OAuth:', user.email);
+            console.log(
+              `✅ [Hono] Updated existing user profile from ${provider} OAuth:`,
+              user.email
+            );
           }
         })
         .catch(error => {
@@ -702,8 +849,8 @@ app.post('/create-with-oauth', async c => {
     } else {
       await persistSessionTokens;
     }
-    // Use SameSite=Lax to allow cookies to be sent on OAuth redirects from Google
-    // Strict would block cookies from being sent when redirecting from accounts.google.com
+    // Use SameSite=Lax to allow cookies to be sent on OAuth redirects
+    // Strict would block cookies from being sent when redirecting from OAuth providers
     const hostSessionOptions = authService.getSecureCookieOptions({
       secure: true,
       sameSite: 'Lax',

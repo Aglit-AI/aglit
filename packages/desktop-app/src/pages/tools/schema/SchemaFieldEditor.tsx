@@ -151,8 +151,6 @@ export function SchemaFieldEditor({
     updateField({ items: updatedField });
   };
 
-  const indentClass = `ml-${Math.min(depth * 4, 16)}`;
-
   return (
     <div
       className={`border border-slate-800 rounded-lg bg-slate-950/60 ${depth > 0 ? 'mt-2' : ''}`}

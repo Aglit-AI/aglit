@@ -382,7 +382,6 @@ class UnifiedAPIService {
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let sawAnyEvent = false;
       let sawDone = false;
 
       try {
@@ -397,7 +396,6 @@ class UnifiedAPIService {
             if (line.startsWith('data: ')) {
               try {
                 const data = JSON.parse(line.slice(6)); // Remove 'data: ' prefix
-                sawAnyEvent = true;
                 if (data && data.done) sawDone = true;
                 if (window.handleStreamData) {
                   window.handleStreamData(data);

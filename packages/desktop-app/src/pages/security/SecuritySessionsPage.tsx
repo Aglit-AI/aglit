@@ -572,54 +572,6 @@ export function SecuritySessionsPage() {
     [sessions.length]
   );
 
-  const renderSessionListItem = useCallback(
-    (item: SessionListItem, isSelected: boolean, onClick: () => void) => {
-      const lastActiveText = formatDateTime(item.session.lastAccessedAt ?? item.session.createdAt);
-      return (
-        <button
-          type="button"
-          onClick={onClick}
-          className={`w-full rounded-2xl border px-4 py-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-            isSelected
-              ? 'border-blue-400/70 bg-white/90 text-neutral-900 shadow-md dark:border-blue-500/60 dark:bg-neutral-900/80 dark:text-neutral-50'
-              : 'border-neutral-200/40 bg-white/40 text-neutral-700 hover:border-blue-200 hover:bg-white/70 dark:border-neutral-700/40 dark:bg-neutral-900/30 dark:text-neutral-200 dark:hover:border-blue-500/40'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-                isSelected
-                  ? 'bg-blue-500/10 text-blue-500 dark:bg-blue-500/20 dark:text-blue-200'
-                  : 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-300'
-              }`}
-            >
-              {resolveDeviceIcon(item.session)}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <p className="text-sm font-semibold leading-tight">{item.name}</p>
-                {item.session.signingPublicKey && (
-                  <span title="Request signing enabled">
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Last active {lastActiveText}
-              </p>
-              {item.session.userAgentSummary ? (
-                <p className="mt-1 truncate text-xs text-neutral-500 dark:text-neutral-400">
-                  {item.session.userAgentSummary}
-                </p>
-              ) : null}
-            </div>
-          </div>
-        </button>
-      );
-    },
-    [formatDateTime]
-  );
-
   const detailActions = useMemo<ActionConfig[]>(() => {
     if (!selectedItem) {
       return [];
@@ -671,10 +623,6 @@ export function SecuritySessionsPage() {
     handleCancelChallenge,
     cancellingChallengeId,
   ]);
-
-  const sidebarDescription = twoFactorRequired
-    ? 'Two-factor verification is required before new mobile and web clients can connect.'
-    : 'Two-factor verification is disabled. Remote clients connect without a 2FA prompt.';
 
   const sessionTitleIcon = selectedItem
     ? resolveDeviceIcon(selectedItem.session, 'h-5 w-5 text-slate-300')

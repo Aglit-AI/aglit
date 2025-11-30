@@ -99,8 +99,6 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   type ConfigStatus = 'idle' | 'configuring' | 'success' | 'error';
 
   // Types for providers that support terminal launching
-  type CLILaunchProvider = 'claude-code' | 'codex' | 'gemini-code' | 'qwen-code';
-
   const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<ConfigStatus>('idle');
   const [claudeDesktopConfigStatus, setClaudeDesktopConfigStatus] = useState<ConfigStatus>('idle');
   const [claudeCodeConfigStatus, setClaudeCodeConfigStatus] = useState<ConfigStatus>('idle');
@@ -108,7 +106,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const [codexConfigStatus, setCodexConfigStatus] = useState<ConfigStatus>('idle');
   const [geminiCodeConfigStatus, setGeminiCodeConfigStatus] = useState<ConfigStatus>('idle');
   const [qwenCodeConfigStatus, setQwenCodeConfigStatus] = useState<ConfigStatus>('idle');
-  const [localInstructions, setLocalInstructions] = useState<string>('');
+  const [_localInstructions, setLocalInstructions] = useState<string>('');
 
   const [mcpStandalonePath, setMcpStandalonePath] = useState<string | null>(null);
   const [appInstallationPath, setAppInstallationPath] = useState<string | null>(null);
@@ -137,25 +135,18 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { isOnline, lastHeartbeat, remoteMcpEnabled, remotePublicChatDomain, tunnelUrl } =
-    agentStatus || {
-      isOnline: false,
-      lastHeartbeat: null,
-      remoteMcpEnabled: false,
-      remotePublicChatDomain: null,
-      tunnelUrl: null,
-    };
+  const {
+    remoteMcpEnabled = false,
+    remotePublicChatDomain = null,
+    tunnelUrl = null,
+  } = agentStatus || {
+    remoteMcpEnabled: false,
+    remotePublicChatDomain: null,
+    tunnelUrl: null,
+  };
 
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
-  const {
-    setupRemoteAccess,
-    unpublishRemoteAccess,
-    reset: resetDomainSetup,
-    status: domainStatus,
-    progress,
-    statusMessage,
-    error,
-  } = useDomainSetup(agent?.id);
+  const { setupRemoteAccess, status: domainStatus } = useDomainSetup(agent?.id);
 
   // Provider enable handlers
   const handleEnableForClaudeWeb = useCallback(async () => {
@@ -626,64 +617,6 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     }
     return '';
   }, [subscription.tier, remotePublicChatDomain, remoteAccessResult?.domain, tunnelUrl]);
-
-  const { sdkDomain, sdkSubdomain } = useMemo(() => {
-    const normalizeHost = (value?: string | null) =>
-      value?.replace(/^https?:\/\//, '').split('/')[0] ?? '';
-
-    const parseHost = (host: string, preferredSubdomain?: string) => {
-      if (!host) {
-        return { domain: '', subdomain: '' };
-      }
-
-      if (preferredSubdomain && host.startsWith(`${preferredSubdomain}.`)) {
-        return {
-          subdomain: preferredSubdomain,
-          domain: host.slice(preferredSubdomain.length + 1),
-        };
-      }
-
-      const segments = host.split('.').filter(Boolean);
-      if (segments.length >= 3) {
-        return {
-          subdomain: segments[0],
-          domain: segments.slice(1).join('.'),
-        };
-      }
-
-      return { domain: host, subdomain: '' };
-    };
-
-    const resultDomain = normalizeHost(remoteAccessResult?.domain);
-    const statusDomain = normalizeHost(remotePublicChatDomain);
-
-    const candidateHost = resultDomain || statusDomain;
-    const parsedCandidate = parseHost(candidateHost, remoteAccessResult?.subdomain);
-
-    let domain = parsedCandidate.domain;
-    let subdomain = remoteAccessResult?.subdomain || parsedCandidate.subdomain;
-
-    if (!domain && remoteAccessResult?.domain) {
-      const parsed = parseHost(resultDomain, remoteAccessResult.subdomain);
-      domain = parsed.domain;
-      if (!subdomain) {
-        subdomain = parsed.subdomain;
-      }
-    }
-
-    if (!domain && statusDomain) {
-      const parsed = parseHost(statusDomain);
-      domain = parsed.domain;
-      if (!subdomain) {
-        subdomain = parsed.subdomain;
-      }
-    }
-
-    return {
-      sdkDomain: domain,
-      sdkSubdomain: subdomain,
-    };
-  }, [remotePublicChatDomain, remoteAccessResult]);
 
   const stdioCommand = useMemo(() => {
     const executable = mcpStandalonePath

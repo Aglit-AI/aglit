@@ -1759,6 +1759,8 @@ PODS:
     - React-utils (= 0.81.5)
     - ReactNativeDependencies
   - ReactNativeDependencies (0.81.5)
+  - RNAppleAuthentication (2.5.0):
+    - React-Core
   - RNGoogleSignin (16.0.0):
     - GoogleSignIn (~> 9.0)
     - hermes-engine
@@ -1913,6 +1915,7 @@ DEPENDENCIES:
   - ReactCodegen (from `build/generated/ios`)
   - "ReactCommon/turbomodule/core (from `../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/ReactCommon`)"
   - "ReactNativeDependencies (from `../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)"
+  - "RNAppleAuthentication (from `../../../node_modules/.pnpm/@invertase+react-native-apple-authentication@2.5.0/node_modules/@invertase/react-native-apple-authentication`)"
   - "RNGoogleSignin (from `../../../node_modules/.pnpm/@react-native-google-signin+google-signin@16.0.0_expo@54.0.25_@babel+core@7.28.5_@model_5b2cdbb5bce438de9f1ece9e629457ea/node_modules/@react-native-google-signin/google-signin`)"
   - "RNSVG (from `../../../node_modules/.pnpm/react-native-svg@15.12.1_react-native@0.81.5_@babel+core@7.28.5_@react-native-community_7e032d16a8b2d71d3f6b12a136c899f3/node_modules/react-native-svg`)"
   - "Yoga (from `../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/ReactCommon/yoga`)"
@@ -2093,6 +2096,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/ReactCommon"
   ReactNativeDependencies:
     :podspec: "../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec"
+  RNAppleAuthentication:
+    :path: "../../../node_modules/.pnpm/@invertase+react-native-apple-authentication@2.5.0/node_modules/@invertase/react-native-apple-authentication"
   RNGoogleSignin:
     :path: "../../../node_modules/.pnpm/@react-native-google-signin+google-signin@16.0.0_expo@54.0.25_@babel+core@7.28.5_@model_5b2cdbb5bce438de9f1ece9e629457ea/node_modules/@react-native-google-signin/google-signin"
   RNSVG:
@@ -2190,6 +2195,7 @@ SPEC CHECKSUMS:
   ReactCodegen: 2cc0fce899902a4fe8861827d149210e07bf0e92
   ReactCommon: e6e232202a447d353e5531f2be82f50f47cbaa9a
   ReactNativeDependencies: 71ce9c28beb282aa720ea7b46980fff9669f428a
+  RNAppleAuthentication: c088adfc7b371d44eb3da20c38d450d5543e5a0a
   RNGoogleSignin: 0e83c6c50a9f7ba976894fb247d1b27a21ad79f6
   RNSVG: 2825ee146e0f6a16221e852299943e4cceef4528
   Yoga: 5934998fbeaef7845dbf698f698518695ab4cd1a

@@ -35,7 +35,7 @@ export function SchemaEditor({
   onViewModeChange,
 }: SchemaEditorProps) {
   const [fields, setFields] = useState<Record<string, SchemaField>>({});
-  const [requiredFields, setRequiredFields] = useState<string[]>([]);
+  const [_requiredFields, setRequiredFields] = useState<string[]>([]);
   const [internalViewMode, setInternalViewMode] = useState<'visual' | 'json'>('visual');
   const [jsonInput, setJsonInput] = useState(value);
   const [validationError, setValidationError] = useState<string>('');
@@ -288,13 +288,9 @@ export function SchemaEditor({
           <div className="flex items-center justify-between">
             <div>
               {headerTitle ? (
-                <h3 className="text-lg font-semibold text-slate-100 mb-2">
-                  {headerTitle}
-                </h3>
+                <h3 className="text-lg font-semibold text-slate-100 mb-2">{headerTitle}</h3>
               ) : null}
-              {description && (
-                <p className="text-sm text-slate-400">{description}</p>
-              )}
+              {description && <p className="text-sm text-slate-400">{description}</p>}
             </div>
 
             {/* View Mode Toggle */}
@@ -328,13 +324,9 @@ export function SchemaEditor({
         {!showHeader && (headerTitle || description) && (
           <div className="flex flex-col gap-1">
             {headerTitle ? (
-              <h3 className="text-lg font-semibold text-slate-100">
-                {headerTitle}
-              </h3>
+              <h3 className="text-lg font-semibold text-slate-100">{headerTitle}</h3>
             ) : null}
-            {description && (
-              <p className="text-sm text-slate-400">{description}</p>
-            )}
+            {description && <p className="text-sm text-slate-400">{description}</p>}
           </div>
         )}
 
@@ -385,9 +377,7 @@ export function SchemaEditor({
         ) : (
           <div className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">
-                JSON Schema
-              </label>
+              <label className="block text-sm font-medium text-slate-300 mb-2">JSON Schema</label>
               <textarea
                 className="w-full px-3 py-3 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-slate-100 placeholder-slate-500 bg-slate-900 font-mono resize-none disabled:opacity-50 disabled:cursor-not-allowed"
                 rows={20}
@@ -399,14 +389,11 @@ export function SchemaEditor({
             </div>
 
             <div className="bg-blue-900/20 border border-blue-800 rounded-lg p-4">
-              <h5 className="text-sm font-medium text-blue-200 mb-2">
-                JSON Schema Format
-              </h5>
+              <h5 className="text-sm font-medium text-blue-200 mb-2">JSON Schema Format</h5>
               <p className="text-sm text-blue-300">
                 Use standard JSON Schema format. The schema should have{' '}
                 <code className="bg-blue-800 px-1 rounded">type: "object"</code>,
-                <code className="bg-blue-800 px-1 rounded">properties</code>, and
-                optionally{' '}
+                <code className="bg-blue-800 px-1 rounded">properties</code>, and optionally{' '}
                 <code className="bg-blue-800 px-1 rounded">required</code> arrays.
               </p>
             </div>

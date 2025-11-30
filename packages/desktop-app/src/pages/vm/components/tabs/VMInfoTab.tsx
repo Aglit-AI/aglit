@@ -1,5 +1,3 @@
-import React from 'react';
-
 import { Server } from 'lucide-react';
 
 import { typography } from '../../../../components/layouts';

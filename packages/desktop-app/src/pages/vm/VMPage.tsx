@@ -242,13 +242,6 @@ export function VMPage() {
     loadData();
   }, []);
 
-  const formatMemory = (mb: number) => {
-    if (mb >= 1024) {
-      return `${(mb / 1024).toFixed(1)}GB`;
-    }
-    return `${mb}MB`;
-  };
-
   // Get selected VM
   const selectedVM = vmData.find(vm => vm.id === selectedVMId) || null;
 
@@ -359,51 +352,6 @@ export function VMPage() {
     : [];
 
   // Custom list item renderer to include VM-specific details
-  const renderListItem = (item: VMCardData, isSelected: boolean, onClick: () => void) => (
-    <div
-      key={item.id}
-      className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-        isSelected
-          ? 'sidebar-selected text-white shadow-lg'
-          : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-      }`}
-      onClick={onClick}
-    >
-      <div className="flex items-start gap-3">
-        <div
-          className={`p-2 rounded-lg ${
-            isSelected
-              ? 'bg-white/15 text-white'
-              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-          }`}
-        >
-          <Server className="w-5 h-5" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-            {item.name}
-          </div>
-          <div
-            className={`text-xs leading-relaxed line-clamp-2 ${
-              isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            {item.description || 'No description available'}
-          </div>
-          {item.resources && (
-            <div className={`text-xs mt-1 ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
-              {item.resources.cpu} cores, {formatMemory(item.resources.memory)}
-            </div>
-          )}
-          {item.isActive && (
-            <div className={`text-xs mt-1 ${isSelected ? 'text-green-300' : 'text-green-600'}`}>
-              {item.isProfile ? 'Template' : item.status === 'running' ? 'Running' : 'Active'}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
 
   return (
     <div className="h-full">
