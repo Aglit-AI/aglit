@@ -44,7 +44,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         lastScanTime: string;
       }>({
         method: 'GET',
-        path: `/sessions/summaries?${queryParams.toString()}`,
+        path: `/chats?${queryParams.toString()}`,
       });
 
       if (result.success) {
@@ -74,7 +74,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         conversation: SessionConversation;
       }>({
         method: 'GET',
-        path: `/sessions/${sessionId}?agentId=${agentId}`,
+        path: `/chats/${sessionId}?agentId=${agentId}`,
       });
 
       if (result.success) {
@@ -97,7 +97,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     try {
       await api.call({
         method: 'POST',
-        path: '/sessions/refresh',
+        path: '/chats/refresh',
         body: {},
       });
 
@@ -114,23 +114,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   },
 }));
 
-const AUTO_REFRESH_INTERVAL_MS = 10000; // keep UI up-to-date but avoid flooding backend
-let autoRefreshTimer: number | null = null;
-
-const startAutoRefresh = () => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  if (autoRefreshTimer) {
-    return;
-  }
-  autoRefreshTimer = window.setInterval(() => {
-    const store = useSessionHistoryStore.getState();
-    if (store.loading) {
-      return;
-    }
-    void store.loadRecentConversations();
-  }, AUTO_REFRESH_INTERVAL_MS);
-};
-
-startAutoRefresh();
+// NOTE: Auto-refresh polling was removed. Session history is now refreshed via
+// SSE events from the sseSubscriptionManager when sessions start, stop, or change.
+// See sseSubscriptionManager.ts requestRecentHistoryRefresh() which calls
+// loadRecentConversations() in response to history_refresh events.

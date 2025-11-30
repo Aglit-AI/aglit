@@ -492,121 +492,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   );
   app.all('/remote-access/public/api/agents/:agentId', requireApiKey, proxyAgentRoutesToMainServer);
 
-  app.get('/api/users/me/agents', ensureAnywhereAccessEnabled, async (_req, res) => {
-    try {
-      const agents = await agentManagementSvc.getAllAgents();
-      const agentMapEntries = await Promise.all(
-        agents.map(async agent => {
-          if (!agent?.id) {
-            return null;
-          }
-          const mapping = remoteAccessSvc
-            ? await remoteAccessSvc.getRemoteAccessMapping(agent.id).catch(() => null)
-            : null;
-          const shortDescription =
-            agent.shortDescription?.trim() || agent.description?.split('\n')[0]?.trim() || '';
-
-          return {
-            id: agent.id,
-            name: agent.name || agent.id,
-            shortDescription,
-            description: agent.description || '',
-            picture: agent.picture || null,
-            remoteAccessEnabled: mapping?.enabled ?? false,
-            remotePublicChatEnabled: mapping?.publicChatEnabled ?? false,
-            remotePublicChatUrl: mapping?.publicChatUrl ?? null,
-            remotePublicChatDomain: mapping?.domain ?? null,
-          };
-        })
-      );
-
-      const sanitized = agentMapEntries.filter(
-        (entry): entry is NonNullable<typeof entry> => !!entry
-      );
-      res.json({ success: true, agents: sanitized });
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to load user agents:', error);
-      res.status(500).json({
-        success: false,
-        error: 'failed_to_load_agents',
-        message: error instanceof Error ? error.message : 'Failed to load agents',
-      });
-    }
-  });
-
-  app.get('/api/users/me/chats', ensureAnywhereAccessEnabled, async (req, res) => {
-    const sessionsService = getChatHistoryServiceInstance();
-    if (!sessionsService) {
-      return res.status(503).json({
-        success: false,
-        error: 'sessions_unavailable',
-        message: 'Session service is not available on this build.',
-      });
-    }
-
-    const limit = Math.max(
-      1,
-      Math.min(100, Number.parseInt((req.query?.limit as string) || '20', 10) || 20)
-    );
-
-    try {
-      const isSessionConversation = (
-        conversation: SessionConversation | ConversationSummary
-      ): conversation is SessionConversation => {
-        return Array.isArray((conversation as SessionConversation).messages);
-      };
-
-      const result = await sessionsService.getRecentConversations({ limit });
-      const conversations = (
-        result.conversations as Array<SessionConversation | ConversationSummary>
-      ).map(conversation => {
-        const messages = isSessionConversation(conversation) ? conversation.messages : [];
-        const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
-        const preview =
-          isSessionConversation(conversation) && lastMessage?.content
-            ? lastMessage.content.slice(0, 280)
-            : typeof (conversation as ConversationSummary).preview === 'string'
-              ? (conversation as ConversationSummary).preview
-              : null;
-
-        const messageCount = isSessionConversation(conversation)
-          ? messages.length
-          : ((conversation as ConversationSummary).messageCount ?? 0);
-
-        const normalizedLastActivity =
-          conversation.lastActivity instanceof Date
-            ? conversation.lastActivity.toISOString()
-            : typeof (conversation.lastActivity as any)?.toISOString === 'function'
-              ? (conversation.lastActivity as any).toISOString()
-              : new Date(conversation.lastActivity as any).toISOString();
-
-        return {
-          id: conversation.id,
-          agentId: conversation.agentId,
-          agentName: conversation.agentName,
-          title: conversation.title || `Session ${conversation.id}`,
-          preview,
-          lastActivity: normalizedLastActivity,
-          messageCount,
-        };
-      });
-
-      res.json({
-        success: true,
-        conversations,
-        totalCount:
-          typeof result.totalCount === 'number' ? result.totalCount : conversations.length,
-      });
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to load recent chats:', error);
-      res.status(500).json({
-        success: false,
-        error: 'failed_to_load_chats',
-        message: error instanceof Error ? error.message : 'Failed to load chats',
-      });
-    }
-  });
-
   // Provider settings endpoints for remote access
   const getSystemSettingsService = (): SystemSettingsService | null => {
     try {
@@ -863,7 +748,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   );
 
   app.get(
-    '/remote-access/user/api/provider-invocations/sessions/:sessionId/queue',
+    '/remote-access/user/api/chats/sessions/:sessionId/queue',
     ensureAnywhereAccessEnabled,
     async (req, res) => {
       try {
@@ -1278,149 +1163,159 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   });
 
-  // Proxy /session-assets requests to the main server (requires API key)
-  withChatApiPrefixes(prefix =>
-    app.use(`${prefix}/session-assets`, requireApiKey, async (req: any, res: any) => {
+  // Proxy /session-assets requests to the main server
+  // Public chat uses API key, user chat uses OAuth/session validation
+  const sessionAssetsHandler = async (req: any, res: any) => {
+    try {
+      const agentId = req.resolvedAgent?.agentId;
+      const rawPath = req.path || '/';
+      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+      // Security: Block path traversal attempts
+      if (normalizedPath.includes('..')) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Path traversal is not allowed',
+        });
+      }
+
+      const segments = normalizedPath.split('/').filter(Boolean);
+      if (!agentId || segments.length < 2 || segments[0] !== agentId) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Agent ID mismatch for session asset request',
+        });
+      }
+
+      let requestedSessionId: string | null = null;
       try {
-        const agentId = req.resolvedAgent?.agentId;
-        const rawPath = req.path || '/';
-        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+        requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
+      } catch {
+        requestedSessionId = (segments[1] ?? '').trim() || null;
+      }
 
-        // Security: Block path traversal attempts
-        if (normalizedPath.includes('..')) {
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Path traversal is not allowed',
-          });
-        }
-
-        const segments = normalizedPath.split('/').filter(Boolean);
-        if (!agentId || segments.length < 2 || segments[0] !== agentId) {
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Agent ID mismatch for session asset request',
-          });
-        }
-
-        let requestedSessionId: string | null = null;
-        try {
-          requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
-        } catch {
-          requestedSessionId = (segments[1] ?? '').trim() || null;
-        }
-
-        if (!requestedSessionId) {
-          return res.status(400).json({
-            error: 'Bad Request',
-            message: 'Session ID is required for session asset requests',
-          });
-        }
-
-        const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
-        const allowedSessionIds = new Set<string>();
-
-        const addAllowedSessionId = (value: string | null) => {
-          if (typeof value === 'string' && value.trim().length > 0) {
-            allowedSessionIds.add(value.trim());
-          }
-        };
-
-        const collectSnapshotSessionIds = (snapshot: any) => {
-          if (!snapshot) {
-            return;
-          }
-
-          addAllowedSessionId(extractSessionIdFromCandidate(snapshot.sessionId));
-          addAllowedSessionId(extractSessionIdFromCandidate(snapshot.src));
-
-          const metadata = snapshot.metadata;
-          if (metadata && typeof metadata === 'object') {
-            addAllowedSessionId(
-              extractSessionIdFromCandidate(
-                metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
-              )
-            );
-
-            const metadataCandidates: Array<unknown> = [
-              metadata.sessionAssetUri,
-              metadata.sessionAssetURL,
-              metadata.screenshotPath,
-              metadata.hostScreenshotPath,
-              metadata.fileUri,
-              metadata.capturePath,
-            ];
-
-            metadataCandidates.forEach(candidate => {
-              const sessionId = extractSessionIdFromCandidate(candidate);
-              if (sessionId) {
-                addAllowedSessionId(sessionId);
-              }
-            });
-          }
-        };
-
-        const collectFromCollection = (collection: unknown) => {
-          if (!collection) {
-            return;
-          }
-          if (Array.isArray(collection)) {
-            collection.forEach(collectSnapshotSessionIds);
-            return;
-          }
-          if (typeof collection === 'object') {
-            Object.values(collection as Record<string, unknown>).forEach(entry => {
-              collectFromCollection(entry);
-            });
-          }
-        };
-
-        collectFromCollection(mapping?.browserSnapshotsBySession);
-        collectFromCollection(mapping?.terminalSnapshotsBySession);
-
-        if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Requested session asset is not available for this remote chat session',
-          });
-        }
-
-        const queryParams = new URLSearchParams();
-        for (const [key, value] of Object.entries(req.query || {})) {
-          if (Array.isArray(value)) {
-            value.forEach(entry => queryParams.append(key, String(entry)));
-          } else if (value !== undefined && value !== null) {
-            queryParams.append(key, String(value));
-          }
-        }
-
-        const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}${
-          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-        }`;
-        const response = await fetch(targetUrl, {
-          method: 'GET',
+      if (!requestedSessionId) {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'Session ID is required for session asset requests',
         });
+      }
 
-        res.status(response.status);
-        response.headers.forEach((value, key) => {
-          res.setHeader(key, value);
-        });
+      const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+      const allowedSessionIds = new Set<string>();
 
-        if (!response.ok) {
-          const errorBody = await response.text();
-          res.send(errorBody);
+      const addAllowedSessionId = (value: string | null) => {
+        if (typeof value === 'string' && value.trim().length > 0) {
+          allowedSessionIds.add(value.trim());
+        }
+      };
+
+      const collectSnapshotSessionIds = (snapshot: any) => {
+        if (!snapshot) {
           return;
         }
 
-        const arrayBuffer = await response.arrayBuffer();
-        res.end(Buffer.from(arrayBuffer));
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
-        res.status(500).json({
-          error: 'Proxy Error',
-          message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
+        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.sessionId));
+        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.src));
+
+        const metadata = snapshot.metadata;
+        if (metadata && typeof metadata === 'object') {
+          addAllowedSessionId(
+            extractSessionIdFromCandidate(
+              metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
+            )
+          );
+
+          const metadataCandidates: Array<unknown> = [
+            metadata.sessionAssetUri,
+            metadata.sessionAssetURL,
+            metadata.screenshotPath,
+            metadata.hostScreenshotPath,
+            metadata.fileUri,
+            metadata.capturePath,
+          ];
+
+          metadataCandidates.forEach(candidate => {
+            const sessionId = extractSessionIdFromCandidate(candidate);
+            if (sessionId) {
+              addAllowedSessionId(sessionId);
+            }
+          });
+        }
+      };
+
+      const collectFromCollection = (collection: unknown) => {
+        if (!collection) {
+          return;
+        }
+        if (Array.isArray(collection)) {
+          collection.forEach(collectSnapshotSessionIds);
+          return;
+        }
+        if (typeof collection === 'object') {
+          Object.values(collection as Record<string, unknown>).forEach(entry => {
+            collectFromCollection(entry);
+          });
+        }
+      };
+
+      collectFromCollection(mapping?.browserSnapshotsBySession);
+      collectFromCollection(mapping?.terminalSnapshotsBySession);
+
+      if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Requested session asset is not available for this remote chat session',
         });
       }
-    })
+
+      const queryParams = new URLSearchParams();
+      for (const [key, value] of Object.entries(req.query || {})) {
+        if (Array.isArray(value)) {
+          value.forEach(entry => queryParams.append(key, String(entry)));
+        } else if (value !== undefined && value !== null) {
+          queryParams.append(key, String(value));
+        }
+      }
+
+      const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}${
+        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+      }`;
+      const response = await fetch(targetUrl, {
+        method: 'GET',
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text();
+        res.send(errorBody);
+        return;
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      res.end(Buffer.from(arrayBuffer));
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
+      });
+    }
+  };
+  // Register session-assets routes with proper middleware for each scope
+  app.use(
+    `${REMOTE_ACCESS_ROUTES.public.apiPrefix}/session-assets`,
+    requireApiKey,
+    sessionAssetsHandler
+  );
+  app.use(
+    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/session-assets`,
+    userChatSecurity,
+    sessionAssetsHandler
   );
 
   // Proxy session live stream requests to the main server
@@ -1513,78 +1408,89 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // session-layout routes removed (no longer exposed)
 
   // Proxy /live-stream-interactions/* endpoints for browser/desktop interaction controls
-  withChatApiPrefixes(prefix =>
-    app.use(`${prefix}/live-stream-interactions`, requireApiKey, async (req: any, res: any) => {
-      try {
-        const rawPath = req.path || '';
-        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  // Use separate registrations for public/user chat with correct middleware
+  const liveStreamInteractionsHandler = async (req: any, res: any) => {
+    try {
+      const rawPath = req.path || '';
+      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
-        const queryParams = new URLSearchParams();
-        Object.entries(req.query || {}).forEach(([key, value]) => {
-          if (Array.isArray(value)) {
-            value.forEach(entry => queryParams.append(key, String(entry)));
-          } else if (value !== undefined && value !== null) {
-            queryParams.append(key, String(value));
-          }
-        });
-
-        const targetPath = `/live-stream-interactions${normalizedPath}`;
-        const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
-          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-        }`;
-
-        console.log(
-          `🔄 [RemoteAccess] Proxying live stream interaction: ${req.method} ${targetPath}`
-        );
-
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-        };
-        const acceptHeader = req.headers['accept'];
-        if (typeof acceptHeader === 'string') {
-          headers.Accept = acceptHeader;
+      const queryParams = new URLSearchParams();
+      Object.entries(req.query || {}).forEach(([key, value]) => {
+        if (Array.isArray(value)) {
+          value.forEach(entry => queryParams.append(key, String(entry)));
+        } else if (value !== undefined && value !== null) {
+          queryParams.append(key, String(value));
         }
+      });
 
-        let body: string | undefined;
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          body = JSON.stringify(req.body ?? {});
-        }
+      const targetPath = `/live-stream-interactions${normalizedPath}`;
+      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
+        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+      }`;
 
-        const response = await fetch(targetUrl, {
-          method: req.method,
-          headers,
-          body,
-        });
+      console.log(
+        `🔄 [RemoteAccess] Proxying live stream interaction: ${req.method} ${targetPath}`
+      );
 
-        res.status(response.status);
-        response.headers.forEach((value, key) => {
-          res.setHeader(key, value);
-        });
-
-        if (response.status === 204 || req.method === 'HEAD') {
-          res.end();
-          return;
-        }
-
-        const contentType = response.headers.get('content-type');
-        if (contentType?.includes('application/json')) {
-          const data = await response.json();
-          res.json(data);
-        } else {
-          const text = await response.text();
-          res.send(text);
-        }
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to proxy live stream interaction request:', error);
-        res.status(500).json({
-          error: 'Proxy Error',
-          message:
-            error instanceof Error
-              ? error.message
-              : 'Failed to proxy live stream interaction request',
-        });
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      const acceptHeader = req.headers['accept'];
+      if (typeof acceptHeader === 'string') {
+        headers.Accept = acceptHeader;
       }
-    })
+
+      let body: string | undefined;
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        body = JSON.stringify(req.body ?? {});
+      }
+
+      const response = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body,
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (response.status === 204 || req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      const contentType = response.headers.get('content-type');
+      if (contentType?.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else {
+        const text = await response.text();
+        res.send(text);
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy live stream interaction request:', error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Failed to proxy live stream interaction request',
+      });
+    }
+  };
+  // Public chat - API key or public access
+  app.use(
+    `${REMOTE_ACCESS_ROUTES.public.apiPrefix}/live-stream-interactions`,
+    requireApiKey,
+    liveStreamInteractionsHandler
+  );
+  // User chat - OAuth/remote session validation
+  app.use(
+    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/live-stream-interactions`,
+    userChatSecurity,
+    liveStreamInteractionsHandler
   );
 
   // Proxy /terminal/* endpoints for terminal SSE streams and interactions
@@ -1686,10 +1592,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     })
   );
 
-  // Proxy /provider-invocations/* endpoints (agent ID derived from subdomain)
+  // Proxy /chats/* endpoints (agent ID derived from subdomain)
   // Requires API key authentication
-  withChatApiPrefixes(prefix =>
-    app.use(`${prefix}/provider-invocations`, requireApiKey, async (req: any, res: any) => {
+  // NOTE: Also keep /provider-invocations for backward compatibility with external clients
+  withChatApiPrefixes(prefix => {
+    const handleProviderInvocationProxy = async (req: any, res: any) => {
       const agentId = req.resolvedAgent?.agentId;
 
       if (!agentId) {
@@ -1703,7 +1610,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const normalizedPath = path.startsWith('/') ? path : `/${path}`;
       let fullPath: string;
       if (normalizedPath.startsWith('/current')) {
-        fullPath = `/provider-invocations/${agentId}${normalizedPath.replace('/current', '')}`;
+        fullPath = `/chats/${agentId}${normalizedPath.replace('/current', '')}`;
       } else if (
         normalizedPath.startsWith('/streams') ||
         normalizedPath.startsWith('/sessions') ||
@@ -1711,13 +1618,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         normalizedPath === '/' ||
         normalizedPath === ''
       ) {
-        fullPath = `/provider-invocations${normalizedPath}`;
+        fullPath = `/chats${normalizedPath}`;
+      } else if (normalizedPath.endsWith('/cancel')) {
+        // Route /:sessionId/cancel directly to /chats/:sessionId/cancel (no agentId prefix)
+        fullPath = `/chats${normalizedPath}`;
       } else {
-        fullPath = `/provider-invocations/${agentId}${normalizedPath}`;
+        fullPath = `/chats/${agentId}${normalizedPath}`;
       }
 
       console.log(
-        `🔄 [RemoteAccess] Proxying provider invocation for ${agentId}: ${req.method} ${fullPath}`
+        `🔄 [RemoteAccess] Proxying chat request for ${agentId}: ${req.method} ${fullPath}`
       );
 
       try {
@@ -1810,7 +1720,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             res.end(Buffer.from(buffer));
           } catch (error) {
             if (!res.writableEnded) {
-              console.error(`Stream error (provider-invocations):`, error);
+              console.error(`Stream error (chats):`, error);
               res.status(502).json({ error: 'Proxy Error', message: 'Stream terminated' });
             }
           }
@@ -1824,8 +1734,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           message: error instanceof Error ? error.message : 'Failed to proxy request',
         });
       }
-    })
-  );
+    };
+
+    // Register both /chats and /provider-invocations (for backward compatibility)
+    // Public chat uses requireApiKey, user chat uses userChatSecurity
+    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
+    app.use(`${prefix}/chats`, middleware, handleProviderInvocationProxy);
+    app.use(`${prefix}/provider-invocations`, middleware, handleProviderInvocationProxy);
+  });
 
   const shouldBypassSessionProxy = (path: string): boolean =>
     path === '/auth' || path.startsWith('/auth/') || path.endsWith('/history');
@@ -2016,8 +1933,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   // Proxy /sessions/* endpoints (agent ID derived from subdomain)
-  // Requires API key authentication except where handled explicitly by chat routers
-  withChatApiPrefixes(prefix =>
+  // Public chat uses requireApiKey, user chat uses userChatSecurity
+  withChatApiPrefixes(prefix => {
+    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
     app.use(`${prefix}/sessions`, (req: any, res: any, next: NextFunction) => {
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
@@ -2026,7 +1945,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return next();
       }
 
-      requireApiKey(req, res, () => {
+      middleware(req, res, () => {
         proxySessionRequest(req, res).catch(error => {
           console.error(
             `❌ [RemoteAccess] Proxy error for session request (${req.method} ${req.originalUrl}):`,
@@ -2040,8 +1959,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           }
         });
       });
-    })
-  );
+    });
+  });
 
   const handleToolApprovalProxy = async (req: any, res: any, action: 'approve' | 'reject') => {
     const agentId = req.resolvedAgent?.agentId;
@@ -2110,25 +2029,30 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  withChatApiPrefixes(prefix =>
+  // Tool approval routes - public chat uses requireApiKey, user chat uses userChatSecurity
+  withChatApiPrefixes(prefix => {
+    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
     app.post(
       `${prefix}/tools/approval/:toolExecutionId/approve`,
-      requireApiKey,
+      middleware,
       async (req: any, res: any) => {
         await handleToolApprovalProxy(req, res, 'approve');
       }
-    )
-  );
+    );
+  });
 
-  withChatApiPrefixes(prefix =>
+  withChatApiPrefixes(prefix => {
+    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
     app.post(
       `${prefix}/tools/approval/:toolExecutionId/reject`,
-      requireApiKey,
+      middleware,
       async (req: any, res: any) => {
         await handleToolApprovalProxy(req, res, 'reject');
       }
-    )
-  );
+    );
+  });
 
   // Proxy tool execution for live stream interact mode (file editing, terminal typing, etc.)
   //
@@ -2216,8 +2140,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   });
 
   // Proxy session hydration endpoint with agent context
-  withChatApiPrefixes(prefix =>
-    app.get(`${prefix}/remote-session/:sessionId`, requireApiKey, async (req: any, res: any) => {
+  // Public chat uses requireApiKey, user chat uses userChatSecurity
+  withChatApiPrefixes(prefix => {
+    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
+    app.get(`${prefix}/remote-session/:sessionId`, middleware, async (req: any, res: any) => {
       const agentId = req.resolvedAgent?.agentId;
       const { sessionId } = req.params;
 
@@ -2268,8 +2195,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             error instanceof Error ? error.message : 'Failed to proxy session hydration request',
         });
       }
-    })
-  );
+    });
+  });
 
   // Mount the MCP router at the root
   console.log('🔧 [RemoteAccess] Mounting MCP router...');

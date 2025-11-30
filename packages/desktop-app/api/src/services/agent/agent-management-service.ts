@@ -3397,6 +3397,60 @@ export class AgentManagementService {
   }
 
   /**
+   * Send a push notification when a session completes
+   */
+  public async sendSessionCompletedPushNotification(
+    agentId: string,
+    agentName: string,
+    sessionId: string,
+    success: boolean
+  ): Promise<void> {
+    console.log(
+      `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, success=${success}`
+    );
+
+    if (!this.pushNotificationService) {
+      console.log('🔔 [AgentManagementService] Push notification service not available');
+      return;
+    }
+
+    const userEmail = await this.getCurrentUserEmail();
+    console.log(`🔔 [AgentManagementService] User email for notification: ${userEmail || 'none'}`);
+    if (!userEmail) {
+      console.log('🔔 [AgentManagementService] No user email available for push notification');
+      return;
+    }
+
+    try {
+      const results = success
+        ? await this.pushNotificationService.sendSessionCompletedNotification(
+            userEmail,
+            agentId,
+            agentName,
+            sessionId
+          )
+        : await this.pushNotificationService.sendSessionErrorNotification(
+            userEmail,
+            agentId,
+            agentName,
+            sessionId
+          );
+
+      console.log(`🔔 [AgentManagementService] Push notification results:`, results);
+      const successCount = results.filter(r => r.success).length;
+      if (successCount > 0) {
+        console.log(
+          `🔔 [AgentManagementService] Sent session ${success ? 'completed' : 'error'} push notification to ${successCount} device(s)`
+        );
+      } else if (results.length === 0) {
+        console.log('🔔 [AgentManagementService] No devices registered for push notifications');
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to send push notification:', error);
+    }
+  }
+
+  /**
    * Send a push notification when a tool requires approval
    */
   private async sendToolApprovalPushNotification(
@@ -3445,14 +3499,9 @@ export class AgentManagementService {
    * Get the current user's email from the user information service
    */
   private async getCurrentUserEmail(): Promise<string | null> {
-    if (!this.userInformationService) {
-      return null;
-    }
-
     try {
-      // The user information service stores user data indexed by email
-      // We need to get the active OAuth session email
-      const sessions = await this.storageManager.get<any>('sessions', 'sessions');
+      // OAuth sessions are stored under 'oauth' namespace with 'sessions' key
+      const sessions = await this.storageManager.get<any>('oauth', 'sessions');
       if (sessions?.userSessions) {
         const sessionValues = Object.values(sessions.userSessions) as any[];
         const activeSession = sessionValues.find(s => s?.session?.isActive);
@@ -3985,7 +4034,7 @@ export class AgentManagementService {
       const requestOptions = {
         hostname: 'localhost',
         port: parseInt(serverPort, 10),
-        path: `/provider-invocations/${encodeURIComponent(agentId)}/stream`,
+        path: `/chats/${encodeURIComponent(agentId)}/stream`,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

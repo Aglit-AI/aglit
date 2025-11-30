@@ -12,6 +12,66 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+/**
+ * Map short env var names to EXPO_PUBLIC_ prefixed versions
+ * Expo requires the EXPO_PUBLIC_ prefix to expose vars to the app
+ */
+const ENV_VAR_MAPPINGS = {
+  API_BASE_URL: 'EXPO_PUBLIC_API_BASE_URL',
+  CHAT_HOST_URL: 'EXPO_PUBLIC_CHAT_HOST_URL',
+  DOMAIN: 'EXPO_PUBLIC_DOMAIN',
+  LOGO_URI: 'EXPO_PUBLIC_LOGO_URI',
+  GOOGLE_OAUTH_REDIRECT_URI: 'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI',
+  GOOGLE_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID',
+  GOOGLE_IOS_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID',
+  ENVIRONMENT: 'EXPO_PUBLIC_ENVIRONMENT',
+};
+
+/**
+ * Load environment variables from a .env file
+ * Maps short names to EXPO_PUBLIC_ prefixed versions
+ */
+function loadEnvFile(envFileName) {
+  const envPath = path.join(__dirname, '..', envFileName);
+  if (!fs.existsSync(envPath)) {
+    return false;
+  }
+
+  const contents = fs.readFileSync(envPath, 'utf8');
+  contents.split(/\r?\n/).forEach(line => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      return;
+    }
+    const equalsIndex = trimmed.indexOf('=');
+    if (equalsIndex === -1) {
+      return;
+    }
+    const key = trimmed.slice(0, equalsIndex).trim();
+    if (!key) {
+      return;
+    }
+    const rawValue = trimmed.slice(equalsIndex + 1).trim();
+    const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
+
+    // Map to EXPO_PUBLIC_ prefixed version if mapping exists
+    const expoKey = ENV_VAR_MAPPINGS[key] || key;
+
+    // Don't override existing env vars
+    if (!process.env[expoKey]) {
+      process.env[expoKey] = unquoted;
+    }
+  });
+  return true;
+}
+
+// Always load production environment for device builds
+if (loadEnvFile('.env.production')) {
+  console.log('[mobile-app] Loaded environment from .env.production');
+} else {
+  console.warn('[mobile-app] Warning: .env.production not found, using defaults');
+}
+
 const createSymlinkIfNeeded = (target, source) => {
   try {
     if (fs.existsSync(target)) {

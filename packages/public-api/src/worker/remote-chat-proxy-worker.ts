@@ -1978,10 +1978,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     scopeInfo = { scope: 'user', prefix: scopePrefix, matchedPrefix: scopePrefix };
     forwardedPath = scopePrefix;
   } else if (publicChatMatch) {
-    scopePrefix = CHAT_SCOPE_PREFIXES.public;
+    // Route /chats/* to user scope (authenticated) and preserve the API path
+    scopePrefix = CHAT_SCOPE_PREFIXES.user;
     matchedPrefix = '/chats';
-    scopeInfo = { scope: 'public', prefix: scopePrefix, matchedPrefix };
-    forwardedPath = scopePrefix;
+    scopeInfo = { scope: 'user', prefix: scopePrefix, matchedPrefix };
+    // Preserve the remainder after /chats (e.g., /active/stream) and route to the API
+    const remainder = url.pathname.slice('/chats'.length);
+    forwardedPath = joinScopePath(CHAT_SCOPE_API_PREFIXES.user + '/chats', remainder);
   } else if (scopeInfo) {
     if (url.pathname === scopeInfo.prefix || url.pathname.startsWith(`${scopeInfo.prefix}/`)) {
       forwardedPath = normalizeScopedPrefix(url.pathname || '/');

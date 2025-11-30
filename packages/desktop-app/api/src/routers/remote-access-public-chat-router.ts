@@ -271,26 +271,9 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     }
   });
 
+  // Stop a running chat session
   apiRouter.post(
-    '/provider-invocations/streams/:streamId/cancel',
-    remoteChatSecurity,
-    async (req: RemoteAccessRequest, res: Response) => {
-      const { streamId } = req.params ?? {};
-      if (!streamId) {
-        return res.status(400).json({ success: false, error: 'Stream ID is required' });
-      }
-
-      console.log(`🛑 [PublicChat] Cancelling stream: ${streamId}`);
-      const { killProviderInvocation } = await import(
-        '../services/provider/provider-process-manager-service.js'
-      );
-      const killed = killProviderInvocation(streamId, 'SIGTERM');
-      res.json({ success: killed });
-    }
-  );
-
-  apiRouter.post(
-    '/provider-invocations/sessions/:sessionId/cancel',
+    '/chats/:sessionId/stop',
     remoteChatSecurity,
     async (req: RemoteAccessRequest, res: Response) => {
       const { sessionId } = req.params ?? {};
@@ -298,7 +281,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         return res.status(400).json({ success: false, error: 'Session ID is required' });
       }
 
-      console.log(`🛑 [PublicChat] Cancelling session: ${sessionId}`);
+      console.log(`🛑 [PublicChat] Stopping chat session: ${sessionId}`);
       const { killProcessBySessionId } = await import(
         '../services/provider/provider-process-manager-service.js'
       );

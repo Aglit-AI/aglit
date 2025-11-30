@@ -397,9 +397,9 @@ export function RemoteChatPage() {
       buildRejectToolPath: (toolExecutionId: string) =>
         `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
       buildCancelStreamPath: (streamId: string) =>
-        `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+        `/chats/streams/${encodeURIComponent(streamId)}/cancel`,
       buildCancelSessionPath: (sessionIdParam: string) =>
-        `/provider-invocations/sessions/${encodeURIComponent(sessionIdParam)}/cancel`,
+        `/chats/${encodeURIComponent(sessionIdParam)}/cancel`,
     };
   }, [agentId, forkSessionId]);
 
@@ -1281,8 +1281,7 @@ export function RemoteChatPage() {
     loadAgent();
   }, [isAuthenticated, agent, hasInjectedAgent]);
 
-  // Get live streams for the current session (simple pattern like ChatDialog)
-  // Subscribe directly to the store for the specific session
+  // Get live streams for the current session (subscribe directly to the store)
   const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {
     if (!sessionIdParam) {
       return null;
@@ -1450,9 +1449,7 @@ export function RemoteChatPage() {
     );
   }
 
-  // Render the session dialog in always-open mode, full screen
-  // When embedded (mobile/iframe), use transparent background until content is ready
-  // so the parent's loading screen remains visible
+  // Render session dialog full screen; embedded views use transparent bg until content loads
   const hasMainContent = isAuthenticated && agent && agentId;
   const showBackground = !isEmbedded || hasMainContent;
 

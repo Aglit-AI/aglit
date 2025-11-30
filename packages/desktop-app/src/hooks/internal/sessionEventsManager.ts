@@ -405,9 +405,7 @@ class SessionEventsManager {
       }
 
       try {
-        const url = getApiUrl(
-          `/provider-invocations/sessions/${encodeURIComponent(sessionId)}/events/stream`
-        );
+        const url = getApiUrl(`/chats/${encodeURIComponent(sessionId)}/events/stream`);
         sessionEventsDebugLog(`🔌 [SessionEventsManager] Connecting to: ${url}`);
 
         const authHeaders = getRemoteUserAuthHeaders();

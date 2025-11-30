@@ -22,6 +22,10 @@ export interface ActiveSessionSnapshot {
   agentName?: string;
   title?: string;
   provider?: string;
+  /** Whether the session is waiting for user approval (tool or permission) */
+  hasPendingApproval?: boolean;
+  /** Whether the session has encountered errors */
+  hasErrors?: boolean;
 }
 
 /**

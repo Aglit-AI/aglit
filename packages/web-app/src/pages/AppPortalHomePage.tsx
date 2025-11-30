@@ -32,6 +32,7 @@ import {
   X,
 } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
+import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import {
   consumeOAuthState,
   ensureHostSessionCookies,
@@ -163,6 +164,36 @@ export function AppPortalHomePage() {
 
   const [authError, setAuthError] = useState<string | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
+
+  // Subscribe to active sessions stream for real-time status
+  const { sessions: activeSessions, isConnected: isSessionStreamConnected } =
+    useActiveSessionsStream({
+      agentId: ROOT_AGENT_ID,
+      enabled: !!user && hasRemoteAccess,
+    });
+
+  // Compute session status for indicator
+  const sessionIndicatorStatus = useMemo(() => {
+    if (!user || !hasRemoteAccess || activeSessions.size === 0) {
+      return null;
+    }
+
+    const sessionsArray = Array.from(activeSessions.values());
+    const hasActiveSessions = sessionsArray.length > 0;
+    const hasPendingApproval = sessionsArray.some(s => s.hasPendingApproval);
+    const hasErrors = sessionsArray.some(s => s.hasErrors);
+
+    if (hasErrors) {
+      return 'error';
+    }
+    if (hasPendingApproval) {
+      return 'needs-attention';
+    }
+    if (hasActiveSessions) {
+      return 'active';
+    }
+    return null;
+  }, [user, hasRemoteAccess, activeSessions]);
 
   // Provider API settings state
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
@@ -950,34 +981,69 @@ export function AppPortalHomePage() {
               ) : (
                 <>
                   <div className="space-y-3">
-                    {paginatedChats.map(conversation => (
-                      <button
-                        key={conversation.id}
-                        type="button"
-                        onClick={() => {
-                          setShowNavDrawer(false);
-                          openConversationChat(conversation);
-                        }}
-                        className="group flex w-full items-start gap-4 rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-4 text-left transition hover:border-sky-400/30 hover:bg-slate-900"
-                      >
-                        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/10 text-sky-300 group-hover:bg-sky-500/20">
-                          <MessageSquare className="h-4 w-4" />
-                        </div>
-                        <div className="flex-1">
-                          <p className="text-sm font-semibold text-slate-100">
-                            {conversation.title || conversation.agentName || 'Untitled chat'}
-                          </p>
-                          <p className="mt-1 line-clamp-2 text-sm text-slate-400">
-                            {conversation.preview || 'Continue the conversation from any device.'}
-                          </p>
-                          <p className="mt-2 text-xs text-slate-500">
-                            {conversation.agentName} •{' '}
-                            {formatRelativeTime(conversation.lastActivity)}
-                          </p>
-                        </div>
-                        <ArrowRight className="mt-1 h-4 w-4 text-slate-500 transition group-hover:text-sky-300" />
-                      </button>
-                    ))}
+                    {paginatedChats.map(conversation => {
+                      // Check if this conversation has an active session
+                      const activeSession = activeSessions.get(conversation.id);
+                      const isActive = !!activeSession;
+                      const hasError = activeSession?.hasErrors;
+                      const needsAttention = activeSession?.hasPendingApproval;
+
+                      return (
+                        <button
+                          key={conversation.id}
+                          type="button"
+                          onClick={() => {
+                            setShowNavDrawer(false);
+                            openConversationChat(conversation);
+                          }}
+                          className="group flex w-full items-start gap-4 rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-4 text-left transition hover:border-sky-400/30 hover:bg-slate-900"
+                        >
+                          <div
+                            className={`flex h-9 w-9 items-center justify-center rounded-xl ${
+                              hasError
+                                ? 'bg-red-500/15 text-red-400'
+                                : needsAttention
+                                  ? 'bg-amber-500/15 text-amber-400'
+                                  : isActive
+                                    ? 'bg-emerald-500/15 text-emerald-400'
+                                    : 'bg-sky-500/10 text-sky-300 group-hover:bg-sky-500/20'
+                            }`}
+                          >
+                            {isActive ? (
+                              <span className="flex items-center gap-0.5">
+                                <span
+                                  className={`h-1.5 w-1.5 animate-bounce rounded-full ${hasError ? 'bg-red-400' : needsAttention ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                                  style={{ animationDelay: '0ms' }}
+                                />
+                                <span
+                                  className={`h-1.5 w-1.5 animate-bounce rounded-full ${hasError ? 'bg-red-400' : needsAttention ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                                  style={{ animationDelay: '150ms' }}
+                                />
+                                <span
+                                  className={`h-1.5 w-1.5 animate-bounce rounded-full ${hasError ? 'bg-red-400' : needsAttention ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                                  style={{ animationDelay: '300ms' }}
+                                />
+                              </span>
+                            ) : (
+                              <MessageSquare className="h-4 w-4" />
+                            )}
+                          </div>
+                          <div className="flex-1">
+                            <p className="text-sm font-semibold text-slate-100">
+                              {conversation.title || conversation.agentName || 'Untitled chat'}
+                            </p>
+                            <p className="mt-1 line-clamp-2 text-sm text-slate-400">
+                              {conversation.preview || 'Continue the conversation from any device.'}
+                            </p>
+                            <p className="mt-2 text-xs text-slate-500">
+                              {conversation.agentName} •{' '}
+                              {formatRelativeTime(conversation.lastActivity)}
+                            </p>
+                          </div>
+                          <ArrowRight className="mt-1 h-4 w-4 text-slate-500 transition group-hover:text-sky-300" />
+                        </button>
+                      );
+                    })}
                   </div>
                   <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-3 text-xs text-slate-400 md:flex-row md:items-center md:justify-between">
                     <span className="text-slate-500">
@@ -1224,10 +1290,33 @@ export function AppPortalHomePage() {
                 aria-label="Open navigation menu"
               >
                 <MessageSquare className="h-5 w-5" />
-                {user && hasRemoteAccess && (
+                {/* Session status indicator */}
+                {sessionIndicatorStatus === 'error' && (
                   <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-400" />
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
+                    <span className="relative inline-flex h-3 w-3 rounded-full bg-red-400" />
+                  </span>
+                )}
+                {sessionIndicatorStatus === 'needs-attention' && (
+                  <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                    <span className="relative inline-flex h-3 w-3 rounded-full bg-amber-400" />
+                  </span>
+                )}
+                {sessionIndicatorStatus === 'active' && (
+                  <span className="absolute -top-1 -right-1 flex h-3.5 items-center justify-center gap-0.5">
+                    <span
+                      className="h-1 w-1 animate-bounce rounded-full bg-emerald-400"
+                      style={{ animationDelay: '0ms' }}
+                    />
+                    <span
+                      className="h-1 w-1 animate-bounce rounded-full bg-emerald-400"
+                      style={{ animationDelay: '150ms' }}
+                    />
+                    <span
+                      className="h-1 w-1 animate-bounce rounded-full bg-emerald-400"
+                      style={{ animationDelay: '300ms' }}
+                    />
                   </span>
                 )}
               </button>

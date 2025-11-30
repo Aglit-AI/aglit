@@ -200,7 +200,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
       const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
       const queueResponse = await fetchImpl(
-        `http://127.0.0.1:${internalPort}/provider-invocations/${encodeURIComponent(agentId)}/stream`,
+        `http://127.0.0.1:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
         {
           method: 'POST',
           headers: {
@@ -996,6 +996,15 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 agentId,
                 status: 'ended',
               });
+
+              // Send push notification for session completion
+              const agentName = agentConfig?.name || agentId;
+              void agentManagementService.sendSessionCompletedPushNotification(
+                agentId,
+                agentName,
+                actualSessionId,
+                success
+              );
 
               unregisterProviderInvocation(registryStreamId);
 

@@ -251,7 +251,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     try {
       const result = await api.call<{ success: boolean }>({
         method: 'POST',
-        path: `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+        path: `/chats/streams/${encodeURIComponent(streamId)}/cancel`,
       });
       if (!result?.success) {
         throw new Error('Stream cancellation reported failure');
@@ -269,7 +269,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     try {
       const result = await api.call<{ success: boolean }>({
         method: 'POST',
-        path: `/provider-invocations/sessions/${encodeURIComponent(sessionId)}/cancel`,
+        path: `/chats/${encodeURIComponent(sessionId)}/cancel`,
       });
       if (!result?.success) {
         throw new Error('Session cancellation reported failure');

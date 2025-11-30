@@ -802,76 +802,6 @@ const buildConversationFromEvents = (
   };
 };
 
-const inferMimeTypeFromFormat = (format?: string | null, src?: string): string => {
-  if (typeof format === 'string' && format.length > 0) {
-    const normalized = format.toLowerCase();
-    if (normalized.includes('jpg') || normalized.includes('jpeg')) {
-      return 'image/jpeg';
-    }
-    if (normalized.includes('webp')) {
-      return 'image/webp';
-    }
-    if (normalized.includes('png')) {
-      return 'image/png';
-    }
-  }
-
-  if (typeof src === 'string') {
-    const normalizedSrc = src.split('?')[0]?.toLowerCase() ?? '';
-    if (normalizedSrc.endsWith('.jpg') || normalizedSrc.endsWith('.jpeg')) {
-      return 'image/jpeg';
-    }
-    if (normalizedSrc.endsWith('.webp')) {
-      return 'image/webp';
-    }
-    if (normalizedSrc.endsWith('.png')) {
-      return 'image/png';
-    }
-  }
-
-  return 'image/png';
-};
-
-const deriveSessionAssetCandidate = (value: string): string | undefined => {
-  if (typeof value !== 'string' || value.length === 0) {
-    return undefined;
-  }
-
-  let pathCandidate = value;
-  try {
-    if (value.startsWith('file://')) {
-      const fileUrl = new URL(value);
-      pathCandidate = fileUrl.pathname;
-    }
-  } catch {
-    // ignore URL parsing errors
-  }
-
-  const match = pathCandidate.match(/\/\.aglit-ai\/(.+)$/);
-  if (!match) {
-    return undefined;
-  }
-
-  const relative = match[1];
-  if (!relative) {
-    return undefined;
-  }
-
-  const segments = relative.split('/').filter(Boolean);
-  if (segments.length < 4 || segments[0] !== 'agents' || segments[2] !== 'sessions') {
-    return undefined;
-  }
-
-  const agentId = encodeURIComponent(segments[1]);
-  const sessionId = encodeURIComponent(segments[3]);
-  const remaining = segments.slice(4);
-  const encodedRemaining = remaining.map(part => encodeURIComponent(part)).join('/');
-
-  return encodedRemaining
-    ? `/session-assets/${agentId}/${sessionId}/${encodedRemaining}`
-    : `/session-assets/${agentId}/${sessionId}`;
-};
-
 /**
  * Validate and normalize a LiveStream snapshot.
  * Pass-through function - backend sends LiveStream with frames[].
@@ -927,126 +857,11 @@ const snapshotToLiveStreamEvent = (
   };
 };
 
-const inferVideoMimeType = (value: string): string => {
-  const normalized = value.toLowerCase();
-  if (normalized.endsWith('.webm')) return 'video/webm';
-  if (normalized.endsWith('.mov')) return 'video/quicktime';
-  if (normalized.endsWith('.m4v')) return 'video/x-m4v';
-  if (normalized.endsWith('.avi')) return 'video/x-msvideo';
-  if (normalized.endsWith('.mkv')) return 'video/x-matroska';
-  return 'video/mp4';
-};
-
-const inferImageMimeType = (value: string): string => {
-  const normalized = value.toLowerCase();
-  if (normalized.endsWith('.jpg') || normalized.endsWith('.jpeg')) return 'image/jpeg';
-  if (normalized.endsWith('.webp')) return 'image/webp';
-  return 'image/png';
-};
-
-const BROWSER_CONSOLE_STREAM_DEFAULT_LABEL = 'Browser Console';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const coerceLabel = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const humanizeToolIdentifier = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const cleaned = trimmed
-    .replace(/^first[-_]?party[-_]?/i, '')
-    .replace(/^1p[-_]?/i, '')
-    .replace(/^tool[-_]?/i, '');
-  const parts = cleaned.split(/[_-]+/).filter(Boolean);
-  if (!parts.length) {
-    return null;
-  }
-  return parts.map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()).join(' ');
-};
-
-const TERMINAL_STREAM_DEFAULT_LABEL = 'Terminal';
-const MAX_BROWSER_CONSOLE_BUFFER = 20000;
-
-const COMMAND_KEYWORDS = [
-  'terminal',
-  'command',
-  'shell',
-  'bash',
-  'powershell',
-  'cmd',
-  'sh',
-  'zsh',
-  'exec',
-  'python',
-  'ls',
-  'tree',
-];
-
-const ANSI_RESET = '\u001b[0m';
-const ANSI_PROMPT = '\u001b[38;5;111m';
-const ANSI_DIM = '\u001b[38;5;242m';
-const ANSI_ERROR = '\u001b[38;5;203m';
-const ANSI_DIR = '\u001b[38;5;75m';
-const ANSI_DOTFILE = '\u001b[38;5;102m';
-const ANSI_EXEC = '\u001b[38;5;208m';
-
 const sanitizeOutputText = (value: string): string =>
   value
     .replace(/[^\x09\x0a\x0d\x20-\x7e]/g, '')
     .replace(/\u001b\[[0-9;]*[JKmsu]/g, '')
     .trimEnd();
-
-const stylizeFilesystemOutput = (command: string, text: string): string => {
-  const normalizedCommand = command.toLowerCase();
-  const shouldStyle =
-    normalizedCommand.includes('ls') ||
-    normalizedCommand.startsWith('dir') ||
-    normalizedCommand.includes('tree');
-
-  if (!shouldStyle) {
-    return text;
-  }
-
-  return text
-    .split('\n')
-    .map(line => {
-      if (!line.trim()) {
-        return line;
-      }
-      if (line.endsWith('/')) {
-        return `${ANSI_DIR}${line}${ANSI_RESET}`;
-      }
-      if (line.startsWith('.')) {
-        return `${ANSI_DOTFILE}${line}${ANSI_RESET}`;
-      }
-      if (/[*@]$/.test(line)) {
-        return `${ANSI_EXEC}${line}${ANSI_RESET}`;
-      }
-      return `${ANSI_DIM}${line}${ANSI_RESET}`;
-    })
-    .join('\n');
-};
-
-const buildStreamId = (sessionId: string, suffix: string) => `${sessionId}:${suffix}`;
-const sanitizeStreamKey = (value: string): string =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'stream';
-
-const sanitizeStreamComponent = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
 const LIVE_STREAM_UPDATE_THROTTLE_MS = 90;
 
@@ -1137,138 +952,6 @@ const parseEventTimestamp = (value: unknown): Date => {
   return new Date();
 };
 
-const shouldStreamToolEvent = (
-  toolName?: string | null,
-  metadata?: Record<string, unknown> | null | undefined
-): boolean => {
-  if (metadata && (metadata.disableLiveStream === true || metadata.stream === false)) {
-    return false;
-  }
-
-  const normalized = typeof toolName === 'string' ? toolName.toLowerCase() : '';
-  const rawSource = typeof metadata?.source === 'string' ? metadata.source.toLowerCase() : '';
-  const rawProvider = typeof metadata?.provider === 'string' ? metadata.provider.toLowerCase() : '';
-
-  const isTerminalName = normalized.includes('terminal') && !normalized.includes('browser');
-
-  const isTerminalMetadata =
-    metadata?.isTerminalStream === true || rawSource === 'terminal' || rawProvider === 'terminal';
-
-  if (!isTerminalMetadata && !isTerminalName) {
-    return false;
-  }
-
-  const excludedTerminalKeywords = [
-    'open_terminal',
-    'terminal_open',
-    'terminal_focus',
-    'terminal_close',
-  ];
-
-  if (isTerminalName && excludedTerminalKeywords.some(keyword => normalized.includes(keyword))) {
-    return false;
-  }
-
-  if (
-    normalized.includes('browser') ||
-    rawSource.includes('browser') ||
-    rawProvider.includes('browser')
-  ) {
-    return false;
-  }
-
-  return true;
-};
-
-const summarizeArguments = (args: unknown, toolName?: string): string | null => {
-  if (!args) {
-    return null;
-  }
-  if (typeof args === 'string') {
-    return sanitizeOutputText(args);
-  }
-  if (Array.isArray(args)) {
-    const segments = args
-      .map(entry => {
-        if (!entry) return null;
-        if (typeof entry === 'string') return entry;
-        try {
-          return JSON.stringify(entry, null, 2);
-        } catch {
-          return null;
-        }
-      })
-      .filter((entry): entry is string => Boolean(entry));
-    return segments.length > 0 ? sanitizeOutputText(segments.join('\n')) : null;
-  }
-  if (typeof args === 'object') {
-    // For terminal type tool, extract the actual text being typed
-    const argsRecord = args as Record<string, unknown>;
-    const isTerminalType =
-      toolName?.toLowerCase().includes('terminal') ||
-      toolName?.toLowerCase().includes('terminal_type');
-
-    if (isTerminalType) {
-      const rawCommand =
-        typeof argsRecord['command'] === 'string'
-          ? (argsRecord['command'] as string)
-          : typeof argsRecord['text_to_be_typed'] === 'string'
-            ? (argsRecord['text_to_be_typed'] as string)
-            : null;
-
-      if (rawCommand && rawCommand.trim()) {
-        const displayText =
-          typeof argsRecord['command'] === 'string'
-            ? rawCommand.trim()
-            : rawCommand
-                .replace(/\\n/g, '\n')
-                .replace(/\\t/g, '\t')
-                .replace(/\\r/g, '\r')
-                .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
-                  String.fromCharCode(parseInt(hex, 16))
-                )
-                .trim();
-
-        if (!displayText) {
-          return null;
-        }
-
-        const MAX_COMMAND_CHARS = 1000;
-        const MAX_COMMAND_LINES = 10;
-        const lines = displayText.split('\n');
-
-        if (displayText.length > MAX_COMMAND_CHARS || lines.length > MAX_COMMAND_LINES) {
-          const truncatedLines = lines.slice(0, MAX_COMMAND_LINES);
-          const truncatedText = truncatedLines.join('\n');
-          const remainingLines = lines.length - MAX_COMMAND_LINES;
-          const remainingChars = displayText.length - truncatedText.length;
-
-          if (remainingLines > 0) {
-            const sizeKB = (remainingChars / 1024).toFixed(1);
-            return sanitizeOutputText(
-              `${truncatedText}\n... (${remainingLines} more lines, ${sizeKB}KB truncated)`
-            );
-          }
-
-          const truncated = displayText.slice(0, MAX_COMMAND_CHARS);
-          const remaining = displayText.length - MAX_COMMAND_CHARS;
-          const sizeKB = (remaining / 1024).toFixed(1);
-          return sanitizeOutputText(`${truncated}... (${sizeKB}KB truncated)`);
-        }
-
-        return sanitizeOutputText(displayText);
-      }
-    }
-
-    try {
-      return sanitizeOutputText(JSON.stringify(args, null, 2));
-    } catch {
-      return null;
-    }
-  }
-  return null;
-};
-
 const extractToolOutputText = (result: unknown): string | null => {
   if (!result) return null;
   if (typeof result === 'string') return sanitizeOutputText(result);
@@ -1330,130 +1013,6 @@ const getMessageSignature = (messages: SessionConversation['messages']): string 
   return `${messages.length}:${messages[0]?.role ?? ''}:${last?.role ?? ''}:${lastTimestamp || 0}`;
 };
 
-const conversationsEqual = (
-  a: SessionConversation | null | undefined,
-  b: SessionConversation | null | undefined
-): boolean => {
-  if (!a && !b) {
-    return true;
-  }
-  if (!a || !b) {
-    return false;
-  }
-  if (a.id !== b.id) {
-    return false;
-  }
-  const aLast =
-    a.lastActivity instanceof Date ? a.lastActivity.getTime() : new Date(a.lastActivity).getTime();
-  const bLast =
-    b.lastActivity instanceof Date ? b.lastActivity.getTime() : new Date(b.lastActivity).getTime();
-  if (Number.isFinite(aLast) && Number.isFinite(bLast) && aLast !== bLast) {
-    return false;
-  }
-  if ((a.toolExecutions?.length ?? 0) !== (b.toolExecutions?.length ?? 0)) {
-    return false;
-  }
-  if ((a.messages?.length ?? 0) !== (b.messages?.length ?? 0)) {
-    return false;
-  }
-  if (getMessageSignature(a.messages) !== getMessageSignature(b.messages)) {
-    return false;
-  }
-  const aPaused = a.pausedAction?.id ?? null;
-  const bPaused = b.pausedAction?.id ?? null;
-  if (aPaused !== bPaused) {
-    return false;
-  }
-  const aMetadataPending = a.sessionContext?.hasPendingApproval ?? false;
-  const bMetadataPending = b.sessionContext?.hasPendingApproval ?? false;
-  if (aMetadataPending !== bMetadataPending) {
-    return false;
-  }
-  return true;
-};
-
-const extractStreamSessionId = (payload: unknown, fallback?: string | null): string | null => {
-  const seen = new Set<unknown>();
-
-  const normalize = (value: unknown): string | null => {
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-    }
-    return null;
-  };
-
-  const collectFromRecord = (record: Record<string, unknown> | null | undefined): string | null => {
-    if (!record || seen.has(record)) {
-      return null;
-    }
-    seen.add(record);
-
-    const candidateKeys = [
-      'terminalSessionId',
-      'terminalId',
-      'terminal_id',
-      'sessionId',
-      'session_id',
-    ];
-
-    for (const key of candidateKeys) {
-      const match = normalize(record[key]);
-      if (match) {
-        return match;
-      }
-    }
-
-    const nestedCandidates: Array<Record<string, unknown> | null | undefined> = [
-      typeof record.terminal === 'object' ? (record.terminal as Record<string, unknown>) : null,
-      typeof record.metadata === 'object' ? (record.metadata as Record<string, unknown>) : null,
-      typeof record._meta === 'object' ? (record._meta as Record<string, unknown>) : null,
-      typeof record.result === 'object' ? (record.result as Record<string, unknown>) : null,
-      Array.isArray(record.outputs) && record.outputs.length > 0
-        ? (record.outputs[0] as Record<string, unknown>)
-        : null,
-    ];
-
-    for (const nested of nestedCandidates) {
-      const candidate = collectFromRecord(nested ?? null);
-      if (candidate) {
-        return candidate;
-      }
-    }
-
-    return null;
-  };
-
-  if (payload && typeof payload === 'object') {
-    const source = payload as Record<string, unknown>;
-    const direct = collectFromRecord(source);
-    if (direct) {
-      return direct;
-    }
-
-    const dataRecord =
-      typeof source.data === 'object' ? (source.data as Record<string, unknown>) : null;
-    const metadataRecord =
-      typeof source.metadata === 'object' ? (source.metadata as Record<string, unknown>) : null;
-
-    const dataMatch = collectFromRecord(dataRecord);
-    if (dataMatch) {
-      return dataMatch;
-    }
-    const metadataMatch = collectFromRecord(metadataRecord);
-    if (metadataMatch) {
-      return metadataMatch;
-    }
-  }
-
-  if (fallback && fallback.trim()) {
-    return fallback.trim();
-  }
-  return null;
-};
-
 type ControllerConfig = Omit<ChatDialogProps, 'messagePlaceholder' | 'allowSessionActions'>;
 
 export type AttachmentPayload = SessionMessageAttachment & {
@@ -1487,8 +1046,7 @@ type ChatDialogController = {
   resetAndClose: () => void;
   clearErrorBanner: () => void;
   abortStreaming: () => Promise<void>;
-  isStreamActive: boolean;
-  isBackendSessionActive: boolean;
+  isChatActive: boolean;
   streamPreferences: StreamPreferences;
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
@@ -1612,7 +1170,6 @@ export function useChatDialogController({
   const [queuedMessages, setQueuedMessages] = useState<SessionQueuedMessage[]>([]);
   const [queuedPendingCount, setQueuedPendingCount] = useState<number>(0);
   const [queueSubmitting, setQueueSubmitting] = useState(false);
-  const [isStreamActive, setIsStreamActive] = useState(false);
 
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
@@ -1674,10 +1231,10 @@ export function useChatDialogController({
       try {
         // Use context-aware path: IPC routes don't have remote-access prefix
         const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
-        const basePath = `/provider-invocations/sessions/${encodeURIComponent(activeSessionId)}/queue`;
+        const basePath = `/chats/${encodeURIComponent(activeSessionId)}/queue`;
         const path = isElectron
           ? `${basePath}?agentId=${encodeURIComponent(agentId)}`
-          : `${REMOTE_ACCESS_ROUTES.user.sessionQueue.replace(
+          : `${REMOTE_ACCESS_ROUTES.user.chatQueue.replace(
               ':sessionId',
               encodeURIComponent(activeSessionId)
             )}?agentId=${encodeURIComponent(agentId)}`;
@@ -1787,15 +1344,6 @@ export function useChatDialogController({
   ]);
 
   const effectiveLoading = loading || isStoreStreaming;
-  // Note: Session snapshots removed - all data now fetched from backend on session open
-
-  useEffect(() => {
-    if (isStoreStreaming) {
-      setIsStreamActive(true);
-    } else if (!loading) {
-      setIsStreamActive(false);
-    }
-  }, [isStoreStreaming, loading]);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = {
@@ -2249,7 +1797,7 @@ export function useChatDialogController({
         }
       }
       const encodedSessionId = encodeURIComponent(targetSessionId);
-      const basePath = `/sessions/${encodedSessionId}`;
+      const basePath = `/chats/${encodedSessionId}`;
       if (!targetAgentId) {
         return basePath;
       }
@@ -2787,33 +2335,12 @@ export function useChatDialogController({
     [sessionApiConfig]
   );
 
-  const resolveCancelStreamPath = useCallback(
-    (streamId: string, targetAgentId: string | null): string | null => {
-      if (!streamId) {
-        return null;
-      }
-      const builder = sessionApiConfig?.buildCancelStreamPath;
-      if (builder && targetAgentId) {
-        try {
-          const overridePath = builder(streamId, targetAgentId);
-          if (overridePath && typeof overridePath === 'string') {
-            return overridePath;
-          }
-        } catch {
-          // Fall through to default
-        }
-      }
-      return `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`;
-    },
-    [sessionApiConfig]
-  );
-
-  const resolveCancelSessionPath = useCallback(
+  const resolveStopChatPath = useCallback(
     (targetSessionId: string, targetAgentId: string | null): string | null => {
       if (!targetSessionId) {
         return null;
       }
-      const builder = sessionApiConfig?.buildCancelSessionPath;
+      const builder = sessionApiConfig?.buildStopChatPath;
       if (builder && targetAgentId) {
         try {
           const overridePath = builder(targetSessionId, targetAgentId);
@@ -2821,14 +2348,15 @@ export function useChatDialogController({
             return overridePath;
           }
         } catch (error) {
-          console.warn('⚠️ Failed to resolve custom cancel session path:', error);
+          console.warn('⚠️ Failed to resolve custom stop chat path:', error);
         }
       }
+      // Default to internal desktop API path
       const encodedSessionId = encodeURIComponent(targetSessionId);
       if (targetAgentId) {
-        return `/provider-invocations/sessions/${encodedSessionId}/cancel?agentId=${encodeURIComponent(targetAgentId)}`;
+        return `/chats/${encodedSessionId}/cancel?agentId=${encodeURIComponent(targetAgentId)}`;
       }
-      return `/provider-invocations/sessions/${encodedSessionId}/cancel`;
+      return `/chats/${encodedSessionId}/cancel`;
     },
     [sessionApiConfig]
   );
@@ -3749,7 +3277,6 @@ export function useChatDialogController({
 
       const controller = new AbortController(); // For HTTP request cancellation only
       activeStreamControllerRef.current = controller;
-      setIsStreamActive(true);
 
       const uiAttachments =
         attachments && attachments.length > 0
@@ -3937,12 +3464,9 @@ export function useChatDialogController({
         if (activeStreamControllerRef.current === controller) {
           activeStreamControllerRef.current = null;
         }
-        setIsStreamActive(false);
-        // IMPORTANT: Set loading=false here as a fallback.
-        // The session_stop event should normally set loading=false, but there's a race condition
-        // where the IPC listener is removed before the session_stop message arrives from main process.
-        // This ensures the stop button correctly transitions to play button when the stream ends.
-        setLoading(false);
+        // Session state is managed by SSE stream - isChatActive derives from that.
+        // No need to manually set loading=false here; the active/streams SSE will
+        // update the store when the session ends.
       }
     },
     [
@@ -4023,10 +3547,10 @@ export function useChatDialogController({
     try {
       // Use context-aware path: IPC routes don't have remote-access prefix
       const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
-      const basePath = `/provider-invocations/sessions/${encodeURIComponent(activeSessionId)}/queue`;
+      const basePath = `/chats/${encodeURIComponent(activeSessionId)}/queue`;
       const path = isElectron
         ? basePath
-        : REMOTE_ACCESS_ROUTES.user.sessionQueue.replace(
+        : REMOTE_ACCESS_ROUTES.user.chatQueue.replace(
             ':sessionId',
             encodeURIComponent(activeSessionId)
           );
@@ -4344,63 +3868,33 @@ export function useChatDialogController({
         sessionDebugLog(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
       }
       const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
-      const cancelPath = resolveCancelSessionPath(targetSessionId, agentIdentifier);
-      if (!cancelPath) {
-        throw new Error('Unable to resolve cancel session endpoint');
+      const stopPath = resolveStopChatPath(targetSessionId, agentIdentifier);
+      if (!stopPath) {
+        throw new Error('Unable to resolve stop chat endpoint');
       }
       await api.call({
         method: 'POST',
-        path: cancelPath,
+        path: stopPath,
       });
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);
       }
-
-      // Proactively cancel any remaining live stream providers so clicks/typing stop immediately
-      const streams = liveStreamMap ? Object.values(liveStreamMap) : [];
-      await Promise.all(
-        streams
-          .map(stream => {
-            if (!stream?.streamId) {
-              return null;
-            }
-            const path = resolveCancelStreamPath(stream.streamId, agentIdentifier);
-            if (!path) {
-              return null;
-            }
-            return api
-              .call({
-                method: 'POST',
-                path,
-              })
-              .catch(error => {
-                console.warn(
-                  `⚠️ [abortStreaming] Failed to cancel stream ${stream.streamId}:`,
-                  error
-                );
-              });
-          })
-          .filter(Boolean)
-      );
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
     }
 
     markSessionStoppedLocally(targetSessionId);
-    setIsStreamActive(false);
 
-    // Reset local UI state only
+    // Reset local UI state only - session active state comes from SSE stream
     setLoading(false);
     setStreamingOutput('');
   }, [
     api,
-    resolveCancelSessionPath,
-    resolveCancelStreamPath,
+    resolveStopChatPath,
     resolvedAgent?.id,
     agentId,
     storeSessionKey,
     markSessionStoppedLocally,
-    liveStreamMap,
   ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
@@ -4456,8 +3950,7 @@ export function useChatDialogController({
     resetAndClose,
     clearErrorBanner,
     abortStreaming,
-    isStreamActive,
-    isBackendSessionActive: storeSessionActiveStatus,
+    isChatActive: storeSessionActiveStatus,
     streamPreferences,
     reconnectSession,
     handleQueueMessage,

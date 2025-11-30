@@ -19,6 +19,10 @@ export interface ActiveSession {
   title?: string;
   provider?: string;
   messageStreamActive?: boolean;
+  /** Whether the session is waiting for user approval (tool or permission) */
+  hasPendingApproval?: boolean;
+  /** Whether the session has encountered errors */
+  hasErrors?: boolean;
 }
 
 export type SSEConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
@@ -88,7 +92,7 @@ export function useActiveSessionsStream(
     abortControllerRef.current = controller;
 
     try {
-      const url = `${API_BASE_URL}/provider-invocations/active/stream`;
+      const url = `${API_BASE_URL}/chats/active/stream`;
       const response = await fetch(url, {
         signal: controller.signal,
         credentials: 'include',
@@ -159,6 +163,8 @@ export function useActiveSessionsStream(
                   title: snapshot.title,
                   provider: snapshot.provider,
                   messageStreamActive: false,
+                  hasPendingApproval: snapshot.hasPendingApproval ?? false,
+                  hasErrors: snapshot.hasErrors ?? false,
                 });
               }
               setSessions(newSessions);
