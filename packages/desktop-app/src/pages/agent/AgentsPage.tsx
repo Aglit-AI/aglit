@@ -12,6 +12,7 @@ import {
   AgentExamplePhrase,
   AgentSecurityConfig,
   AgentToolContext,
+  BUILDER_SHORTCUT_COPY,
   Provider,
   SessionConversation,
   ToolName,
@@ -1122,27 +1123,31 @@ export function AgentsPage() {
     [handleOpenImportDialog]
   );
 
+  const docsButton = useMemo(
+    () => (
+      <button
+        type="button"
+        onClick={handleOpenAgentDocs}
+        className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
+        title="Documentation"
+      >
+        <BookOpen size={12} /> Docs
+      </button>
+    ),
+    [handleOpenAgentDocs]
+  );
+
   const headerPrimaryActions = useMemo(
     () => (
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={handleOpenAgentDocs}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
-        >
-          <BookOpen size={14} />
-          Documentation
-        </button>
-        <button
-          type="button"
-          onClick={handleCreateAgent}
-          className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
-        >
-          <Plus size={16} /> Create
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={handleCreateAgent}
+        className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+      >
+        <Plus size={16} /> Create
+      </button>
     ),
-    [handleCreateAgent, handleOpenAgentDocs]
+    [handleCreateAgent]
   );
 
   const handleLocalAgentPublish = useCallback(async () => {
@@ -2766,6 +2771,9 @@ export function AgentsPage() {
           createButtonText="Create"
           headerPrimaryActions={headerPrimaryActions}
           headerActions={importHeaderAction}
+          pageTitle={BUILDER_SHORTCUT_COPY['build-agents'].title}
+          pageDescription={BUILDER_SHORTCUT_COPY['build-agents'].description}
+          titleAction={docsButton}
           emptyStateTitle="No agents yet"
           emptyStateDescription="Create your first agent to get started"
           noResultsTitle="No agents match your search"

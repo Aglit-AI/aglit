@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { VMInstance, VMProfile } from '@aglit-ai/types';
+import { BUILDER_SHORTCUT_COPY, VMInstance, VMProfile } from '@aglit-ai/types';
 import { Cpu, Info, Plus, Server, Settings } from 'lucide-react';
 
 import {
@@ -370,6 +370,8 @@ export function VMPage() {
           onFilterChange={filterId => setFilter(filterId as typeof filter)}
           onCreateAction={loadData}
           createButtonText="Refresh"
+          pageTitle={BUILDER_SHORTCUT_COPY['build-vms'].title}
+          pageDescription={BUILDER_SHORTCUT_COPY['build-vms'].description}
           emptyStateTitle="No virtual machines yet"
           emptyStateDescription="Create your first VM from a profile"
         />

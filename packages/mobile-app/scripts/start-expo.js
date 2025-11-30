@@ -41,6 +41,9 @@ function computeNativeDepsHash() {
     path.join(projectRoot, 'app.json'),
     path.join(projectRoot, 'pnpm-lock.yaml'),
     path.join(projectRoot, '../../pnpm-lock.yaml'), // monorepo lockfile
+    // iOS-specific files that affect native builds
+    path.join(projectRoot, 'ios/AglitAI/AglitAI.entitlements'),
+    path.join(projectRoot, 'ios/AglitAI/Info.plist'),
   ];
 
   const hash = crypto.createHash('sha256');
@@ -68,6 +71,7 @@ function computeNativeDepsHash() {
       'expo-secure-store',
       'expo-linear-gradient',
       '@react-native-google-signin/google-signin',
+      '@invertase/react-native-apple-authentication',
     ];
     for (const dep of nativeDeps) {
       const version = pkg.dependencies?.[dep] || pkg.devDependencies?.[dep];

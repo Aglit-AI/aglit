@@ -18,6 +18,7 @@ export function SearchList<T extends BaseListItem>({
   error = null,
   pageTitle,
   pageDescription,
+  titleAction,
   searchQuery,
   onSearchChange,
   searchPlaceholder = 'Search...',
@@ -78,7 +79,10 @@ export function SearchList<T extends BaseListItem>({
           {/* Left: Title and description */}
           {pageTitle ? (
             <div className="flex-1 min-w-0">
-              <h1 className="text-xl font-semibold text-slate-100">{pageTitle}</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-semibold text-slate-100">{pageTitle}</h1>
+                {titleAction}
+              </div>
               {pageDescription && (
                 <p className="text-sm text-slate-400 mt-0.5">{pageDescription}</p>
               )}

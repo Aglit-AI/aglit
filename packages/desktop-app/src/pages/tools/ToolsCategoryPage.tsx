@@ -8,7 +8,7 @@ import type {
   SessionConversation,
   Provider as SessionProvider,
 } from '@aglit-ai/types';
-import { normalizeExamplePhrase } from '@aglit-ai/types';
+import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   BookOpen,
   Code,
@@ -108,6 +108,31 @@ const formatProviderLabel = (providerId: string) => {
     .filter(Boolean)
     .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1))
     .join(' ');
+};
+
+const PAGE_COPY: Record<
+  ToolsPageCategory,
+  {
+    title: string;
+    description: string;
+  }
+> = {
+  all: {
+    title: BUILDER_SHORTCUT_COPY['build-tools'].title,
+    description: BUILDER_SHORTCUT_COPY['build-tools'].description,
+  },
+  builtin: {
+    title: BUILDER_SHORTCUT_COPY['build-tools-builtin'].title,
+    description: BUILDER_SHORTCUT_COPY['build-tools-builtin'].description,
+  },
+  custom: {
+    title: BUILDER_SHORTCUT_COPY['build-tools-custom'].title,
+    description: BUILDER_SHORTCUT_COPY['build-tools-custom'].description,
+  },
+  mcp: {
+    title: BUILDER_SHORTCUT_COPY['build-tools-mcp'].title,
+    description: BUILDER_SHORTCUT_COPY['build-tools-mcp'].description,
+  },
 };
 
 const SHELL_TEMPLATE = '#!/bin/bash\n\n';
@@ -2312,9 +2337,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const filters: FilterPill[] = categoriesAndCounts.categories.map((categoryId: string) => {
     const labelMap: Record<string, string> = {
       all: 'All',
-      core: 'Core',
+      Browser: 'Browser',
+      App: 'App',
+      Terminal: 'Terminal',
+      builtin: 'Built In',
       custom: 'Custom',
-      apple: 'Apple',
+      mcp: 'MCP',
     };
 
     return {
@@ -2578,16 +2606,18 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     : () => {
         void handleCreateTool();
       };
-  const documentationButtonNode = (
+  const docsButtonNode = (
     <button
       type="button"
       onClick={handleOpenDocumentation}
-      className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+      className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
+      title="Documentation"
     >
-      <BookOpen size={14} /> Documentation
+      <BookOpen size={12} /> Docs
     </button>
   );
-  const createButtonNode = (
+  // No create button for builtin tools - they are first-party and cannot be created by users
+  const createButtonNode = isBuiltinCategory ? null : (
     <button
       type="button"
       onClick={createAction}
@@ -2596,17 +2626,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       <Plus size={16} /> {createButtonText}
     </button>
   );
-  const headerPrimaryActions = (
-    <div className="flex items-center gap-3">
-      {documentationButtonNode}
-      {createButtonNode}
-    </div>
-  );
 
   const selectedServer = isMcpCategory
     ? (mcpServers.find(server => server.id === selectedServerId) ?? null)
     : null;
   const selectedServerTools = selectedServer?.tools ?? [];
+
+  const pageCopy = PAGE_COPY[category] ?? PAGE_COPY.all;
 
   const sidebarElement = isMcpCategory ? (
     <SearchList
@@ -2621,7 +2647,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       filters={filters}
       activeFilter={filter}
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
-      headerPrimaryActions={headerPrimaryActions}
+      headerPrimaryActions={createButtonNode}
+      pageTitle={pageCopy.title}
+      pageDescription={pageCopy.description}
+      titleAction={docsButtonNode}
       emptyStateTitle="No MCP providers configured"
       emptyStateDescription="Connect a provider to view its tools"
       noResultsTitle="No matching MCP providers"
@@ -2640,7 +2669,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       filters={filters}
       activeFilter={filter}
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
-      headerPrimaryActions={headerPrimaryActions}
+      headerPrimaryActions={createButtonNode}
+      pageTitle={pageCopy.title}
+      pageDescription={pageCopy.description}
+      titleAction={docsButtonNode}
       emptyStateTitle="No tools match your filters"
       emptyStateDescription="Adjust search or filters to find tools"
       noResultsTitle="No tools match your filters"

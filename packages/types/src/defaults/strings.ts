@@ -12,7 +12,9 @@ export type BuilderShortcutKey =
   | 'build-tools-custom'
   | 'build-tools-mcp'
   | 'build-browsers'
-  | 'build-containers';
+  | 'build-containers'
+  | 'build-vms'
+  | 'build-security-sessions';
 
 export interface BuilderShortcutCopy {
   title: string;
@@ -51,6 +53,14 @@ export const BUILDER_SHORTCUT_COPY: Record<BuilderShortcutKey, BuilderShortcutCo
   'build-containers': {
     title: 'Containers',
     description: 'Create, secure, and launch predefined container environments for your agents.',
+  },
+  'build-vms': {
+    title: 'Virtual Machines',
+    description: 'Manage virtual machine configurations and execution targets.',
+  },
+  'build-security-sessions': {
+    title: 'Security Sessions',
+    description: 'Monitor and manage active security sessions and access controls.',
   },
 };
 
