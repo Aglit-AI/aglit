@@ -166,11 +166,10 @@ export function AppPortalHomePage() {
   const footerRef = useRef<HTMLElement | null>(null);
 
   // Subscribe to active sessions stream for real-time status
-  const { sessions: activeSessions, isConnected: isSessionStreamConnected } =
-    useActiveSessionsStream({
-      agentId: ROOT_AGENT_ID,
-      enabled: !!user && hasRemoteAccess,
-    });
+  const { sessions: activeSessions } = useActiveSessionsStream({
+    agentId: ROOT_AGENT_ID,
+    enabled: !!user && hasRemoteAccess,
+  });
 
   // Compute session status for indicator
   const sessionIndicatorStatus = useMemo(() => {
