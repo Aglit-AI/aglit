@@ -135,6 +135,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Internal mode state - only used in full variant
   const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
 
+  // Zoom and pan state for full variant
+  const [zoom, setZoom] = useState(1);
+  const [panPosition, setPanPosition] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
+
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;
 
@@ -663,6 +669,67 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     };
   }, [isInteractive, hasInteractionContext, sessionId, windowId, streamType]);
 
+  // ============================================================================
+  // Zoom and Pan Handlers (for full variant, non-interactive mode)
+  // ============================================================================
+
+  const isZoomEnabled = !isPreview && !isInteractive;
+
+  const handleZoomIn = useCallback(() => {
+    setZoom(prev => Math.min(prev + 0.25, 4));
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    setZoom(prev => Math.max(prev - 0.25, 0.25));
+  }, []);
+
+  const handleResetZoom = useCallback(() => {
+    setZoom(1);
+    setPanPosition({ x: 0, y: 0 });
+  }, []);
+
+  const handleZoomWheel = useCallback(
+    (e: WheelEvent<HTMLDivElement>) => {
+      if (!isZoomEnabled) return;
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? -0.1 : 0.1;
+      setZoom(prev => Math.max(0.25, Math.min(4, prev + delta)));
+    },
+    [isZoomEnabled]
+  );
+
+  const handlePanStart = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      if (!isZoomEnabled || e.button !== 0) return;
+      setIsPanning(true);
+      setPanStart({ x: e.clientX - panPosition.x, y: e.clientY - panPosition.y });
+    },
+    [isZoomEnabled, panPosition]
+  );
+
+  const handlePanMove = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      if (!isPanning) return;
+      setPanPosition({
+        x: e.clientX - panStart.x,
+        y: e.clientY - panStart.y,
+      });
+    },
+    [isPanning, panStart]
+  );
+
+  const handlePanEnd = useCallback(() => {
+    setIsPanning(false);
+  }, []);
+
+  // Reset zoom when frame changes (in non-interactive mode)
+  useEffect(() => {
+    if (!isInteractive) {
+      // Keep zoom when scrubbing timeline, but reset pan
+      setPanPosition({ x: 0, y: 0 });
+    }
+  }, [currentFrameIndex, isInteractive]);
+
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
   const containerClasses = isPreview
@@ -732,6 +799,45 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         mode={mode}
         onModeChange={setMode}
         supportsInteract={hasInteractionContext}
+        rightContent={
+          isZoomEnabled ? (
+            <div className="flex items-center gap-1 bg-slate-800/50 rounded-md border border-slate-700 px-1">
+              <button
+                type="button"
+                onClick={handleZoomOut}
+                className="p-1 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
+                title="Zoom out"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetZoom}
+                className="px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors min-w-[2.5rem]"
+                title="Reset zoom"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={handleZoomIn}
+                className="p-1 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
+                title="Zoom in"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M12 4v16m8-8H4"
+                  />
+                </svg>
+              </button>
+            </div>
+          ) : undefined
+        }
       />
 
       {/* Visual content body */}
@@ -740,12 +846,16 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           mediaContainerRef.current = el;
           interactiveContainerRef.current = el;
         }}
-        className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : isZoomEnabled ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={isPreview ? { height: `${previewBodyHeight}px` } : undefined}
-        onClick={isPreview ? onExpand : handleClick}
+        onClick={isPreview ? onExpand : isInteractive ? handleClick : undefined}
         onDoubleClick={isInteractive ? handleDoubleClick : undefined}
         onContextMenu={isInteractive ? handleContextMenu : undefined}
-        onWheel={isInteractive ? handleWheel : undefined}
+        onWheel={isInteractive ? handleWheel : isZoomEnabled ? handleZoomWheel : undefined}
+        onMouseDown={isZoomEnabled ? handlePanStart : undefined}
+        onMouseMove={isZoomEnabled ? handlePanMove : undefined}
+        onMouseUp={isZoomEnabled ? handlePanEnd : undefined}
+        onMouseLeave={isZoomEnabled ? handlePanEnd : undefined}
         onKeyDown={isInteractive ? handleKeyDown : undefined}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}
@@ -758,7 +868,18 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         {hasContent ? (
           <>
             {/* Main image display */}
-            <div className="relative flex h-full w-full items-center justify-center p-2">
+            <div
+              className="relative flex h-full w-full items-center justify-center p-2"
+              style={
+                isZoomEnabled
+                  ? {
+                      transform: `translate(${panPosition.x}px, ${panPosition.y}px) scale(${zoom})`,
+                      transformOrigin: 'center center',
+                      transition: isPanning ? 'none' : 'transform 0.1s ease-out',
+                    }
+                  : undefined
+              }
+            >
               <img
                 ref={mediaElementRef as React.RefObject<HTMLImageElement>}
                 src={frameSrc}

@@ -8,6 +8,33 @@ const chatBaseEnv =
     ? (import.meta.env?.VITE_PUBLIC_CHAT_BASE_URL ?? '').trim()
     : '';
 
-export const API_BASE_URL = apiBaseEnv.length > 0 ? apiBaseEnv : 'https://app.aglit.ai/api';
+/**
+ * Detect if running on localhost and return appropriate default URLs.
+ * In local dev, use relative URLs so Vite proxy can forward to localhost:8787.
+ * In production, use app.aglit.ai absolute URLs.
+ */
+const getDefaultApiBaseUrl = (): string => {
+  if (typeof window !== 'undefined') {
+    const { hostname } = window.location;
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      // Use relative URL - Vite proxy will forward to localhost:8787
+      return '/api';
+    }
+  }
+  return 'https://app.aglit.ai/api';
+};
 
-export const APP_CHAT_BASE_URL = chatBaseEnv.length > 0 ? chatBaseEnv : 'https://app.aglit.ai';
+const getDefaultChatBaseUrl = (): string => {
+  if (typeof window !== 'undefined') {
+    const { hostname } = window.location;
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      // Use empty string for relative URLs - Vite proxy will forward
+      return '';
+    }
+  }
+  return 'https://app.aglit.ai';
+};
+
+export const API_BASE_URL = apiBaseEnv.length > 0 ? apiBaseEnv : getDefaultApiBaseUrl();
+
+export const APP_CHAT_BASE_URL = chatBaseEnv.length > 0 ? chatBaseEnv : getDefaultChatBaseUrl();

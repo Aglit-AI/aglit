@@ -23,9 +23,28 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: parseInt(process.env.VITE_APP_PORT || '6173'),
     proxy: {
-      // Proxy API routes to Cloudflare Worker (production) or local dev server
+      // Proxy API routes to local public-api worker (port 8787) in dev
+      // Set PUBLIC_API_URL env var to override (e.g., https://app.aglit.ai for prod testing)
       '/api': {
-        target: process.env.PUBLIC_API_URL || 'https://aglit.ai',
+        target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
+      },
+      // Proxy remote-access routes for Anywhere Access chat
+      // Set REMOTE_CHAT_URL env var to override
+      '/remote-access/user': {
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/remote-access/public': {
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
+      },
+      // Proxy agent routes
+      '/agents': {
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
       },

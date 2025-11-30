@@ -33,6 +33,12 @@ interface RemoteChatEnv {
   ASSETS?: Fetcher;
   __STATIC_CONTENT?: KVNamespace;
   __STATIC_CONTENT_MANIFEST?: string;
+  /** Comma-separated list of allowed origins for dev (e.g., http://localhost:6173,http://localhost:8787) */
+  DEV_ALLOWED_ORIGINS?: string;
+  /** URL of the Vite dev server to proxy to in development (e.g., http://localhost:5174) */
+  DEV_VITE_SERVER_URL?: string;
+  /** Host for API endpoints in dev mode (e.g., localhost:8787) */
+  DEV_APP_HOST?: string;
 }
 
 type Variables = {
@@ -125,35 +131,100 @@ const generateNonce = (): string => {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-const buildSecurityHeaders = (nonce: string): Record<string, string> => ({
-  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
-  'Content-Security-Policy': [
-    "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com`,
-    "connect-src 'self' https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://app.aglit.ai https://www.google-analytics.com",
-    "frame-src 'self' https://accounts.google.com",
-    "frame-ancestors 'none'",
-    "base-uri 'self' https://*.aglit.ai https://*.trycloudflare.com",
-    "form-action 'self' https://accounts.google.com",
-    "object-src 'none'",
-    'upgrade-insecure-requests',
-  ].join('; '),
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-});
+/**
+ * Parse DEV_ALLOWED_ORIGINS env var into an array of origin strings.
+ * Returns empty array if not set (production mode).
+ */
+const parseAllowedOrigins = (env: RemoteChatEnv): string[] => {
+  if (!env.DEV_ALLOWED_ORIGINS) {
+    return [];
+  }
+  return env.DEV_ALLOWED_ORIGINS.split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+};
+
+/**
+ * Check if any of the allowed origins are localhost/development origins.
+ */
+const hasDevOrigins = (allowedOrigins: string[]): boolean =>
+  allowedOrigins.some(o => o.includes('localhost') || o.includes('127.0.0.1'));
+
+const buildSecurityHeaders = (
+  nonce: string,
+  allowedOrigins: string[] = []
+): Record<string, string> => {
+  const isDev = hasDevOrigins(allowedOrigins);
+
+  // Build extra CSP sources from allowed dev origins
+  const devOrigins = allowedOrigins.filter(
+    o => o.startsWith('http://localhost') || o.startsWith('http://127.0.0.1')
+  );
+
+  // For connect-src: add both http and ws versions
+  const extraConnectSrc =
+    devOrigins.length > 0
+      ? ' ' + devOrigins.flatMap(o => [o, o.replace('http://', 'ws://')]).join(' ')
+      : '';
+
+  // For script-src: add dev origins so Vite HMR scripts can load cross-origin
+  const extraScriptSrc = devOrigins.length > 0 ? ' ' + devOrigins.join(' ') : '';
+
+  // For img-src: just the http origins
+  const extraImgSrc = devOrigins.length > 0 ? ' ' + devOrigins.join(' ') : '';
+
+  // For frame-ancestors: include dev origins or deny in production
+  const frameAncestors = isDev ? `'self' ${allowedOrigins.join(' ')}` : "'none'";
+
+  return {
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+    'Content-Security-Policy': [
+      "default-src 'self'",
+      `script-src 'self' 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
+      `connect-src 'self' https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      `img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://app.aglit.ai https://www.google-analytics.com${extraImgSrc}`,
+      "frame-src 'self' https://accounts.google.com",
+      `frame-ancestors ${frameAncestors}`,
+      "base-uri 'self' https://*.aglit.ai https://*.trycloudflare.com",
+      "form-action 'self' https://accounts.google.com",
+      "object-src 'none'",
+      // Only upgrade insecure requests in production (no dev origins)
+      ...(isDev ? [] : ['upgrade-insecure-requests']),
+    ].join('; '),
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': isDev ? 'SAMEORIGIN' : 'DENY',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  };
+};
 
 const getRemoteEnv = (c: HonoRequestContext): RemoteChatEnv => c.env as RemoteChatEnv;
 
-const applySecurityHeaders = (headers: Headers, nonce: string) => {
-  const securityHeaders = buildSecurityHeaders(nonce);
+const applySecurityHeaders = (headers: Headers, nonce: string, allowedOrigins: string[] = []) => {
+  const securityHeaders = buildSecurityHeaders(nonce, allowedOrigins);
   Object.entries(securityHeaders).forEach(([key, value]) => {
     headers.set(key, value);
   });
+};
+
+/**
+ * Apply CORS headers to a response if the origin is allowed.
+ * Used for cross-origin API requests in local dev and production.
+ */
+const applyCorsHeaders = (headers: Headers, origin: string | undefined, env: RemoteChatEnv) => {
+  if (!origin) return;
+
+  // Build allowed origins: production + dev origins
+  const devOrigins = parseAllowedOrigins(env);
+  const allAllowedOrigins = new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
+
+  if (allAllowedOrigins.has(origin)) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    headers.set('Access-Control-Allow-Credentials', 'true');
+    headers.set('Vary', 'Origin');
+  }
 };
 
 const rewriteApiBaseBootstrap = (
@@ -337,11 +408,20 @@ const guessMimeType = (assetPath: string): string => {
 
 const app = new Hono<{ Bindings: RemoteChatEnv; Variables: Variables }>();
 
-const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
-  'https://app.aglit.ai',
-  'http://localhost:6173',
-  'http://127.0.0.1:6173',
-]);
+/**
+ * Production session sync origins (always allowed).
+ * Dev origins are dynamically added from DEV_ALLOWED_ORIGINS env var.
+ */
+const PRODUCTION_SESSION_SYNC_ORIGINS = ['https://app.aglit.ai'];
+
+/**
+ * Build the allowed session sync origins set from env.
+ * Includes production origins plus any DEV_ALLOWED_ORIGINS.
+ */
+const buildSessionSyncOrigins = (env: RemoteChatEnv): Set<string> => {
+  const devOrigins = parseAllowedOrigins(env);
+  return new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
+};
 
 const SESSION_SYNC_PUBLIC_PATH = REMOTE_ACCESS_ROUTES.public.sessionSync;
 const SESSION_SYNC_USER_PATH = REMOTE_ACCESS_ROUTES.user.sessionSync;
@@ -454,7 +534,49 @@ const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | nu
   }
 };
 
+/**
+ * Rewrite Vite dev asset URLs to use absolute paths to the Vite dev server.
+ * This allows remote chat to work when accessed via a different origin (e.g., web-app proxy).
+ *
+ * Rewrites:
+ * - /src/... → {viteServerUrl}/src/...
+ * - /@vite/... → {viteServerUrl}/@vite/...
+ * - /@react-refresh → {viteServerUrl}/@react-refresh
+ * - /node_modules/.vite/... → {viteServerUrl}/node_modules/.vite/...
+ */
+const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
+  // Match src/href attributes with Vite dev paths (but not already absolute URLs)
+  // Paths to rewrite: /src/, /@vite, /@react-refresh, /@fs/, /node_modules/.vite/
+  const vitePathPattern = /(["'])(\/(?:src\/|@vite|@react-refresh|@fs\/|node_modules\/\.vite\/))/g;
+  return html.replace(vitePathPattern, `$1${viteServerUrl}$2`);
+};
+
 const loadStaticChatTemplate = async (env: RemoteChatEnv): Promise<string> => {
+  // In dev mode with Vite server configured, always fetch fresh from Vite (no caching for HMR)
+  const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
+  if (viteServerUrl) {
+    try {
+      const response = await fetch(`${viteServerUrl}/index.html`);
+      if (response.ok) {
+        let html = await response.text();
+        // Rewrite Vite dev paths to absolute URLs so they work when served from a different origin
+        html = rewriteViteDevUrls(html, viteServerUrl);
+        console.log('[RemoteChatProxy] Loaded template from Vite dev server:', viteServerUrl);
+        return html;
+      }
+      console.warn(
+        '[RemoteChatProxy] Vite dev server returned unexpected response',
+        response.status,
+        response.statusText
+      );
+    } catch (error) {
+      console.warn(
+        '[RemoteChatProxy] Failed to fetch from Vite dev server, falling back to static assets:',
+        error
+      );
+    }
+  }
+
   if (cachedBaseChatHtml) {
     return cachedBaseChatHtml;
   }
@@ -542,6 +664,32 @@ const fetchStaticAsset = async (
   const upperMethod = method.toUpperCase();
   if (upperMethod !== 'GET' && upperMethod !== 'HEAD') {
     return new Response('Method Not Allowed', { status: 405 });
+  }
+
+  // In dev mode with Vite server configured, proxy asset requests to Vite
+  const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
+  if (viteServerUrl) {
+    try {
+      const response = await fetch(`${viteServerUrl}/${normalizedKey}`, { method });
+      if (response.ok) {
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      }
+      // Fall through to static assets if Vite doesn't have the file
+      console.log(
+        '[RemoteChatProxy] Asset not found in Vite, falling back to static:',
+        normalizedKey
+      );
+    } catch (error) {
+      console.warn(
+        '[RemoteChatProxy] Failed to fetch asset from Vite dev server:',
+        normalizedKey,
+        error
+      );
+    }
   }
 
   const fetchViaAssetsBinding = async (): Promise<Response | null> => {
@@ -660,9 +808,10 @@ const tryServeScopedAssetRequest = async (
   }
 
   const headers = new Headers(assetResponse.headers);
-  applySecurityHeaders(headers, nonce);
+  const allowedOrigins = parseAllowedOrigins(env);
+  applySecurityHeaders(headers, nonce, allowedOrigins);
   if (options.agentIdForCookie) {
-    setAgentContextCookie(headers, options.agentIdForCookie);
+    setAgentContextCookie(headers, options.agentIdForCookie, hasDevOrigins(allowedOrigins));
   }
 
   return new Response(assetResponse.body, {
@@ -864,14 +1013,15 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
   };
   const status = content.status as ContentfulStatusCode;
   const effectiveNonce = nonce ?? generateNonce();
+  const allowedOrigins = parseAllowedOrigins(getRemoteEnv(c));
   if (wantsJson) {
     const response = c.json(payload, status);
-    applySecurityHeaders(response.headers, effectiveNonce);
+    applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
     return response;
   }
   const html = addNonceToInlineScripts(buildErrorHtml(content), effectiveNonce);
   const response = c.html(html, status);
-  applySecurityHeaders(response.headers, effectiveNonce);
+  applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
   return response;
 };
 
@@ -902,27 +1052,67 @@ const createScopedServiceMiddleware = (): MiddlewareHandler => {
 
 const handleSessionSyncOptions = (c: HonoRequestContext) => {
   const nonce = generateNonce();
+  const env = getRemoteEnv(c);
+  const allowedOrigins = parseAllowedOrigins(env);
+  const sessionSyncOrigins = buildSessionSyncOrigins(env);
   const origin = c.req.header('Origin');
-  if (!origin || !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
+  if (!origin || !sessionSyncOrigins.has(origin)) {
     const response = c.body(null, 204);
-    applySecurityHeaders(response.headers, nonce);
+    applySecurityHeaders(response.headers, nonce, allowedOrigins);
     return response;
   }
   c.header('Access-Control-Allow-Origin', origin);
   c.header('Access-Control-Allow-Credentials', 'true');
   c.header('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  c.header('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With');
+  c.header(
+    'Access-Control-Allow-Headers',
+    'Content-Type, X-Requested-With, X-Aglit-Agent-Id, X-Aglit-Authorization, X-Aglit-Request-Nonce'
+  );
   c.header('Access-Control-Max-Age', '86400');
   const response = c.body(null, 204);
-  applySecurityHeaders(response.headers, nonce);
+  applySecurityHeaders(response.headers, nonce, allowedOrigins);
+  return response;
+};
+
+// CORS preflight handler for remote-access API routes
+// Allows production origins (app.aglit.ai) plus any DEV_ALLOWED_ORIGINS in dev
+const handleRemoteAccessOptions = (c: HonoRequestContext) => {
+  const nonce = generateNonce();
+  const env = getRemoteEnv(c);
+  const allowedOrigins = parseAllowedOrigins(env);
+  const origin = c.req.header('Origin');
+
+  // Build allowed origins: production + dev origins (same pattern as buildSessionSyncOrigins)
+  const devOrigins = parseAllowedOrigins(env);
+  const allAllowedOrigins = new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
+  const isAllowedOrigin = origin && allAllowedOrigins.has(origin);
+
+  if (!isAllowedOrigin) {
+    const response = c.body(null, 204);
+    applySecurityHeaders(response.headers, nonce, allowedOrigins);
+    return response;
+  }
+
+  c.header('Access-Control-Allow-Origin', origin!);
+  c.header('Access-Control-Allow-Credentials', 'true');
+  c.header('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+  c.header(
+    'Access-Control-Allow-Headers',
+    'Content-Type, X-Requested-With, Authorization, X-Aglit-Agent-Id, X-Aglit-Authorization, X-Aglit-Request-Nonce'
+  );
+  c.header('Access-Control-Max-Age', '86400');
+  const response = c.body(null, 204);
+  applySecurityHeaders(response.headers, nonce, allowedOrigins);
   return response;
 };
 
 const handleSessionSync = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
+  const env = getRemoteEnv(c);
+  const sessionSyncOrigins = buildSessionSyncOrigins(env);
   try {
     const origin = c.req.header('Origin');
-    if (!origin || !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
+    if (!origin || !sessionSyncOrigins.has(origin)) {
       return respondWithError(
         c,
         {
@@ -1042,7 +1232,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     }
 
     const response = c.json({ success: true });
-    applySecurityHeaders(response.headers, nonce);
+    applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(getRemoteEnv(c)));
     return response;
   } catch (error) {
     console.error('[RemoteChatProxy] session sync failed:', error);
@@ -1270,11 +1460,13 @@ const resolveAuthenticatedUser = async (
   return null;
 };
 
-const setAgentContextCookie = (headers: Headers, agentId: string) => {
+const setAgentContextCookie = (headers: Headers, agentId: string, isDev: boolean = false) => {
   const encoded = encodeURIComponent(agentId);
-  const cookieValue = `${AGENT_ID_COOKIE}=${encoded}; Path=/remote-access; HttpOnly; Secure; SameSite=Strict; Max-Age=300`;
+  // In dev mode (http://localhost), omit Secure flag so cookie is stored
+  const secureFlag = isDev ? '' : ' Secure;';
+  const cookieValue = `${AGENT_ID_COOKIE}=${encoded}; Path=/remote-access; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=300`;
   headers.append('Set-Cookie', cookieValue);
-  console.log('[RemoteChatProxy] Setting agent context cookie', { agentId });
+  console.log('[RemoteChatProxy] Setting agent context cookie', { agentId, isDev });
 };
 
 const getTunnelRegistration = async (
@@ -1559,7 +1751,14 @@ const serveStaticChatPage = async (
   const baseHtml = await loadStaticChatTemplate(env);
   const basePath = CHAT_SCOPE_PREFIXES[scope] ?? CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
   const apiPath = CHAT_SCOPE_API_PREFIXES[scope] ?? CHAT_SCOPE_API_PREFIXES[DEFAULT_CHAT_SCOPE];
-  const apiBaseUrl = url.origin.replace(/\/$/, '') + apiPath;
+
+  // In dev mode with DEV_APP_HOST, use localhost for API calls instead of request origin
+  // This ensures the frontend connects to the local worker (8787) even when accessed via Vite dev server (6173)
+  const devOrigins = parseAllowedOrigins(env);
+  const isDev = hasDevOrigins(devOrigins);
+  const apiBaseOrigin =
+    isDev && env.DEV_APP_HOST ? `http://${env.DEV_APP_HOST}` : url.origin.replace(/\/$/, '');
+  const apiBaseUrl = apiBaseOrigin + apiPath;
 
   const agentRequest = createProxiedRequest(
     c.req.raw,
@@ -1636,8 +1835,9 @@ const serveStaticChatPage = async (
   html = injectRemoteUserBootstrap(html, authenticatedUser, { nonce });
 
   const headers = new Headers({ 'Content-Type': 'text/html; charset=UTF-8' });
-  applySecurityHeaders(headers, nonce);
-  setAgentContextCookie(headers, agentId);
+  const allowedOrigins = parseAllowedOrigins(env);
+  applySecurityHeaders(headers, nonce, allowedOrigins);
+  setAgentContextCookie(headers, agentId, hasDevOrigins(allowedOrigins));
 
   return new Response(html, { status: 200, headers });
 };
@@ -1670,6 +1870,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
   const agentId = agentIdFromQuery || agentIdFromCookie;
   const env = getRemoteEnv(c);
+  const requestOrigin = c.req.header('Origin');
 
   if (scopeInfo?.prefix) {
     const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
@@ -2012,7 +2213,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             },
             200
           );
-          applySecurityHeaders(response.headers, nonce);
+          applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
           return response;
         }
 
@@ -2066,15 +2267,22 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         let rewrittenHtml = html;
         rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId, scopePrefix);
         rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, scopePrefix, apiPrefix, agentId);
-        const proxiedApiBase = `${url.origin}${apiPrefix}`;
+        // In dev mode with DEV_APP_HOST, use localhost for API calls instead of request origin
+        const devOriginsForHtml = parseAllowedOrigins(env);
+        const isDevForHtml = hasDevOrigins(devOriginsForHtml);
+        const proxiedApiOrigin =
+          isDevForHtml && env.DEV_APP_HOST ? `http://${env.DEV_APP_HOST}` : url.origin;
+        const proxiedApiBase = `${proxiedApiOrigin}${apiPrefix}`;
         rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase, apiPrefix);
         const finalizedHtml = authenticatedUser.accessToken
           ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
           : addNonceToInlineScripts(rewrittenHtml, nonce);
         mutableHeaders.delete('content-length');
-        applySecurityHeaders(mutableHeaders, nonce);
+        const allowedOriginsHtml = parseAllowedOrigins(env);
+        applySecurityHeaders(mutableHeaders, nonce, allowedOriginsHtml);
+        applyCorsHeaders(mutableHeaders, requestOrigin, env);
         if (agentIdFromQuery) {
-          setAgentContextCookie(mutableHeaders, agentId);
+          setAgentContextCookie(mutableHeaders, agentId, hasDevOrigins(allowedOriginsHtml));
         }
         return new Response(finalizedHtml, {
           status: response.status,
@@ -2132,9 +2340,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       }
 
-      applySecurityHeaders(mutableHeaders, nonce);
+      const allowedOriginsForCookie = parseAllowedOrigins(env);
+      applySecurityHeaders(mutableHeaders, nonce, allowedOriginsForCookie);
+      applyCorsHeaders(mutableHeaders, requestOrigin, env);
       if (agentIdFromQuery) {
-        setAgentContextCookie(mutableHeaders, agentId);
+        setAgentContextCookie(mutableHeaders, agentId, hasDevOrigins(allowedOriginsForCookie));
       }
       return new Response(responseBody, {
         status: response.status,
@@ -2192,7 +2402,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           },
           200
         );
-        applySecurityHeaders(response.headers, nonce);
+        applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
         return response;
       }
 
@@ -2246,6 +2456,14 @@ export function applyRemoteChatRoutes(
     targetApp.post(path, handleSessionSync as any);
   }
 
+  // CORS preflight handlers for remote-access API routes (must be registered before .all())
+  targetApp.options('/remote-access', handleRemoteAccessOptions as any);
+  targetApp.options('/remote-access/*', handleRemoteAccessOptions as any);
+  targetApp.options('/agents/:agentId/chats', handleRemoteAccessOptions as any);
+  targetApp.options('/agents/:agentId/chats/:sessionId', handleRemoteAccessOptions as any);
+  targetApp.options('/chats', handleRemoteAccessOptions as any);
+  targetApp.options('/chats/*', handleRemoteAccessOptions as any);
+
   targetApp.all('/remote-access', handleChatRequest as any);
   targetApp.all('/remote-access/*', handleChatRequest as any);
   targetApp.all('/chat', handleChatRequest as any);
@@ -2265,6 +2483,40 @@ export function applyRemoteChatRoutes(
         timestamp: new Date().toISOString(),
       });
     });
+
+    // In dev mode, proxy Vite dev server assets (/@vite/*, /src/*, /node_modules/*, etc.)
+    // These are needed when serving index.html from Vite which includes HMR client
+    const createViteProxyHandler = () => async (c: HonoRequestContext) => {
+      const env = getRemoteEnv(c);
+      const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
+      if (!viteServerUrl) {
+        return c.json({ error: 'Vite dev server not configured' }, 404);
+      }
+      try {
+        const viteUrl = `${viteServerUrl}${c.req.path}`;
+        const response = await fetch(viteUrl);
+        if (!response.ok) {
+          return c.json({ error: 'Vite asset not found' }, response.status as ContentfulStatusCode);
+        }
+        return new Response(response.body, {
+          status: response.status,
+          headers: response.headers,
+        });
+      } catch (error) {
+        console.error('[RemoteChatProxy] Failed to proxy Vite asset:', c.req.path, error);
+        return c.json({ error: 'Failed to fetch from Vite dev server' }, 502);
+      }
+    };
+
+    const viteProxyHandler = createViteProxyHandler();
+    // Vite internal paths
+    targetApp.get('/@vite/*', viteProxyHandler);
+    targetApp.get('/@fs/*', viteProxyHandler);
+    targetApp.get('/@react-refresh', viteProxyHandler);
+    targetApp.get('/@vite-plugin-checker-runtime', viteProxyHandler);
+    // Source and module paths
+    targetApp.get('/src/*', viteProxyHandler);
+    targetApp.get('/node_modules/*', viteProxyHandler);
 
     targetApp.onError((err, c) => {
       if (err instanceof HTTPException) {

@@ -12,11 +12,14 @@ const { spawn, execSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const crypto = require('node:crypto');
+
 const projectRoot = path.resolve(__dirname, '..');
 const expoDir = path.join(projectRoot, '.expo');
 const devicesJson = path.join(expoDir, 'devices.json');
 const virtualEntry = path.join(expoDir, '.virtual-metro-entry');
 const virtualEntryJs = `${virtualEntry}.js`;
+const nativeDepsHashFile = path.join(expoDir, '.native-deps-hash');
 
 // Read bundle ID from app.json
 const appJsonPath = path.join(projectRoot, 'app.json');
@@ -26,6 +29,87 @@ try {
   bundleId = appJson.expo?.ios?.bundleIdentifier || bundleId;
 } catch {
   // Use default
+}
+
+/**
+ * Compute a hash of files that affect native builds.
+ * Changes to these files require a native rebuild.
+ */
+function computeNativeDepsHash() {
+  const filesToHash = [
+    path.join(projectRoot, 'package.json'),
+    path.join(projectRoot, 'app.json'),
+    path.join(projectRoot, 'pnpm-lock.yaml'),
+    path.join(projectRoot, '../../pnpm-lock.yaml'), // monorepo lockfile
+  ];
+
+  const hash = crypto.createHash('sha256');
+
+  for (const file of filesToHash) {
+    try {
+      if (fs.existsSync(file)) {
+        const content = fs.readFileSync(file, 'utf8');
+        hash.update(content);
+      }
+    } catch {
+      // Skip files that can't be read
+    }
+  }
+
+  // Also hash the list of native dependencies from package.json
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+    const nativeDeps = [
+      'react-native',
+      'react-native-svg',
+      'react-native-webview',
+      'expo',
+      'expo-notifications',
+      'expo-secure-store',
+      'expo-linear-gradient',
+      '@react-native-google-signin/google-signin',
+    ];
+    for (const dep of nativeDeps) {
+      const version = pkg.dependencies?.[dep] || pkg.devDependencies?.[dep];
+      if (version) {
+        hash.update(`${dep}@${version}`);
+      }
+    }
+  } catch {
+    // Skip if package.json can't be parsed
+  }
+
+  return hash.digest('hex').slice(0, 16);
+}
+
+/**
+ * Check if native dependencies have changed since last build
+ */
+function hasNativeDepsChanged() {
+  const currentHash = computeNativeDepsHash();
+
+  try {
+    if (fs.existsSync(nativeDepsHashFile)) {
+      const savedHash = fs.readFileSync(nativeDepsHashFile, 'utf8').trim();
+      return currentHash !== savedHash;
+    }
+  } catch {
+    // If we can't read the hash file, assume deps changed
+  }
+
+  return true; // No saved hash means first run or hash was cleared
+}
+
+/**
+ * Save the current native deps hash after a successful build
+ */
+function saveNativeDepsHash() {
+  try {
+    fs.mkdirSync(expoDir, { recursive: true });
+    fs.writeFileSync(nativeDepsHashFile, computeNativeDepsHash(), 'utf8');
+  } catch (err) {
+    console.warn('[mobile-app] Failed to save native deps hash:', err.message);
+  }
 }
 
 /**
@@ -110,8 +194,8 @@ function isDevBuildInstalled(simulatorUdid) {
 /**
  * Build and install the iOS development build
  */
-function buildIosDev(simulatorName) {
-  console.log('[mobile-app] Development build not found, building iOS app...');
+function buildIosDev(simulatorName, reason = 'not found') {
+  console.log(`[mobile-app] Development build ${reason}, building iOS app...`);
   console.log('[mobile-app] This may take a few minutes for the first build.\n');
 
   try {
@@ -121,6 +205,8 @@ function buildIosDev(simulatorName) {
       stdio: 'inherit',
       env: process.env,
     });
+    // Save the hash after successful build
+    saveNativeDepsHash();
     return true;
   } catch (err) {
     console.error('[mobile-app] Failed to build iOS app:', err.message);
@@ -129,7 +215,23 @@ function buildIosDev(simulatorName) {
 }
 
 /**
+ * Map short env var names to EXPO_PUBLIC_ prefixed versions
+ * Expo requires the EXPO_PUBLIC_ prefix to expose vars to the app
+ */
+const ENV_VAR_MAPPINGS = {
+  API_BASE_URL: 'EXPO_PUBLIC_API_BASE_URL',
+  CHAT_HOST_URL: 'EXPO_PUBLIC_CHAT_HOST_URL',
+  DOMAIN: 'EXPO_PUBLIC_DOMAIN',
+  LOGO_URI: 'EXPO_PUBLIC_LOGO_URI',
+  GOOGLE_OAUTH_REDIRECT_URI: 'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI',
+  GOOGLE_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID',
+  GOOGLE_IOS_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID',
+  ENVIRONMENT: 'EXPO_PUBLIC_ENVIRONMENT',
+};
+
+/**
  * Load environment variables from a .env file
+ * Maps short names to EXPO_PUBLIC_ prefixed versions
  */
 function loadEnvFile(envFileName) {
   const envPath = path.join(projectRoot, envFileName);
@@ -148,12 +250,19 @@ function loadEnvFile(envFileName) {
       return;
     }
     const key = trimmed.slice(0, equalsIndex).trim();
-    if (!key || process.env[key]) {
-      return; // Don't override existing env vars
+    if (!key) {
+      return;
     }
     const rawValue = trimmed.slice(equalsIndex + 1).trim();
     const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
-    process.env[key] = unquoted;
+
+    // Map to EXPO_PUBLIC_ prefixed version if mapping exists
+    const expoKey = ENV_VAR_MAPPINGS[key] || key;
+
+    // Don't override existing env vars
+    if (!process.env[expoKey]) {
+      process.env[expoKey] = unquoted;
+    }
   });
   return true;
 }
@@ -223,16 +332,28 @@ if (useDevClient && process.platform === 'darwin') {
     console.log(`[mobile-app] Using simulator: ${simulator.name} (${simulator.udid})`);
 
     // Check if dev build is installed
-    if (!isDevBuildInstalled(simulator.udid)) {
+    const isInstalled = isDevBuildInstalled(simulator.udid);
+    const nativeDepsChanged = hasNativeDepsChanged();
+
+    if (!isInstalled) {
       console.log(`[mobile-app] App "${bundleId}" not found on simulator.`);
-      const built = buildIosDev(simulator.name);
+      const built = buildIosDev(simulator.name, 'not found');
       if (!built) {
         console.error('[mobile-app] Failed to build iOS app. Exiting.');
         process.exit(1);
       }
       console.log('\n[mobile-app] Build complete! Starting Metro bundler...\n');
+    } else if (nativeDepsChanged) {
+      console.log(`[mobile-app] Native dependencies changed since last build.`);
+      console.log(`[mobile-app] Detected changes in package.json, app.json, or lockfile.`);
+      const built = buildIosDev(simulator.name, 'outdated (native deps changed)');
+      if (!built) {
+        console.error('[mobile-app] Failed to rebuild iOS app. Exiting.');
+        process.exit(1);
+      }
+      console.log('\n[mobile-app] Rebuild complete! Starting Metro bundler...\n');
     } else {
-      console.log(`[mobile-app] Dev build found on simulator.`);
+      console.log(`[mobile-app] Dev build found on simulator (native deps unchanged).`);
     }
   }
 }

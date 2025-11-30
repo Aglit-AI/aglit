@@ -2409,6 +2409,76 @@ true;
     clearSearch();
   }, [clearSearch]);
 
+  // Computed values for Stop All and Approvals
+  const hasActiveSessions = activeSessions.size > 0;
+  const pendingApprovals = useMemo(() => {
+    const approvals: Array<{
+      sessionId: string;
+      agentId: string;
+      agentName: string;
+      title: string;
+    }> = [];
+    for (const chat of chats) {
+      if (chat.hasPendingApproval) {
+        approvals.push({
+          sessionId: chat.id,
+          agentId: chat.agentId,
+          agentName: chat.agentName,
+          title: chat.title || chat.agentName || 'Untitled',
+        });
+      }
+    }
+    return approvals;
+  }, [chats]);
+  const hasPendingApprovals = pendingApprovals.length > 0;
+
+  // Stop All Sessions handler
+  const handleStopAllSessions = useCallback(async () => {
+    if (activeSessions.size === 0) {
+      setShowStopAllConfirm(false);
+      return;
+    }
+
+    setIsStoppingAll(true);
+    try {
+      const cancelPromises = Array.from(activeSessions.entries()).map(
+        async ([sessionId, session]) => {
+          const cancellations = [];
+          if (session.streamId) {
+            cancellations.push(
+              fetch(
+                `${API_BASE_URL}/provider-invocations/streams/${encodeURIComponent(session.streamId)}/cancel`,
+                {
+                  method: 'POST',
+                  headers: buildAuthHeaders(),
+                }
+              )
+            );
+          }
+          cancellations.push(
+            fetch(
+              `${API_BASE_URL}/provider-invocations/sessions/${encodeURIComponent(sessionId)}/cancel`,
+              {
+                method: 'POST',
+                headers: buildAuthHeaders(),
+              }
+            )
+          );
+          await Promise.allSettled(cancellations);
+        }
+      );
+
+      await Promise.allSettled(cancelPromises);
+      // Refresh chats after stopping
+      void loadChats(chatFetchLimit);
+    } catch (error) {
+      console.warn('Failed to stop all sessions:', error);
+    } finally {
+      setIsStoppingAll(false);
+      setShowStopAllConfirm(false);
+    }
+  }, [activeSessions, buildAuthHeaders, chatFetchLimit, loadChats]);
+
   // SSE connection for active sessions - provides real-time status for conversations
   const connectToActiveSessionsStream = useCallback(async () => {
     if (!hasSession) {
@@ -2984,13 +3054,52 @@ true;
       <SlideOver visible={showNavDrawer} onClose={closeNavDrawer} side="left" width={drawerWidth}>
         <View style={[styles.drawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}>
           <View style={styles.drawerHeader}>
-            <View>
-              <Text style={styles.drawerTitle}>Chat Library</Text>
-              <Text style={styles.drawerSubtitle}>Reopen conversations from anywhere.</Text>
+            <Text style={styles.drawerTitle}>Recent</Text>
+            <View style={styles.drawerHeaderActions}>
+              <TouchableOpacity
+                onPress={() => setShowStopAllConfirm(true)}
+                disabled={!hasActiveSessions}
+                style={[
+                  styles.drawerActionButton,
+                  !hasActiveSessions && styles.drawerActionButtonDisabled,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Stop all sessions"
+              >
+                <StopCircle
+                  size={18}
+                  color={hasActiveSessions ? '#f87171' : '#475569'}
+                  strokeWidth={2.2}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setApprovalPage(0);
+                  setShowApprovalDialog(true);
+                }}
+                disabled={!hasPendingApprovals}
+                style={[
+                  styles.drawerActionButton,
+                  !hasPendingApprovals && styles.drawerActionButtonDisabled,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Review pending approvals"
+              >
+                <ClipboardCheck
+                  size={18}
+                  color={hasPendingApprovals ? '#22d3ee' : '#475569'}
+                  strokeWidth={2.2}
+                />
+                {hasPendingApprovals ? (
+                  <View style={styles.approvalBadge}>
+                    <Text style={styles.approvalBadgeText}>{pendingApprovals.length}</Text>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.menuCloseButton} onPress={closeNavDrawer}>
+                <X size={22} color="#94a3b8" strokeWidth={2.2} />
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity style={styles.menuCloseButton} onPress={closeNavDrawer}>
-              <X size={22} color="#94a3b8" strokeWidth={2.2} />
-            </TouchableOpacity>
           </View>
           <ScrollView
             contentContainerStyle={styles.drawerContent}
@@ -2999,23 +3108,12 @@ true;
             <View style={styles.drawerSection}>
               <View style={styles.drawerSectionHeaderRow}>
                 <View style={styles.drawerSectionHeader}>
-                  <Text style={styles.drawerSectionTitle}>Conversations</Text>
                   {displayedChatTotal > 0 && !showSearchResults ? (
-                    <Text style={styles.drawerSectionSubtitle}>{displayedChatTotal} total</Text>
+                    <Text style={styles.drawerSectionSubtitle}>
+                      {displayedChatTotal} conversations
+                    </Text>
                   ) : null}
                 </View>
-                <TouchableOpacity
-                  onPress={() => void loadChats(chatFetchLimit)}
-                  disabled={chatsLoading || isLoadingMoreChats}
-                  style={[
-                    styles.drawerRefreshButton,
-                    (chatsLoading || isLoadingMoreChats) && styles.drawerRefreshButtonDisabled,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Refresh chats"
-                >
-                  <Text style={styles.drawerRefreshLabel}>Refresh</Text>
-                </TouchableOpacity>
               </View>
 
               {/* Search Bar */}
@@ -3223,6 +3321,190 @@ true;
           </ScrollView>
         </View>
       </SlideOver>
+    );
+  };
+
+  const renderStopAllConfirmDialog = () => {
+    return (
+      <Modal
+        visible={showStopAllConfirm}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !isStoppingAll && setShowStopAllConfirm(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => !isStoppingAll && setShowStopAllConfirm(false)}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.confirmDialog}>
+                <Text style={styles.confirmDialogTitle}>Stop All Sessions</Text>
+                <Text style={styles.confirmDialogMessage}>
+                  This will immediately cancel every running session and clear pending tool
+                  approvals. Are you sure you want to continue?
+                </Text>
+                <View style={styles.confirmDialogActions}>
+                  <TouchableOpacity
+                    style={styles.confirmDialogCancelButton}
+                    onPress={() => setShowStopAllConfirm(false)}
+                    disabled={isStoppingAll}
+                  >
+                    <Text style={styles.confirmDialogCancelText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.confirmDialogConfirmButton,
+                      isStoppingAll && styles.confirmDialogButtonDisabled,
+                    ]}
+                    onPress={() => void handleStopAllSessions()}
+                    disabled={isStoppingAll}
+                  >
+                    {isStoppingAll ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Text style={styles.confirmDialogConfirmText}>Stop All Sessions</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
+    );
+  };
+
+  const renderApprovalDialog = () => {
+    const APPROVAL_PAGE_SIZE = 5;
+    const totalPages = Math.max(1, Math.ceil(pendingApprovals.length / APPROVAL_PAGE_SIZE));
+    const currentPage = Math.min(approvalPage, totalPages - 1);
+    const pageStart = currentPage * APPROVAL_PAGE_SIZE;
+    const pageApprovals = pendingApprovals.slice(pageStart, pageStart + APPROVAL_PAGE_SIZE);
+
+    const handleApprove = async (sessionId: string, agentId: string) => {
+      try {
+        // For now, opening the chat is the best way to handle approvals on mobile
+        // since the approval happens in-context with the full tool details
+        const chat = chats.find(c => c.id === sessionId);
+        if (chat) {
+          openConversationChat(chat);
+          setShowApprovalDialog(false);
+        }
+      } catch (error) {
+        console.warn('Failed to open approval:', error);
+      }
+    };
+
+    return (
+      <Modal
+        visible={showApprovalDialog}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowApprovalDialog(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setShowApprovalDialog(false)}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.approvalDialogContainer}>
+                <View style={styles.approvalDialogHeader}>
+                  <Text style={styles.approvalDialogTitle}>Pending Approvals</Text>
+                  <TouchableOpacity
+                    style={styles.menuCloseButton}
+                    onPress={() => setShowApprovalDialog(false)}
+                  >
+                    <X size={20} color="#94a3b8" strokeWidth={2.2} />
+                  </TouchableOpacity>
+                </View>
+
+                {pendingApprovals.length === 0 ? (
+                  <View style={styles.approvalEmptyState}>
+                    <Text style={styles.approvalEmptyText}>No pending approvals.</Text>
+                  </View>
+                ) : (
+                  <>
+                    <ScrollView
+                      style={styles.approvalList}
+                      contentContainerStyle={styles.approvalListContent}
+                      showsVerticalScrollIndicator={false}
+                    >
+                      {pageApprovals.map(approval => (
+                        <TouchableOpacity
+                          key={approval.sessionId}
+                          style={styles.approvalItem}
+                          onPress={() => handleApprove(approval.sessionId, approval.agentId)}
+                        >
+                          <View style={styles.approvalItemIcon}>
+                            <AlertTriangle size={16} color="#fbbf24" strokeWidth={2.2} />
+                          </View>
+                          <View style={styles.approvalItemContent}>
+                            <Text style={styles.approvalItemTitle} numberOfLines={1}>
+                              {approval.title}
+                            </Text>
+                            <Text style={styles.approvalItemSubtitle} numberOfLines={1}>
+                              {approval.agentName}
+                            </Text>
+                          </View>
+                          <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+
+                    {totalPages > 1 && (
+                      <View style={styles.approvalPagination}>
+                        <Text style={styles.approvalPaginationLabel}>
+                          Page {currentPage + 1} of {totalPages}
+                        </Text>
+                        <View style={styles.approvalPaginationControls}>
+                          <TouchableOpacity
+                            style={[
+                              styles.approvalPaginationButton,
+                              currentPage === 0 && styles.approvalPaginationButtonDisabled,
+                            ]}
+                            onPress={() => setApprovalPage(Math.max(0, currentPage - 1))}
+                            disabled={currentPage === 0}
+                          >
+                            <Text
+                              style={[
+                                styles.approvalPaginationButtonText,
+                                currentPage === 0 && styles.approvalPaginationButtonTextDisabled,
+                              ]}
+                            >
+                              Prev
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[
+                              styles.approvalPaginationButton,
+                              currentPage >= totalPages - 1 &&
+                                styles.approvalPaginationButtonDisabled,
+                            ]}
+                            onPress={() =>
+                              setApprovalPage(Math.min(totalPages - 1, currentPage + 1))
+                            }
+                            disabled={currentPage >= totalPages - 1}
+                          >
+                            <Text
+                              style={[
+                                styles.approvalPaginationButtonText,
+                                currentPage >= totalPages - 1 &&
+                                  styles.approvalPaginationButtonTextDisabled,
+                              ]}
+                            >
+                              Next
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    )}
+
+                    <Text style={styles.approvalHint}>
+                      Tap a conversation to review and approve the pending tool.
+                    </Text>
+                  </>
+                )}
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
     );
   };
 
@@ -3812,6 +4094,8 @@ true;
       {renderAccountDrawer()}
       {renderChatModal()}
       {renderInfoModal()}
+      {renderStopAllConfirmDialog()}
+      {renderApprovalDialog()}
     </SafeAreaView>
   );
 }
@@ -4509,6 +4793,38 @@ const styles = StyleSheet.create({
     fontSize: 12,
     maxWidth: 240,
   },
+  drawerHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  drawerActionButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+  },
+  drawerActionButtonDisabled: {
+    opacity: 0.5,
+  },
+  approvalBadge: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#22d3ee',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  approvalBadgeText: {
+    color: '#0f172a',
+    fontSize: 9,
+    fontWeight: '700',
+  },
   drawerContent: {
     gap: 26,
     paddingBottom: 12,
@@ -5113,5 +5429,182 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginBottom: 8,
     paddingHorizontal: 2,
+  },
+  // Stop All Confirmation Dialog
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 12, 32, 0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  confirmDialog: {
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.5)',
+    padding: 24,
+    maxWidth: 360,
+    width: '100%',
+  },
+  confirmDialogTitle: {
+    color: '#f8fafc',
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  confirmDialogMessage: {
+    color: '#94a3b8',
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  confirmDialogActions: {
+    flexDirection: 'row',
+    gap: 12,
+    justifyContent: 'flex-end',
+  },
+  confirmDialogCancelButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.6)',
+    backgroundColor: 'rgba(30, 41, 59, 0.5)',
+  },
+  confirmDialogCancelText: {
+    color: '#cbd5e1',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  confirmDialogConfirmButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.5)',
+    backgroundColor: 'rgba(248, 113, 113, 0.15)',
+    minWidth: 140,
+    alignItems: 'center',
+  },
+  confirmDialogConfirmText: {
+    color: '#fca5a5',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  confirmDialogButtonDisabled: {
+    opacity: 0.6,
+  },
+  // Approval Dialog
+  approvalDialogContainer: {
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.5)',
+    maxWidth: 400,
+    width: '100%',
+    maxHeight: '70%',
+  },
+  approvalDialogHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(71, 85, 105, 0.4)',
+  },
+  approvalDialogTitle: {
+    color: '#f8fafc',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  approvalEmptyState: {
+    padding: 32,
+    alignItems: 'center',
+  },
+  approvalEmptyText: {
+    color: '#94a3b8',
+    fontSize: 14,
+  },
+  approvalList: {
+    maxHeight: 280,
+  },
+  approvalListContent: {
+    paddingVertical: 8,
+  },
+  approvalItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    gap: 12,
+  },
+  approvalItemIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: 'rgba(251, 191, 36, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  approvalItemContent: {
+    flex: 1,
+    gap: 2,
+  },
+  approvalItemTitle: {
+    color: '#f8fafc',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  approvalItemSubtitle: {
+    color: '#64748b',
+    fontSize: 12,
+  },
+  approvalPagination: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(71, 85, 105, 0.4)',
+  },
+  approvalPaginationLabel: {
+    color: '#64748b',
+    fontSize: 12,
+  },
+  approvalPaginationControls: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  approvalPaginationButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.6)',
+    backgroundColor: 'rgba(30, 41, 59, 0.5)',
+  },
+  approvalPaginationButtonDisabled: {
+    opacity: 0.5,
+  },
+  approvalPaginationButtonText: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  approvalPaginationButtonTextDisabled: {
+    color: '#475569',
+  },
+  approvalHint: {
+    color: '#64748b',
+    fontSize: 11,
+    textAlign: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
   },
 });

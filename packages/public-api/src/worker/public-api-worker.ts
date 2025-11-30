@@ -6,7 +6,6 @@
  */
 
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
 import userManagementApp from './user-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
@@ -54,34 +53,71 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
-// Global CORS middleware - allow specific origins with credentials
-app.use(
-  '*',
-  cors({
-    origin: origin => {
-      // Allow localhost for development and app.aglit.ai for production
-      const allowedOrigins = [
-        'http://localhost:6173',
-        'http://localhost:5173',
-        'https://app.aglit.ai',
-        'https://aglit.ai',
-      ];
+// CORS configuration
+const CORS_ALLOW_METHODS = 'GET, POST, PUT, DELETE, OPTIONS';
+const CORS_ALLOW_HEADERS = [
+  'Content-Type',
+  'Authorization',
+  'X-AGLIT-CSRF',
+  'stripe-signature',
+  'X-Aglit-Agent-Id',
+  'X-Aglit-Authorization',
+  'X-Aglit-Request-Nonce',
+  'X-Aglit-Request-Signature',
+  'X-Aglit-Remote-Session',
+].join(', ');
+const CORS_EXPOSE_HEADERS = 'Content-Type, Set-Cookie';
+const CORS_MAX_AGE = '86400';
 
-      // Allow if origin is in allowed list, or if no origin (same-origin requests)
-      if (!origin || allowedOrigins.includes(origin)) {
-        return origin || allowedOrigins[0];
-      }
+// Allowed CORS origins
+const ALLOWED_ORIGINS = [
+  // Production
+  'https://app.aglit.ai',
+  'https://aglit.ai',
+  // Development - all localhost ports
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://localhost:6173',
+  'http://localhost:8081',
+  'http://localhost:8787',
+  'http://localhost:49117',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:6173',
+  'http://127.0.0.1:8787',
+];
 
-      // Reject other origins - return first allowed origin as fallback
-      return allowedOrigins[0];
-    },
-    credentials: true,
-    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'X-AGLIT-CSRF', 'stripe-signature'],
-    exposeHeaders: ['Content-Type', 'Set-Cookie'],
-    maxAge: 86400, // 24 hours
-  })
-);
+// Custom CORS middleware
+app.use('*', async (c, next) => {
+  const origin = c.req.header('Origin');
+  const isAllowed = origin && ALLOWED_ORIGINS.includes(origin);
+
+  // Handle preflight
+  if (c.req.method === 'OPTIONS') {
+    if (isAllowed) {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': origin,
+          'Access-Control-Allow-Methods': CORS_ALLOW_METHODS,
+          'Access-Control-Allow-Headers': CORS_ALLOW_HEADERS,
+          'Access-Control-Allow-Credentials': 'true',
+          'Access-Control-Max-Age': CORS_MAX_AGE,
+        },
+      });
+    }
+    return new Response(null, { status: 204 });
+  }
+
+  await next();
+
+  // Add CORS headers to response
+  if (isAllowed) {
+    c.res.headers.set('Access-Control-Allow-Origin', origin);
+    c.res.headers.set('Access-Control-Allow-Credentials', 'true');
+    c.res.headers.set('Access-Control-Expose-Headers', CORS_EXPOSE_HEADERS);
+    c.res.headers.set('Vary', 'Origin');
+  }
+});
 
 app.use('*', async (c, next) => {
   await next();

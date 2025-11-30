@@ -22,29 +22,30 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: parseInt(process.env.VITE_WEB_APP_PORT || '5173'),
     proxy: {
-      // Proxy API routes to Cloudflare Worker (production) or local dev server
+      // Proxy API routes to local public-api worker (port 8787) in dev
+      // Set PUBLIC_API_URL env var to override (e.g., https://aglit.ai for prod testing)
       '/api': {
-        target: process.env.PUBLIC_API_URL || 'https://aglit.ai',
+        target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
       },
       '/remote-access/user': {
-        target: process.env.REMOTE_CHAT_URL || 'https://app.aglit.ai',
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
       },
       '/remote-access/public': {
-        target: process.env.REMOTE_CHAT_URL || 'https://app.aglit.ai',
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
       },
       '/agents': {
-        target: process.env.REMOTE_CHAT_URL || 'https://app.aglit.ai',
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
       },
       '/remote-access/user/api/session/sync': {
-        target: process.env.REMOTE_CHAT_URL || 'https://app.aglit.ai',
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
       },
