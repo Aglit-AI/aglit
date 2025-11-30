@@ -53,6 +53,11 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
   const idRef = useRef(`mermaid-${Math.random().toString(36).substr(2, 9)}`);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [svgContent, setSvgContent] = useState<string>('');
+  const [zoom, setZoom] = useState(1);
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const renderDiagram = async () => {
@@ -73,6 +78,14 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
     renderDiagram();
   }, [chart]);
 
+  // Reset zoom and position when opening fullscreen
+  useEffect(() => {
+    if (isFullscreen) {
+      setZoom(1);
+      setPosition({ x: 0, y: 0 });
+    }
+  }, [isFullscreen]);
+
   const handleDownload = () => {
     const blob = new Blob([svgContent], { type: 'image/svg+xml' });
     const url = URL.createObjectURL(blob);
@@ -85,8 +98,55 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
     URL.revokeObjectURL(url);
   };
 
-  const toggleFullscreen = () => {
-    setIsFullscreen(!isFullscreen);
+  const openFullscreen = () => {
+    setIsFullscreen(true);
+  };
+
+  const closeFullscreen = () => {
+    setIsFullscreen(false);
+  };
+
+  const handleZoomIn = () => {
+    setZoom(prev => Math.min(prev + 0.25, 4));
+  };
+
+  const handleZoomOut = () => {
+    setZoom(prev => Math.max(prev - 0.25, 0.25));
+  };
+
+  const handleResetZoom = () => {
+    setZoom(1);
+    setPosition({ x: 0, y: 0 });
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -0.1 : 0.1;
+    setZoom(prev => Math.max(0.25, Math.min(4, prev + delta)));
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (e.button === 0) {
+      setIsDragging(true);
+      setDragStart({ x: e.clientX - position.x, y: e.clientY - position.y });
+    }
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (isDragging) {
+      setPosition({
+        x: e.clientX - dragStart.x,
+        y: e.clientY - dragStart.y,
+      });
+    }
+  };
+
+  const handleMouseUp = () => {
+    setIsDragging(false);
+  };
+
+  const handleMouseLeave = () => {
+    setIsDragging(false);
   };
 
   return (
@@ -94,37 +154,14 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
       <div className="relative group my-4">
         <div
           ref={ref}
-          className="mermaid-diagram cursor-pointer rounded-lg border border-slate-800/50 bg-slate-950/30 p-4 transition-all hover:border-slate-700 hover:bg-slate-950/50"
-          onClick={toggleFullscreen}
+          className="mermaid-diagram cursor-pointer rounded-lg border border-slate-800/50 bg-slate-950/30 p-4 transition-all hover:border-sky-600/50 hover:bg-slate-950/50"
+          onClick={openFullscreen}
+          title="Click to expand"
         />
-        <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex gap-2">
-          <button
-            onClick={e => {
-              e.stopPropagation();
-              handleDownload();
-            }}
-            className="px-3 py-1.5 text-xs bg-slate-800/90 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-700 transition-colors flex items-center gap-1.5"
-            title="Download SVG"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-              />
-            </svg>
-            Download
-          </button>
-          <button
-            onClick={e => {
-              e.stopPropagation();
-              toggleFullscreen();
-            }}
-            className="px-3 py-1.5 text-xs bg-slate-800/90 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-700 transition-colors flex items-center gap-1.5"
-            title="View Fullscreen"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        {/* Subtle expand indicator on hover */}
+        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+          <div className="bg-slate-900/80 backdrop-blur-sm rounded-lg px-3 py-2 flex items-center gap-2 text-slate-300 text-sm border border-slate-700/50">
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -132,30 +169,69 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
                 d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"
               />
             </svg>
-            Fullscreen
-          </button>
+            Click to expand
+          </div>
         </div>
       </div>
 
       {/* Fullscreen Dialog */}
       <Dialog
         isOpen={isFullscreen}
-        onClose={toggleFullscreen}
+        onClose={closeFullscreen}
         maxWidth="7xl"
         variant="default"
-        showCloseButton={false}
+        showCloseButton={true}
         className="h-[90vh]"
         contentClassName="p-0 overflow-hidden"
         zIndex={999999}
+        headerContent={null}
       >
         <div className="flex flex-col h-full">
           {/* Header with controls */}
-          <div className="flex items-center justify-between p-4 border-b border-slate-700/50 bg-slate-900/50 flex-shrink-0">
+          <div className="flex items-center justify-between p-3 border-b border-slate-700/50 bg-slate-900/50 flex-shrink-0">
             <h3 className="text-lg font-semibold text-slate-100">Diagram</h3>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 mr-10">
+              {/* Zoom controls */}
+              <div className="flex items-center gap-1 bg-slate-800/50 rounded-md border border-slate-700 px-1">
+                <button
+                  onClick={handleZoomOut}
+                  className="p-1.5 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
+                  title="Zoom out"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M20 12H4"
+                    />
+                  </svg>
+                </button>
+                <button
+                  onClick={handleResetZoom}
+                  className="px-2 py-1 text-xs text-slate-300 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors min-w-[3.5rem]"
+                  title="Reset zoom"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  onClick={handleZoomIn}
+                  className="p-1.5 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
+                  title="Zoom in"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M12 4v16m8-8H4"
+                    />
+                  </svg>
+                </button>
+              </div>
               <button
                 onClick={handleDownload}
-                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-600 transition-colors flex items-center gap-2"
+                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-600 transition-colors flex items-center gap-2 text-sm"
                 title="Download SVG"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -166,34 +242,42 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
                     d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
                   />
                 </svg>
-                Download SVG
-              </button>
-              <button
-                onClick={toggleFullscreen}
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-600 transition-colors"
-                title="Close"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M6 18L18 6M6 6l12 12"
-                  />
-                </svg>
+                Download
               </button>
             </div>
           </div>
-          {/* Diagram content - scrollable area */}
-          <div className="flex-1 overflow-auto min-h-0 p-8">
+          {/* Diagram content - zoomable and pannable area */}
+          <div
+            ref={containerRef}
+            className={cn(
+              'flex-1 overflow-hidden min-h-0 bg-slate-950/50',
+              isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            )}
+            onWheel={handleWheel}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={handleMouseLeave}
+          >
             {svgContent ? (
               <div
-                className="mermaid-diagram-fullscreen w-full"
+                className="mermaid-diagram-fullscreen w-full h-full flex items-center justify-center p-8"
+                style={{
+                  transform: `translate(${position.x}px, ${position.y}px) scale(${zoom})`,
+                  transformOrigin: 'center center',
+                  transition: isDragging ? 'none' : 'transform 0.1s ease-out',
+                }}
                 dangerouslySetInnerHTML={{ __html: svgContent }}
               />
             ) : (
-              <div className="text-slate-400">Loading diagram...</div>
+              <div className="text-slate-400 flex items-center justify-center h-full">
+                Loading diagram...
+              </div>
             )}
+          </div>
+          {/* Footer hint */}
+          <div className="px-4 py-2 border-t border-slate-700/50 bg-slate-900/30 text-xs text-slate-500 flex-shrink-0">
+            Scroll to zoom • Drag to pan • Click zoom % to reset
           </div>
         </div>
       </Dialog>
@@ -292,6 +376,47 @@ const baseComponents: Components = {
     >
       {children}
     </a>
+  ),
+  table: ({ className, children, ...props }) => (
+    <div className="my-4 overflow-x-auto rounded-lg border border-slate-700/50">
+      <table
+        className={cn('w-full border-collapse text-sm table-fixed min-w-0', className)}
+        {...props}
+      >
+        {children}
+      </table>
+    </div>
+  ),
+  thead: ({ className, children, ...props }) => (
+    <thead className={cn('bg-slate-800/50', className)} {...props}>
+      {children}
+    </thead>
+  ),
+  tbody: ({ className, children, ...props }) => (
+    <tbody className={cn('divide-y divide-slate-700/50', className)} {...props}>
+      {children}
+    </tbody>
+  ),
+  tr: ({ className, children, ...props }) => (
+    <tr className={cn('hover:bg-slate-800/30 transition-colors', className)} {...props}>
+      {children}
+    </tr>
+  ),
+  th: ({ className, children, ...props }) => (
+    <th
+      className={cn(
+        'px-4 py-2.5 text-left font-semibold text-slate-200 border-b border-slate-700/50 break-words',
+        className
+      )}
+      {...props}
+    >
+      {children}
+    </th>
+  ),
+  td: ({ className, children, ...props }) => (
+    <td className={cn('px-4 py-2.5 text-slate-300 break-words', className)} {...props}>
+      {children}
+    </td>
   ),
 };
 

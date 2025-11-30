@@ -4,7 +4,7 @@
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
     "version": "0.1.34",
-    "orientation": "portrait",
+    "orientation": "default",
     "scheme": "aglit",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -12,7 +12,17 @@
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon.png",
-      "bundleIdentifier": "ai.aglit.mobile"
+      "bundleIdentifier": "ai.aglit.mobile",
+      "infoPlist": {
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLSchemes": [
+              "aglit",
+              "com.googleusercontent.apps.457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3"
+            ]
+          }
+        ]
+      }
     },
     "android": {
       "package": "ai.aglit.mobile"
@@ -30,6 +40,7 @@
       "eas": {
         "projectId": "3645bcf0-2a06-427c-8a0d-e4c78040cad4"
       }
-    }
+    },
+    "plugins": ["expo-font"]
   }
 }
