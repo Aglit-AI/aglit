@@ -1327,10 +1327,14 @@ export default function App(): JSX.Element {
     return source;
   }, [activeChat, hasSession, chatHtmlContent, buildAuthHeaders, accessTokenVersion]);
 
-  const webViewBridgeScript = useMemo(
-    () =>
-      `
+  const webViewBridgeScript = useMemo(() => {
+    const authToken = accessTokenRef.current || '';
+    const authHeader = authToken ? `Bearer ${authToken}` : '';
+    return `
 (function () {
+  // Set auth header for image fetching
+  window.__aglitAuthHeader = '${authHeader.replace(/'/g, "\\'")}';
+
   const apply = () => {
     try {
       let viewport = document.querySelector('meta[name=\"viewport\"]');
@@ -1390,6 +1394,76 @@ export default function App(): JSX.Element {
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-ga-error', error);
+    }
+
+    // Fix image auth: fetch with headers and convert to data URL
+    try {
+      if (!window.__aglitImageAuthFix) {
+        window.__aglitImageAuthFix = true;
+
+        const needsAuthFix = (src) => {
+          return src && (src.includes('/session-assets/') || src.includes('/remote-access/'));
+        };
+
+        const fixImageAuth = async (img) => {
+          if (img.dataset.aglitAuthFixed) return;
+          const src = img.src;
+          if (!needsAuthFix(src)) return;
+
+          img.dataset.aglitAuthFixed = '1';
+          console.log('[IMG-AUTH] Fetching with auth:', src.substring(0, 80));
+
+          try {
+            const resp = await fetch(src, {
+              headers: {
+                'Authorization': window.__aglitAuthHeader || '',
+              }
+            });
+
+            if (!resp.ok) {
+              console.error('[IMG-AUTH] Fetch failed:', resp.status, src.substring(0, 80));
+              return;
+            }
+
+            const blob = await resp.blob();
+            const dataUrl = await new Promise((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(reader.result);
+              reader.readAsDataURL(blob);
+            });
+
+            img.src = dataUrl;
+            console.log('[IMG-AUTH] Converted to data URL:', src.substring(0, 80));
+          } catch (err) {
+            console.error('[IMG-AUTH] Error:', err.message, src.substring(0, 80));
+          }
+        };
+
+        // Process existing images
+        document.querySelectorAll('img').forEach(fixImageAuth);
+
+        // Watch for new images
+        const observer = new MutationObserver((mutations) => {
+          mutations.forEach((mutation) => {
+            mutation.addedNodes.forEach((node) => {
+              if (node.tagName === 'IMG') fixImageAuth(node);
+              if (node.querySelectorAll) {
+                node.querySelectorAll('img').forEach(fixImageAuth);
+              }
+            });
+          });
+        });
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+
+        // Also handle images that fail to load (retry with auth)
+        document.addEventListener('error', (e) => {
+          if (e.target && e.target.tagName === 'IMG' && !e.target.dataset.aglitAuthFixed) {
+            fixImageAuth(e.target);
+          }
+        }, true);
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-img-auth-error', error);
     }
   };
 
@@ -1452,9 +1526,8 @@ export default function App(): JSX.Element {
   return true;
 })();
 true;
-      `,
-    []
-  );
+      `;
+  }, [accessTokenVersion]);
 
   const closeChatModal = useCallback(() => {
     setActiveChat(null);
