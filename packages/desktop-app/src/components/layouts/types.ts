@@ -82,6 +82,7 @@ export interface SearchListProps<T extends BaseListItem> {
   // Page header - displays above search
   pageTitle?: string;
   pageDescription?: string;
+  titleAction?: React.ReactNode; // Small action button next to title (e.g., docs link)
 
   // Search functionality
   searchQuery: string;

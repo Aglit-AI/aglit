@@ -4209,7 +4209,8 @@ if (isElectronContext) {
   });
 
   app.on('activate', () => {
-    if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {
+    // Only restore window if not in MCP mode, no windows exist, AND no switch is in progress
+    if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0 && !executionSwitchInProgress) {
       void performExecutionSwitch(currentExecutionMode).catch(error => {
         console.error('❌ Failed to restore window on activate:', error);
       });

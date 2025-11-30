@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  BUILDER_SHORTCUT_COPY,
   RemoteClientSession,
   RemoteSessionLocation,
   RemoteSessionSummary,
@@ -643,29 +644,31 @@ export function SecuritySessionsPage() {
           filters={filters}
           activeFilter={activeFilter}
           onFilterChange={setActiveFilter}
+          pageTitle={BUILDER_SHORTCUT_COPY['build-security-sessions'].title}
+          pageDescription={BUILDER_SHORTCUT_COPY['build-security-sessions'].description}
           emptyStateTitle="No active sessions"
           emptyStateDescription="Remote devices will appear here after completing 2FA."
           noResultsTitle="No sessions match your search"
           noResultsDescription="Try a different device name or email address."
+          titleAction={
+            <button
+              type="button"
+              onClick={handleOpenSessionDocs}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
+              title="Documentation"
+            >
+              <BookOpen size={12} /> Docs
+            </button>
+          }
           headerActions={
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleOpenSessionDocs}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
-              >
-                <BookOpen size={14} />
-                Documentation
-              </button>
-              <button
-                type="button"
-                onClick={() => void refreshSessions()}
-                className="rounded-full border border-blue-400/40 p-2 text-blue-100 transition hover:border-blue-300 hover:text-white"
-                title="Refresh sessions"
-              >
-                <RefreshCcw className="h-4 w-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => void refreshSessions()}
+              className="rounded-full border border-blue-400/40 p-2 text-blue-100 transition hover:border-blue-300 hover:text-white"
+              title="Refresh sessions"
+            >
+              <RefreshCcw className="h-4 w-4" />
+            </button>
           }
         />
 

@@ -353,9 +353,9 @@ process.on('unhandledRejection', reason => {
     const derivedDataPath = path.join(WORKSPACE_ROOT, 'ios', 'build');
     const buildArgs = [
       '-workspace',
-      'ios/AglitMobile.xcworkspace',
+      'ios/AglitAI.xcworkspace',
       '-scheme',
-      'AglitMobile',
+      'AglitAI',
       '-configuration',
       'Debug',
       '-destination',
@@ -380,7 +380,7 @@ process.on('unhandledRejection', reason => {
       'Build',
       'Products',
       'Debug-iphoneos',
-      'AglitMobile.app'
+      'AglitAI.app'
     );
     if (!fs.existsSync(appPath)) {
       throw new Error(`Built app not found at ${appPath}`);
@@ -404,7 +404,7 @@ process.on('unhandledRejection', reason => {
       throw new Error('Failed to install app on device');
     }
 
-    console.log('[mobile-app] Launching AglitMobile on device…');
+    console.log('[mobile-app] Launching AglitAI on device…');
     const launchArgs = ['devicectl', 'device', 'process', 'launch', '--device'];
     if (destination.startsWith('name=')) {
       launchArgs.push(destination.slice('name='.length));

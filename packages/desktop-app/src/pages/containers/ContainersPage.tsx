@@ -7,7 +7,10 @@ import type {
   SessionConversation,
   Provider as SessionProvider,
 } from '@aglit-ai/types';
-import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
+import {
+  BUILDER_SHORTCUT_COPY,
+  TerminalSecuritySettings as ContainerSecuritySettings,
+} from '@aglit-ai/types';
 import { normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   BookOpen,
@@ -1754,24 +1757,24 @@ export function ContainersPage() {
       <div className="flex h-full flex-col gap-4">
         <SearchListLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
           <SearchList
+            titleAction={
+              <button
+                type="button"
+                onClick={handleOpenContainerDocs}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
+                title="Documentation"
+              >
+                <BookOpen size={12} /> Docs
+              </button>
+            }
             headerActions={
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleOpenContainerDocs}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-sky-400/40 hover:text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
-                >
-                  <BookOpen size={14} />
-                  Documentation
-                </button>
-                <button
-                  onClick={() => setShowSettingsModal(true)}
-                  className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                  title="Container Settings"
-                >
-                  <Settings size={16} />
-                </button>
-              </div>
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                title="Container Settings"
+              >
+                <Settings size={16} />
+              </button>
             }
             sections={profileSections}
             selectedId={selectedProfileId}
@@ -1785,6 +1788,8 @@ export function ContainersPage() {
             onFilterChange={() => {}}
             onCreateAction={handleQuickCreateProfile}
             createButtonText="Create"
+            pageTitle={BUILDER_SHORTCUT_COPY['build-containers'].title}
+            pageDescription={BUILDER_SHORTCUT_COPY['build-containers'].description}
             emptyStateTitle="No container profiles yet"
             emptyStateDescription="Create your first container profile"
           />

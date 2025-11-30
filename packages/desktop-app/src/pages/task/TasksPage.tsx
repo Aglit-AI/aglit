@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AskLLMActionConfig,
   AskLLMActionNode,
+  BUILDER_SHORTCUT_COPY,
   Task,
   TaskActionNode,
   TaskRun,
@@ -1381,6 +1382,8 @@ export function TasksPage() {
           onFilterChange={filterId => setActiveFilter(filterId as 'all' | TaskStatus)}
           onCreateAction={handleCreateTask}
           createButtonText="New task"
+          pageTitle={BUILDER_SHORTCUT_COPY['build-tasks'].title}
+          pageDescription={BUILDER_SHORTCUT_COPY['build-tasks'].description}
           emptyStateTitle="No tasks yet"
           emptyStateDescription="Create your first task to trigger an agent automatically"
           noResultsTitle="No tasks match your filters"

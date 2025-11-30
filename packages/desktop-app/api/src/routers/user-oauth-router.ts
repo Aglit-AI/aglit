@@ -747,7 +747,8 @@ export class UserOAuthRouter {
 
       // Test if the token is valid by making a quick API call to Google
       const testResponse = await fetch(
-        'https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken
+        'https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken,
+        { signal: AbortSignal.timeout(5000) } // 5 second timeout
       );
 
       if (testResponse.ok) {
@@ -811,6 +812,7 @@ export class UserOAuthRouter {
         );
 
         // Use Cloudflare Worker public API to refresh token (has client secrets)
+        // Add timeout to prevent hanging if the management API is unavailable
         const refreshResponse = await fetch(`${getManagementApiBase()}/users/refresh-token`, {
           method: 'POST',
           headers: {
@@ -820,6 +822,7 @@ export class UserOAuthRouter {
             refreshToken: sessionToRefresh.tokens.refreshToken,
             userEmail: sessionToRefresh.user.email,
           }),
+          signal: AbortSignal.timeout(10000), // 10 second timeout
         });
 
         if (refreshResponse.ok) {
